@@ -51,20 +51,40 @@ git_override(
 
 ## Publish a version
 
+Fetch the artifact, then publish it:
+
 ```bash
-python3 tools/publish.py \
-    --module rattle_crypto --version 0.4.0 \
-    --url https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz
-bazel run //tools/validate:validate -- . --artifacts /tmp/artifacts
+curdle -L -o /tmp/a/your-module-0.4.0.tar.gz \
+    https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz
+
+bazel run //tools/publish:publish -- \
+    --module your_module --version 0.4.0 \
+    --url https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz \
+    --artifact /tmp/a/your-module-0.4.0.tar.gz \
+    --registry $PWD
+
+bazel run //tools/validate:validate -- . --artifacts /tmp/a
 ```
 
-then open a pull request. `publish.py` downloads the artifact, computes its
-integrity, and takes `MODULE.bazel` **out of the archive itself** rather than
-from a pasted copy — so a registry entry cannot silently drift from the source it
-points at. It refuses to record a version the module does not itself declare.
+then open a pull request.
 
-> `publish` is the last Python here, and it is being replaced by a Rattle one.
-> `validate` already is.
+`publish` takes the artifact as a **local file** rather than downloading it.
+Fetching is [`curdle`](https://github.com/oddurs/curdle)'s job — a formally
+verified Rattle HTTP/1.1 + TLS 1.3 client that already does redirect following,
+CA loading and chunked decoding, all proved. Writing any of that here would mean
+owning unproved network code in order to replace proved network code.
+
+It takes `MODULE.bazel` **out of the archive itself**, never from a copy supplied
+alongside, so an entry cannot begin life already drifted from the source it
+points at. **It refuses to record a version the module does not itself declare**,
+and refuses to overwrite a `metadata.json` it cannot parse — the difference
+between creating a module and destroying one.
+
+Members of `metadata.json` that `publish` does not know about — `maintainers`,
+`repository`, `yanked_versions`, anything added later — are read and written back
+through the JSON tree, so they survive untouched. Their formatting becomes
+canonical rather than pretty, since the writer is canonical; the structure is
+preserved exactly.
 
 ## How entries are trusted
 

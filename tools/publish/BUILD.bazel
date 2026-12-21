@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The IO shell for publishing. Every judgement comes from //tools/check, and the
+# fetching is curdle's — see the module docs for why this takes a local file.
+rattle_binary(
+    name = "publish",
+    deps = [
+        "@rattle//library/std",
+        "//tools/check:registry_check",
+    ],
+)

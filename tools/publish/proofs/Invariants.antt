@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌≤◌
+from Rattle.publish.crate.given {𝓁} use arg_after-given, say-given, say_bytes-given
+from native.List use length
+
+abbrev pub arg_after : arg_after-given
+arg_after = record {
+  loop-i = λ now. now.i ≤ length now.args.argv.now;
+}
+
+abbrev pub say : say-given
+say = record {
+  loop-i = λ now. now.i ≤ length now.b.now;
+}
+
+abbrev pub say_bytes : say_bytes-given
+say_bytes = record {
+  loop-i = λ now. now.i ≤ length now.args.b.now;
+}

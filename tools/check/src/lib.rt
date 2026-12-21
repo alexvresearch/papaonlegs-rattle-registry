@@ -15,10 +15,10 @@
 
 use std::vec::Vec;
 
-use coilson::{Json, read};
+use coilson::{Json, read, write};
 use rattle_crypto::{base64, constant_time_eq, sha256};
 use rattle_gzip::{gunzip, is_gzip};
-use rattle_tar::read_file;
+use rattle_tar::{read_file, sole_prefix};
 
 /// What a `source.json` records about one version.
 #[derive(Drop)]
@@ -387,4 +387,342 @@ pub fn integrity_well_formed(integrity: &[u8]) -> bool {
         j += 1;
     }
     ok
+}
+
+// ---------------------------------------------------------------------------
+// Publishing
+//
+// Everything below composes a new entry. It is here, beside the checking, for a
+// reason: a published entry is immutable, so the moment to catch a mistake is
+// before it is written. `prepare` therefore performs the same checks `validate`
+// would, and refuses rather than writing something a later validation would
+// reject.
+// ---------------------------------------------------------------------------
+
+/// Why an entry could not be prepared.
+#[derive(Drop, Debug)]
+pub enum PrepareError {
+    /// The artifact is not a gzip member.
+    NotGzip,
+    /// The artifact would not decompress.
+    GunzipFailed,
+    /// The archive has no single top-level directory, so `strip_prefix` cannot
+    /// be inferred and has to be given.
+    NoSolePrefix,
+    /// No `<strip_prefix>/MODULE.bazel` in the archive.
+    ModuleMissing,
+    /// The archive's MODULE.bazel declares no name, or no version.
+    ModuleUndeclared,
+    /// The archive declares a different name than the one being published.
+    NameMismatch,
+    /// The archive declares a different version than the one being published.
+    /// Recording a version the module does not itself claim is the single most
+    /// common way a registry entry goes quietly wrong.
+    VersionMismatch,
+}
+
+/// A prepared entry: exactly the bytes to write, and nothing else.
+#[derive(Drop)]
+pub struct Prepared {
+    /// `MODULE.bazel`, taken out of the archive rather than from a pasted copy.
+    pub module_bazel: Vec<u8>,
+    /// `source.json`, in the registry's canonical form.
+    pub source_json: Vec<u8>,
+    /// The prefix that was used, whether inferred or supplied.
+    pub strip_prefix: Vec<u8>,
+    /// The integrity that was computed.
+    pub integrity: Vec<u8>,
+}
+
+fn push_all(out: &mut Vec<u8>, from: &[u8]) {
+    let mut i: usize = 0;
+    while i < from.len() {
+        out.push(from[i]);
+        i += 1;
+    }
+}
+
+/// A JSON string literal, with the escapes JSON requires.
+///
+/// Only the two mandatory escapes and the control range occur in a URL or a
+/// path, but a value is attacker-adjacent — it comes from a command line — so
+/// the control range is handled rather than assumed absent.
+fn json_string(value: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.push(b'"');
+    let mut i: usize = 0;
+    while i < value.len() {
+        let c = value[i];
+        if c == b'"' {
+            out.push(b'\\');
+            out.push(b'"');
+        } else if c == b'\\' {
+            out.push(b'\\');
+            out.push(b'\\');
+        } else if c < 0x20 {
+            // \u00XX for anything in the control range.
+            push_all(&mut out, "\\u00".as_bytes());
+            out.push(HEX_DIGITS[((c >> 4) & 15) as usize]);
+            out.push(HEX_DIGITS[(c & 15) as usize]);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out.push(b'"');
+    out
+}
+
+const HEX_DIGITS: [u8; 16] = [
+    b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f',
+];
+
+/// Compose an entry for `archive_gz`, refusing anything a validation would
+/// later reject.
+///
+/// `strip_prefix` is inferred from the archive when `given_prefix` is empty,
+/// which is what both GitHub release tarballs and `git archive --prefix`
+/// produce. `MODULE.bazel` is taken **out of the archive**, never from a copy
+/// supplied alongside, so the entry cannot start life already drifted from the
+/// source it points at.
+pub fn prepare(
+    archive_gz: &[u8],
+    name: &[u8],
+    version: &[u8],
+    url: &[u8],
+    given_prefix: &[u8],
+) -> Result<Prepared, PrepareError> {
+    if !is_gzip(archive_gz) {
+        return Err(PrepareError::NotGzip);
+    }
+    let tar = match gunzip(archive_gz) {
+        Ok(bytes) => bytes,
+        Err(_) => return Err(PrepareError::GunzipFailed),
+    };
+
+    let prefix = if given_prefix.len() > 0 {
+        owned(given_prefix)
+    } else {
+        match sole_prefix(tar.as_slice()) {
+            Some(p) => p,
+            None => return Err(PrepareError::NoSolePrefix),
+        }
+    };
+
+    let wanted = joined(prefix.as_slice(), "MODULE.bazel".as_bytes());
+    let module_bazel = match read_file(tar.as_slice(), wanted.as_slice()) {
+        Some(bytes) => bytes,
+        None => return Err(PrepareError::ModuleMissing),
+    };
+
+    let (declared_name, declared_version) = module_decl(module_bazel.as_slice());
+    let got_name = match declared_name {
+        Some(n) => n,
+        None => return Err(PrepareError::ModuleUndeclared),
+    };
+    let got_version = match declared_version {
+        Some(v) => v,
+        None => return Err(PrepareError::ModuleUndeclared),
+    };
+    if !constant_time_eq(got_name.as_slice(), name) {
+        return Err(PrepareError::NameMismatch);
+    }
+    if !constant_time_eq(got_version.as_slice(), version) {
+        return Err(PrepareError::VersionMismatch);
+    }
+
+    let integrity = integrity_of(archive_gz);
+
+    // source.json, in the registry's existing shape: four-space indent, keys in
+    // the order a reader expects, `strip_prefix` omitted when empty.
+    let mut source_json: Vec<u8> = Vec::new();
+    push_all(&mut source_json, "{\n    \"integrity\": ".as_bytes());
+    push_all(&mut source_json, json_string(integrity.as_slice()).as_slice());
+    push_all(&mut source_json, ",\n    \"url\": ".as_bytes());
+    push_all(&mut source_json, json_string(url).as_slice());
+    if prefix.len() > 0 {
+        push_all(&mut source_json, ",\n    \"strip_prefix\": ".as_bytes());
+        push_all(&mut source_json, json_string(prefix.as_slice()).as_slice());
+    }
+    push_all(&mut source_json, "\n}\n".as_bytes());
+
+    Ok(Prepared {
+        module_bazel: module_bazel,
+        source_json: source_json,
+        strip_prefix: prefix,
+        integrity: integrity,
+    })
+}
+
+/// The numeric value of the component of `v` at `index`, treating a missing or
+/// non-numeric component as 0.
+fn component(v: &[u8], index: usize) -> u64 {
+    let mut seen: usize = 0;
+    let mut value: u64 = 0;
+    let mut i: usize = 0;
+    while i < v.len() {
+        let c = v[i];
+        if c == b'.' || c == b'-' {
+            // Bounded so the counter cannot overflow; four components are read
+            // and anything past that cannot change the comparison.
+            if seen < 8 {
+                seen += 1;
+            }
+            if seen > index {
+                i = v.len();
+            } else {
+                value = 0;
+                i += 1;
+            }
+        } else {
+            if seen == index && c >= b'0' && c <= b'9' && value < 100000000 {
+                value = value * 10 + ((c - b'0') as u64);
+            }
+            i += 1;
+        }
+    }
+    value
+}
+
+/// Does `a` sort before `b`, comparing dotted components numerically?
+///
+/// Numerically, so that 0.10.0 lands after 0.9.0 — which a plain byte-wise sort
+/// gets backwards, and which is the kind of thing nobody notices until a
+/// registry has ten minor versions.
+pub fn version_less(a: &[u8], b: &[u8]) -> bool {
+    let mut k: usize = 0;
+    let mut verdict: u8 = 0;
+    while k < 4 {
+        let x = component(a, k);
+        let y = component(b, k);
+        if verdict == 0 {
+            if x < y {
+                verdict = 1;
+            } else if y < x {
+                verdict = 2;
+            }
+        }
+        k += 1;
+    }
+    verdict == 1
+}
+
+/// `metadata.json` with `version` added, everything else preserved.
+///
+/// Read and re-emitted through the JSON tree rather than patched textually, so
+/// members this tool does not know about — `maintainers`, `repository`,
+/// `yanked_versions`, anything added later — survive untouched. A publisher that
+/// quietly drops a field it does not recognise is worse than one that refuses.
+///
+/// `existing` is empty for a module's first version, in which case a fresh
+/// document is composed.
+pub fn metadata_with_version(existing: &[u8], version: &[u8], homepage: &[u8]) -> Option<Vec<u8>> {
+    let mut versions: Vec<Vec<u8>> = Vec::new();
+    let mut others: Vec<(String, Json)> = Vec::new();
+
+    if existing.len() > 0 {
+        let tree = read(existing)?;
+        match tree {
+            Json::Object(entries) => {
+                let mut i: usize = 0;
+                while i < entries.len() {
+                    let (key, value) = &entries[i];
+                    if key.as_str() == "versions" {
+                        match value {
+                            Json::Array(items) => {
+                                let mut j: usize = 0;
+                                while j < items.len() {
+                                    match &items[j] {
+                                        Json::String(text) => {
+                                            versions.push(owned(text.as_str().as_bytes()))
+                                        }
+                                        _ => {}
+                                    }
+                                    j += 1;
+                                }
+                            }
+                            _ => return None,
+                        }
+                    } else {
+                        // Kept verbatim, whatever it is. `maintainers` and
+                        // `repository` hold arrays of objects, and a later field
+                        // may hold anything at all; re-emitting them through the
+                        // JSON writer is the only way to keep them without
+                        // knowing their shape.
+                        others.push((key.clone(), value.clone()));
+                    }
+                    i += 1;
+                }
+            }
+            _ => return None,
+        }
+    }
+
+    // Already present is not an error: re-publishing the same version with the
+    // same bytes is how a mirror is repaired.
+    //
+    // Inserted in place rather than appended and sorted. The existing list is
+    // already in order — this is the only thing that ever writes it — so one
+    // merge pass keeps it so, and a merge pass is a single bounded loop where an
+    // in-place sort is a swap under a decreasing index.
+    let mut merged: Vec<Vec<u8>> = Vec::new();
+    if listed(&versions, version) {
+        let mut k: usize = 0;
+        while k < versions.len() {
+            merged.push(owned(versions[k].as_slice()));
+            k += 1;
+        }
+    } else {
+        let mut placed: bool = false;
+        let mut k: usize = 0;
+        while k < versions.len() {
+            if !placed && version_less(version, versions[k].as_slice()) {
+                merged.push(owned(version));
+                placed = true;
+            }
+            merged.push(owned(versions[k].as_slice()));
+            k += 1;
+        }
+        if !placed {
+            merged.push(owned(version));
+        }
+    }
+
+    let mut out: Vec<u8> = Vec::new();
+    push_all(&mut out, "{\n".as_bytes());
+
+    if existing.len() > 0 {
+        // Every original member, in its original order, written back through the
+        // JSON writer so nothing is lost or reshaped.
+        let mut m: usize = 0;
+        while m < others.len() {
+            let (key, value) = &others[m];
+            push_all(&mut out, "    ".as_bytes());
+            push_all(&mut out, json_string(key.as_str().as_bytes()).as_slice());
+            push_all(&mut out, ": ".as_bytes());
+            push_all(&mut out, write(value).as_slice());
+            push_all(&mut out, ",\n".as_bytes());
+            m += 1;
+        }
+    } else {
+        // A module's first version: compose the members a registry expects.
+        push_all(&mut out, "    \"homepage\": ".as_bytes());
+        push_all(&mut out, json_string(homepage).as_slice());
+        push_all(&mut out, ",\n    \"maintainers\": [],\n    \"repository\": [],\n".as_bytes());
+        push_all(&mut out, "    \"yanked_versions\": {},\n".as_bytes());
+    }
+
+    push_all(&mut out, "    \"versions\": [\n".as_bytes());
+    let mut v: usize = 0;
+    while v < merged.len() {
+        push_all(&mut out, "        ".as_bytes());
+        push_all(&mut out, json_string(merged[v].as_slice()).as_slice());
+        if v + 1 < merged.len() {
+            out.push(b',');
+        }
+        out.push(b'\n');
+        v += 1;
+    }
+    push_all(&mut out, "    ]\n}\n".as_bytes());
+    Some(out)
 }
