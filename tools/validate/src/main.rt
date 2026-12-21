@@ -288,9 +288,15 @@ fn check_version(
                     }
                 }
                 Err(_) => {
-                    report.say("  ----  ");
-                    report.say(label.as_str());
-                    report.say(": structure fine; artifact not in the cache, so integrity unchecked\n");
+                    // A missing artifact is a problem, not a note. `--artifacts`
+                    // is a request to check integrity, and silently not checking
+                    // it while still reporting PASS is how a validator comes to
+                    // vouch for something it never looked at. Offline mode is
+                    // the way to ask for a structure-only check.
+                    report.fail(
+                        label.as_str(),
+                        "artifact is not in the cache, so its integrity could not be checked",
+                    );
                 }
             }
         }

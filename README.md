@@ -53,31 +53,90 @@ git_override(
 
 ```bash
 python3 tools/publish.py \
-    --module rattle_crypto --version 0.2.0 \
-    --url https://github.com/you/your-module/releases/download/v0.2.0/your-module-0.2.0.tar.gz
-python3 tools/validate.py
+    --module rattle_crypto --version 0.4.0 \
+    --url https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz
+bazel run //tools/validate:validate -- . --artifacts /tmp/artifacts
 ```
 
 then open a pull request. `publish.py` downloads the artifact, computes its
-integrity, and takes `MODULE.bazel` **out of the archive itself** rather than from
-a pasted copy — so a registry entry cannot silently drift from the source it
+integrity, and takes `MODULE.bazel` **out of the archive itself** rather than
+from a pasted copy — so a registry entry cannot silently drift from the source it
 points at. It refuses to record a version the module does not itself declare.
+
+> `publish` is the last Python here, and it is being replaced by a Rattle one.
+> `validate` already is.
 
 ## How entries are trusted
 
-`tools/validate.py` runs on every pull request and push, and it does not take the
-recorded values on faith. For each entry it downloads the artifact, recomputes the
-sha256, compares it with the recorded integrity, checks `MODULE.bazel` declares
-exactly that name and version, checks the version is listed in `metadata.json`,
-and opens the archive to confirm `MODULE.bazel` is really at `strip_prefix`.
+`tools/validate` runs on every pull request and push, and it does not take the
+recorded values on faith. For each entry it checks that:
 
-That last check matters: a wrong `strip_prefix` passes every hash check and then
-fails at the consumer as an unhelpful "module not found".
+* `source.json` parses and carries `url` and `integrity`;
+* the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
+  *worse* failure than a wrong one, because Bazel reports it as a download error
+  and sends whoever hits it looking at their network;
+* `MODULE.bazel` declares exactly that name and version, read from the
+  `module(...)` call alone and not from a `bazel_dep` further down the file;
+* the version appears in the module's `metadata.json`, and every version listed
+  there has a directory;
+* the artifact's bytes hash to the recorded integrity;
+* the archive opens, and contains `MODULE.bazel` at `strip_prefix`;
+* **that `MODULE.bazel` is byte-for-byte the one recorded beside the entry.**
+
+The last check is the one most registries do not make. Bazel resolves against
+the registry's copy of a `MODULE.bazel` and then builds the archive, so if the
+two disagree, consumers resolve one file and compile another. Checking only that
+the file is *present* at `strip_prefix` cannot see that; this catches a single
+added space.
 
 ```bash
-python3 tools/validate.py            # fetches and verifies everything
-python3 tools/validate.py --offline  # structure only, no network
+bazel run //tools/validate:validate -- .                          # structure only
+bazel run //tools/validate:validate -- . --artifacts /tmp/cache   # everything
 ```
+
+Without `--artifacts` it reports each entry as "integrity unchecked". With
+`--artifacts`, an artifact that is *missing* from the cache is a **failure**, not
+a skipped check — asking for integrity checking and then silently not doing it is
+how a validator comes to vouch for something it never looked at.
+
+## The tooling is Rattle
+
+`tools/validate` is written in [Rattle](https://github.com/anthropics/rattle),
+and split in two:
+
+| | What | Marks |
+|---|---|---|
+| [`tools/check`](tools/check) | every judgement the registry makes, as pure functions | `#![total]` — proved to terminate and never panic |
+| [`tools/validate`](tools/validate) | the IO shell: walks directories, reads files, prints lines | none — it cannot have any |
+
+That split is forced, not stylistic. Rattle's `#[total]` means "it doesn't panic,
+and it ends", and the reference adds that total code does no IO; `std::fs::read_dir`
+is `#[partial] #[unconfined]`. So the shell *cannot* be total, and the useful
+response is to make it as thin as possible. The part that could reach a wrong
+verdict is proved; the part left unproved only moves bytes. Rattle makes that
+boundary explicit rather than notional — `#[unconfined]` is per-function, so
+every function that can touch the filesystem says so in its own signature.
+
+It is built from the modules it validates, resolved through this registry. If an
+entry here is wrong, the validator does not build.
+
+### Before the Python validator was deleted
+
+The Rattle one was checked against it on the real registry — same verdicts, and
+then seven deliberately corrupted copies, each of which must be caught with the
+right diagnosis:
+
+| Corruption | Caught as |
+|---|---|
+| one flipped byte in an artifact | integrity mismatch |
+| the recorded `MODULE.bazel` drifts by a single added space | the entry has drifted from its source |
+| `strip_prefix` off by a version suffix (passes every hash check) | no `MODULE.bazel` at `strip_prefix` |
+| `MODULE.bazel` declaring `9.9.9` in a `0.1.0` directory | declares version "9.9.9", expected "0.1.0" |
+| a version on disk that `metadata.json` omits | not listed in metadata.json versions |
+| `sha256:` written for `sha256-` | not a well-formed `sha256-<base64>` string |
+| `metadata.json` listing a version with no directory | listed but has no directory |
+
+All seven fail with exit 1; the untouched registry passes with exit 0.
 
 ## Two deliberate choices
 
@@ -101,6 +160,10 @@ modules/<name>/metadata.json               # homepage, maintainers, versions
 modules/<name>/<version>/MODULE.bazel      # taken from the archive
 modules/<name>/<version>/source.json       # url + integrity + strip_prefix
 ```
+
+Everything else is tooling and is not part of the registry data: `tools/`,
+`third_party/`, the root `MODULE.bazel` and `.bazelrc`. A consumer fetches only
+the paths above.
 
 ## Licence
 
