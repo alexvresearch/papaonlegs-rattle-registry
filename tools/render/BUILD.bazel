@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The site's HTML as pure functions. No IO; the generator binary does that.
+rattle_library(
+    name = "site_render",
+    deps = ["@rattle//library/std"],
+)

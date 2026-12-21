@@ -1,0 +1,422 @@
+//! `site` — generate the registry's web pages from the registry itself.
+//!
+//!     site <registry root> <output directory>
+//!
+//! The point of generating rather than hand-writing is that the listing cannot
+//! drift from what the registry actually serves: every module, version,
+//! integrity string and download link on the site is read out of
+//! `modules/`, not retyped. Descriptions come from `site/catalog.json`, which is
+//! deliberately separate so that `modules/*/metadata.json` keeps to the Bazel
+//! registry schema and carries no fields Bazel does not define.
+//!
+//! The output directory is a complete site *and* a complete registry: the
+//! `modules/` tree and `bazel_registry.json` are copied in beside the HTML, so
+//! one origin serves both `--registry=https://host` and a page for a human at
+//! the same address.
+//!
+//! This is the IO shell. Every byte of HTML comes from `site_render`, which is
+//! `#![total]`.
+
+#![targets("x86_64-linux")]
+
+use std::env;
+use std::fs;
+use std::io::{self, Write};
+use std::process::ExitCode;
+use std::string::String;
+use std::vec::Vec;
+
+use coilson::{Json, read};
+use registry_check::parse_source;
+use site_render::{
+    Mod, Version, caveats_box, dep_snippet, escape, facts, index_rows, meta_description, replace,
+    version_rows,
+};
+
+fn join(a: &str, b: &str) -> String {
+    let mut s = String::new();
+    s.push_str(a);
+    s.push_str("/");
+    s.push_str(b);
+    s
+}
+
+fn text_of(bytes: &[u8]) -> String {
+    match String::from_utf8(bytes.to_vec()) {
+        Ok(s) => s,
+        Err(_) => String::new(),
+    }
+}
+
+fn owned(from: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < from.len() {
+        out.push(from[i]);
+        i += 1;
+    }
+    out
+}
+
+/// A string member of a JSON object, or empty.
+fn member(tree: &Json, name: &str) -> Vec<u8> {
+    match tree.get(name) {
+        Some(value) => match value {
+            Json::String(text) => owned(text.as_str().as_bytes()),
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    }
+}
+
+#[unconfined]
+fn subdirs(path: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    match fs::read_dir(path) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(e) => match e.file_type() {
+                        Ok(kind) => {
+                            if kind.is_dir() {
+                                match e.file_name().into_string() {
+                                    Ok(name) => names.push(name),
+                                    Err(_) => {}
+                                }
+                            }
+                        }
+                        Err(_) => {}
+                    },
+                    Err(_) => {}
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    names.sort();
+    names
+}
+
+#[unconfined]
+fn read_file(path: &str) -> Vec<u8> {
+    match fs::read(path) {
+        Ok(b) => b,
+        Err(_) => Vec::new(),
+    }
+}
+
+#[unconfined]
+fn write_file(path: &str, bytes: &[u8]) -> bool {
+    fs::write(path, bytes).is_ok()
+}
+
+/// The versions a `metadata.json` lists, in published order.
+fn listed_versions(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    match read(bytes) {
+        Some(tree) => match tree.get("versions") {
+            Some(value) => match value {
+                Json::Array(items) => {
+                    let mut i: usize = 0;
+                    while i < items.len() {
+                        match &items[i] {
+                            Json::String(text) => out.push(owned(text.as_str().as_bytes())),
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                }
+                _ => {}
+            },
+            None => {}
+        },
+        None => {}
+    }
+    out
+}
+
+#[unconfined]
+fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
+    let modules_dir = join(root, "modules");
+    let names = subdirs(modules_dir.as_str());
+    let catalogue = read(catalog);
+
+    let mut mods: Vec<Mod> = Vec::new();
+    let mut i: usize = 0;
+    while i < names.len() {
+        let name = names[i].clone();
+        let module_dir = join(modules_dir.as_str(), name.as_str());
+        let meta = read_file(join(module_dir.as_str(), "metadata.json").as_str());
+
+        let mut homepage: Vec<u8> = Vec::new();
+        match read(meta.as_slice()) {
+            Some(tree) => homepage = member(&tree, "homepage"),
+            None => {}
+        }
+
+        // Each published version, with the source.json the registry serves.
+        let mut versions: Vec<Version> = Vec::new();
+        let listed = listed_versions(meta.as_slice());
+        let mut v: usize = 0;
+        while v < listed.len() {
+            let vtext = text_of(listed[v].as_slice());
+            let vdir = join(module_dir.as_str(), vtext.as_str());
+            let src = read_file(join(vdir.as_str(), "source.json").as_str());
+            match parse_source(src.as_slice()) {
+                Some(s) => versions.push(Version {
+                    version: owned(listed[v].as_slice()),
+                    url: owned(s.url.as_slice()),
+                    integrity: owned(s.integrity.as_slice()),
+                    strip_prefix: owned(s.strip_prefix.as_slice()),
+                }),
+                None => {}
+            }
+            v += 1;
+        }
+
+        // The catalogue's description of it, if it has one.
+        let mut description: Vec<u8> = Vec::new();
+        let mut proof: Vec<u8> = Vec::new();
+        let mut licence: Vec<u8> = Vec::new();
+        let mut repo: Vec<u8> = Vec::new();
+        let mut tests: Vec<u8> = Vec::new();
+        let mut caveats: Vec<u8> = Vec::new();
+        let mut mirror_pin: Vec<u8> = Vec::new();
+        match catalogue {
+            Some(ref tree) => match tree.get("modules") {
+                Some(all) => match all.get(name.as_str()) {
+                    Some(entry) => {
+                        description = member(entry, "description");
+                        proof = member(entry, "proof");
+                        licence = member(entry, "licence");
+                        repo = member(entry, "repo");
+                        tests = member(entry, "tests");
+                        caveats = member(entry, "caveats");
+                        mirror_pin = member(entry, "mirror_pin");
+                    }
+                    None => {}
+                },
+                None => {}
+            },
+            None => {}
+        }
+
+        mods.push(Mod {
+            name: owned(name.as_bytes()),
+            description: description,
+            proof: proof,
+            licence: licence,
+            repo: repo,
+            tests: tests,
+            caveats: caveats,
+            mirror_pin: mirror_pin,
+            homepage: homepage,
+            versions: versions,
+        });
+        i += 1;
+    }
+    mods
+}
+
+/// Copy one file, creating the parent directory.
+#[unconfined]
+fn copy_into(from: &str, out_dir: &str, name: &str) -> bool {
+    let bytes = read_file(from);
+    if bytes.len() == 0 {
+        return false;
+    }
+    write_file(join(out_dir, name).as_str(), bytes.as_slice())
+}
+
+/// Copy the registry data into the output, so one origin serves both.
+#[unconfined]
+fn copy_registry(root: &str, out: &str) -> usize {
+    let mut copied: usize = 0;
+    if copy_into(join(root, "bazel_registry.json").as_str(), out, "bazel_registry.json") {
+        copied = copied.saturating_add(1);
+    }
+    let modules_dir = join(root, "modules");
+    let out_modules = join(out, "modules");
+    let names = subdirs(modules_dir.as_str());
+    let mut i: usize = 0;
+    while i < names.len() {
+        let name = names[i].clone();
+        let src_dir = join(modules_dir.as_str(), name.as_str());
+        let dst_dir = join(out_modules.as_str(), name.as_str());
+        match fs::create_dir_all(dst_dir.as_str()) {
+            Ok(_) => {}
+            Err(_) => {}
+        }
+        if copy_into(join(src_dir.as_str(), "metadata.json").as_str(), dst_dir.as_str(), "metadata.json") {
+            copied = copied.saturating_add(1);
+        }
+        let versions = subdirs(src_dir.as_str());
+        let mut v: usize = 0;
+        while v < versions.len() {
+            let ver = versions[v].clone();
+            let sv = join(src_dir.as_str(), ver.as_str());
+            let dv = join(dst_dir.as_str(), ver.as_str());
+            match fs::create_dir_all(dv.as_str()) {
+                Ok(_) => {}
+                Err(_) => {}
+            }
+            if copy_into(join(sv.as_str(), "MODULE.bazel").as_str(), dv.as_str(), "MODULE.bazel") {
+                copied = copied.saturating_add(1);
+            }
+            if copy_into(join(sv.as_str(), "source.json").as_str(), dv.as_str(), "source.json") {
+                copied = copied.saturating_add(1);
+            }
+            v += 1;
+        }
+        i += 1;
+    }
+    copied
+}
+
+#[unconfined]
+fn main() -> io::Result<ExitCode> {
+    let args: Vec<String> = env::args().collect();
+    let mut log: Vec<u8> = Vec::new();
+    if args.len() < 3 {
+        io::stdout().write_all(b"usage: site <registry root> <output directory>\n")?;
+        return Ok(ExitCode::FAILURE);
+    }
+    let root = args[1].clone();
+    let out = args[2].clone();
+
+    let site_dir = join(root.as_str(), "site");
+    let templates = join(site_dir.as_str(), "templates");
+    let catalog = read_file(join(site_dir.as_str(), "catalog.json").as_str());
+
+    let mods = gather(root.as_str(), catalog.as_slice());
+    if mods.len() == 0 {
+        io::stdout().write_all(b"error: no modules found under <registry root>/modules\n")?;
+        return Ok(ExitCode::FAILURE);
+    }
+
+    // A stamp, so a page says which registry state it was built from rather than
+    // leaving a reader to wonder whether it is stale.
+    let mut stamp: Vec<u8> = Vec::new();
+    {
+        let mut n: usize = 0;
+        let mut i: usize = 0;
+        while i < mods.len() {
+            n = n.saturating_add(mods[i].versions.len());
+            i += 1;
+        }
+        let bytes = "Generated from the registry: ".as_bytes();
+        let mut k: usize = 0;
+        while k < bytes.len() {
+            stamp.push(bytes[k]);
+            k += 1;
+        }
+        let m = site_render::decimal(mods.len());
+        let mut a: usize = 0;
+        while a < m.len() {
+            stamp.push(m[a]);
+            a += 1;
+        }
+        let mid = " modules, ".as_bytes();
+        let mut b: usize = 0;
+        while b < mid.len() {
+            stamp.push(mid[b]);
+            b += 1;
+        }
+        let t = site_render::decimal(n);
+        let mut c: usize = 0;
+        while c < t.len() {
+            stamp.push(t[c]);
+            c += 1;
+        }
+        let tail = " published versions.".as_bytes();
+        let mut d: usize = 0;
+        while d < tail.len() {
+            stamp.push(tail[d]);
+            d += 1;
+        }
+    }
+
+    match fs::create_dir_all(out.as_str()) {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+
+    // --- the front page ---------------------------------------------------
+    let index_template = read_file(join(templates.as_str(), "index.html").as_str());
+    if index_template.len() == 0 {
+        io::stdout().write_all(b"error: site/templates/index.html is missing\n")?;
+        return Ok(ExitCode::FAILURE);
+    }
+    let page = replace(
+        replace(index_template.as_slice(), "<!--MODULES-->".as_bytes(), index_rows(&mods).as_slice())
+            .as_slice(),
+        "<!--GENERATED-->".as_bytes(),
+        stamp.as_slice(),
+    );
+    write_file(join(out.as_str(), "index.html").as_str(), page.as_slice());
+
+    // --- the add page ------------------------------------------------------
+    let add_dir = join(out.as_str(), "add");
+    match fs::create_dir_all(add_dir.as_str()) {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+    let add_template = read_file(join(templates.as_str(), "add.html").as_str());
+    write_file(join(add_dir.as_str(), "index.html").as_str(), add_template.as_slice());
+
+    // --- one page per module -----------------------------------------------
+    let module_template = read_file(join(templates.as_str(), "module.html").as_str());
+    if module_template.len() == 0 {
+        io::stdout().write_all(b"error: site/templates/module.html is missing\n")?;
+        return Ok(ExitCode::FAILURE);
+    }
+    let m_root = join(out.as_str(), "m");
+    let mut i: usize = 0;
+    while i < mods.len() {
+        let m = &mods[i];
+        let name = text_of(m.name.as_slice());
+        let dir = join(m_root.as_str(), name.as_str());
+        match fs::create_dir_all(dir.as_str()) {
+            Ok(_) => {}
+            Err(_) => {}
+        }
+        let mut page = owned(module_template.as_slice());
+        page = replace(page.as_slice(), "<!--NAME-->".as_bytes(), escape(m.name.as_slice()).as_slice());
+        page = replace(page.as_slice(), "<!--META_DESC-->".as_bytes(), meta_description(m).as_slice());
+        page = replace(page.as_slice(), "<!--BADGES-->".as_bytes(), site_render::badges(m).as_slice());
+        page = replace(page.as_slice(), "<!--DESCRIPTION-->".as_bytes(), escape(m.description.as_slice()).as_slice());
+        page = replace(page.as_slice(), "<!--DEP_SNIPPET-->".as_bytes(), dep_snippet(m).as_slice());
+        page = replace(page.as_slice(), "<!--CAVEATS-->".as_bytes(), caveats_box(m).as_slice());
+        page = replace(page.as_slice(), "<!--VERSION_ROWS-->".as_bytes(), version_rows(m).as_slice());
+        page = replace(page.as_slice(), "<!--FACTS-->".as_bytes(), facts(m).as_slice());
+        page = replace(page.as_slice(), "<!--GENERATED-->".as_bytes(), stamp.as_slice());
+        write_file(join(dir.as_str(), "index.html").as_str(), page.as_slice());
+
+        let line = "  wrote m/".as_bytes();
+        let mut k: usize = 0;
+        while k < line.len() {
+            log.push(line[k]);
+            k += 1;
+        }
+        let mut n: usize = 0;
+        while n < m.name.len() {
+            log.push(m.name[n]);
+            n += 1;
+        }
+        log.push(b'\n');
+        i += 1;
+    }
+
+    // --- static assets, and the registry data itself ------------------------
+    copy_into(join(site_dir.as_str(), "styles.css").as_str(), out.as_str(), "styles.css");
+    copy_into(join(site_dir.as_str(), "app.js").as_str(), out.as_str(), "app.js");
+    copy_into(join(site_dir.as_str(), "install.sh").as_str(), out.as_str(), "install.sh");
+    let copied = copy_registry(root.as_str(), out.as_str());
+
+    io::stdout().write_all(log.as_slice())?;
+    io::stdout().write_all(b"  wrote index.html and add/index.html\n")?;
+    io::stdout().write_all(b"  copied ")?;
+    io::stdout().write_all(site_render::decimal(copied).as_slice())?;
+    io::stdout().write_all(b" registry files, so this output serves as the registry too\n")?;
+    Ok(ExitCode::SUCCESS)
+}

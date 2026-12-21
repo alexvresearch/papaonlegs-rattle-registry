@@ -1,0 +1,348 @@
+//! The site's HTML, as pure functions.
+//!
+//! The chrome lives in `site/templates/*.html` and this fills in the
+//! data-driven parts, so the markup stays editable as markup and the module
+//! listing cannot drift from the registry it describes. Everything here is
+//! `#![total]`: no IO, and the generator binary does the reading and writing.
+//!
+//! Every value that reaches the page goes through `escape`. The catalogue is a
+//! file in this repository rather than user input, but a registry is a thing
+//! strangers send pull requests to, and "it is trusted input" is how escaping
+//! gets skipped once and then forgotten.
+
+#![total]
+#![targets("x86_64-linux")]
+
+use std::vec::Vec;
+
+/// One published version of a module.
+#[derive(Drop)]
+pub struct Version {
+    pub version: Vec<u8>,
+    pub url: Vec<u8>,
+    pub integrity: Vec<u8>,
+    pub strip_prefix: Vec<u8>,
+}
+
+/// A module, as the site presents it: the registry's own facts plus the
+/// catalogue's description of it.
+#[derive(Drop)]
+pub struct Mod {
+    pub name: Vec<u8>,
+    pub description: Vec<u8>,
+    /// The crate-level mark the module declares, e.g. `#![total]`. Empty if it
+    /// declares none — which is reported as such rather than guessed at.
+    pub proof: Vec<u8>,
+    pub licence: Vec<u8>,
+    /// `owner/repo`, for the upstream link.
+    pub repo: Vec<u8>,
+    pub tests: Vec<u8>,
+    pub caveats: Vec<u8>,
+    /// Non-empty when this registry hosts the artifact because upstream
+    /// publishes none; the value is the upstream commit or tag it was cut from.
+    pub mirror_pin: Vec<u8>,
+    pub homepage: Vec<u8>,
+    pub versions: Vec<Version>,
+}
+
+fn put(out: &mut Vec<u8>, from: &[u8]) {
+    let mut i: usize = 0;
+    while i < from.len() {
+        out.push(from[i]);
+        i += 1;
+    }
+}
+
+/// Escape for HTML text and for a double-quoted attribute.
+///
+/// Both contexts at once, which is why `"` and `'` are escaped as well as the
+/// three that text alone needs. One function used everywhere beats two that a
+/// caller has to choose correctly.
+pub fn escape(s: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c = s[i];
+        if c == b'&' {
+            put(&mut out, "&amp;".as_bytes());
+        } else if c == b'<' {
+            put(&mut out, "&lt;".as_bytes());
+        } else if c == b'>' {
+            put(&mut out, "&gt;".as_bytes());
+        } else if c == b'"' {
+            put(&mut out, "&quot;".as_bytes());
+        } else if c == b'\'' {
+            put(&mut out, "&#39;".as_bytes());
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    let mut eq: bool = true;
+    while i < a.len() {
+        if a[i] != b[i] {
+            eq = false;
+        }
+        i += 1;
+    }
+    eq
+}
+
+fn matches_at(text: &[u8], at: usize, needle: &[u8]) -> bool {
+    if needle.len() > text.len() || at > text.len() - needle.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    let mut eq: bool = true;
+    while i < needle.len() {
+        if text[at + i] != needle[i] {
+            eq = false;
+        }
+        i += 1;
+    }
+    eq
+}
+
+/// Replace every occurrence of `needle` with `with`.
+///
+/// An empty needle returns the input unchanged rather than looping, which is the
+/// only degenerate case and the one a caller hits by passing an empty constant.
+pub fn replace(text: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if needle.len() == 0 {
+        put(&mut out, text);
+        return out;
+    }
+    let mut i: usize = 0;
+    while i < text.len() {
+        let room = needle.len() <= text.len() && i <= text.len() - needle.len();
+        if room && matches_at(text, i, needle) {
+            put(&mut out, with);
+            i += needle.len();
+        } else {
+            out.push(text[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn pill(out: &mut Vec<u8>, class: &[u8], text: &[u8]) {
+    put(out, "<span class=\"pill".as_bytes());
+    if class.len() > 0 {
+        out.push(b' ');
+        put(out, class);
+    }
+    put(out, "\">".as_bytes());
+    put(out, escape(text).as_slice());
+    put(out, "</span>".as_bytes());
+}
+
+/// The badges for a module: its own proof claim, and whether it is mirrored.
+pub fn badges(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if same(m.proof.as_slice(), "#![total]".as_bytes()) {
+        pill(&mut out, "proved".as_bytes(), m.proof.as_slice());
+    } else if m.proof.len() > 0 {
+        pill(&mut out, "".as_bytes(), m.proof.as_slice());
+    }
+    if m.licence.len() > 0 {
+        out.push(b' ');
+        pill(&mut out, "".as_bytes(), m.licence.as_slice());
+    }
+    if m.mirror_pin.len() > 0 {
+        out.push(b' ');
+        pill(&mut out, "mirror".as_bytes(), "mirrored".as_bytes());
+    }
+    out
+}
+
+/// The newest version, which is the last published — the publisher keeps the
+/// list in order, so this needs no comparison.
+fn newest(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if m.versions.len() > 0 {
+        put(&mut out, m.versions[m.versions.len() - 1].version.as_slice());
+    }
+    out
+}
+
+/// One `<li>` per module for the front page.
+pub fn index_rows(mods: &Vec<Mod>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "<ul class=\"rows\">\n".as_bytes());
+    let mut i: usize = 0;
+    while i < mods.len() {
+        let m = &mods[i];
+        put(&mut out, "  <li>\n    <div class=\"row-head\">\n      <a href=\"/m/".as_bytes());
+        put(&mut out, escape(m.name.as_slice()).as_slice());
+        put(&mut out, "/\">".as_bytes());
+        put(&mut out, escape(m.name.as_slice()).as_slice());
+        put(&mut out, "</a>\n      <span class=\"versions\">".as_bytes());
+        put(&mut out, escape(newest(m).as_slice()).as_slice());
+        if m.versions.len() > 1 {
+            put(&mut out, " <span class=\"note\">and ".as_bytes());
+            put(&mut out, decimal(m.versions.len() - 1).as_slice());
+            put(&mut out, " earlier</span>".as_bytes());
+        }
+        put(&mut out, "</span>\n    </div>\n    <span class=\"desc\">".as_bytes());
+        put(&mut out, escape(m.description.as_slice()).as_slice());
+        put(&mut out, "</span>\n    <span class=\"desc\">".as_bytes());
+        put(&mut out, badges(m).as_slice());
+        put(&mut out, "</span>\n  </li>\n".as_bytes());
+        i += 1;
+    }
+    put(&mut out, "</ul>\n".as_bytes());
+    out
+}
+
+/// The `bazel_dep` line a reader copies.
+pub fn dep_snippet(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "bazel_dep(name = \"".as_bytes());
+    put(&mut out, escape(m.name.as_slice()).as_slice());
+    put(&mut out, "\", version = \"".as_bytes());
+    put(&mut out, escape(newest(m).as_slice()).as_slice());
+    put(&mut out, "\")".as_bytes());
+    out
+}
+
+/// One table row per version, newest first.
+///
+/// Newest first because that is the one a reader wants, and a table that opens
+/// with 0.1.0 makes them scroll to find what to depend on.
+pub fn version_rows(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut n = m.versions.len();
+    while n > 0 {
+        n -= 1;
+        let v = &m.versions[n];
+        put(&mut out, "      <tr><td><code>".as_bytes());
+        put(&mut out, escape(v.version.as_slice()).as_slice());
+        put(&mut out, "</code></td><td><a href=\"".as_bytes());
+        put(&mut out, escape(v.url.as_slice()).as_slice());
+        put(&mut out, "\">download</a></td><td><span class=\"integrity\">".as_bytes());
+        put(&mut out, escape(v.integrity.as_slice()).as_slice());
+        put(&mut out, "</span></td></tr>\n".as_bytes());
+    }
+    out
+}
+
+fn fact(out: &mut Vec<u8>, term: &[u8], value: &[u8]) {
+    if value.len() == 0 {
+        return;
+    }
+    put(out, "    <dt>".as_bytes());
+    put(out, escape(term).as_slice());
+    put(out, "</dt>\n    <dd>".as_bytes());
+    put(out, value);
+    put(out, "</dd>\n".as_bytes());
+}
+
+/// The facts list: licence, upstream, what the crate claims, how it is tested.
+pub fn facts(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+
+    if m.repo.len() > 0 {
+        let mut link: Vec<u8> = Vec::new();
+        put(&mut link, "<a href=\"https://github.com/".as_bytes());
+        put(&mut link, escape(m.repo.as_slice()).as_slice());
+        put(&mut link, "\">".as_bytes());
+        put(&mut link, escape(m.repo.as_slice()).as_slice());
+        put(&mut link, "</a>".as_bytes());
+        fact(&mut out, "Upstream".as_bytes(), link.as_slice());
+    } else if m.homepage.len() > 0 {
+        let mut link: Vec<u8> = Vec::new();
+        put(&mut link, "<a href=\"".as_bytes());
+        put(&mut link, escape(m.homepage.as_slice()).as_slice());
+        put(&mut link, "\">".as_bytes());
+        put(&mut link, escape(m.homepage.as_slice()).as_slice());
+        put(&mut link, "</a>".as_bytes());
+        fact(&mut out, "Upstream".as_bytes(), link.as_slice());
+    }
+
+    fact(&mut out, "Licence".as_bytes(), escape(m.licence.as_slice()).as_slice());
+
+    if m.proof.len() > 0 {
+        let mut claim: Vec<u8> = Vec::new();
+        put(&mut claim, "<code>".as_bytes());
+        put(&mut claim, escape(m.proof.as_slice()).as_slice());
+        put(&mut claim, "</code> — the crate&rsquo;s own claim, read from its source.".as_bytes());
+        fact(&mut out, "Declares".as_bytes(), claim.as_slice());
+    } else {
+        fact(
+            &mut out,
+            "Declares".as_bytes(),
+            "No crate-level mark.".as_bytes(),
+        );
+    }
+
+    fact(&mut out, "Tested by".as_bytes(), escape(m.tests.as_slice()).as_slice());
+
+    if m.mirror_pin.len() > 0 {
+        let mut mirror: Vec<u8> = Vec::new();
+        put(&mut mirror, "This registry hosts the artifact, because upstream publishes no release asset. It is an unmodified repack of <code>".as_bytes());
+        put(&mut mirror, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut mirror, "</code>, licence and notices intact. A mirror is not an endorsement by the author.".as_bytes());
+        fact(&mut out, "Mirrored".as_bytes(), mirror.as_slice());
+    }
+
+    out
+}
+
+/// The caveats box, or nothing when the module declares none.
+pub fn caveats_box(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if m.caveats.len() == 0 {
+        return out;
+    }
+    put(&mut out, "<div class=\"box\">\n    <h3>Before you depend on it</h3>\n    <p class=\"note\">".as_bytes());
+    put(&mut out, escape(m.caveats.as_slice()).as_slice());
+    put(&mut out, "</p>\n  </div>".as_bytes());
+    out
+}
+
+/// A short plain-text summary for the `<meta name="description">`.
+pub fn meta_description(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, escape(m.name.as_slice()).as_slice());
+    put(&mut out, " — ".as_bytes());
+    // The first sentence is enough; a meta description is truncated anyway.
+    let d = escape(m.description.as_slice());
+    let mut i: usize = 0;
+    let mut cut: usize = d.len();
+    while i < d.len() {
+        if d[i] == b'.' && cut == d.len() {
+            cut = i + 1;
+        }
+        i += 1;
+    }
+    let mut j: usize = 0;
+    while j < cut {
+        out.push(d[j]);
+        j += 1;
+    }
+    out
+}
+
+pub fn decimal(n: usize) -> Vec<u8> {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut v = n;
+    if v == 0 {
+        digits.push(b'0');
+    }
+    while v > 0 {
+        digits.push(b'0' + ((v % 10) as u8));
+        v /= 10;
+    }
+    digits.reverse();
+    digits
+}

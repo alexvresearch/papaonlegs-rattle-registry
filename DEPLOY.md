@@ -1,0 +1,72 @@
+# Deploying the site
+
+The site and the registry are the same thing: `tools/site` writes the HTML
+*and* copies `bazel_registry.json` and the whole `modules/` tree into the output,
+so one origin serves `--registry=https://rattle.onle.gs` and a page for a human
+at the same address.
+
+## Build
+
+```sh
+bazel run //tools/site:site -- "$PWD" public
+```
+
+Every module, version, integrity string and download link on the site is read
+out of `modules/`. Nothing is retyped, so the site cannot drift from the registry
+it describes. Descriptions come from `site/catalog.json`, kept separate so that
+`modules/*/metadata.json` stays within the Bazel registry schema.
+
+## Deploy
+
+Firebase Hosting, on the `rattle-registry-261221` GCP project. Free tier: the
+whole site is about 240 KB.
+
+```sh
+npx firebase-tools deploy --only hosting --project rattle-registry-261221
+```
+
+Firebase Hosting rather than a GCS bucket because a bucket needs a load balancer
+to terminate TLS on a custom domain, at around $18/month for the forwarding rule
+alone; Hosting gives TLS, a CDN and custom domains at no cost.
+
+## The custom domain
+
+`onle.gs` is at GoDaddy, so the DNS records have to be added there by hand.
+Firebase prints the exact records when the domain is added in the console, or:
+
+```sh
+npx firebase-tools hosting:sites:list --project rattle-registry-261221
+```
+
+Until then the site is live at `https://rattle-registry-261221.web.app`.
+
+**When the domain changes, two things must change with it:** the
+`--registry=` line in `site/templates/index.html` and `REGISTRY=` at the top of
+`site/install.sh`. Nothing else hardcodes the host.
+
+## What the headers do
+
+`firebase.json` sets the content types Bazel needs — `application/json` for the
+two JSON files and `text/plain` for `MODULE.bazel`, which is Starlark and not
+JSON even though nothing currently checks. It also sets a strict
+Content-Security-Policy: the site loads no fonts, no analytics and no CDN
+scripts, so `default-src 'none'` holds and the single inline script (the one that
+applies the theme before first paint) is allowed by hash rather than by
+`'unsafe-inline'`. Adding a tracker later would break visibly rather than ship
+quietly.
+
+If you edit that inline script, the hash changes and the page's JavaScript stops
+running. Recompute it:
+
+```sh
+python3 - <<'PY'
+import re, hashlib, base64
+s = open("site/templates/index.html").read()
+body = re.search(r'<script>(.*?)</script>', s, re.S).group(1)
+print("sha256-" + base64.b64encode(hashlib.sha256(body.encode()).digest()).decode())
+PY
+```
+
+and update `script-src` in `firebase.json`. All three templates share one
+inline script deliberately, so there is one hash to keep in step rather than
+three.

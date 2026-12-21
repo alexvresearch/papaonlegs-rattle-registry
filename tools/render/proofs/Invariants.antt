@@ -1,0 +1,63 @@
+from RattleGenerated.Prelude use ThisTarget, ⊤, ◌≡◌
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use length
+from Rattle.site_render.crate.given {𝓁} use
+    decimal-given, escape-given, facts-given, index_rows-given, matches_at-given,
+    meta_description-given, put-given, replace-given, same-given, version_rows-given
+
+abbrev pub put : put-given
+put = record {
+  loop-i = λ now. now.i ≤ length now.args.from.now;
+  loop-i-measure = λ now. length now.args.from - now.i;
+}
+
+abbrev pub escape : escape-given
+escape = record {
+  loop-i = λ now. now.i ≤ length now.args.s.now;
+  loop-i-measure = λ now. length now.args.s - now.i;
+}
+
+abbrev pub same : same-given
+same = record {
+  loop-i = λ now. now.i ≤ length now.args.a.now;
+  loop-i-measure = λ now. length now.args.a - now.i;
+}
+
+abbrev pub matches_at : matches_at-given
+matches_at = record {
+  loop-i = λ now. (now.i ≤ length now.args.needle.now) × (now.args.at + length now.args.needle.now ≤ length now.args.text.now);
+  loop-i-measure = λ now. length now.args.needle - now.i;
+}
+
+abbrev pub replace : replace-given
+replace = record {
+  loop-i = λ now. now.i ≤ length now.args.text.now;
+  loop-i-measure = λ now. length now.args.text - now.i;
+}
+
+abbrev pub index_rows : index_rows-given
+index_rows = record {
+  loop-i = λ now. now.i ≤ length now.args.mods.now;
+  loop-i-measure = λ now. length now.args.mods - now.i;
+}
+
+abbrev pub version_rows : version_rows-given
+version_rows = record {
+  loop-n = λ now. now.n ≤ length now.args.m.now.versions;
+  loop-n-measure = λ now. now.n;
+}
+
+abbrev pub meta_description : meta_description-given
+meta_description = record {
+  loop-i = λ now. (now.i ≤ length now.d) × (now.cut ≤ length now.d);
+  loop-i-measure = λ now. length now.d - now.i;
+  loop-j = λ now. (now.j ≤ now.cut) × (now.cut ≤ length now.d);
+  loop-j-measure = λ now. now.cut - now.j;
+}
+
+abbrev pub decimal : decimal-given
+decimal = record {
+  loop-v = λ now. ⊤;
+  loop-v-measure = λ now. now.v;
+}

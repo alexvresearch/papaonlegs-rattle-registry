@@ -1,0 +1,368 @@
+/* Derived from papa.onle.gs — same tokens, same typographic rhythm.
+   The one addition is an explicit theme toggle: papa.onle.gs follows
+   prefers-color-scheme alone, so the [data-theme] blocks below layer a manual
+   override on top without changing what the automatic behaviour does. */
+
+:root {
+  --bg: #fafafa;
+  --fg: #1a1a1a;
+  --muted: #666;
+  --rule: #ddd;
+  --accent: #1a1a1a;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+}
+
+/* Automatic, unless the reader has chosen light explicitly. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121212;
+    --fg: #eaeaea;
+    --muted: #999;
+    --rule: #2e2e2e;
+    --accent: #eaeaea;
+    --ok: #3fb950;
+    --warn: #d29922;
+  }
+}
+
+/* Chosen, which must win in both directions. */
+:root[data-theme="dark"] {
+  --bg: #121212;
+  --fg: #eaeaea;
+  --muted: #999;
+  --rule: #2e2e2e;
+  --accent: #eaeaea;
+  --ok: #3fb950;
+  --warn: #d29922;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+main {
+  max-width: 44rem;        /* 38rem on papa.onle.gs; a little wider for tables */
+  margin: 0 auto;
+  padding: 4.5rem 1.5rem 3rem;
+}
+
+a { color: var(--fg); }
+
+/* ---- header ------------------------------------------------------------ */
+
+.identity {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0 0 0.15rem;
+}
+
+.identity-left {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+h1 {
+  font-size: 1.6rem;
+  font-weight: 600;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+h1 a { text-decoration: none; }
+
+.identity-right {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-shrink: 0;
+}
+
+.nav-link {
+  flex-shrink: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+.nav-link:hover { text-decoration-color: var(--fg); }
+.nav-link.ext::after { content: " \2197"; }
+
+/* The toggle is a button so it is reachable by keyboard and announced. It
+   shows the theme it will switch *to*, which is the convention readers expect. */
+.theme-toggle {
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 0.35rem;
+  padding: 0.4rem 0.6rem;
+  cursor: pointer;
+}
+.theme-toggle:hover {
+  color: var(--fg);
+  border-color: var(--fg);
+}
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.tagline {
+  font-size: 1.05rem;
+  color: var(--muted);
+  margin: 0 0 2.25rem;
+}
+
+p.intro { font-size: 1rem; margin: 0 0 2rem; }
+
+h2 {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 2.25rem 0 0.9rem;
+}
+
+h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 1.75rem 0 0.6rem;
+}
+
+p { margin: 0 0 1.15rem; }
+
+.back {
+  display: inline-block;
+  font-size: 0.9rem;
+  color: var(--muted);
+  text-decoration: none;
+  margin-bottom: 2rem;
+}
+.back:hover { color: var(--fg); }
+
+/* ---- the ruled list, as on papa.onle.gs -------------------------------- */
+
+ul.rows {
+  list-style: none;
+  margin: 0 0 2.25rem;
+  padding: 0;
+}
+
+ul.rows li {
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--rule);
+  font-size: 0.98rem;
+}
+ul.rows li:last-child { border-bottom: 1px solid var(--rule); }
+
+.row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.row-head a {
+  font-weight: 600;
+  text-decoration: none;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.95rem;
+}
+.row-head a:hover { text-decoration: underline; }
+
+.desc {
+  display: block;
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin-top: 0.15rem;
+}
+
+/* ---- small type ------------------------------------------------------- */
+
+.pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--rule);
+  border-radius: 1rem;
+  padding: 0.12rem 0.5rem;
+  white-space: nowrap;
+}
+.pill.proved { color: var(--ok); border-color: var(--ok); }
+.pill.mirror { color: var(--warn); border-color: var(--warn); }
+
+.versions {
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---- code, inverted as on papa.onle.gs --------------------------------- */
+
+pre {
+  background: var(--fg);
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+  padding: 0.9rem 1rem;
+  margin: 0 0 1.15rem;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  position: relative;
+}
+pre code {
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  color: var(--bg);
+}
+
+code:not(pre code) {
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--rule);
+  border-radius: 0.25rem;
+  padding: 0.1em 0.35em;
+}
+
+/* Copy button, placed inside the inverted block so it reads as part of it. */
+.copy {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--bg);
+  background: transparent;
+  border: 1px solid var(--bg);
+  border-radius: 0.3rem;
+  padding: 0.2rem 0.45rem;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.copy:hover { opacity: 1; }
+.copy:focus-visible { outline: 2px solid var(--bg); outline-offset: 1px; }
+
+/* ---- boxes, buttons, tables ------------------------------------------- */
+
+.box {
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+  padding: 1rem 1.15rem;
+  margin: 0 0 1.5rem;
+}
+.box > :last-child { margin-bottom: 0; }
+.box h3 { margin-top: 0; }
+
+.buttons {
+  margin: 0 0 2.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+a.button {
+  display: inline-block;
+  padding: 0.65rem 1.15rem;
+  border: 1px solid var(--fg);
+  border-radius: 0.35rem;
+  color: var(--fg);
+  text-decoration: none;
+  font-size: 0.95rem;
+  font-weight: 500;
+}
+a.button:hover { background: var(--fg); color: var(--bg); }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  margin: 0 0 1.5rem;
+  display: block;
+  overflow-x: auto;
+}
+th, td {
+  text-align: left;
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+th {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
+td code { white-space: nowrap; }
+
+dl.facts { margin: 0 0 1.5rem; }
+dl.facts dt {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+  margin-top: 0.9rem;
+}
+dl.facts dd {
+  margin: 0.15rem 0 0;
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.integrity {
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+ul.plain { margin: 0 0 1.15rem; padding-left: 1.25rem; }
+ul.plain li { margin: 0 0 0.4rem; }
+
+.note {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+footer {
+  margin-top: 3rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+footer a { color: var(--muted); }
+footer a:hover { color: var(--fg); }
+
+/* Nothing on this site needs JavaScript to be readable; the toggle and the
+   copy buttons are the only scripted things, so they are hidden when it is
+   unavailable rather than sitting there inert. */
+.no-js .theme-toggle, .no-js .copy { display: none; }
+
+@media (max-width: 34rem) {
+  main { padding-top: 3rem; }
+  .row-head { flex-direction: column; gap: 0.15rem; }
+}

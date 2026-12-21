@@ -1,0 +1,74 @@
+{
+  "hosting": {
+    "public": "public",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+
+    "cleanUrls": false,
+    "trailingSlash": true,
+
+    "headers": [
+      {
+        "comment": [
+          "Bazel fetches these paths directly, so their content types have to be",
+          "right. MODULE.bazel is Starlark, not JSON — serving it as JSON would",
+          "be wrong even though nothing currently parses the header, and a",
+          "future client checking it would break confusingly.",
+          "The cache is deliberately short: a registry gains a version and the",
+          "lookup must see it, and these files are a few hundred bytes behind a",
+          "CDN, so there is nothing to gain from a long TTL."
+        ],
+        "source": "/modules/**/*.json",
+        "headers": [
+          { "key": "Content-Type", "value": "application/json; charset=utf-8" },
+          { "key": "Cache-Control", "value": "public, max-age=300" },
+          { "key": "Access-Control-Allow-Origin", "value": "*" }
+        ]
+      },
+      {
+        "source": "/modules/**/MODULE.bazel",
+        "headers": [
+          { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+          { "key": "Cache-Control", "value": "public, max-age=300" },
+          { "key": "Access-Control-Allow-Origin", "value": "*" }
+        ]
+      },
+      {
+        "source": "/bazel_registry.json",
+        "headers": [
+          { "key": "Content-Type", "value": "application/json; charset=utf-8" },
+          { "key": "Cache-Control", "value": "public, max-age=300" },
+          { "key": "Access-Control-Allow-Origin", "value": "*" }
+        ]
+      },
+      {
+        "comment": "Served as plain text so it renders in a browser rather than downloading, and so anyone can read it before running it.",
+        "source": "/install.sh",
+        "headers": [
+          { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
+          { "key": "Cache-Control", "value": "public, max-age=300" }
+        ]
+      },
+      {
+        "source": "**/*.@(css|js)",
+        "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600" }]
+      },
+      {
+        "comment": [
+          "The site has no third-party anything: no fonts, no analytics, no CDN",
+          "scripts. So the policy can be as tight as it goes, and any future",
+          "attempt to add a tracker will break visibly rather than quietly ship."
+        ],
+        "source": "**/*.html",
+        "headers": [
+          { "key": "Cache-Control", "value": "public, max-age=300" },
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'none'; style-src 'self'; script-src 'self' 'sha256-l4JVop3XDVbmtF8m14n7uSnpFxjcGKROiE0OLQEed3Q='; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          },
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "no-referrer" }
+        ]
+      }
+    ]
+  }
+}

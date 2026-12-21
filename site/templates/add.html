@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Add a module — Rattle Registry</title>
+<meta name="description" content="How to add your Rattle library to the registry: publish a release asset, run the publisher, open a pull request.">
+<link rel="stylesheet" href="/styles.css">
+<script>
+  // Applied before first paint, so there is no flash of the wrong background.
+  // Deferred script runs after paint, which is why this one is inline.
+  (function () {
+    document.documentElement.className = "no-js";
+    try {
+      var t = localStorage.getItem("theme");
+      if (t) document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+<main>
+
+  <a class="back" href="/">&larr; All modules</a>
+
+  <div class="identity">
+    <div class="identity-left">
+      <h1>Add a module</h1>
+    </div>
+    <div class="identity-right">
+      <button class="theme-toggle" type="button">Dark</button>
+    </div>
+  </div>
+  <p class="tagline">Three steps, and only the first one is really work.</p>
+
+  <p class="intro">
+    Nothing here is gatekept on taste. The requirements are only that your
+    artifact sits at an immutable URL and that its <code>MODULE.bazel</code> says
+    what the entry claims it says &mdash; both of which the publisher checks for
+    you and refuses to record if they do not hold.
+  </p>
+
+  <div class="box">
+    <h3>In a hurry?</h3>
+    <p class="note">
+      If you would rather not run anything,
+      <a href="https://github.com/papaonlegs/rattle-registry/issues/new?template=add-module.yml">open a request</a>
+      with your repository and version and it will be added for you. You will be
+      credited as the maintainer, not us.
+    </p>
+  </div>
+
+  <h2>1. Publish a release asset</h2>
+  <p>
+    Your module needs a tarball at a URL that will never change its bytes. Upload
+    one to a GitHub release:
+  </p>
+<pre><code>git tag -a v0.1.0 -m "my-module 0.1.0"
+git push origin --tags
+git archive --format=tar.gz --prefix=my-module-0.1.0/ v0.1.0 \
+    -o my-module-0.1.0.tar.gz
+gh release create v0.1.0 my-module-0.1.0.tar.gz</code></pre>
+  <p class="note">
+    <strong>An uploaded asset, not <code>/archive/refs/tags/</code>.</strong>
+    GitHub&rsquo;s auto-generated source tarballs are not guaranteed byte-stable
+    &mdash; a recompression has changed their hashes before, which would break
+    every pinned integrity at once. This registry will not point at one. If you
+    genuinely cannot publish an asset, say so in a request and the registry can
+    mirror a pinned commit instead.
+  </p>
+  <p>
+    Your <code>MODULE.bazel</code> must declare the same name and version you are
+    publishing. This is the most common way a registry entry goes quietly wrong,
+    so the publisher refuses rather than recording it:
+  </p>
+<pre><code>module(
+    name = "my_module",
+    version = "0.1.0",
+)</code></pre>
+
+  <h2>2. Run the publisher</h2>
+  <p>
+    Fork and clone this registry, then fetch your artifact and publish it. The
+    fetch is <a href="https://github.com/oddurs/curdle"><code>curdle</code></a>&rsquo;s
+    job &mdash; a verified Rattle HTTP client, indexed here too &mdash; but any
+    downloader will do:
+  </p>
+<pre><code>curl -fsSL -o /tmp/a/my-module-0.1.0.tar.gz \
+    https://github.com/you/my-module/releases/download/v0.1.0/my-module-0.1.0.tar.gz
+
+bazel run //tools/publish:publish -- \
+    --module my_module --version 0.1.0 \
+    --url https://github.com/you/my-module/releases/download/v0.1.0/my-module-0.1.0.tar.gz \
+    --artifact /tmp/a/my-module-0.1.0.tar.gz \
+    --registry $PWD \
+    --homepage https://github.com/you/my-module</code></pre>
+  <p>
+    It downloads nothing and trusts nothing: it hashes the bytes you give it,
+    opens the archive, takes <code>MODULE.bazel</code> <em>out of it</em> rather
+    than from anything you paste, and checks the declared name and version match.
+    Then verify:
+  </p>
+<pre><code>bazel run //tools/validate:validate -- . --artifacts /tmp/a</code></pre>
+
+  <div class="box">
+    <h3>No Rattle toolchain to hand?</h3>
+    <p class="note">
+      Bootstrapping Rattle takes four to six hours, which is a lot to ask for one
+      entry. The files are small and plain, so you can write them by hand
+      instead &mdash; three files, shown below &mdash; and CI will check the
+      integrity for you on the pull request.
+    </p>
+  </div>
+
+  <h2>3. Open a pull request</h2>
+  <p>Your change should be exactly three files:</p>
+<pre><code>modules/my_module/metadata.json
+modules/my_module/0.1.0/MODULE.bazel      # copied out of the archive, verbatim
+modules/my_module/0.1.0/source.json</code></pre>
+  <p>Where <code>source.json</code> is:</p>
+<pre><code>{
+    "integrity": "sha256-&lt;base64 of the sha256, padded&gt;",
+    "url": "https://github.com/you/my-module/releases/download/v0.1.0/my-module-0.1.0.tar.gz",
+    "strip_prefix": "my-module-0.1.0"
+}</code></pre>
+  <p>
+    To compute the integrity by hand &mdash; note it is <em>standard</em> padded
+    base64, not the URL-safe alphabet:
+  </p>
+<pre><code>curl -fsSL "$url" | sha256sum | cut -d' ' -f1 | xxd -r -p | base64 -w0</code></pre>
+  <p class="note">
+    Getting <code>strip_prefix</code> wrong is the other common mistake: it passes
+    every hash check and then fails at the consumer as an unhelpful
+    &ldquo;module not found&rdquo;. It is the single top-level directory inside
+    your tarball &mdash; <code>tar -tzf my-module-0.1.0.tar.gz | head -1</code>.
+  </p>
+
+  <h2 id="rattle-override">The Rattle override</h2>
+  <p>
+    Every Rattle module needs this, and it is worth understanding why. Rattle
+    publishes no versioned releases, and a fresh clone has no compiler at all
+    until <code>./bootstrap.sh</code> has run &mdash; <code>/build</code> is
+    gitignored. So <code>rattle</code> cannot be resolved from any registry and
+    has to point at a local checkout:
+  </p>
+<pre><code>bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)</code></pre>
+  <p class="note">
+    <code>local_path_override</code> rather than <code>git_override</code>, for
+    the compiler reason above. And it has to be in <strong>your</strong>
+    <code>MODULE.bazel</code>: bzlmod honours overrides only from the root module,
+    so a dependency&rsquo;s own override of <code>rattle</code> is ignored and
+    yours is the one that counts.
+  </p>
+
+  <h2>What gets checked</h2>
+  <ul class="rows">
+    <li><div class="row-head"><span>The hash</span></div><span class="desc">The recorded integrity is recomputed from the actual bytes at the URL, on every push and pull request.</span></li>
+    <li><div class="row-head"><span>The declaration</span></div><span class="desc">The archive&rsquo;s own <code>MODULE.bazel</code> must declare exactly the name and version of the entry &mdash; read from the <code>module(&hellip;)</code> call, not from a <code>bazel_dep</code> further down the file.</span></li>
+    <li><div class="row-head"><span>The prefix</span></div><span class="desc">The archive must really contain <code>MODULE.bazel</code> at <code>strip_prefix</code>.</span></li>
+    <li><div class="row-head"><span>No drift</span></div><span class="desc">The <code>MODULE.bazel</code> stored beside the entry must be byte-for-byte the one inside the archive.</span></li>
+    <li><div class="row-head"><span>The listing</span></div><span class="desc">Every version on disk is listed in <code>metadata.json</code>, and every version listed has a directory.</span></li>
+  </ul>
+
+  <h2>Yanking, and fixing a bad release</h2>
+  <p>
+    A published version is immutable. To withdraw one, publish a replacement and
+    add the old version to <code>yanked_versions</code> in
+    <code>metadata.json</code> with a one-line reason. Do not edit a version in
+    place: consumers pin these hashes, so an edit breaks their builds rather than
+    fixing anything.
+  </p>
+
+  <footer>
+    <p>
+      <a href="/">All modules</a> &middot;
+      <a href="https://github.com/papaonlegs/rattle-registry">Source and issues</a> &middot;
+      Built by <a href="https://papa.onle.gs/">Farouk Umar</a>
+    </p>
+  </footer>
+
+</main>
+<script src="/app.js" defer></script>
+</body>
+</html>

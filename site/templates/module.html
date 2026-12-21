@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title><!--NAME--> — Rattle Registry</title>
+<meta name="description" content="<!--META_DESC-->">
+<meta property="og:type" content="website">
+<meta property="og:title" content="<!--NAME--> — Rattle Registry">
+<meta property="og:description" content="<!--META_DESC-->">
+<link rel="stylesheet" href="/styles.css">
+<script>
+  // Applied before first paint, so there is no flash of the wrong background.
+  // Deferred script runs after paint, which is why this one is inline.
+  (function () {
+    document.documentElement.className = "no-js";
+    try {
+      var t = localStorage.getItem("theme");
+      if (t) document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+<main>
+
+  <a class="back" href="/">&larr; All modules</a>
+
+  <div class="identity">
+    <div class="identity-left">
+      <h1><!--NAME--></h1>
+    </div>
+    <div class="identity-right">
+      <button class="theme-toggle" type="button">Dark</button>
+    </div>
+  </div>
+  <p class="tagline"><!--BADGES--></p>
+
+  <p class="intro"><!--DESCRIPTION--></p>
+
+  <div class="box">
+    <h3>Depend on it</h3>
+<pre><code><!--DEP_SNIPPET--></code></pre>
+    <p class="note">
+      Rattle itself is in no registry and a fresh clone has no compiler until
+      <code>./bootstrap.sh</code> has run, so it still needs a local override.
+      <a href="/add/#rattle-override">The full snippet is here.</a>
+    </p>
+  </div>
+
+  <!--CAVEATS-->
+
+  <h2>Versions</h2>
+  <table>
+    <thead>
+      <tr><th>Version</th><th>Artifact</th><th>Integrity</th></tr>
+    </thead>
+    <tbody>
+      <!--VERSION_ROWS-->
+    </tbody>
+  </table>
+  <p class="note">
+    Published versions are immutable. A bad release is fixed by publishing a new
+    one and yanking the old, never by editing a version in place &mdash; consumers
+    pin these hashes, so an edit breaks their builds rather than fixing anything.
+  </p>
+
+  <h2>Facts</h2>
+  <dl class="facts">
+    <!--FACTS-->
+  </dl>
+
+  <footer>
+    <p>
+      Indexed by the <a href="/">Rattle Registry</a>.
+      This module carries its own licence and its author&rsquo;s own warranty, or lack of one.
+    </p>
+    <p class="note"><!--GENERATED--></p>
+  </footer>
+
+</main>
+<script src="/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rattle Registry — Bazel modules for Rattle</title>
+<meta name="description" content="A package registry for Rattle. Depend on a Rattle library with bazel_dep instead of pinning a commit in every consumer.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://rattle.onle.gs/">
+<meta property="og:title" content="Rattle Registry">
+<meta property="og:description" content="A package registry for Rattle. Depend on a library with bazel_dep instead of pinning a commit in every consumer.">
+<link rel="stylesheet" href="/styles.css">
+<script>
+  // Applied before first paint, so there is no flash of the wrong background.
+  // Deferred script runs after paint, which is why this one is inline.
+  (function () {
+    document.documentElement.className = "no-js";
+    try {
+      var t = localStorage.getItem("theme");
+      if (t) document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+<main>
+
+  <div class="identity">
+    <div class="identity-left">
+      <h1><a href="/">Rattle Registry</a></h1>
+    </div>
+    <div class="identity-right">
+      <a class="nav-link ext" href="https://github.com/papaonlegs/rattle-registry">Source</a>
+      <button class="theme-toggle" type="button">Dark</button>
+    </div>
+  </div>
+  <p class="tagline">Bazel modules for <a href="https://github.com/anthropics/rattle">Rattle</a> — depend on a library, don&rsquo;t vendor a commit.</p>
+
+  <p class="intro">
+    Rattle&rsquo;s own README lists this as an open question: it
+    <em>&ldquo;doesn&rsquo;t provide any package registry&rdquo;</em>, so depending on a Rattle
+    library today means a <code>git_override</code> with a pinned commit in every
+    consumer. This registry makes
+    <code>bazel_dep(name = "&hellip;", version = "&hellip;")</code> resolve instead.
+  </p>
+
+  <div class="box">
+    <h3>Use it</h3>
+    <p class="note">Two lines in your <code>.bazelrc</code>. The order is the lookup order, so keep the central registry for <code>rules_cc</code> and friends.</p>
+<pre><code>common --registry=https://rattle.onle.gs
+common --registry=https://bcr.bazel.build</code></pre>
+    <p class="note">Then depend on a module normally, and run <code>bazel build</code>. No submodules, no vendoring, no pinned commits.</p>
+  </div>
+
+  <h2>Modules</h2>
+  <!--MODULES-->
+
+  <h2>What the badges mean</h2>
+  <ul class="rows">
+    <li>
+      <div class="row-head"><span><span class="pill proved">#![total]</span></span></div>
+      <span class="desc">The crate declares that every function terminates and none can panic &mdash; no overflow, no index out of range, no shift past the word. A Rattle build fails unless every proof obligation is discharged, so the mark is checked rather than asserted. It does <em>not</em> cover heap exhaustion or stack overflow. This is the module&rsquo;s own claim about itself, read from its source; it is not a claim this registry makes on its behalf.</span>
+    </li>
+    <li>
+      <div class="row-head"><span><span class="pill">#![never_panics]</span></span></div>
+      <span class="desc">The narrower half of the same claim: it cannot panic, but termination is not asserted.</span>
+    </li>
+    <li>
+      <div class="row-head"><span><span class="pill mirror">mirrored</span></span></div>
+      <span class="desc">Upstream publishes no release asset, so this registry hosts an immutable repack of a pinned commit and records its integrity. Unmodified, licence and notices intact. A mirror is not an endorsement by the author, and carries no warranty from them.</span>
+    </li>
+  </ul>
+
+  <h2>Add your library</h2>
+  <p>
+    Anyone can add a module. Nothing is gatekept on taste &mdash; the only
+    requirements are that the artifact is reachable at an immutable URL and that
+    its <code>MODULE.bazel</code> says what the entry claims it says.
+  </p>
+  <div class="buttons">
+    <a class="button" href="/add/">How to add a module</a>
+    <a class="button" href="https://github.com/papaonlegs/rattle-registry/issues/new?template=add-module.yml">Request one</a>
+  </div>
+
+  <h2>How entries are trusted</h2>
+  <p>
+    A registry whose integrity hashes are wrong is worse than no registry: Bazel
+    refuses the download and the failure reads as a network problem, which sends
+    whoever hits it looking in entirely the wrong place. So nothing here is taken
+    on faith. Every entry is checked on every change &mdash; the recorded hash
+    against the actual bytes, the declared name and version against the archive&rsquo;s
+    own <code>MODULE.bazel</code>, and that file byte-for-byte against the copy
+    stored beside the entry.
+  </p>
+  <p class="note">
+    That last check is the one most registries skip. Bazel resolves against the
+    registry&rsquo;s copy of a <code>MODULE.bazel</code> and then builds the archive, so
+    if the two disagree a consumer resolves one file and compiles another.
+    Checking only that the file is <em>present</em> cannot see that; this catches a
+    single added space.
+  </p>
+
+  <h2>There is no server</h2>
+  <p>
+    A Bazel registry is a directory of static JSON served over HTTP. This one is
+    exactly that, which is why there is nothing to deploy, nothing to keep up and
+    no attack surface &mdash; and why it works from any fork or mirror. The tooling
+    that checks and publishes entries is itself written in Rattle.
+  </p>
+
+  <footer>
+    <p>
+      MIT. The modules it indexes carry their own licences.
+      Built by <a href="https://papa.onle.gs/">Farouk Umar</a>.
+      <a href="https://github.com/papaonlegs/rattle-registry">Source and issues</a>.
+    </p>
+    <p class="note"><!--GENERATED--></p>
+  </footer>
+
+</main>
+<script src="/app.js" defer></script>
+</body>
+</html>

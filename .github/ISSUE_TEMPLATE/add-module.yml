@@ -1,0 +1,107 @@
+name: Add a module
+description: Ask for your Rattle library to be indexed, without running anything yourself.
+title: "add: <module name>"
+labels: ["add-module"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        You do not have to use this. If you have a Rattle toolchain, the
+        self-serve route is faster and you keep control of the entry:
+        **https://rattle.onle.gs/add/**
+
+        This form is for when you would rather not bootstrap a compiler for one
+        entry. You will be credited as the maintainer either way.
+
+  - type: input
+    id: repo
+    attributes:
+      label: Repository
+      description: Where the library lives.
+      placeholder: https://github.com/you/my-module
+    validations:
+      required: true
+
+  - type: input
+    id: module_name
+    attributes:
+      label: Module name
+      description: Exactly as your MODULE.bazel declares it, in the `module(name = ...)` call. Underscores, not hyphens.
+      placeholder: my_module
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Exactly as your MODULE.bazel declares it. This is checked against the archive, and refused if it disagrees.
+      placeholder: 0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: url
+    attributes:
+      label: Artifact URL
+      description: >
+        An uploaded release asset, not a `/archive/refs/tags/` URL — those are
+        not byte-stable and a recompression would break every pinned integrity.
+        If you cannot publish an asset, leave this blank and say so below; the
+        registry can mirror a pinned commit instead.
+      placeholder: https://github.com/you/my-module/releases/download/v0.1.0/my-module-0.1.0.tar.gz
+
+  - type: textarea
+    id: description
+    attributes:
+      label: One or two sentences on what it does
+      description: >
+        What it is for, and what it does that the standard library does not. This
+        goes on the module's page, so write it for someone deciding whether to
+        depend on it.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: proof
+    attributes:
+      label: What does the crate claim about itself?
+      description: >
+        Read from your own source, and shown as a badge. This is your claim, not
+        one the registry makes on your behalf.
+      options:
+        - "#![total] — terminates and cannot panic"
+        - "#![never_panics] — cannot panic"
+        - "Neither, or per-function marks only"
+        - "Not sure"
+    validations:
+      required: true
+
+  - type: input
+    id: licence
+    attributes:
+      label: Licence
+      placeholder: MIT
+    validations:
+      required: true
+
+  - type: textarea
+    id: caveats
+    attributes:
+      label: Anything a user should know before depending on it
+      description: >
+        Narrow coverage, unproved parts, platform limits, anything unaudited.
+        Stated plainly here is far better than discovered later — it builds more
+        trust than omitting it, not less.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: My `MODULE.bazel` declares the name and version above, in its `module(...)` call.
+          required: true
+        - label: The repository has a LICENSE file.
+          required: true
+        - label: I understand published versions are immutable, and a bad release is fixed by publishing a new one and yanking the old.
+          required: true

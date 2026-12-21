@@ -1,0 +1,3 @@
+# Generated output. `bazel run //tools/site:site -- . public` rebuilds it.
+/public/
+/bazel-*

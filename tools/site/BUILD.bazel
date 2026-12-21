@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Generates the web pages from the registry. The IO shell only: every byte of
+# HTML comes from //tools/render, which is #![total].
+rattle_binary(
+    name = "site",
+    deps = [
+        "@rattle//library/std",
+        "@coilson//:coilson",
+        "//tools/check:registry_check",
+        "//tools/render:site_render",
+    ],
+)

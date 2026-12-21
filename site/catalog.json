@@ -1,0 +1,65 @@
+{
+  "_comment": [
+    "Presentation data for the site generator. Deliberately separate from",
+    "modules/*/metadata.json, which follows the Bazel registry schema and should",
+    "not carry fields Bazel does not define. Everything here is additive: a",
+    "module with no entry still appears, just without a description.",
+    "",
+    "'proof' is the crate-level claim the module makes about itself, as stated in",
+    "its own source. It is not a claim this registry makes on its behalf.",
+    "'mirror' means this registry hosts the artifact because upstream publishes no",
+    "release asset; see the mirror release notes for provenance."
+  ],
+  "modules": {
+    "rattle_crypto": {
+      "description": "SHA-256, HMAC-SHA256, base64 in both alphabets, and a constant-time compare. Rattle's std has none of these: hmac appears nowhere upstream and SHA-256 exists only as compiler intrinsics.",
+      "tags": ["crypto", "hashing", "encoding"],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-crypto",
+      "tests": "44 published vectors",
+      "deps": ["std"]
+    },
+    "rattle_tar": {
+      "description": "A ustar reader that handles what real archives actually do: paths over 100 bytes split across prefix and name, the pax_global_header git archive emits, GNU L and PAX x long names, and the signed-checksum variant.",
+      "tags": ["archive", "parsing"],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-tar",
+      "tests": "34 cases, incl. a real GitHub release tarball",
+      "deps": ["std"]
+    },
+    "rattle_gzip": {
+      "description": "gzip (RFC 1952) framing and CRC-32 wrapped around Rattle's own verified DEFLATE decoder. Rattle ships the decoder but no way to read a .gz, and no CRC-32 anywhere.",
+      "tags": ["compression", "parsing"],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-gzip",
+      "tests": "16 cases, incl. byte-identical output vs system gzip",
+      "deps": ["std", "rattle//examples/zlib/inflate"]
+    },
+    "coilson": {
+      "description": "JSON from RFC 8259, read into a tree and written back. Strict: validated UTF-8, surrogate pairs handled, lone surrogates and a BOM refused. Numbers keep their exact digit string.",
+      "tags": ["json", "parsing", "serialisation"],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coilson",
+      "tests": "JSONTestSuite, differential vs Python json and serde_json",
+      "deps": ["std"],
+      "mirror": true,
+      "mirror_pin": "v0.1.2 (21ad7073eb4210c91eb3564391a5488dfbb6db36)"
+    },
+    "curdle": {
+      "description": "A verified curl subset: HTTP/1.1 over TLS 1.3, with a proved redirect driver, CA-bundle loader, chunked decoder and RFC 3986 relative-Location resolver. Fetches over the network without you owning any unproved network code.",
+      "tags": ["http", "tls", "network"],
+      "proof": "#![never_panics]",
+      "licence": "MIT",
+      "repo": "oddurs/curdle",
+      "tests": "11/11 suites green; verified live against GitHub release assets",
+      "deps": ["std"],
+      "mirror": true,
+      "mirror_pin": "0bae322137ed03f594b7536656d1c9bf7f74d449",
+      "caveats": "One cipher suite (ChaCha20-Poly1305) and one group (X25519); TLS 1.3 only; no revocation checking."
+    }
+  }
+}
