@@ -3,6 +3,10 @@
 A lightweight [Bazel module registry](https://bazel.build/external/registry) for
 [Rattle](https://github.com/anthropics/rattle) packages.
 
+**Browse it: https://rattle-registry-261221.web.app** — the same origin serves
+the registry and the site, so `--registry=<that URL>` works and a human gets a
+page at the same address.
+
 Rattle's own README lists this as an open question — *"Rattle currently assumes a
 monorepo-like setup driven by Bazel and doesn't provide any package registry"* —
 so depending on a Rattle library today means a `git_override` with a pinned commit
@@ -48,6 +52,9 @@ git_override(
 | [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_tar`](https://github.com/papaonlegs/rattle-tar) | 0.1.0, 0.2.0 | ustar reader: prefix split, pax_global_header, GNU `L` and PAX `x` long names — plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_gzip`](https://github.com/papaonlegs/rattle-gzip) | 0.1.0 | gzip (RFC 1952) framing and CRC-32 around Rattle's verified DEFLATE decoder — plain Rattle, `#![total]` + `#![never_panics]` |
+| [`rattle_journal`](https://github.com/papaonlegs/rattle-journal) | 0.1.0 | durable append-only journal: framing, CRC-32C, torn-tail recovery, atomic snapshots — pure half `#![total]` |
+| [`coilson`](https://github.com/iluebbe/coilson) | 0.1.2 | verified JSON (RFC 8259), `#![total]` — **mirrored**, upstream publishes no release asset |
+| [`curdle`](https://github.com/oddurs/curdle) | 0.1.0 | verified HTTP/1.1 + TLS 1.3 client, `#![never_panics]` — **mirrored** |
 
 ## Publish a version
 
