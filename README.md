@@ -46,6 +46,7 @@ git_override(
 | Module | Versions | What |
 |---|---|---|
 | [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — plain Rattle, `#![total]` + `#![never_panics]` |
+| [`rattle_tar`](https://github.com/papaonlegs/rattle-tar) | 0.1.0 | ustar reader: prefix split, pax_global_header, GNU `L` and PAX `x` long names — plain Rattle, `#![total]` + `#![never_panics]` |
 
 ## Publish a version
 
