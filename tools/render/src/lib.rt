@@ -43,6 +43,10 @@ pub struct Mod {
     pub mirror_pin: Vec<u8>,
     pub homepage: Vec<u8>,
     pub versions: Vec<Version>,
+    /// What kind of library it is (`crypto`, `parsing`, `storage`, ...), from
+    /// the catalogue. Lowercase, hyphenated, one word each; the index page
+    /// filters on them.
+    pub tags: Vec<Vec<u8>>,
 }
 
 fn put(out: &mut Vec<u8>, from: &[u8]) {
@@ -175,14 +179,59 @@ fn newest(m: &Mod) -> Vec<u8> {
     out
 }
 
+/// The tags as a space-separated list, for the `data-tags` attribute the
+/// index page's filter reads. Escaped, like everything else that reaches a page.
+pub fn tag_list(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.tags.len() {
+        if i > 0 {
+            out.push(b' ');
+        }
+        put(&mut out, escape(m.tags[i].as_slice()).as_slice());
+        i += 1;
+    }
+    out
+}
+
+/// The tags as links to the index filtered by each one. Plain links, so a tag
+/// is something a reader can bookmark or share; with JavaScript off they still
+/// lead to the full list.
+pub fn tag_links(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.tags.len() {
+        if i > 0 {
+            out.push(b' ');
+        }
+        put(&mut out, "<a class=\"tag\" href=\"/?tag=".as_bytes());
+        put(&mut out, escape(m.tags[i].as_slice()).as_slice());
+        put(&mut out, "\">".as_bytes());
+        put(&mut out, escape(m.tags[i].as_slice()).as_slice());
+        put(&mut out, "</a>".as_bytes());
+        i += 1;
+    }
+    out
+}
+
 /// One `<li>` per module for the front page.
+///
+/// Each carries its name, tags and proof mark as data attributes, which is all
+/// the filter on the index page reads: the filter never retypes a module, so it
+/// cannot disagree with the list it filters.
 pub fn index_rows(mods: &Vec<Mod>) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
-    put(&mut out, "<ul class=\"rows\">\n".as_bytes());
+    put(&mut out, "<ul class=\"rows modules\" id=\"module-list\">\n".as_bytes());
     let mut i: usize = 0;
     while i < mods.len() {
         let m = &mods[i];
-        put(&mut out, "  <li>\n    <div class=\"row-head\">\n      <a href=\"/m/".as_bytes());
+        put(&mut out, "  <li class=\"module\" data-name=\"".as_bytes());
+        put(&mut out, escape(m.name.as_slice()).as_slice());
+        put(&mut out, "\" data-tags=\"".as_bytes());
+        put(&mut out, tag_list(m).as_slice());
+        put(&mut out, "\" data-proof=\"".as_bytes());
+        put(&mut out, escape(m.proof.as_slice()).as_slice());
+        put(&mut out, "\">\n    <div class=\"row-head\">\n      <a href=\"/m/".as_bytes());
         put(&mut out, escape(m.name.as_slice()).as_slice());
         put(&mut out, "/\">".as_bytes());
         put(&mut out, escape(m.name.as_slice()).as_slice());
@@ -195,9 +244,14 @@ pub fn index_rows(mods: &Vec<Mod>) -> Vec<u8> {
         }
         put(&mut out, "</span>\n    </div>\n    <span class=\"desc\">".as_bytes());
         put(&mut out, escape(m.description.as_slice()).as_slice());
-        put(&mut out, "</span>\n    <span class=\"desc\">".as_bytes());
+        put(&mut out, "</span>\n    <div class=\"meta\">".as_bytes());
         put(&mut out, badges(m).as_slice());
-        put(&mut out, "</span>\n  </li>\n".as_bytes());
+        if m.tags.len() > 0 {
+            put(&mut out, " <span class=\"tags\">".as_bytes());
+            put(&mut out, tag_links(m).as_slice());
+            put(&mut out, "</span>".as_bytes());
+        }
+        put(&mut out, "</div>\n  </li>\n".as_bytes());
         i += 1;
     }
     put(&mut out, "</ul>\n".as_bytes());
@@ -270,6 +324,14 @@ pub fn facts(m: &Mod) -> Vec<u8> {
     }
 
     fact(&mut out, "Licence".as_bytes(), escape(m.licence.as_slice()).as_slice());
+
+    if m.tags.len() > 0 {
+        let mut tags: Vec<u8> = Vec::new();
+        put(&mut tags, "<span class=\"tags\">".as_bytes());
+        put(&mut tags, tag_links(m).as_slice());
+        put(&mut tags, "</span>".as_bytes());
+        fact(&mut out, "Tags".as_bytes(), tags.as_slice());
+    }
 
     if m.proof.len() > 0 {
         let mut claim: Vec<u8> = Vec::new();

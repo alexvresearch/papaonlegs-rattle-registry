@@ -113,7 +113,7 @@ bazel run //tools/publish:publish -- \
   </div>
 
   <h2>3. Open a pull request</h2>
-  <p>Your change should be exactly three files:</p>
+  <p>Your change should be exactly three files, plus your entry in <code>site/catalog.json</code> (step 4):</p>
 <pre><code>modules/my_module/metadata.json
 modules/my_module/0.1.0/MODULE.bazel      # copied out of the archive, verbatim
 modules/my_module/0.1.0/source.json</code></pre>
@@ -133,6 +133,48 @@ modules/my_module/0.1.0/source.json</code></pre>
     every hash check and then fails at the consumer as an unhelpful
     &ldquo;module not found&rdquo;. It is the single top-level directory inside
     your tarball &mdash; <code>tar -tzf my-module-0.1.0.tar.gz | head -1</code>.
+  </p>
+
+  <h2 id="catalog">4. Describe it, and tag it</h2>
+  <p>
+    The registry files say where your module is; <code>site/catalog.json</code>
+    says what it is, for the site. Add an entry under <code>"modules"</code>, keyed
+    by the module name. Every field is optional &mdash; a module with no entry
+    still appears, just without a description or tags &mdash; but a module without
+    tags cannot be found by filtering, so do add some.
+  </p>
+<pre><code>"my_module": {
+  "description": "One or two sentences: what it is for, and what it does that std does not.",
+  "tags": ["parsing", "json"],
+  "proof": "#![total]",
+  "licence": "MIT",
+  "repo": "you/my-module",
+  "tests": "40 published vectors",
+  "caveats": "Anything a reader should know before depending on it."
+}</code></pre>
+  <ul class="plain">
+    <li>
+      <strong>Tags</strong> say what kind of library it is, and are what the
+      <a href="/#modules">front page</a> filters on. Lowercase letters, digits
+      and hyphens, no spaces; two to four of them, broadest first. Use a tag
+      another module already has before inventing one &mdash; the front page
+      lists every tag in use, with a count &mdash; so that one kind of library is
+      found under one word. Typical ones: <code>crypto</code>,
+      <code>parsing</code>, <code>json</code>, <code>compression</code>,
+      <code>storage</code>, <code>network</code>, <code>protocol</code>,
+      <code>time</code>.
+    </li>
+    <li>
+      <strong><code>proof</code></strong> is the crate-level mark exactly as your
+      source declares it, <code>#![total]</code> or <code>#![never_panics]</code>,
+      or left out if it declares neither. The front page filters on it too. It is
+      your module&rsquo;s claim about itself, so copy it, don&rsquo;t upgrade it.
+    </li>
+  </ul>
+  <p class="note">
+    Nothing on the site is typed into HTML: the page for your module, its row on
+    the front page and its tag and proof filters are all generated from
+    <code>modules/</code> and this file.
   </p>
 
   <h2 id="rattle-override">The Rattle override</h2>

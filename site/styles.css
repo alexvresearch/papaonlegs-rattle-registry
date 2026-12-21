@@ -357,10 +357,156 @@ footer {
 footer a { color: var(--muted); }
 footer a:hover { color: var(--fg); }
 
-/* Nothing on this site needs JavaScript to be readable; the toggle and the
-   copy buttons are the only scripted things, so they are hidden when it is
-   unavailable rather than sitting there inert. */
-.no-js .theme-toggle, .no-js .copy { display: none; }
+/* Nothing on this site needs JavaScript to be readable; the toggle, the copy
+   buttons and the filter are the scripted things, so they are hidden when it is
+   unavailable rather than sitting there inert. app.js adds .js to the root.
+   (The inline head script sets class="no-js" — keyed on that, the rule hid the
+   toggle exactly when script *was* running. Keying on .js fixes that without
+   touching the inline script, whose hash the CSP pins.) The copy buttons and
+   the filter's controls are created or unhidden by app.js, so they need no rule. */
+html:not(.js) .theme-toggle { display: none; }
+
+/* The hidden attribute must win over the display values set below. */
+[hidden] { display: none !important; }
+
+/* ---- filtering the module list ---------------------------------------- */
+
+.filters {
+  margin: 0 0 1rem;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.filter-label {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+.filter-label a.note {
+  font-size: 0.72rem;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  margin-left: 0.35rem;
+  color: var(--muted);
+}
+label.filter-label { margin-bottom: -0.4rem; }
+
+.search {
+  font: inherit;
+  font-size: 0.95rem;
+  width: 100%;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 0.35rem;
+  padding: 0.5rem 0.65rem;
+}
+.search::placeholder { color: var(--muted); }
+.search:focus-visible,
+.chip:focus-visible,
+.clear:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* Same shape as the pills, but buttons: chosen ones are filled in. */
+.chip {
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.2;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 1rem;
+  padding: 0.22rem 0.6rem;
+  cursor: pointer;
+}
+.chip:hover { border-color: var(--fg); }
+.chip .n {
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin-left: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.chip[aria-pressed="true"] {
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--bg);
+}
+.chip[aria-pressed="true"] .n { color: var(--bg); opacity: 0.75; }
+.chip.zero { color: var(--muted); }
+.chip.more { color: var(--muted); border-style: dashed; }
+
+.filter-status {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 0.2rem 0 0;
+}
+
+/* Clearing is a text action, not another chip, so it does not read as a filter. */
+.clear {
+  font: inherit;
+  font-size: inherit;
+  color: var(--fg);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+.clear:hover { text-decoration-color: var(--fg); }
+
+.filter-empty {
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  padding: 1rem 0;
+  margin: 0 0 2.25rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+/* ---- per-module badges and tags ---------------------------------------- */
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.6rem;
+  margin-top: 0.4rem;
+  color: var(--muted);
+}
+
+.tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.55rem;
+}
+/* Tags are lowercase words with a quiet underline: links, and visibly not the
+   bordered badges, which are claims rather than categories. */
+.tag {
+  font-size: 0.82rem;
+  color: var(--muted);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+a.tag:hover { color: var(--fg); text-decoration-color: var(--fg); }
 
 @media (max-width: 34rem) {
   main { padding-top: 3rem; }
