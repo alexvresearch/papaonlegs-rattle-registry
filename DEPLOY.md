@@ -31,14 +31,26 @@ alone; Hosting gives TLS, a CDN and custom domains at no cost.
 
 ## The custom domain
 
-`onle.gs` is at GoDaddy, so the DNS records have to be added there by hand.
-Firebase prints the exact records when the domain is added in the console, or:
+`rattle.onle.gs` is registered with Firebase Hosting on this project. `onle.gs`
+is at GoDaddy, so the one DNS record has to be added there:
+
+| Type | Name | Value |
+|---|---|---|
+| `CNAME` | `rattle` | `rattle-registry-261221.web.app` |
+
+Firebase verifies ownership from that record and then issues the certificate
+itself; nothing else is needed. Check progress with:
 
 ```sh
-npx firebase-tools hosting:sites:list --project rattle-registry-261221
+curl -sS -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  -H "X-Goog-User-Project: rattle-registry-261221" \
+  "https://firebasehosting.googleapis.com/v1beta1/projects/rattle-registry-261221/sites/rattle-registry-261221/customDomains/rattle.onle.gs" \
+  | jq '{hostState, ownershipState, requiredDnsUpdates}'
 ```
 
-Until then the site is live at `https://rattle-registry-261221.web.app`.
+`hostState: HOST_ACTIVE` and `ownershipState: OWNERSHIP_ACTIVE` means it is
+serving. `rattle-registry-261221.web.app` keeps working either way, so the
+registry is never unreachable while DNS propagates.
 
 **When the domain changes, two things must change with it:** the
 `--registry=` line in `site/templates/index.html` and `REGISTRY=` at the top of

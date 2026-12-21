@@ -3,7 +3,7 @@
 A lightweight [Bazel module registry](https://bazel.build/external/registry) for
 [Rattle](https://github.com/anthropics/rattle) packages.
 
-**Browse it: https://rattle-registry-261221.web.app** — the same origin serves
+**Browse it: https://rattle.onle.gs** — the same origin serves
 the registry and the site, so `--registry=<that URL>` works and a human gets a
 page at the same address.
 
