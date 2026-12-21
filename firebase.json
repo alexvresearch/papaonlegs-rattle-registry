@@ -54,11 +54,14 @@
       },
       {
         "comment": [
-          "The site has no third-party anything: no fonts, no analytics, no CDN",
-          "scripts. So the policy can be as tight as it goes, and any future",
-          "attempt to add a tracker will break visibly rather than quietly ship."
+          "On '**' rather than '**/*.html': Firebase matches a glob against the",
+          "REQUEST path, and '/' and '/m/name/' never end in .html even though an",
+          "index.html is what gets served. The first deploy shipped with no CSP",
+          "at all for exactly that reason.",
+          "The site loads no fonts, no analytics and no CDN scripts, so the policy",
+          "can be as tight as it goes and a future tracker breaks visibly."
         ],
-        "source": "**/*.html",
+        "source": "**",
         "headers": [
           { "key": "Cache-Control", "value": "public, max-age=300" },
           {
