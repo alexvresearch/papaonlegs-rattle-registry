@@ -5,16 +5,98 @@ on:
     branches: [main]
   pull_request:
 
+# The full validator is written in Rattle (tools/validate), and Rattle ships no
+# prebuilt toolchain — bootstrapping it takes four to six hours, so a hosted
+# runner cannot build it. A self-hosted runner is deliberately not used: this
+# repository is public, and a self-hosted runner executes workflow code from any
+# fork with the credentials of the account it runs as.
+#
+# So this job does the part that needs no toolchain at all, which is also the
+# part that matters most: it fetches every artifact and recomputes its integrity.
+# A registry with a wrong hash fails at the consumer as an opaque download error,
+# which sends whoever hits it looking at their network.
+#
+# The checks this cannot make, which tools/validate does, are listed at the end
+# of the job and run on a machine with a bootstrapped toolchain before a release.
+
 jobs:
-  validate:
+  integrity:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      # Downloads every artifact and checks its integrity hash. A registry with a
-      # wrong hash fails at the consumer as an opaque download error, so this gates
-      # merges rather than trusting the recorded value.
-      - name: Validate every module entry
-        run: python3 tools/validate.py
+
+      - name: Every JSON file parses
+        run: |
+          set -eu
+          fail=0
+          for f in bazel_registry.json modules/*/metadata.json modules/*/*/source.json; do
+            if jq empty "$f" 2>/dev/null; then
+              echo "  ok   $f"
+            else
+              echo "  FAIL $f is not valid JSON"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: Recorded integrity matches the artifact
+        run: |
+          set -eu
+          fail=0
+          for src in modules/*/*/source.json; do
+            entry="${src#modules/}"; entry="${entry%/source.json}"
+            url=$(jq -r '.url' "$src")
+            want=$(jq -r '.integrity' "$src")
+
+            # The same construction tools/check uses: sha256 of the bytes, then
+            # standard padded base64, prefixed with "sha256-".
+            got="sha256-$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1 | xxd -r -p | base64 -w0)"
+
+            if [ "$got" = "$want" ]; then
+              echo "  ok   $entry: integrity matches"
+            else
+              echo "  FAIL $entry: integrity mismatch"
+              echo "         recorded $want"
+              echo "         actual   $got"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: Every listed version has a directory, and every directory is listed
+        run: |
+          set -eu
+          fail=0
+          for meta in modules/*/metadata.json; do
+            module=$(dirname "$meta"); module="${module#modules/}"
+            listed=$(jq -r '.versions[]' "$meta" | sort)
+            on_disk=$(find "modules/$module" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
+            if [ "$listed" = "$on_disk" ]; then
+              echo "  ok   $module: metadata and directories agree"
+            else
+              echo "  FAIL $module: metadata and directories disagree"
+              diff <(echo "$listed") <(echo "$on_disk") || true
+              fail=1
+            fi
+          done
+          exit $fail
+
+      - name: What this job does not check
+        run: |
+          cat <<'NOTE'
+          Checked above, without a toolchain:
+            * every JSON file parses
+            * every recorded integrity matches the artifact it points at
+            * metadata.json and the version directories agree
+
+          Only tools/validate checks these, and it needs a bootstrapped Rattle:
+            * MODULE.bazel declares exactly the entry's name and version, read
+              from the module(...) call and not from a bazel_dep below it
+            * the archive contains MODULE.bazel at strip_prefix — a wrong prefix
+              passes every hash check and then fails at the consumer as an
+              unhelpful "module not found"
+            * that MODULE.bazel is byte-for-byte the one recorded beside the
+              entry, so an entry cannot drift from the source it points at
+
+              bazel run //tools/validate:validate -- . --artifacts <dir>
+          NOTE
