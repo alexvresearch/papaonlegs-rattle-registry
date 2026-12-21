@@ -1,0 +1,221 @@
+//! Reading. Each function gives what it read and the text that follows, or `None` if the text doesn't fit.
+
+use crate::number;
+use crate::tree::Json;
+
+ghost { use Rattle.coilson.specs.Read as twin };
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8 };
+
+/// How deep arrays and objects may nest, so that a hostile text can't use up the stack.
+pub const MAX_DEPTH: u32 = 128;
+
+/// Takes exactly the texts of RFC 8259 that are UTF-8 and nest no deeper than `MAX_DEPTH`. Escapes have to
+/// stand for characters, so half a surrogate pair is refused.
+pub fn read(text: &[u8]) -> Option<Json>
+    ensures { twin.Gives twin.AreUtf8 (twin.read 128 text.now) result }
+{
+    let (json, rest) = value(text, MAX_DEPTH)?;
+    if skip_space(rest).is_empty() { Some(json) } else { None }
+}
+
+fn skip_space(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ twin.skip_space text.now }
+{
+    let mut rest = text;
+    while let [byte, after @ ..] = rest {
+        if *byte != b' ' && *byte != b'\t' && *byte != b'\n' && *byte != b'\r' {
+            return rest;
+        }
+        rest = after;
+    }
+    rest
+}
+
+/// Takes spaces before the value. `depth` is how many more arrays and objects may open.
+fn value(text: &[u8], depth: u32) -> Option<(Json, &[u8])>
+    ensures { twin.Gives (λ it. twin.AreUtf8 it.0) (twin.value depth text.now) (twin.seen result) }
+{
+    let text = skip_space(text);
+    match text {
+        [b'n', b'u', b'l', b'l', rest @ ..] => Some((Json::Null, rest)),
+        [b't', b'r', b'u', b'e', rest @ ..] => Some((Json::Bool(true), rest)),
+        [b'f', b'a', b'l', b's', b'e', rest @ ..] => Some((Json::Bool(false), rest)),
+        [b'"', rest @ ..] => {
+            let (string, rest) = string(rest)?;
+            Some((Json::String(string), rest))
+        }
+        [b'[', rest @ ..] => {
+            if depth == 0 {
+                return None;
+            }
+            let (items, rest) = array(rest, depth - 1)?;
+            Some((Json::Array(items), rest))
+        }
+        [b'{', rest @ ..] => {
+            if depth == 0 {
+                return None;
+            }
+            let (members, rest) = object(rest, depth - 1)?;
+            Some((Json::Object(members), rest))
+        }
+        _ => {
+            let (number, rest) = number::read(text)?;
+            Some((Json::Number(number), rest))
+        }
+    }
+}
+
+/// What follows `[`.
+fn array(text: &[u8], depth: u32) -> Option<(Vec<Json>, &[u8])>
+    ensures {
+        twin.Gives (λ it. twin.ListIsUtf8 it.0) (twin.list 93 (twin.value depth) text.now) (twin.seen result)
+    }
+{
+    let mut items = Vec::new();
+    if let [b']', rest @ ..] = skip_space(text) {
+        return Some((items, rest));
+    }
+    let mut left = text;
+    'items: loop {
+        let (item, rest) = value(left, depth)?;
+        items.push(item);
+        match skip_space(rest) {
+            [b',', rest @ ..] => left = rest,
+            [b']', rest @ ..] => return Some((items, rest)),
+            _ => return None,
+        }
+    }
+}
+
+/// What follows `{`.
+fn object(text: &[u8], depth: u32) -> Option<(Vec<(String, Json)>, &[u8])>
+    ensures {
+        twin.Gives (λ it. twin.MemberListIsUtf8 it.0) (twin.list 125 (twin.member (twin.value depth)) text.now) (twin.seen result)
+    }
+{
+    let mut members = Vec::new();
+    if let [b'}', rest @ ..] = skip_space(text) {
+        return Some((members, rest));
+    }
+    let mut left = text;
+    'members: loop {
+        let (name, rest) = name(left)?;
+        let (value, rest) = value(rest, depth)?;
+        members.push((name, value));
+        match skip_space(rest) {
+            [b',', rest @ ..] => left = rest,
+            [b'}', rest @ ..] => return Some((members, rest)),
+            _ => return None,
+        }
+    }
+}
+
+/// A member's name and the colon.
+fn name(text: &[u8]) -> Option<(String, &[u8])>
+    ensures { twin.Gives (λ it. IsUtf8 it.0) (twin.name text.now) (twin.seen result) }
+{
+    let [b'"', rest @ ..] = skip_space(text) else {
+        return None;
+    };
+    let (name, rest) = string(rest)?;
+    let [b':', rest @ ..] = skip_space(rest) else {
+        return None;
+    };
+    Some((name, rest))
+}
+
+/// What follows the quote that opens a string.
+fn string(text: &[u8]) -> Option<(String, &[u8])>
+    ensures { twin.Gives (λ it. IsUtf8 it.0) (twin.quoted text.now) (twin.seen result) }
+{
+    let mut bytes = Vec::new();
+    let mut left = text;
+    while let [byte, rest @ ..] = left {
+        if *byte == b'"' {
+            return Some((String::from_utf8(bytes).ok()?, rest));
+        } else if *byte == b'\\' {
+            let (character, rest) = escape(rest)?;
+            bytes.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
+            left = rest;
+        } else if *byte < 32 {
+            return None;
+        } else {
+            bytes.push(*byte);
+            left = rest;
+        }
+    }
+    None
+}
+
+/// What follows a backslash.
+fn escape(text: &[u8]) -> Option<(char, &[u8])>
+    ensures { twin.seen result ≡ twin.escape text.now }
+{
+    let [kind, rest @ ..] = text else {
+        return None;
+    };
+    let character = match *kind {
+        b'"' => '"',
+        b'\\' => '\\',
+        b'/' => '/',
+        b'b' => '\x08',
+        b'f' => '\x0c',
+        b'n' => '\n',
+        b'r' => '\r',
+        b't' => '\t',
+        b'u' => return unicode(rest),
+        _ => return None,
+    };
+    Some((character, rest))
+}
+
+/// What follows `\u`. Two escapes stand for one character past 0xFFFF.
+fn unicode(text: &[u8]) -> Option<(char, &[u8])>
+    ensures { twin.seen result ≡ twin.unicode text.now }
+{
+    let (high, rest) = four_digits(text)?;
+    if high < 0xD800 || high > 0xDBFF {
+        return Some((char::from_u32(high)?, rest));
+    }
+    let [b'\\', b'u', rest @ ..] = rest else {
+        return None;
+    };
+    let (low, rest) = four_digits(rest)?;
+    if low < 0xDC00 || low > 0xDFFF {
+        return None;
+    }
+    let code = 0x10000 + (high - 0xD800) * 0x400 + (low - 0xDC00);
+    Some((char::from_u32(code)?, rest))
+}
+
+fn four_digits(text: &[u8]) -> Option<(u32, &[u8])>
+    ensures { twin.seen result ≡ twin.four_digits text.now }
+    ensures small { (it : _) → result ≡ Some it → it.0 < 65536 }
+{
+    let [a, b, c, d, rest @ ..] = text else {
+        return None;
+    };
+    let code = hex_digit(*a)? * 0x1000 + hex_digit(*b)? * 0x100 + hex_digit(*c)? * 0x10 + hex_digit(*d)?;
+    Some((code, rest))
+}
+
+fn hex_digit(byte: u8) -> Option<u32>
+    ensures { result ≡ twin.hex_digit byte }
+    ensures small { (digit : ℕ) → result ≡ Some digit → digit < 16 }
+{
+    if byte < 48 {
+        None
+    } else if byte < 58 {
+        Some(byte as u32 - 48)
+    } else if byte < 65 {
+        None
+    } else if byte < 71 {
+        Some(byte as u32 - 55)
+    } else if byte < 97 {
+        None
+    } else if byte < 103 {
+        Some(byte as u32 - 87)
+    } else {
+        None
+    }
+}

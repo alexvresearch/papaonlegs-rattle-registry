@@ -1,0 +1,169 @@
+-- When two trees are equal: if they are the same one, down to each byte. `same-is` and `same-itself` prove that.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair as Member, tree-Json-Object-pair-list as Members,
+    tree-Json-Object-pair-list-cons as member-cons, tree-Json-Object-pair-list-nil as member-nil,
+    tree-Json-Object-pair-make as member-make, tree-Json-list as Items,
+    tree-Json-list-cons as item-cons, tree-Json-list-nil as item-nil
+from native.Bool use eqb
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub texts_same : List ℕ → List ℕ → Bool
+texts_same [] [] = true
+texts_same [] (_ ∷ _) = false
+texts_same (_ ∷ _) [] = false
+texts_same (a ∷ left) (b ∷ right) = eqb a b && texts_same left right
+
+abbrev pub truths_same : Bool → Bool → Bool
+truths_same true true = true
+truths_same true false = false
+truths_same false true = false
+truths_same false false = true
+
+abbrev mutual
+  pub same : Json → Json → Bool
+  same Null Null = true
+  same (Truth a) (Truth b) = truths_same a b
+  same (Number a) (Number b) = texts_same a.text b.text
+  same (String a) (String b) = texts_same a b
+  same (Array a) (Array b) = items_same a b
+  same (Object a) (Object b) = members_same a b
+  same _ _ = false
+
+  pub items_same : Items → Items → Bool
+  items_same item-nil item-nil = true
+  items_same item-nil (item-cons _ _) = false
+  items_same (item-cons _ _) item-nil = false
+  items_same (item-cons a left) (item-cons b right) = same a b && items_same left right
+
+  pub member_same : Member → Member → Bool
+  member_same (member-make a x) (member-make b y) = texts_same a b && same x y
+
+  pub members_same : Members → Members → Bool
+  members_same member-nil member-nil = true
+  members_same member-nil (member-cons _ _) = false
+  members_same (member-cons _ _) member-nil = false
+  members_same (member-cons a left) (member-cons b right) =
+      member_same a b && members_same left right
+
+-- ---- Equal trees are the same one
+
+both : {a b : Bool} → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both {a = true} {b = true} is = (refl, refl)
+both {a = true} {b = false} is = absurd (cc only is)
+both {a = false} {b = true} is = absurd (cc only is)
+both {a = false} {b = false} is = absurd (cc only is)
+
+truths-is : (a b : Bool) → truths_same a b ≡ true → a ≡ b
+truths-is true true is = refl
+truths-is true false is = absurd (cc only is)
+truths-is false true is = absurd (cc only is)
+truths-is false false is = refl
+
+texts-is : (a b : List ℕ) → texts_same a b ≡ true → a ≡ b
+texts-is [] [] is = refl
+texts-is [] (_ ∷ _) is = absurd (cc only is)
+texts-is (_ ∷ _) [] is = absurd (cc only is)
+texts-is (a ∷ left) (b ∷ right) is =
+    let parts = both is in
+    let first : a ≡ b = grind only parts.0 in λ i. first i ∷ texts-is left right parts.1 i
+
+mutual
+  pub same-is : (a b : Json) → same a b ≡ true → a ≡ b
+  same-is Null Null is = refl
+  same-is Null (Truth _) is = absurd (cc only is)
+  same-is Null (Number _) is = absurd (cc only is)
+  same-is Null (String _) is = absurd (cc only is)
+  same-is Null (Array _) is = absurd (cc only is)
+  same-is Null (Object _) is = absurd (cc only is)
+  same-is (Truth _) Null is = absurd (cc only is)
+  same-is (Truth a) (Truth b) is = ap Truth (truths-is a b is)
+  same-is (Truth _) (Number _) is = absurd (cc only is)
+  same-is (Truth _) (String _) is = absurd (cc only is)
+  same-is (Truth _) (Array _) is = absurd (cc only is)
+  same-is (Truth _) (Object _) is = absurd (cc only is)
+  same-is (Number _) Null is = absurd (cc only is)
+  same-is (Number _) (Truth _) is = absurd (cc only is)
+  same-is (Number a) (Number b) is = λ i. Number (record { text = texts-is a.text b.text is i })
+  same-is (Number _) (String _) is = absurd (cc only is)
+  same-is (Number _) (Array _) is = absurd (cc only is)
+  same-is (Number _) (Object _) is = absurd (cc only is)
+  same-is (String _) Null is = absurd (cc only is)
+  same-is (String _) (Truth _) is = absurd (cc only is)
+  same-is (String _) (Number _) is = absurd (cc only is)
+  same-is (String a) (String b) is = ap String (texts-is a b is)
+  same-is (String _) (Array _) is = absurd (cc only is)
+  same-is (String _) (Object _) is = absurd (cc only is)
+  same-is (Array _) Null is = absurd (cc only is)
+  same-is (Array _) (Truth _) is = absurd (cc only is)
+  same-is (Array _) (Number _) is = absurd (cc only is)
+  same-is (Array _) (String _) is = absurd (cc only is)
+  same-is (Array a) (Array b) is = ap Array (items-is a b is)
+  same-is (Array _) (Object _) is = absurd (cc only is)
+  same-is (Object _) Null is = absurd (cc only is)
+  same-is (Object _) (Truth _) is = absurd (cc only is)
+  same-is (Object _) (Number _) is = absurd (cc only is)
+  same-is (Object _) (String _) is = absurd (cc only is)
+  same-is (Object _) (Array _) is = absurd (cc only is)
+  same-is (Object a) (Object b) is = ap Object (members-is a b is)
+
+  items-is : (a b : Items) → items_same a b ≡ true → a ≡ b
+  items-is item-nil item-nil is = refl
+  items-is item-nil (item-cons _ _) is = absurd (cc only is)
+  items-is (item-cons _ _) item-nil is = absurd (cc only is)
+  items-is (item-cons a left) (item-cons b right) is =
+      let parts = both is in λ i. item-cons (same-is a b parts.0 i) (items-is left right parts.1 i)
+
+  member-is : (a b : Member) → member_same a b ≡ true → a ≡ b
+  member-is (member-make a x) (member-make b y) is =
+      let parts = both is in λ i. member-make (texts-is a b parts.0 i) (same-is x y parts.1 i)
+
+  members-is : (a b : Members) → members_same a b ≡ true → a ≡ b
+  members-is member-nil member-nil is = refl
+  members-is member-nil (member-cons _ _) is = absurd (cc only is)
+  members-is (member-cons _ _) member-nil is = absurd (cc only is)
+  members-is (member-cons a left) (member-cons b right) is =
+      let parts = both is in
+      λ i. member-cons (member-is a b parts.0 i) (members-is left right parts.1 i)
+
+texts-itself : (a : List ℕ) → texts_same a a ≡ true
+texts-itself [] = refl
+texts-itself (a ∷ rest) = grind (texts-itself rest)
+
+mutual
+  pub same-itself : (a : Json) → same a a ≡ true
+  same-itself Null = refl
+  same-itself (Truth true) = refl
+  same-itself (Truth false) = refl
+  same-itself (Number a) = texts-itself a.text
+  same-itself (String a) = texts-itself a
+  same-itself (Array a) = items-itself a
+  same-itself (Object a) = members-itself a
+
+  items-itself : (a : Items) → items_same a a ≡ true
+  items-itself item-nil = refl
+  items-itself (item-cons a rest) = λ i. same-itself a i && items-itself rest i
+
+  member-itself : (a : Member) → member_same a a ≡ true
+  member-itself (member-make a x) = λ i. texts-itself a i && same-itself x i
+
+  members-itself : (a : Members) → members_same a a ≡ true
+  members-itself member-nil = refl
+  members-itself (member-cons a rest) = λ i. member-itself a i && members-itself rest i
+
+-- ---- The laws that `PartialEq` asks for
+
+pub same-symm : (a b : Json) → same a b ≡ same b a
+same-symm a b = go (same a b) (same b a) refl refl
+  where
+    go : (one other : Bool) → same a b ≡ one → same b a ≡ other → same a b ≡ same b a
+    go true other one-is other-is = let is = same-is a b one-is in λ i. same (is i) (sym is i)
+    go false true one-is other-is = let is = same-is b a other-is in λ i. same (sym is i) (is i)
+    go false false one-is other-is = one-is ∙ sym other-is
+
+pub same-trans : (a b c : Json) → same a b ≡ true → same b c ≡ true → same a c ≡ true
+same-trans a b c first second = ap (same a) (sym (same-is b c second)) ∙ first

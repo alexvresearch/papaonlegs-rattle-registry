@@ -1,0 +1,25 @@
+-- How large a tree is, so that walking and dropping one ends.
+
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.coilson.types use
+    Array, Object, tree-Json as Json, tree-Json-Object-pair as Member,
+    tree-Json-Object-pair-list as Members, tree-Json-Object-pair-list-cons as member-cons,
+    tree-Json-Object-pair-list-nil as member-nil, tree-Json-Object-pair-make as member-make,
+    tree-Json-list as Items, tree-Json-list-cons as item-cons, tree-Json-list-nil as item-nil
+
+abbrev mutual
+  pub size : Json → ℕ
+  size (Array items) = 1 + size_of_items items
+  size (Object members) = 1 + size_of_members members
+  size _ = 1
+
+  pub size_of_items : Items → ℕ
+  size_of_items item-nil = 0
+  size_of_items (item-cons item rest) = size item + size_of_items rest
+
+  pub size_of_member : Member → ℕ
+  size_of_member (member-make _ json) = size json
+
+  pub size_of_members : Members → ℕ
+  size_of_members member-nil = 0
+  size_of_members (member-cons it rest) = size_of_member it + size_of_members rest

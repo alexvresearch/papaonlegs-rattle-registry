@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Every judgement this registry makes, as pure #![total] functions. No IO.
+rattle_library(
+    name = "registry_check",
+    deps = [
+        "@rattle//library/std",
+        "@rattle_crypto//:rattle_crypto",
+        "@rattle_gzip//:rattle_gzip",
+        "@rattle_tar//:rattle_tar",
+        "@coilson//:coilson",
+    ],
+)

@@ -1,0 +1,17 @@
+//! JSON from RFC 8259, read into a tree and written back.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod number;
+mod read;
+mod tree;
+mod write;
+
+pub use number::Number;
+pub use read::{MAX_DEPTH, read};
+pub use tree::Json;
+pub use write::write;
+
+#[cfg(test)]
+mod tests;

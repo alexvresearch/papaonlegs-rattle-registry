@@ -1,0 +1,61 @@
+-- Writing, without spaces. It escapes only what it has to.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌/◌
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair as Member, tree-Json-Object-pair-list as Members,
+    tree-Json-Object-pair-list-cons as member-cons, tree-Json-Object-pair-list-nil as member-nil,
+    tree-Json-Object-pair-make as member-make, tree-Json-list as Items,
+    tree-Json-list-cons as item-cons, tree-Json-list-nil as item-nil
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit n = cond (ltb n 10) (n + 48) (n + 87)
+
+-- A quote, a backslash, \b, \t, \n, \f and \r, and \u00 and two digits for the other bytes below 32.
+abbrev pub escaped : ℕ → List ℕ
+escaped c = cond (eqb c 34 || eqb c 92) [ 92, c ] (
+    cond (leb 32 c) [ c ] (
+      cond (eqb c 8) [ 92, 98 ] (
+        cond (eqb c 9) [ 92, 116 ] (
+          cond (eqb c 10) [ 92, 110 ] (
+            cond (eqb c 12) [ 92, 102 ] (
+              cond (eqb c 13) [ 92, 114 ] [ 92, 117, 48, 48, c / 16 + 48, hex_digit (c % 16) ]))))))
+
+abbrev pub escaped_all : List ℕ → List ℕ
+escaped_all [] = []
+escaped_all (c ∷ rest) = escaped c ++ escaped_all rest
+
+abbrev pub string : List ℕ → List ℕ
+string text = 34 ∷ escaped_all text ++ [ 34 ]
+
+abbrev mutual
+  pub write : Json → List ℕ
+  write Null = [ 110, 117, 108, 108 ]
+  write (Truth is_true) = cond is_true [ 116, 114, 117, 101 ] [ 102, 97, 108, 115, 101 ]
+  write (Number number) = number.text
+  write (String text) = string text
+  write (Array list) = 91 ∷ items list ++ [ 93 ]
+  write (Object list) = 123 ∷ members list ++ [ 125 ]
+
+  pub items : Items → List ℕ
+  items item-nil = []
+  items (item-cons first rest) = write first ++ more_items rest
+
+  -- Each after a comma.
+  pub more_items : Items → List ℕ
+  more_items item-nil = []
+  more_items (item-cons item rest) = 44 ∷ write item ++ more_items rest
+
+  pub member : Member → List ℕ
+  member (member-make name json) = string name ++ 58 ∷ write json
+
+  pub members : Members → List ℕ
+  members member-nil = []
+  members (member-cons first rest) = member first ++ more_members rest
+
+  pub more_members : Members → List ℕ
+  more_members member-nil = []
+  more_members (member-cons it rest) = 44 ∷ member it ++ more_members rest

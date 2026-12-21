@@ -1,0 +1,434 @@
+-- Whatever was read can be read back: its numbers are numbers, and it nests no deeper than it may.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌
+from Rattle.coilson.crate.proofs.RoundTripLaws use read-write
+from Rattle.coilson.crate.proofs.ShorterLaws use
+    Rest, after_digits-left, after_exponent-left, after_fraction-left, after_whole-left,
+    length-skip_digits, length-without_minus, length-without_sign, pick
+from Rattle.coilson.specs.Number use
+    IsNumber, after_digits, after_exponent, after_fraction, after_number, after_whole,
+    read as read_number, skip_digits, split, then, without_minus, without_sign
+from Rattle.coilson.specs.Read use
+    Fits, ItemsFit, MembersFit, after, alone, closed, constant, continued, ended, items, list,
+    listed, made, member, name, nested, quoted, read, scalar, skip_space, value, valued
+from Rattle.coilson.specs.Write use write
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair-list-back as Members-back, tree-Json-list-back as Items-back
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from native.Bool use eqb
+from native.List use length, length-append, take, take_left
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- A number's text alone is a number
+
+-- Two texts with the same end are the same if their fronts are.
+cancel : (front other rest : List ℕ) → front ++ rest ≡ other ++ rest → front ≡ other
+cancel [] [] rest is = refl
+cancel [] (c ∷ other) rest is = absurd (omega (ap length is, length-append other rest))
+cancel (c ∷ front) [] rest is = absurd (omega (ap length is, length-append front rest))
+cancel (c ∷ front) (d ∷ other) rest is =
+    let heads : c ≡ d = cc in
+    let tails : front ++ rest ≡ other ++ rest = cc in λ i. heads i ∷ cancel front other rest tails i
+
+-- It leaves an end of the text.
+abbrev Ending : (text rest : List ℕ) → Type 0
+Ending text rest = (front : List ℕ) × (text ≡ front ++ rest)
+
+ending-cons : (c : ℕ) (text rest : List ℕ) → Ending text rest → Ending (c ∷ text) rest
+ending-cons c text rest it = (c ∷ it.0, ap (λ text. c ∷ text) it.1)
+
+ending-trans : (a b c : List ℕ) → Ending a b → Ending b c → Ending a c
+ending-trans a b c first second = (first.0 ++ second.0,
+    first.1 ∙ ap (λ b. first.0 ++ b) second.1 ∙ sym (append_assoc first.0 second.0 c))
+
+skip_digits-ending : (text : List ℕ) → Ending text (skip_digits text)
+skip_digits-ending [] = ([], refl)
+skip_digits-ending (c ∷ rest) =
+    go (is_ascii_digit c) (ending-cons c rest (skip_digits rest) (skip_digits-ending rest))
+  where
+    go : (test : Bool)
+        → Ending (c ∷ rest) (skip_digits rest)
+        → Ending (c ∷ rest) (cond test (skip_digits rest) (c ∷ rest))
+    go true it = it
+    go false it = ([], refl)
+
+-- What a part leaves of a text that goes on, it leaves of the text alone.
+abbrev Local : (part : List ℕ → Option (List ℕ)) → Type 0
+Local part =
+    (front left rest : List ℕ) → part (front ++ rest) ≡ some (left ++ rest) → part front ≡ some left
+
+skip_digits-local : (front left rest : List ℕ)
+    → skip_digits (front ++ rest) ≡ left ++ rest
+    → skip_digits front ≡ left
+skip_digits-local [] [] rest is = refl
+skip_digits-local [] (c ∷ left) rest is =
+    absurd (omega (ap length is, length-skip_digits rest, length-append left rest))
+skip_digits-local (c ∷ front) left rest is =
+    go (is_ascii_digit c) (skip_digits-local front left rest) is
+  where
+    go : (test : Bool)
+        → (skip_digits (front ++ rest) ≡ left ++ rest → skip_digits front ≡ left)
+        → cond test (skip_digits (front ++ rest)) (c ∷ front ++ rest) ≡ left ++ rest
+        → cond test (skip_digits front) (c ∷ front) ≡ left
+    go true further is = further is
+    go false further is = cancel (c ∷ front) left rest is
+
+some-is : {A : Type 0} (a b : A) → some a ≡ some b → a ≡ b
+some-is a b is = cc
+
+-- A part that takes at least a byte can't leave all of the rest.
+too_much : (rest left : List ℕ) (it : Option (List ℕ))
+    → Rest (length rest) it
+    → it ≡ some (left ++ rest)
+    → ⊥
+too_much rest left none small is = cc
+too_much rest left (some it) small is =
+    omega (ap length (some-is it (left ++ rest) is), length-append left rest)
+
+after_digits-local : Local after_digits
+after_digits-local [] left rest is =
+    absurd (too_much rest left (after_digits rest) (after_digits-left rest) is)
+after_digits-local (c ∷ front) left rest is = go (is_ascii_digit c) is
+  where
+    go : (test : Bool)
+        → cond test (some (skip_digits (front ++ rest))) none ≡ some (left ++ rest)
+        → cond test (some (skip_digits front)) none ≡ some left
+    go true is = ap some (
+        skip_digits-local front left rest (some-is (skip_digits (front ++ rest)) (left ++ rest) is))
+    go false is = absurd cc
+
+after_whole-local : Local after_whole
+after_whole-local [] left rest is =
+    absurd (too_much rest left (after_whole rest) (after_whole-left rest) is)
+after_whole-local (c ∷ front) left rest is = go (eqb c 48) is
+  where
+    go : (test : Bool)
+        → cond test (some (front ++ rest)) (after_digits (c ∷ front ++ rest)) ≡ some (left ++ rest)
+        → cond test (some front) (after_digits (c ∷ front)) ≡ some left
+    go true is = ap some (cancel front left rest (some-is (front ++ rest) (left ++ rest) is))
+    go false is = after_digits-local (c ∷ front) left rest is
+
+-- A part that may take nothing leaves no more than there is.
+nothing-more : (rest left : List ℕ) (it : Option (List ℕ))
+    → Rest (suc (length rest)) it
+    → it ≡ some (left ++ rest)
+    → left ≡ []
+nothing-more rest left none small is = absurd cc
+nothing-more rest [] (some it) small is = refl
+nothing-more rest (c ∷ left) (some it) small is =
+    absurd (omega (ap length (some-is it (c ∷ left ++ rest) is), length-append left rest))
+
+after_fraction-local : Local after_fraction
+after_fraction-local [] left rest is =
+    ap some (sym (nothing-more rest left (after_fraction rest) (after_fraction-left rest) is))
+after_fraction-local (c ∷ front) left rest is = go (eqb c 46) is
+  where
+    go : (test : Bool)
+        → cond test (after_digits (front ++ rest)) (some (c ∷ front ++ rest)) ≡ some (left ++ rest)
+        → cond test (after_digits front) (some (c ∷ front)) ≡ some left
+    go true is = after_digits-local front left rest is
+    go false is =
+        ap some (cancel (c ∷ front) left rest (some-is (c ∷ front ++ rest) (left ++ rest) is))
+
+-- Digits after a sign. A sign alone has none, so what follows it can't be the rest.
+signed-local : Local λ text. after_digits (without_sign text)
+signed-local [] left rest is = absurd (
+    too_much rest left (after_digits (without_sign rest))
+      (go (after_digits (without_sign rest)) (after_digits-left (without_sign rest))) is)
+  where
+    go : (it : Option (List ℕ)) → Rest (length (without_sign rest)) it → Rest (length rest) it
+    go none small = record {}
+    go (some it) small = omega (length-without_sign rest)
+signed-local (c ∷ front) left rest is = go (eqb c 43 || eqb c 45) is
+  where
+    go : (test : Bool)
+        → after_digits (cond test (front ++ rest) (c ∷ front ++ rest)) ≡ some (left ++ rest)
+        → after_digits (cond test front (c ∷ front)) ≡ some left
+    go true is = after_digits-local front left rest is
+    go false is = after_digits-local (c ∷ front) left rest is
+
+after_exponent-local : Local after_exponent
+after_exponent-local [] left rest is =
+    ap some (sym (nothing-more rest left (after_exponent rest) (after_exponent-left rest) is))
+after_exponent-local (c ∷ front) left rest is = go (eqb c 69 || eqb c 101) is
+  where
+    go : (test : Bool)
+        → cond test (after_digits (without_sign (front ++ rest))) (some (c ∷ front ++ rest))
+          ≡ some (left ++ rest)
+        → cond test (after_digits (without_sign front)) (some (c ∷ front)) ≡ some left
+    go true is = signed-local front left rest is
+    go false is =
+        ap some (cancel (c ∷ front) left rest (some-is (c ∷ front ++ rest) (left ++ rest) is))
+
+without_minus-local : (front left rest : List ℕ)
+    → without_minus (front ++ rest) ≡ left ++ rest
+    → without_minus front ≡ left
+without_minus-local [] [] rest is = refl
+without_minus-local [] (c ∷ left) rest is =
+    absurd (omega (ap length is, length-without_minus rest, length-append left rest))
+without_minus-local (c ∷ front) left rest is = go (eqb c 45) is
+  where
+    go : (test : Bool)
+        → cond test (front ++ rest) (c ∷ front ++ rest) ≡ left ++ rest
+        → cond test front (c ∷ front) ≡ left
+    go true is = cancel front left rest is
+    go false is = cancel (c ∷ front) left rest is
+
+abbrev EndingOf : (text : List ℕ) → Option (List ℕ) → Type 0
+EndingOf _ none = Unit {0}
+EndingOf text (some rest) = Ending text rest
+
+after_digits-ending : (text : List ℕ) → EndingOf text (after_digits text)
+after_digits-ending [] = record {}
+after_digits-ending (c ∷ rest) =
+    pick (EndingOf (c ∷ rest)) (is_ascii_digit c) (some (skip_digits rest)) none
+      (ending-cons c rest (skip_digits rest) (skip_digits-ending rest)) (record {})
+
+after_fraction-ending : (text : List ℕ) → EndingOf text (after_fraction text)
+after_fraction-ending [] = ([], refl)
+after_fraction-ending (c ∷ rest) =
+    pick (EndingOf (c ∷ rest)) (eqb c 46) (after_digits rest) (some (c ∷ rest))
+      (further (after_digits rest) (after_digits-ending rest)) ([], refl)
+  where
+    further : (it : Option (List ℕ)) → EndingOf rest it → EndingOf (c ∷ rest) it
+    further none is = record {}
+    further (some left) is = ending-cons c rest left is
+
+without_sign-ending : (text : List ℕ) → Ending text (without_sign text)
+without_sign-ending [] = ([], refl)
+without_sign-ending (c ∷ rest) =
+    pick (Ending (c ∷ rest)) (eqb c 43 || eqb c 45) rest (c ∷ rest) ([ c ], refl) ([], refl)
+
+after_exponent-ending : (text : List ℕ) → EndingOf text (after_exponent text)
+after_exponent-ending [] = ([], refl)
+after_exponent-ending (c ∷ rest) =
+    pick (EndingOf (c ∷ rest)) (eqb c 69 || eqb c 101) (after_digits (without_sign rest))
+      (some (c ∷ rest))
+      (further (after_digits (without_sign rest)) (after_digits-ending (without_sign rest)))
+      ([], refl)
+  where
+    further : (it : Option (List ℕ)) → EndingOf (without_sign rest) it → EndingOf (c ∷ rest) it
+    further none is = record {}
+    further (some left) is =
+        ending-cons c rest left
+          (ending-trans rest (without_sign rest) left (without_sign-ending rest) is)
+
+after_whole-ending : (text : List ℕ) → EndingOf text (after_whole text)
+after_whole-ending [] = record {}
+after_whole-ending (c ∷ rest) =
+    pick (EndingOf (c ∷ rest)) (eqb c 48) (some rest) (after_digits (c ∷ rest)) ([ c ], refl)
+      (after_digits-ending (c ∷ rest))
+
+without_minus-ending : (text : List ℕ) → Ending text (without_minus text)
+without_minus-ending [] = ([], refl)
+without_minus-ending (c ∷ rest) =
+    pick (Ending (c ∷ rest)) (eqb c 45) rest (c ∷ rest) ([ c ], refl) ([], refl)
+
+then-is : (next : List ℕ → Option (List ℕ)) (it : Option (List ℕ)) (rest : List ℕ)
+    → then next it ≡ some rest
+    → (middle : List ℕ) × (it ≡ some middle) × (next middle ≡ some rest)
+then-is next none rest is = absurd cc
+then-is next (some middle) rest is = (middle, refl, is)
+
+-- The part of a text that is read as a number is one.
+number-alone : (text rest : List ℕ)
+    → after_number text ≡ some rest
+    → (front : List ℕ) × (text ≡ front ++ rest) × IsNumber front
+number-alone text rest is =
+    let unsigned = without_minus text in
+    let exponent = then-is after_exponent (then after_fraction (after_whole unsigned)) rest is in
+    let fraction = then-is after_fraction (after_whole unsigned) exponent.0 exponent.1 in
+    let third : Ending exponent.0 rest =
+      subst (EndingOf exponent.0) exponent.2 (after_exponent-ending exponent.0) in
+    let second : Ending fraction.0 rest =
+      ending-trans fraction.0 exponent.0 rest
+        (subst (EndingOf fraction.0) fraction.2 (after_fraction-ending fraction.0)) third in
+    let first : Ending unsigned rest =
+      ending-trans unsigned fraction.0 rest
+        (subst (EndingOf unsigned) fraction.1 (after_whole-ending unsigned)) second in
+    let whole : Ending text rest =
+      ending-trans text unsigned rest (without_minus-ending text) first in
+    let minus-is : without_minus whole.0 ≡ first.0 =
+      without_minus-local whole.0 first.0 rest (ap without_minus (sym whole.1) ∙ first.1) in
+    let whole-is : after_whole first.0 ≡ some second.0 =
+      after_whole-local first.0 second.0 rest
+        (ap after_whole (sym first.1) ∙ fraction.1 ∙ ap some second.1) in
+    let fraction-is : after_fraction second.0 ≡ some third.0 =
+      after_fraction-local second.0 third.0 rest
+        (ap after_fraction (sym second.1) ∙ fraction.2 ∙ ap some third.1) in
+    let exponent-is : after_exponent third.0 ≡ some [] =
+      after_exponent-local third.0 [] rest (ap after_exponent (sym third.1) ∙ exponent.2) in
+    (whole.0, whole.1,
+      ap (λ it. then after_exponent (then after_fraction (after_whole it))) minus-is
+        ∙ ap (λ it. then after_exponent (then after_fraction it)) whole-is
+        ∙ ap (then after_exponent) fraction-is
+        ∙ exponent-is)
+
+-- ---- Trees
+
+abbrev All : {A : Type 0} (P : A → Type 0) → Option (A × List ℕ) → Type 0
+All P none = Unit {0}
+All P (some it) = P it.0
+
+abbrev Each : {A : Type 0} (P : A → Type 0) → List A → Type 0
+Each P [] = Unit {0}
+Each P (first ∷ rest) = P first × Each P rest
+
+pub read_number-is_number : (text : List ℕ) → All IsNumber (read_number text)
+read_number-is_number text = go (after_number text) (number-alone text)
+  where
+    go : (it : Option (List ℕ))
+        → ((rest : List ℕ)
+            → it ≡ some rest
+            → (front : List ℕ) × (text ≡ front ++ rest) × IsNumber front)
+        → All IsNumber (split text it)
+    go none alone = record {}
+    go (some rest) alone =
+        let it = alone rest refl in
+        let size : length text - length rest ≡ length it.0 =
+          omega (ap length it.1, length-append it.0 rest) in
+        let same : it.0 ≡ take (length text - length rest) text =
+          sym (
+            ap (λ size. take size text) size
+            ∙ ap (take (length it.0)) it.1
+            ∙ take_left it.0 rest) in
+        subst IsNumber same it.2
+
+made-all : {A B : Type 0} (P : A → Type 0) (Q : B → Type 0) (make : A → B)
+    → ((a : A) → P a → Q (make a))
+    → (it : Option (A × List ℕ)) → All P it
+    → All Q (made make it)
+made-all P Q make keeps none all = record {}
+made-all P Q make keeps (some it) all = keeps it.0 all
+
+all-any : {A : Type 0} (it : Option (A × List ℕ)) → All (λ (_ : A). Unit {0}) it
+all-any none = record {}
+all-any (some _) = record {}
+
+constant-all :
+    (P : Json → Type 0) (json : Json) (it : Option (List ℕ)) → P json → All P (constant json it)
+constant-all P json none is = record {}
+constant-all P json (some _) is = is
+
+scalar-fits : (depth : ℕ) (text : List ℕ) → All (Fits depth) (scalar text)
+scalar-fits depth [] = record {}
+scalar-fits depth (c ∷ rest) =
+    let P = All (Fits depth) in
+    pick P (eqb c 110) _ _
+      (constant-all (Fits depth) Null (after [ 117, 108, 108 ] rest) (record {}))
+      (pick P (eqb c 116) _ _
+        (constant-all (Fits depth) (Truth true) (after [ 114, 117, 101 ] rest) (record {}))
+        (pick P (eqb c 102) _ _
+          (constant-all (Fits depth) (Truth false) (after [ 97, 108, 115, 101 ] rest) (record {}))
+          (pick P (eqb c 34) _ _
+            (made-all (λ _. Unit {0}) (Fits depth) String (λ _ _. record {}) (quoted rest)
+              (all-any (quoted rest)))
+            (made-all IsNumber (Fits depth) (λ text. Number (record { text = text })) (λ _ is. is)
+              (read_number (c ∷ rest)) (read_number-is_number (c ∷ rest))))))
+
+mod _ {A : Type 0} (P : A → Type 0) (close : ℕ) where
+  listed-all : (first : A) (more : List ℕ → Option (List A × List ℕ))
+      → P first
+      → ((text : List ℕ) → All (Each P) (more text))
+      → (text : List ℕ) → All (Each P) (listed close first more text)
+  listed-all first more is more-all [] = record {}
+  listed-all first more is more-all (c ∷ rest) =
+      pick (All (Each P)) (eqb c 44) (made (λ items. first ∷ items) (more rest)) _
+        (made-all (Each P) (Each P) (λ items. first ∷ items) (λ _ all. (is, all)) (more rest)
+          (more-all rest))
+        (pick (All (Each P)) (eqb c close) (some ([ first ], rest)) none (is, record {})
+          (record {}))
+
+  continued-all : (more : List ℕ → Option (List A × List ℕ)) (it : Option (A × List ℕ))
+      → ((text : List ℕ) → All (Each P) (more text))
+      → All P it
+      → All (Each P) (continued close more it)
+  continued-all more none more-all all = record {}
+  continued-all more (some it) more-all all = listed-all it.0 more all more-all (skip_space it.1)
+
+  items-all : (item : List ℕ → Option (A × List ℕ))
+      → ((text : List ℕ) → All P (item text))
+      → (fuel : ℕ) (text : List ℕ) → All (Each P) (items close item fuel text)
+  items-all item item-all zero text = record {}
+  items-all item item-all (suc fuel) text =
+      continued-all (items close item fuel) (item text) (items-all item item-all fuel)
+        (item-all text)
+
+  list-all : (item : List ℕ → Option (A × List ℕ))
+      → ((text : List ℕ) → All P (item text))
+      → (text : List ℕ) → All (Each P) (list close item text)
+  list-all item item-all text =
+      go (after [ close ] (skip_space text)) (items-all item item-all (length text) text)
+    where
+      go : (it : Option (List ℕ))
+          → All (Each P) (items close item (length text) text)
+          → All (Each P) (closed it (items close item (length text) text))
+      go none all = all
+      go (some _) all = record {}
+
+items-fit :
+    (depth : ℕ) (list : List Json) → Each (Fits depth) list → ItemsFit depth (Items-back list)
+items-fit depth [] all = record {}
+items-fit depth (_ ∷ rest) all = (all.0, items-fit depth rest all.1)
+
+members-fit : (depth : ℕ) (list : List (List ℕ × Json))
+    → Each (λ it. Fits depth it.1) list
+    → MembersFit depth (Members-back list)
+members-fit depth [] all = record {}
+members-fit depth (_ ∷ rest) all = (all.0, members-fit depth rest all.1)
+
+member-fits : (depth : ℕ)
+    → ((text : List ℕ) → All (Fits depth) (value depth text))
+    → (text : List ℕ) → All (λ (it : List ℕ × Json). Fits depth it.1) (member (value depth) text)
+member-fits depth value-all text = go (name text)
+  where
+    go : (it : Option (List ℕ × List ℕ))
+        → All (λ (it : List ℕ × Json). Fits depth it.1) (valued (value depth) it)
+    go none = record {}
+    go (some it) =
+        made-all (Fits depth) (λ (it : List ℕ × Json). Fits depth it.1) (λ json. (it.0, json))
+          (λ _ is. is) (value depth it.1) (value-all it.1)
+
+nested-fits : (depth : ℕ)
+    → ((text : List ℕ) → All (Fits depth) (value depth text))
+    → (text : List ℕ) → All (Fits (suc depth)) (nested (value depth) text)
+nested-fits depth value-all [] = record {}
+nested-fits depth value-all (c ∷ rest) =
+    pick (All (Fits (suc depth))) (eqb c 91) _ _
+      (made-all (Each (Fits depth)) (Fits (suc depth)) (λ list. Array (Items-back list))
+        (items-fit depth) (list 93 (value depth) rest)
+        (list-all (Fits depth) 93 (value depth) value-all rest))
+      (pick (All (Fits (suc depth))) (eqb c 123) _ _
+        (made-all (Each λ (it : List ℕ × Json). Fits depth it.1) (Fits (suc depth))
+          (λ list. Object (Members-back list)) (members-fit depth)
+          (list 125 (member (value depth)) rest)
+          (list-all (λ (it : List ℕ × Json). Fits depth it.1) 125 (member (value depth))
+            (member-fits depth value-all) rest))
+        (scalar-fits (suc depth) (c ∷ rest)))
+
+pub value-fits : (depth : ℕ) (text : List ℕ) → All (Fits depth) (value depth text)
+value-fits zero text = scalar-fits zero (skip_space text)
+value-fits (suc depth) text = nested-fits depth (value-fits depth) (skip_space text)
+
+pub read-fits :
+    (depth : ℕ) (text : List ℕ) (json : Json) → read depth text ≡ some json → Fits depth json
+read-fits depth text json is = go (value depth text) (value-fits depth text) is
+  where
+    ended-is : (it : Json) (rest : List ℕ) → ended it rest ≡ some json → it ≡ json
+    ended-is it [] is = cc
+    ended-is it (_ ∷ _) is = absurd cc
+
+    go :
+        (it : Option (Json × List ℕ)) → All (Fits depth) it → alone it ≡ some json → Fits depth json
+    go none all is = absurd cc
+    go (some it) all is = subst (Fits depth) (ended-is it.0 (skip_space it.1) is) all
+
+-- Whatever was read is read again from what is written of it.
+pub read-write-read : (depth : ℕ) (text : List ℕ) (json : Json)
+    → read depth text ≡ some json
+    → read depth (write json) ≡ some json
+read-write-read depth text json is = read-write depth json (read-fits depth text json is)

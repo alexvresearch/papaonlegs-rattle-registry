@@ -1,0 +1,113 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+pub mod Loops
+pub mod Sizes
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Rattle.coilson.crate.invariants.Loops use
+    InArray, InObject, InString, ItemsFitIn, MembersFitIn, OutArray, OutObject, OutString,
+    SameItems, SameMembers
+from Rattle.coilson.crate.invariants.Sizes use size
+from Rattle.coilson.specs.Find use last, seen as found_before
+from Rattle.coilson.specs.Number use skip_digits
+from Rattle.coilson.specs.Read use skip_space
+from Rattle.coilson.types use tree-Json as Json, tree-Json-Object-pair-list-back as Members-back
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from std.List use List, ◌++◌
+from std.Option use none
+from std.Path use ◌≡◌
+use Rattle.coilson.crate.given {𝓁} as given
+
+abbrev pub number-skip_digits : given.number-skip_digits-given
+number-skip_digits = record {
+  loop-rest = λ now. skip_digits now.rest.now ≡ skip_digits now.text.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub read-skip_space : given.read-skip_space-given
+read-skip_space = record {
+  loop-rest = λ now. skip_space now.rest.now ≡ skip_space now.text.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub read-string : given.read-string-given
+read-string = record {
+  loop-left = λ now. InString now.text.now now.bytes now.left.now;
+  loop-left-measure = λ now. length now.left;
+}
+
+abbrev pub read-array : given.read-array-given
+read-array = record {
+  items = λ now. InArray now.depth now.text.now now.items now.left.now;
+  items-measure = λ now. length now.left;
+}
+
+abbrev pub read-object : given.read-object-given
+read-object = record {
+  members = λ now. InObject now.depth now.text.now now.members now.left.now;
+  members-measure = λ now. length now.left;
+}
+
+-- A value opens a list in a shorter text, and a list reads a value in the same text.
+abbrev pub read-value-size : RefValue (List ℕ) → ℕ → ℕ
+read-value-size text _ = 2 * length text.now
+
+abbrev pub read-array-size : RefValue (List ℕ) → ℕ → ℕ
+read-array-size text _ = 2 * length text.now + 1
+
+abbrev pub read-object-size : RefValue (List ℕ) → ℕ → ℕ
+read-object-size text _ = 2 * length text.now + 1
+
+abbrev pub tree-Json-impl-Drop-drop-size : Json → ℕ
+tree-Json-impl-Drop-drop-size = size
+
+-- What is found in the members that are left, after what was found before, is what is found in them all.
+abbrev pub tree-impl-Json-get : given.tree-impl-Json-get-given
+tree-impl-Json-get = record {
+  loop-key = λ now.
+      last now.name.now (found_before now.found) (Members-back now.key-iterator)
+      ≡ last now.name.now none (Members-back now.members.now);
+}
+
+abbrev pub tree-impl-Clone-for-Json-clone-size : RefValue Json → ℕ
+tree-impl-Clone-for-Json-clone-size self = size self.now
+
+abbrev pub tree-impl-Clone-for-Json-clone : given.tree-impl-Clone-for-Json-clone-given
+tree-impl-Clone-for-Json-clone = record {
+  member = λ now.
+      (now.clones ++ now.member-iterator ≡ now.members.now)
+      × MembersFitIn now.member-iterator now.members.now;
+}
+
+abbrev pub tree-impl-PartialEq-for-Json-eq-size : RefValue Json → RefValue Json → ℕ
+tree-impl-PartialEq-for-Json-eq-size self _ = size self.now
+
+abbrev pub tree-impl-PartialEq-for-Json-eq : given.tree-impl-PartialEq-for-Json-eq-given
+tree-impl-PartialEq-for-Json-eq = record {
+  items = λ now.
+      SameItems now.left.now now.right.now now.left-2.now now.right-2.now
+      × ItemsFitIn now.left.now now.left-2.now;
+  items-measure = λ now. length now.left;
+  members = λ now.
+      SameMembers now.left.now now.right.now now.left-2.now now.right-2.now
+      × MembersFitIn now.left.now now.left-2.now;
+  members-measure = λ now. length now.left;
+}
+
+abbrev pub write-put-size : RefValue Json → MutValue (List ℕ) → ℕ
+write-put-size json _ = size json.now
+
+abbrev pub write-put : given.write-put-given
+write-put = record {
+  loop-item = λ now.
+      OutArray now.args.text.old now.text.old now.is_first now.items.now now.item-iterator
+      × ItemsFitIn now.item-iterator now.items.now;
+  loop-name = λ now.
+      OutObject now.args.text.old now.text.old now.is_first now.members.now now.name-iterator
+      × MembersFitIn now.name-iterator now.members.now;
+}
+
+abbrev pub write-put_string : given.write-put_string-given
+write-put_string = record {
+  loop-byte = λ now. OutString now.args.text.old now.text.old now.string.now now.byte-iterator;
+}

@@ -1,0 +1,13 @@
+"""Vendored from https://github.com/iluebbe/coilson — see PROVENANCE.md.
+
+Upstream keeps its MODULE.bazel at the repository root with the library in a
+`coilson/` subdirectory. Only that subdirectory is vendored here, so this file
+stands in for the root one and the library target is `@coilson//:coilson`.
+"""
+
+module(
+    name = "coilson",
+    version = "0.1.2",
+)
+
+bazel_dep(name = "rattle")

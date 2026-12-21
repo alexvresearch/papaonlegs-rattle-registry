@@ -1,0 +1,36 @@
+"""The registry's own tooling. This file is not part of the registry data.
+
+A Bazel registry is a directory of static JSON served over HTTP; consumers fetch
+`modules/<name>/<version>/MODULE.bazel` and never look at this one. It is here so
+that `bazel run //tools/validate` works inside a checkout.
+"""
+
+module(
+    name = "rattle_registry_tools",
+    version = "0.0.0",
+)
+
+# Rattle publishes no versioned releases and a fresh clone has no compiler until
+# ./bootstrap.sh has run, so this has to be a local checkout.
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
+
+# The registry's own modules, resolved through the registry itself. The tooling
+# that checks these entries is built from them, which is a pleasing amount of
+# self-reference but also the strongest smoke test available: if an entry here is
+# wrong, the validator will not build.
+bazel_dep(name = "rattle_crypto", version = "0.3.0")
+bazel_dep(name = "rattle_tar", version = "0.2.0")
+bazel_dep(name = "rattle_gzip", version = "0.1.0")
+
+# Verified JSON, vendored — see third_party/coilson/PROVENANCE.md for why it is
+# not a registry entry (upstream publishes tags but no release assets, and this
+# registry does not point at auto-generated archives).
+bazel_dep(name = "coilson", version = "0.1.2")
+local_path_override(
+    module_name = "coilson",
+    path = "third_party/coilson",
+)

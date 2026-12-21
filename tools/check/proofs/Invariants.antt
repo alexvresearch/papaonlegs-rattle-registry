@@ -1,0 +1,86 @@
+from RattleGenerated.Prelude use ThisTarget, ◌≡◌
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.registry_check.crate.given {𝓁} use
+    after-given, integrity_of-given, integrity_well_formed-given, joined-given, listed-given,
+    matches_at-given, module_decl-given, owned-given, parse_versions-given, quoted-given,
+    range_copy-given, starlark_string-given
+from native.List use length
+
+abbrev pub owned : owned-given
+owned = record {
+  loop-i = λ now. now.i ≤ length now.args.from.now;
+  loop-i-measure = λ now. length now.args.from - now.i;
+}
+
+abbrev pub parse_versions : parse_versions-given
+parse_versions = record {
+  loop-i = λ now. now.i ≤ length now.items.now;
+  loop-i-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub listed : listed-given
+listed = record {
+  loop-i = λ now. now.i ≤ length now.args.haystack.now;
+  loop-i-measure = λ now. length now.args.haystack - now.i;
+}
+
+abbrev pub matches_at : matches_at-given
+matches_at = record {
+  loop-i = λ now. (now.i ≤ length now.args.needle.now) × (now.args.at + length now.args.needle.now ≤ length now.args.text.now);
+  loop-i-measure = λ now. length now.args.needle - now.i;
+}
+
+abbrev pub after : after-given
+after = record {
+  loop-i = λ now. (now.i ≤ length now.args.text.now) × (now.at ≤ length now.args.text.now);
+  loop-i-measure = λ now. length now.args.text - now.i;
+}
+
+abbrev pub quoted : quoted-given
+quoted = record {
+  loop-i = λ now. now.i ≤ length now.args.text.now;
+  loop-i-measure = λ now. length now.args.text - now.i;
+}
+
+abbrev pub starlark_string : starlark_string-given
+starlark_string = record {
+  loop-at = λ now. (now.at ≤ length now.args.text.now) × (now.guard ≤ 64);
+  loop-at-measure = λ now. (length now.args.text - now.at) + (64 - now.guard);
+}
+
+abbrev pub module_decl : module_decl-given
+module_decl = record {
+  loop-i = λ now. (now.i ≤ length now.args.text.now) × (now.close ≤ length now.args.text.now) × (now.depth ≤ length now.args.text.now);
+  loop-i-measure = λ now. length now.args.text - now.i;
+}
+
+abbrev pub range_copy : range_copy-given
+range_copy = record {
+  loop-i = λ now. (now.i ≤ now.end) × (now.end ≤ length now.args.text.now);
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub integrity_of : integrity_of-given
+integrity_of = record {
+  loop-i = λ now. now.i ≤ 7;
+  loop-i-measure = λ now. 7 - now.i;
+  loop-j = λ now. now.j ≤ length now.encoded;
+  loop-j-measure = λ now. length now.encoded - now.j;
+}
+
+abbrev pub joined : joined-given
+joined = record {
+  loop-i = λ now. now.i ≤ length now.args.prefix.now;
+  loop-i-measure = λ now. length now.args.prefix - now.i;
+  loop-j = λ now. now.j ≤ length now.args.name.now;
+  loop-j-measure = λ now. length now.args.name - now.j;
+}
+
+abbrev pub integrity_well_formed : integrity_well_formed-given
+integrity_well_formed = record {
+  loop-i = λ now. now.i ≤ 7;
+  loop-i-measure = λ now. 7 - now.i;
+  loop-j = λ now. now.j ≤ length now.args.integrity.now;
+  loop-j-measure = λ now. length now.args.integrity - now.j;
+}

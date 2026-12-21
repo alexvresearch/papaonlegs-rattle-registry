@@ -1,0 +1,137 @@
+-- What a value is, by how its text starts, and what reading a number gives.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.coilson.crate.proofs.ShorterLaws use length-skip_digits, length-skip_space
+from Rattle.coilson.specs.Number use
+    IsNumber, after_digits, after_number, read as read_number, skip_digits, split
+from Rattle.coilson.specs.Read use list, made, member, nested, quoted, scalar, skip_space, value
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair-list-back as Members-back, tree-Json-list-back as Items-back
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from native.Bool use eqb
+from native.List use length, take, take-length
+from std.Bool use false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Values
+
+pub value-null : (depth : ℕ) (text rest : List ℕ)
+    → skip_space text ≡ 110 ∷ 117 ∷ 108 ∷ 108 ∷ rest
+    → value depth text ≡ some (Null, rest)
+value-null zero text rest is = ap scalar is
+value-null (suc depth) text rest is = ap (nested (value depth)) is
+
+pub value-true : (depth : ℕ) (text rest : List ℕ)
+    → skip_space text ≡ 116 ∷ 114 ∷ 117 ∷ 101 ∷ rest
+    → value depth text ≡ some (Truth true, rest)
+value-true zero text rest is = ap scalar is
+value-true (suc depth) text rest is = ap (nested (value depth)) is
+
+pub value-false : (depth : ℕ) (text rest : List ℕ)
+    → skip_space text ≡ 102 ∷ 97 ∷ 108 ∷ 115 ∷ 101 ∷ rest
+    → value depth text ≡ some (Truth false, rest)
+value-false zero text rest is = ap scalar is
+value-false (suc depth) text rest is = ap (nested (value depth)) is
+
+pub value-string : (depth : ℕ) (text rest : List ℕ)
+    → skip_space text ≡ 34 ∷ rest
+    → value depth text ≡ made String (quoted rest)
+value-string zero text rest is = ap scalar is
+value-string (suc depth) text rest is = ap (nested (value depth)) is
+
+pub value-array : (depth : ℕ) (text rest : List ℕ)
+    → ¬ (depth ≡ 0)
+    → skip_space text ≡ 91 ∷ rest
+    → value depth text ≡ made (λ items. Array (Items-back items)) (list 93 (value (depth - 1)) rest)
+value-array zero text rest some-left is = absurd (some-left refl)
+value-array (suc depth) text rest some-left is =
+    let same : depth ≡ suc depth - 1 = omega in
+    ap (nested (value depth)) is
+    ∙ ap (λ it. made (λ items. Array (Items-back items)) (list 93 (value it) rest)) same
+
+pub value-object : (depth : ℕ) (text rest : List ℕ)
+    → ¬ (depth ≡ 0)
+    → skip_space text ≡ 123 ∷ rest
+    → value depth text
+      ≡ made (λ items. Object (Members-back items)) (list 125 (member (value (depth - 1))) rest)
+value-object zero text rest some-left is = absurd (some-left refl)
+value-object (suc depth) text rest some-left is =
+    let same : depth ≡ suc depth - 1 = omega in
+    ap (nested (value depth)) is
+    ∙ ap (λ it. made (λ items. Object (Members-back items)) (list 125 (member (value it)) rest))
+        same
+
+-- A number starts with a minus or a digit.
+number-first : (c : ℕ) (rest : List ℕ) (it : List ℕ × List ℕ)
+    → read_number (c ∷ rest) ≡ some it
+    → (eqb c 45 || is_ascii_digit c) ≡ true
+number-first c rest it is = grind
+
+scalar-number : (text : List ℕ) (it : List ℕ × List ℕ)
+    → read_number text ≡ some it
+    → scalar text ≡ some (Number (record { text = it.0 }), it.1)
+scalar-number [] it is = absurd (cc only is)
+scalar-number (c ∷ rest) it is = grind only (is, number-first c rest it is)
+
+nested-number : (inner : List ℕ → Option (Json × List ℕ)) (text : List ℕ) (it : List ℕ × List ℕ)
+    → read_number text ≡ some it
+    → nested inner text ≡ some (Number (record { text = it.0 }), it.1)
+nested-number inner [] it is = absurd (cc only is)
+nested-number inner (c ∷ rest) it is =
+    grind only (number-first c rest it is, scalar-number (c ∷ rest) it is)
+
+pub value-number : (depth : ℕ) (text : List ℕ) (it : List ℕ × List ℕ)
+    → read_number (skip_space text) ≡ some it
+    → value depth text ≡ some (Number (record { text = it.0 }), it.1)
+value-number zero text it is = scalar-number (skip_space text) it is
+value-number (suc depth) text it is = nested-number (value depth) (skip_space text) it is
+
+-- What opens a list is shorter than the text, and by enough that the two sizes fall.
+pub opened-smaller : (text rest : List ℕ) (c : ℕ)
+    → skip_space text ≡ c ∷ rest
+    → 2 * length rest + 1 < 2 * length text
+opened-smaller text rest c is = omega only (ap length is, length-skip_space text)
+
+-- ---- Numbers
+
+pub digits-some : (text : List ℕ)
+    → length (skip_digits text) < length text
+    → after_digits text ≡ some (skip_digits text)
+digits-some [] shorter = absurd omega
+digits-some (c ∷ rest) shorter = grind
+
+pub digits-none :
+    (text : List ℕ) → length text ≤ length (skip_digits text) → after_digits text ≡ none
+digits-none [] longer = refl
+digits-none (c ∷ rest) longer = grind (length-skip_digits rest)
+
+-- A number is all of the text if nothing follows it.
+pub number-whole : (text front rest : List ℕ)
+    → read_number text ≡ some (front, rest)
+    → eqb (length rest) 0 ≡ true
+    → (front ≡ text) × IsNumber text
+number-whole text front rest is nothing-left = go (after_number text) refl
+  where
+    go : (after : Option (List ℕ)) → after_number text ≡ after → (front ≡ text) × IsNumber text
+    go none after-is = absurd (cc only (sym (ap (split text) after-is) ∙ is))
+    go (some more) after-is =
+        let same : some (take (length text - length more) text, more) ≡ some (front, rest) =
+          sym (ap (split text) after-is) ∙ is in
+        let more-is : more ≡ rest = cc only same in
+        let empty : rest ≡ [] = grind only nothing-left in
+        let none-left : more ≡ [] = more-is ∙ empty in
+        let all : length text - length more ≡ length text = omega only (ap length none-left) in
+        (cc only same ∙ ap (λ size. take size text) all ∙ take-length text,
+          after-is ∙ ap some none-left)
+
+pub number-not_whole : (text front rest : List ℕ)
+    → read_number text ≡ some (front, rest)
+    → eqb (length rest) 0 ≡ false
+    → ¬ (IsNumber text)
+number-not_whole text front rest is more is-number =
+    let same : some (take (length text - 0) text, []) ≡ some (front, rest) =
+      sym (ap (split text) is-number) ∙ is in
+    let empty : rest ≡ [] = cc only same in absurd (grind only (more, empty))

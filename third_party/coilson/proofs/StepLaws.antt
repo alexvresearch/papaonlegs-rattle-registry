@@ -1,0 +1,334 @@
+-- What one round of each loop in `read.rt` keeps, from what its code knows.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.coilson.crate.invariants.Loops use InString, filled, prepended
+from Rattle.coilson.crate.proofs.LoopLaws use
+    ListIsUtf8-append, MemberListIsUtf8-append, filled-item, filled-no_item, onto-onto,
+    prepended-cons, quoted-escape, quoted-plain
+from Rattle.coilson.crate.proofs.ShorterLaws use Left, escape-left, length-skip_space, pick
+from Rattle.coilson.specs.Read use
+    AreUtf8, Gives, ListIsUtf8, MemberListIsUtf8, after, closed, escape, four_digits, list, listed,
+    made, member, name, onto, quoted, seen, skip_space, unicode, valued
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.core.specs.Text.Utf8 use IsScalar, IsUtf8, encode
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub peeled :
+    (text rest : List ℕ) (c : ℕ) → text ≡ c ∷ drop 1 text → drop 1 text ≡ rest → text ≡ c ∷ rest
+peeled text rest c starts rest-is = starts ∙ ap (λ it. c ∷ it) rest-is
+
+-- The same, after the spaces of a text.
+pub starts-with : (text skipped rest : List ℕ) (c d : ℕ)
+    → skipped ≡ skip_space text
+    → skipped ≡ c ∷ drop 1 skipped
+    → c ≡ d
+    → drop 1 skipped ≡ rest
+    → skip_space text ≡ d ∷ rest
+starts-with text skipped rest c d is starts c-is rest-is = sym is ∙ starts ∙ λ i. c-is i ∷ rest-is i
+
+-- ---- Strings
+
+pub string-escape : (text bytes left rest more next : List ℕ) (character : ℕ)
+    → left ≡ 92 ∷ rest
+    → escape rest ≡ some (character, more)
+    → next ≡ bytes ++ encode character
+    → InString text bytes left
+    → InString text next more
+string-escape text bytes left rest more next character left-is is next-is before =
+    ap (λ it. onto it (quoted more)) next-is
+    ∙ sym (onto-onto bytes (encode character) (quoted more))
+    ∙ ap (onto bytes) (sym (quoted-escape rest (character, more) is))
+    ∙ ap (λ it. onto bytes (quoted it)) (sym left-is)
+    ∙ before
+
+pub string-plain : (text bytes left rest next : List ℕ) (c : ℕ)
+    → left ≡ c ∷ rest
+    → ¬ (c ≡ 34)
+    → ¬ (c ≡ 92)
+    → 32 ≤ c
+    → next ≡ bytes ++ [ c ]
+    → InString text bytes left
+    → InString text next rest
+string-plain text bytes left rest next c left-is no-end no-escape no-control next-is before =
+    let is-no_end : eqb c 34 ≡ false = grind only no-end in
+    let is-no_escape : eqb c 92 ≡ false = grind only no-escape in
+    let is-no_control : ltb c 32 ≡ false = grind only no-control in
+    ap (λ it. onto it (quoted rest)) next-is
+    ∙ sym (onto-onto bytes [ c ] (quoted rest))
+    ∙ ap (onto bytes) (sym (quoted-plain c rest is-no_end is-no_escape is-no_control))
+    ∙ ap (λ it. onto bytes (quoted it)) (sym left-is)
+    ∙ before
+
+pub escape-shorter : (left rest more : List ℕ) (character : ℕ)
+    → left ≡ 92 ∷ rest
+    → escape rest ≡ some (character, more)
+    → length more < length left
+escape-shorter left rest more character left-is is =
+    let shorter : length more < length rest = subst (Left (length rest)) is (escape-left rest) in
+    omega only (shorter, ap length left-is)
+
+-- ---- Lists
+
+-- It isn't an empty list if no bracket closes it at once.
+pub no-bracket : (close : ℕ) (text : List ℕ) → length text < 1 → after [ close ] text ≡ none
+no-bracket close [] small = refl
+no-bracket close (c ∷ rest) small = absurd omega
+
+pub other-byte : (close c : ℕ) (text rest : List ℕ)
+    → text ≡ c ∷ rest
+    → ¬ (c ≡ close)
+    → after [ close ] text ≡ none
+other-byte close c text rest is other =
+    let no : eqb c close ≡ false = grind only other in
+    ap (after [ close ]) is ∙ ap (λ test. cond test (some rest) none) no
+
+abbrev FirstIs : {A : Type 0} (first : A) → Option (List A × List ℕ) → Type 0
+FirstIs first none = Unit {0}
+FirstIs {A = A} first (some it) = (back : List A) × (it.0 ≡ first ∷ back)
+
+mod _ {A : Type 0} (close : ℕ) (item : List ℕ → Option (A × List ℕ))
+    (item-left : (text : List ℕ) → Left (length text) (item text)) where
+  abbrev pub Open : (text : List ℕ) (all : List A) (left : List ℕ) → Type 0
+  Open text all left = prepended all (filled close item left) ≡ filled close item text
+
+  pub list-not_closed : (text : List ℕ)
+      → after [ close ] (skip_space text) ≡ none
+      → list close item text ≡ filled close item text
+  list-not_closed text is = ap (λ it. closed it (filled close item text)) is
+
+  first-made :
+      (first : A) (it : Option (List A × List ℕ)) → FirstIs first (made (λ back. first ∷ back) it)
+  first-made first none = record {}
+  first-made first (some it) = (it.0, refl)
+
+  listed-first : (first : A) (more : List ℕ → Option (List A × List ℕ)) (text : List ℕ)
+      → FirstIs first (listed close first more text)
+  listed-first first more [] = record {}
+  listed-first first more (c ∷ rest) =
+      pick (FirstIs first) (eqb c 44) (made (λ back. first ∷ back) (more rest))
+        (cond (eqb c close) (some ([ first ], rest)) none) (first-made first (more rest))
+        (pick (FirstIs first) (eqb c close) (some ([ first ], rest)) none ([], refl) (record {}))
+
+  -- A comma, and one item more.
+  pub one-more : (text left rest more : List ℕ) (all next : List A) (first : A)
+      → item left ≡ some (first, rest)
+      → skip_space rest ≡ 44 ∷ more
+      → next ≡ all ++ [ first ]
+      → Open text all left
+      → Open text next more
+  one-more text left rest more all next first is comma next-is so-far =
+      ap (λ it. prepended it (filled close item more)) next-is
+      ∙ sym (prepended-cons all first (filled close item more))
+      ∙ ap (λ it. prepended all (listed close first (filled close item) it)) (sym comma)
+      ∙ ap (prepended all) (sym (filled-item close item item-left left rest first is))
+      ∙ so-far
+
+  pub last-one : (text left rest more : List ℕ) (all next : List A) (first : A)
+      → ¬ (close ≡ 44)
+      → item left ≡ some (first, rest)
+      → skip_space rest ≡ close ∷ more
+      → next ≡ all ++ [ first ]
+      → Open text all left
+      → filled close item text ≡ some (next, more)
+  last-one text left rest more all next first other is end next-is so-far =
+      let no-comma : eqb close 44 ≡ false = grind only other in
+      let itself : eqb close close ≡ true = grind in
+      let one : listed close first (filled close item) (close ∷ more) ≡ some ([ first ], more) =
+        λ i.
+          cond (no-comma i) (made (λ back. first ∷ back) (filled close item more))
+            (cond (itself i) (some ([ first ], more)) none) in
+      sym so-far
+      ∙ ap (prepended all) (filled-item close item item-left left rest first is)
+      ∙ ap (λ it. prepended all (listed close first (filled close item) it)) end
+      ∙ ap (prepended all) one
+      ∙ ap (λ it. some (it, more)) (sym next-is)
+
+  pub next-shorter : (left rest more : List ℕ) (first : A) (c : ℕ)
+      → item left ≡ some (first, rest)
+      → skip_space rest ≡ c ∷ more
+      → length more < length left
+  next-shorter left rest more first c is next =
+      let shorter : length rest < length left = subst (Left (length left)) is (item-left left) in
+      omega only (shorter, ap length next, length-skip_space rest)
+
+  -- If no item is fine here, then no list is.
+  mod _ (Fine : A → Type 0) (AllFine : List A → Type 0)
+      (its-first : (front : List A) (first : A) (back : List A)
+        → AllFine (front ++ first ∷ back)
+        → Fine first) where
+    pub none-fine : (text left : List ℕ) (all : List A)
+        → Open text all left
+        → ((it : A × List ℕ) → item left ≡ some it → ¬ (Fine it.0))
+        → (it : List A × List ℕ) → filled close item text ≡ some it
+        → ¬ (AllFine it.0)
+    none-fine text left all so-far no-item it is fine = by-item (item left) refl
+      where
+        by-list : (first : A) (rest : List ℕ) (found : Option (List A × List ℕ))
+            → item left ≡ some (first, rest)
+            → filled close item left ≡ found
+            → FirstIs first found
+            → ⊥
+        by-list first rest none item-is found-is first-is =
+            absurd (cc only (sym is ∙ sym so-far ∙ ap (prepended all) found-is))
+        by-list first rest (some (some-items, after-items)) item-is found-is (back, back-is) =
+            let same : some it ≡ some (all ++ some-items, after-items) =
+              sym is ∙ sym so-far ∙ ap (prepended all) found-is in
+            let items-are : it.0 ≡ all ++ first ∷ back =
+              cc only same ∙ ap (λ list. all ++ list) back-is in
+            no-item (first, rest) item-is (its-first all first back (subst AllFine items-are fine))
+
+        by-item : (found : Option (A × List ℕ)) → item left ≡ found → ⊥
+        by-item none item-is = absurd (
+            cc only (
+              sym is
+              ∙ sym so-far
+              ∙ ap (prepended all) (filled-no_item close item item-left left item-is)))
+        by-item (some (first, rest)) item-is =
+            by-list first rest (filled close item left) item-is refl (
+              subst (FirstIs first) (sym (filled-item close item item-left left rest first item-is))
+                (listed-first first (filled close item) (skip_space rest)))
+
+pub item-of-list : (front : List Json) (first : Json) (back : List Json)
+    → ListIsUtf8 (front ++ first ∷ back)
+    → AreUtf8 first
+item-of-list front first back are = ((ListIsUtf8-append front (first ∷ back)).0 are).1.0
+
+pub list-grows : (all next : List Json) (first : Json)
+    → next ≡ all ++ [ first ]
+    → ListIsUtf8 all
+    → AreUtf8 first
+    → ListIsUtf8 next
+list-grows all next first is are fine =
+    subst ListIsUtf8 (sym is) ((ListIsUtf8-append all [ first ]).1 (are, (fine, record {})))
+
+-- ---- Members
+
+pub member-is :
+    (value : List ℕ → Option (Json × List ℕ)) (text middle rest name-is : List ℕ) (json : Json)
+    → name text ≡ some (name-is, middle)
+    → value middle ≡ some (json, rest)
+    → member value text ≡ some ((name-is, json), rest)
+member-is value text middle rest name-is json named is =
+    ap (valued value) named ∙ ap (made λ it. (name-is, it)) is
+
+abbrev pub MemberFine : List ℕ × Json → Type 0
+MemberFine it = IsUtf8 it.0 × AreUtf8 it.1
+
+pub no-name : (value : List ℕ → Option (Json × List ℕ)) (text : List ℕ)
+    → ((it : List ℕ × List ℕ) → name text ≡ some it → ¬ (IsUtf8 it.0))
+    → (it : (List ℕ × Json) × List ℕ) → member value text ≡ some it
+    → ¬ (MemberFine it.0)
+no-name value text refused it is fine = by-name (name text) refl
+  where
+    by-value : (named : List ℕ × List ℕ) (found : Option (Json × List ℕ))
+        → name text ≡ some named
+        → made (λ json. (named.0, json)) found ≡ some it
+        → ⊥
+    by-value named none name-is found-is = absurd (cc only found-is)
+    by-value named (some valued-it) name-is found-is =
+        let same : named.0 ≡ it.0.0 = cc only found-is in
+        refused named name-is (subst IsUtf8 (sym same) fine.0)
+
+    by-name : (found : Option (List ℕ × List ℕ)) → name text ≡ found → ⊥
+    by-name none name-is = absurd (cc only (sym (ap (valued value) name-is) ∙ is))
+    by-name (some named) name-is =
+        by-value named (value named.1) name-is (sym (ap (valued value) name-is) ∙ is)
+
+pub no-value : (value : List ℕ → Option (Json × List ℕ)) (text middle name-is : List ℕ)
+    → name text ≡ some (name-is, middle)
+    → ((it : Json × List ℕ) → value middle ≡ some it → ¬ (AreUtf8 it.0))
+    → (it : (List ℕ × Json) × List ℕ) → member value text ≡ some it
+    → ¬ (MemberFine it.0)
+no-value value text middle name-is named refused it is fine = by-value (value middle) refl
+  where
+    by-value : (found : Option (Json × List ℕ)) → value middle ≡ found → ⊥
+    by-value none value-is =
+        absurd (
+          cc only (sym (ap (valued value) named ∙ ap (made λ json. (name-is, json)) value-is) ∙ is))
+    by-value (some valued-it) value-is =
+        let same : some ((name-is, valued-it.0), valued-it.1) ≡ some it =
+          sym (ap (valued value) named ∙ ap (made λ json. (name-is, json)) value-is) ∙ is in
+        let json-is : it.0.1 ≡ valued-it.0 = cc only same in
+        refused valued-it value-is (subst AreUtf8 json-is fine.1)
+
+pub member-of-list :
+    (front : List (List ℕ × Json)) (first : List ℕ × Json) (back : List (List ℕ × Json))
+    → MemberListIsUtf8 (front ++ first ∷ back)
+    → MemberFine first
+member-of-list front first back are = ((MemberListIsUtf8-append front (first ∷ back)).0 are).1.0
+
+pub members-grow : (all next : List (List ℕ × Json)) (first : List ℕ × Json)
+    → next ≡ all ++ [ first ]
+    → MemberListIsUtf8 all
+    → MemberFine first
+    → MemberListIsUtf8 next
+members-grow all next first is are fine =
+    subst MemberListIsUtf8 (sym is)
+      ((MemberListIsUtf8-append all [ first ]).1 (are, (fine, record {})))
+
+-- ---- Characters by number
+
+pub unicode-one : (text rest : List ℕ) (code : ℕ)
+    → four_digits text ≡ some (code, rest)
+    → code < 55296 ⊎ 56319 < code
+    → IsScalar code
+    → unicode text ≡ some (code, rest)
+unicode-one text rest code is no-high (inl low) = grind
+unicode-one text rest code is no-high (inr high) = grind
+
+below-57344 : (code : ℕ) (test : Bool)
+    → ltb code 57344 ≡ test
+    → code < 65536
+    → ¬ (IsScalar code)
+    → code < 57344
+below-57344 code true is small no-scalar = grind only is
+below-57344 code false is small no-scalar =
+    absurd (no-scalar (inr (grind only is, omega only small)))
+
+pub unicode-half : (text rest : List ℕ) (code : ℕ)
+    → four_digits text ≡ some (code, rest)
+    → code < 55296 ⊎ 56319 < code
+    → code < 65536
+    → ¬ (IsScalar code)
+    → unicode text ≡ none
+unicode-half text rest code is (inl low) small no-scalar = absurd (no-scalar (inl low))
+unicode-half text rest code is (inr high) small no-scalar =
+    let half : code < 57344 = below-57344 code (ltb code 57344) refl small no-scalar in
+    grind only (is, high, half)
+
+pub unicode-two : (text rest more after : List ℕ) (high low : ℕ)
+    → four_digits text ≡ some (high, rest)
+    → 55296 ≤ high
+    → high ≤ 56319
+    → rest ≡ 92 ∷ 117 ∷ more
+    → four_digits more ≡ some (low, after)
+    → 56320 ≤ low
+    → low ≤ 57343
+    → unicode text ≡ some (65536 + (high - 55296) * 1024 + (low - 56320), after)
+unicode-two text rest more after high low is h-from h-to rest-is more-is l-from l-to = grind
+
+-- ---- What a call gave, by whether it gave something
+
+pub given-some :
+    {A : Type 0} (Fine : A × List ℕ → Type 0) (expected : Option (A × List ℕ))
+    (result : Option (A × RefValue (List ℕ))) (it : A × RefValue (List ℕ))
+    → result ≡ some it
+    → Gives Fine expected (seen result)
+    → (expected ≡ some (it.0, it.1.now)) × Fine (it.0, it.1.now)
+given-some Fine expected result it is = subst (λ found. Gives Fine expected (seen found)) is
+
+pub given-none :
+    {A : Type 0} (Fine : A × List ℕ → Type 0) (expected : Option (A × List ℕ))
+    (result : Option (A × RefValue (List ℕ)))
+    → result ≡ none
+    → Gives Fine expected (seen result)
+    → (it : A × List ℕ) → expected ≡ some it
+    → ¬ (Fine it)
+given-none Fine expected result is = subst (λ found. Gives Fine expected (seen found)) is

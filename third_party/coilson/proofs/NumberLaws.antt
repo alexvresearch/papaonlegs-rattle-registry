@@ -1,0 +1,108 @@
+-- Reading a number gives back its text, if what follows can't go on with it.
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.coilson.specs.Number use
+    IsNumber, after_digits, after_exponent, after_fraction, after_number, after_whole, read,
+    skip_digits, split, then, without_minus, without_sign
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from native.Bool use eqb
+from native.List use length, length-append, take, take_left
+from std.Bool use Bool, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- What follows a value that was written: nothing, a comma, or a bracket that closes.
+abbrev pub is_end : ℕ → Bool
+is_end c = eqb c 44 || eqb c 93 || eqb c 125
+
+abbrev pub Ends : List ℕ → Type 0
+Ends [] = Unit {0}
+Ends (c ∷ _) = is_end c ≡ true
+
+abbrev appended : (rest : List ℕ) → Option (List ℕ) → Option (List ℕ)
+appended _ none = none
+appended rest (some front) = some (front ++ rest)
+
+skip_digits-append :
+    (text rest : List ℕ) → Ends rest → skip_digits (text ++ rest) ≡ skip_digits text ++ rest
+skip_digits-append [] [] _ = refl
+skip_digits-append [] (c ∷ rest) ends = grind
+skip_digits-append (c ∷ text) rest ends = grind (skip_digits-append text rest ends)
+
+after_digits-append : (text rest : List ℕ)
+    → Ends rest
+    → after_digits (text ++ rest) ≡ appended rest (after_digits text)
+after_digits-append [] [] _ = refl
+after_digits-append [] (c ∷ rest) ends = grind
+after_digits-append (c ∷ text) rest ends = grind (skip_digits-append text rest ends)
+
+after_whole-append :
+    (text rest : List ℕ) → Ends rest → after_whole (text ++ rest) ≡ appended rest (after_whole text)
+after_whole-append [] [] _ = refl
+after_whole-append [] (c ∷ rest) ends = grind
+after_whole-append (c ∷ text) rest ends = grind (after_digits-append (c ∷ text) rest ends)
+
+after_fraction-append : (text rest : List ℕ)
+    → Ends rest
+    → after_fraction (text ++ rest) ≡ appended rest (after_fraction text)
+after_fraction-append [] [] _ = refl
+after_fraction-append [] (c ∷ rest) ends = grind
+after_fraction-append (c ∷ text) rest ends = grind (after_digits-append text rest ends)
+
+without_sign-append :
+    (text rest : List ℕ) → Ends rest → without_sign (text ++ rest) ≡ without_sign text ++ rest
+without_sign-append [] [] _ = refl
+without_sign-append [] (c ∷ rest) ends = grind
+without_sign-append (c ∷ text) rest ends = grind
+
+after_exponent-append : (text rest : List ℕ)
+    → Ends rest
+    → after_exponent (text ++ rest) ≡ appended rest (after_exponent text)
+after_exponent-append [] [] _ = refl
+after_exponent-append [] (c ∷ rest) ends = grind
+after_exponent-append (c ∷ text) rest ends =
+    grind (without_sign-append text rest ends, after_digits-append (without_sign text) rest ends)
+
+without_minus-append :
+    (text rest : List ℕ) → Ends rest → without_minus (text ++ rest) ≡ without_minus text ++ rest
+without_minus-append [] [] _ = refl
+without_minus-append [] (c ∷ rest) ends = grind
+without_minus-append (c ∷ text) rest ends = grind
+
+then-append : (next : List ℕ → Option (List ℕ)) (rest : List ℕ)
+    → ((text : List ℕ) → next (text ++ rest) ≡ appended rest (next text))
+    → (text : Option (List ℕ)) → then next (appended rest text) ≡ appended rest (then next text)
+then-append next rest is none = refl
+then-append next rest is (some text) = is text
+
+after_number-append : (text rest : List ℕ)
+    → Ends rest
+    → after_number (text ++ rest) ≡ appended rest (after_number text)
+after_number-append text rest ends =
+    let unsigned = without_minus text in
+    let whole : after_whole (without_minus (text ++ rest)) ≡ appended rest (after_whole unsigned) =
+      ap after_whole (without_minus-append text rest ends)
+      ∙ after_whole-append unsigned rest ends in
+    let fraction =
+      ap (then after_fraction) whole
+      ∙ then-append after_fraction rest (λ it. after_fraction-append it rest ends)
+          (after_whole unsigned) in
+    ap (then after_exponent) fraction
+    ∙ then-append after_exponent rest (λ it. after_exponent-append it rest ends)
+        (then after_fraction (after_whole unsigned))
+
+pub read-append :
+    (text rest : List ℕ) → IsNumber text → Ends rest → read (text ++ rest) ≡ some (text, rest)
+read-append text rest is ends =
+    let left : after_number (text ++ rest) ≡ some rest =
+      after_number-append text rest ends ∙ ap (appended rest) is in
+    let size : length (text ++ rest) - length rest ≡ length text =
+      omega (length-append text rest) in
+    let front : take (length (text ++ rest) - length rest) (text ++ rest) ≡ text =
+      ap (λ size. take size (text ++ rest)) size ∙ take_left text rest in
+    ap (split (text ++ rest)) left ∙ ap (λ front. some (front, rest)) front
+
+-- It starts with a minus or a digit.
+pub first-is : (c : ℕ) (text : List ℕ) → IsNumber (c ∷ text) → (eqb c 45 || is_ascii_digit c) ≡ true
+first-is c text is = grind

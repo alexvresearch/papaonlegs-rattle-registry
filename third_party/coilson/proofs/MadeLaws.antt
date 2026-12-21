@@ -1,0 +1,276 @@
+-- What integers and finite floats are written as is a JSON number.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.coilson.specs.Number use
+    IsNumber, after_digits, after_exponent, after_fraction, after_whole, nearest, skip_digits, then,
+    without_minus
+from Rattle.core.specs.Numbers.Decimal use AreDigits, digit, digits_within, of_integer, of_natural
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.core.specs.Numbers.FloatDigits use
+    digits_of, last_digits, text as float_text, without_exponent
+from Rattle.core.specs.Numbers.FloatText use ParsesFloat
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIeee.Bits use hid, of_bits, of_fields, ones, quiet, to_bits, top
+from RattleIeee.Float use Float, Format, binary32, binary64, inf, nan
+from RattleIntegers.Integer use negsuc, pos, ℤ
+from RattleSep.Proofs.Ieee.Bits use of_bits-to_bits
+from RattleSep.Proofs.Ieee.Class use fits
+from RattleTriples.Tests use T
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Digits
+
+digit-is : (c : ℕ) → digit 0 ≤ c → c ≤ digit 9 → is_ascii_digit c ≡ true
+digit-is c low high = grind only (low, high)
+
+digits-append : (front back : List ℕ) → AreDigits front → AreDigits back → AreDigits (front ++ back)
+digits-append [] back _ are = are
+digits-append (c ∷ front) back is are = (is.0, digits-append front back is.1 are)
+
+skip-digits : (digits rest : List ℕ)
+    → AreDigits digits
+    → skip_digits rest ≡ rest
+    → skip_digits (digits ++ rest) ≡ rest
+skip-digits [] rest _ stays = stays
+skip-digits (c ∷ digits) rest are stays =
+    ap (λ it. cond it (skip_digits (digits ++ rest)) (c ∷ digits ++ rest))
+      (digit-is c are.0.0 are.0.1)
+    ∙ skip-digits digits rest are.1 stays
+
+-- The digits of `n`: at least one, and no zero comes first but in 0 itself.
+abbrev Spells : (n : ℕ) → List ℕ → Type 0
+Spells _ [] = ⊥
+Spells n (c ∷ rest) =
+    (digit 0 ≤ c × c ≤ digit 9) × AreDigits rest × (c ≡ digit 0 → n ≡ 0) × (n ≡ 0 → rest ≡ [])
+
+one-more : (n front last : ℕ) (text : List ℕ)
+    → Spells front text
+    → 0 < front
+    → 0 < n
+    → last ≤ 9
+    → Spells n (text ++ [ digit last ])
+one-more _ _ _ [] spells _ _ _ = absurd spells
+one-more n front last (c ∷ rest) spells positive above small = (spells.0,
+    digits-append rest [ digit last ] spells.1 ((omega only, omega only small), tt),
+    λ is. absurd (omega only (positive, spells.2 is)), λ is. absurd (omega only (above, is)))
+
+spelled : (fuel n : ℕ) → n ≤ fuel → Spells n (digits_within fuel n)
+spelled zero n fits = ((omega only, omega only fits), tt, λ is. omega only is, λ _. refl)
+spelled (suc fuel) n fits =
+    go (ltb n 10) refl λ many. spelled fuel (n / 10) (omega only (fits, many))
+  where
+    go : (small : Bool)
+        → ltb n 10 ≡ small
+        → (10 ≤ n → Spells (n / 10) (digits_within fuel (n / 10)))
+        → Spells n (cond small [] (digits_within fuel (n / 10)) ++ [ digit (n % 10) ])
+    go true is _ =
+        let few : n < 10 = grind only is in
+        ((omega only, omega only), tt, λ last. omega only (last, few), λ _. refl)
+    go false is front =
+        let many : 10 ≤ n = grind only is in
+        one-more n (n / 10) (n % 10) (digits_within fuel (n / 10)) (front many) (omega only many)
+          (omega only many) (omega only)
+
+pub natural-spelled : (n : ℕ) → Spells n (of_natural n)
+natural-spelled n = spelled n n (omega only)
+
+-- ---- A whole part, and what may follow it
+
+whole-after : (n : ℕ) (text rest : List ℕ)
+    → Spells n text
+    → skip_digits rest ≡ rest
+    → after_whole (text ++ rest) ≡ some rest
+whole-after _ [] _ spells _ = absurd spells
+whole-after n (c ∷ more) rest spells stays = go (eqb c 48) refl
+  where
+    go : (is-zero : Bool) → eqb c 48 ≡ is-zero → after_whole (c ∷ more ++ rest) ≡ some rest
+    go true is =
+        let alone : more ≡ [] = spells.3 (spells.2 (grind only is)) in
+        ap (λ it. cond it (some (more ++ rest)) (after_digits (c ∷ more ++ rest))) is
+        ∙ ap (λ it. some (it ++ rest)) alone
+    go false is =
+        ap (λ it. cond it (some (more ++ rest)) (after_digits (c ∷ more ++ rest))) is
+        ∙ ap (λ it. cond it (some (skip_digits (more ++ rest))) none)
+            (digit-is c spells.0.0 spells.0.1)
+        ∙ ap some (skip-digits more rest spells.1 stays)
+
+abbrev sign : (is_plain : Bool) → List ℕ
+sign is_plain = cond is_plain [] [ 45 ]
+
+unsigned : (is_plain : Bool) (n : ℕ) (text rest : List ℕ)
+    → Spells n text
+    → without_minus (sign is_plain ++ (text ++ rest)) ≡ text ++ rest
+unsigned _ _ [] _ spells = absurd spells
+unsigned false _ (_ ∷ _) _ _ = refl
+unsigned true n (c ∷ more) rest spells =
+    let other : eqb c 45 ≡ false = grind only spells.0 in
+    ap (λ it. cond it (more ++ rest) (c ∷ more ++ rest)) other
+
+pub finished : (is_plain : Bool) (n : ℕ) (text rest : List ℕ)
+    → Spells n text
+    → skip_digits rest ≡ rest
+    → then after_exponent (after_fraction rest) ≡ some []
+    → IsNumber (sign is_plain ++ (text ++ rest))
+finished is_plain n text rest spells stays ends =
+    ap (λ it. then after_exponent (then after_fraction (after_whole it)))
+      (unsigned is_plain n text rest spells)
+    ∙ ap (λ it. then after_exponent (then after_fraction it)) (whole-after n text rest spells stays)
+    ∙ ends
+
+-- ---- Integers
+
+pub natural-number : (n : ℕ) → IsNumber (of_natural n)
+natural-number n =
+    ap (λ it. then after_exponent (then after_fraction (after_whole (without_minus it))))
+      (sym (append-nil (of_natural n)))
+    ∙ finished true n (of_natural n) [] (natural-spelled n) refl refl
+
+pub integer-number : (value : ℤ) → IsNumber (of_integer value)
+integer-number (pos n) = natural-number n
+integer-number (negsuc n) =
+    ap (λ it. then after_exponent (then after_fraction (after_whole it)))
+      (sym (append-nil (of_natural (suc n))))
+    ∙ finished false (suc n) (of_natural (suc n)) [] (natural-spelled (suc n)) refl refl
+
+-- ---- Floats
+
+last-are : (count n : ℕ) → AreDigits (last_digits count n)
+last-are zero _ = tt
+last-are (suc count) n =
+    digits-append (last_digits count (n / 10)) [ digit (n % 10) ] (last-are count (n / 10))
+      ((omega only, omega only), tt)
+
+all-digits : (front : List ℕ) (last : ℕ)
+    → AreDigits (front ++ [ last ])
+    → after_digits (front ++ [ last ]) ≡ some []
+all-digits [] last are = ap (λ it. cond it (some []) none) (digit-is last are.0.0 are.0.1)
+all-digits (c ∷ front) last are =
+    ap (λ it. cond it (some (skip_digits (front ++ [ last ]))) none) (digit-is c are.0.0 are.0.1)
+    ∙ ap (λ it. some (skip_digits it)) (sym (append-nil (front ++ [ last ])))
+    ∙ ap some (skip-digits (front ++ [ last ]) [] are.1 refl)
+
+-- The digits after the point, if there are any.
+abbrev after_point : (places digits : ℕ) → List ℕ
+after_point places digits = cond (eqb places 0) [] (46 ∷ last_digits places digits)
+
+point-stays :
+    (places digits : ℕ) → skip_digits (after_point places digits) ≡ after_point places digits
+point-stays places digits = go (eqb places 0)
+  where
+    go : (none_left : Bool)
+        → skip_digits (cond none_left [] (46 ∷ last_digits places digits))
+          ≡ cond none_left [] (46 ∷ last_digits places digits)
+    go true = refl
+    go false = refl
+
+last-ends : (places digits : ℕ)
+    → eqb places 0 ≡ false
+    → then after_exponent (after_digits (last_digits places digits)) ≡ some []
+last-ends zero _ is = absurd (cc only is)
+last-ends (suc places) digits _ = ap (then after_exponent) (
+    all-digits (last_digits places (digits / 10)) (digit (digits % 10))
+      (last-are (suc places) digits))
+
+point-ends :
+    (places digits : ℕ) → then after_exponent (after_fraction (after_point places digits)) ≡ some []
+point-ends places digits = go (eqb places 0) refl
+  where
+    go : (none_left : Bool)
+        → eqb places 0 ≡ none_left
+        → then after_exponent (after_fraction (cond none_left [] (46 ∷ last_digits places digits)))
+          ≡ some []
+    go true _ = refl
+    go false is = last-ends places digits is
+
+otherwise : {A : Type 0} (test : Bool) (one other : A) → test ≡ false → cond test one other ≡ other
+otherwise _ one other is = ap (λ it. cond it one other) is
+
+-- A field of ones is an infinity's or a NaN's.
+special : (none_left s quiet : Bool) (payload : ℕ)
+    → is_finite (cond none_left (inf s) (nan s quiet payload)) ≡ false
+special true _ _ _ = refl
+special false _ _ _ = refl
+
+ones-special : (format : Format) (s : Bool) (field t : ℕ)
+    → field ≡ ones format
+    → is_finite (of_fields format s field t) ≡ false
+ones-special binary32 s field t is =
+    ap (λ it. is_finite (of_fields binary32 s it t)) is
+    ∙ special (eqb t 0) s (leb (quiet binary32) t) (t % quiet binary32)
+ones-special binary64 s field t is =
+    ap (λ it. is_finite (of_fields binary64 s it t)) is
+    ∙ special (eqb t 0) s (leb (quiet binary64) t) (t % quiet binary64)
+
+finite-field : (format : Format) (value : Float) (bits : ℕ)
+    → bits ≡ to_bits format value
+    → T (fits format value)
+    → is_finite value ≡ true
+    → eqb (bits % top format / hid format) (ones format) ≡ false
+finite-field format value bits bits-is fitting finite =
+    go (eqb (bits % top format / hid format) (ones format)) refl
+  where
+    go : (it : Bool) → eqb (bits % top format / hid format) (ones format) ≡ it → it ≡ false
+    go false _ = refl
+    go true is =
+        let read : of_bits format bits ≡ value =
+          ap (of_bits format) bits-is ∙ of_bits-to_bits format value fitting in
+        let none_left : is_finite (of_bits format bits) ≡ false =
+          ones-special format (leb (top format) bits) (bits % top format / hid format)
+            (bits % hid format) (grind only is) in
+        sym finite ∙ ap is_finite (sym read) ∙ none_left
+
+digits-there : (format : Format) (bits : ℕ)
+    → eqb (bits % top format / hid format) (ones format) ≡ false
+    → (it : ℕ × ℕ) × (digits_of format bits ≡ some it)
+digits-there format bits is = (_, otherwise _ _ _ is)
+
+-- What is written of a float's digits.
+abbrev written : (format : Format) (bits : ℕ) → Option (ℕ × ℕ) → List ℕ
+written format bits (some it) = sign (ltb bits (top format)) ++ without_exponent it.0 it.1
+written format bits none =
+    cond (eqb (bits % hid format) 0) (sign (ltb bits (top format)) ++ [ 105, 110, 102 ])
+      [ 78, 97, 78 ]
+
+text-written : (format : Format) (bits : ℕ)
+    → float_text format bits ≡ written format bits (digits_of format bits)
+unfolding float_text
+text-written format bits = go (digits_of format bits) refl
+  where
+    go : (it : Option (ℕ × ℕ))
+        → digits_of format bits ≡ it
+        → float_text format bits ≡ written format bits (digits_of format bits)
+    go none is = cc only is
+    go (some _) is = cc only is
+
+pub float-number : (value : Float)
+    → T (fits binary64 value)
+    → is_finite value ≡ true
+    → IsNumber (float_text binary64 (to_bits binary64 value))
+float-number value fitting finite =
+    let bits = to_bits binary64 value in
+    let found = digits-there binary64 bits (finite-field binary64 value bits refl fitting finite) in
+    let digits = found.0.0 in
+    let places = found.0.1 - 309 in
+    let whole = digits * 10 ^ (309 - found.0.1) / 10 ^ places in
+    let is : float_text binary64 bits ≡ written binary64 bits (some found.0) =
+      text-written binary64 bits ∙ ap (written binary64 bits) found.1 in
+    subst IsNumber (sym is) (
+      finished (ltb bits (top binary64)) whole (of_natural whole) (after_point places digits)
+        (natural-spelled whole) (point-stays places digits) (point-ends places digits))
+
+-- ---- And back to a float
+
+pub parsed-float : {Error : Type 0} (text : List ℕ) (result : Result Float Error)
+    → ParsesFloat binary64 text result
+    → elim result [ Ok value ↦ some value | Err _ ↦ none ] ≡ nearest text
+parsed-float text (Ok value) reads = sym ((reads value).0 refl)
+parsed-float text (Err error) reads = go (nearest text) refl
+  where
+    go : (it : Option Float) → nearest text ≡ it → none ≡ nearest text
+    go none is = sym is
+    go (some value) is = absurd (cc only ((reads value).1 is))

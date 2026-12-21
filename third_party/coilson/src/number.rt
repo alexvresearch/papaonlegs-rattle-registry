@@ -1,0 +1,143 @@
+//! Numbers, as RFC 8259 defines them in section 6.
+
+ghost { use Rattle.coilson.specs.Number as twin };
+ghost { use Rattle.core.specs.Numbers.Decimal as decimal };
+
+/// A number's text, so it has any size and loses no digit. Numbers are equal if their texts are, so 1 isn't 1.0.
+#[derive(Clone, Drop, PartialEq)]
+pub struct Number {
+    text: String,
+}
+
+impl Number {
+    /// `None` unless all of the text is a JSON number.
+    pub fn new(text: &str) -> Option<Number>
+        ensures { twin.Makes text.now result }
+    {
+        let (number, rest) = read(text.as_bytes())?;
+        if rest.is_empty() { Some(number) } else { None }
+    }
+
+    /// The fewest digits that are read back as this float, without an exponent. `None` if it isn't finite.
+    pub fn from_f64(value: f64) -> Option<Number>
+        ensures { twin.Shows value result }
+    {
+        if value.is_finite() {
+            Some(Number { text: value.to_string() })
+        } else {
+            None
+        }
+    }
+
+    pub fn as_str(&self) -> &str
+        ensures { result.now ≡ self.now.text }
+    {
+        self.text.as_str()
+    }
+
+    /// `None` if it is written with a fraction or an exponent, or is out of range.
+    pub fn as_i64(&self) -> Option<i64>
+        ensures { (v : _) → result ≡ Some v ↔ decimal.ReadsAsInteger (2 ^ 63 - 1) self.now.text v }
+    {
+        self.text.parse::<i64>().ok()
+    }
+
+    /// The same, and `None` after a minus.
+    pub fn as_u64(&self) -> Option<u64>
+        ensures { (v : _) → result ≡ Some v ↔ (decimal.ReadsAs self.now.text v × v ≤ 2 ^ 64 - 1) }
+    {
+        self.text.parse::<u64>().ok()
+    }
+
+    /// The nearest float, which is infinite beyond the largest.
+    pub fn as_f64(&self) -> Option<f64>
+        ensures { result ≡ twin.nearest self.now.text }
+    {
+        self.text.parse::<f64>().ok()
+    }
+}
+
+impl From<i64> for Number {
+    ghost from_gives = { λ value number. (number.text ≡ decimal.of_integer value) × twin.IsNumber number.text };
+
+    fn from(value: i64) -> Number {
+        Number { text: value.to_string() }
+    }
+}
+
+impl From<u64> for Number {
+    ghost from_gives = { λ value number. (number.text ≡ decimal.of_natural value) × twin.IsNumber number.text };
+
+    fn from(value: u64) -> Number {
+        Number { text: value.to_string() }
+    }
+}
+
+/// Reads the number that the text starts with, and gives what follows it.
+pub(crate) fn read(text: &[u8]) -> Option<(Number, &[u8])>
+    ensures { twin.seen_number result ≡ twin.read text.now }
+{
+    let rest = after_number(text)?;
+    let (number, rest) = text.split_at(text.len() - rest.len());
+    Some((Number { text: String::from_utf8(number.to_vec()).ok()? }, rest))
+}
+
+fn after_number(text: &[u8]) -> Option<&[u8]>
+    ensures { twin.seen result ≡ twin.after_number text.now }
+{
+    let unsigned = match text {
+        [b'-', rest @ ..] => rest,
+        _ => text,
+    };
+    after_exponent(after_fraction(after_whole(unsigned)?)?)
+}
+
+/// No digit may follow a zero that comes first.
+fn after_whole(text: &[u8]) -> Option<&[u8]>
+    ensures { twin.seen result ≡ twin.after_whole text.now }
+{
+    match text {
+        [b'0', rest @ ..] => Some(rest),
+        _ => after_digits(text),
+    }
+}
+
+fn after_fraction(text: &[u8]) -> Option<&[u8]>
+    ensures { twin.seen result ≡ twin.after_fraction text.now }
+{
+    match text {
+        [b'.', rest @ ..] => after_digits(rest),
+        _ => Some(text),
+    }
+}
+
+fn after_exponent(text: &[u8]) -> Option<&[u8]>
+    ensures { twin.seen result ≡ twin.after_exponent text.now }
+{
+    match text {
+        [b'e' | b'E', b'+' | b'-', rest @ ..] => after_digits(rest),
+        [b'e' | b'E', rest @ ..] => after_digits(rest),
+        _ => Some(text),
+    }
+}
+
+/// It takes at least one digit.
+fn after_digits(text: &[u8]) -> Option<&[u8]>
+    ensures { twin.seen result ≡ twin.after_digits text.now }
+{
+    let rest = skip_digits(text);
+    if rest.len() < text.len() { Some(rest) } else { None }
+}
+
+fn skip_digits(text: &[u8]) -> &[u8]
+    ensures { result.now ≡ twin.skip_digits text.now }
+{
+    let mut rest = text;
+    while let [byte, after @ ..] = rest {
+        if *byte < b'0' || *byte > b'9' {
+            return rest;
+        }
+        rest = after;
+    }
+    rest
+}

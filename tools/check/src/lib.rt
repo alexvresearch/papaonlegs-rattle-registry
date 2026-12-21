@@ -1,0 +1,390 @@
+//! The checking logic of the registry, as pure functions.
+//!
+//! Every judgement this registry makes about a module entry lives here, and
+//! nothing here does any IO. That split is forced rather than chosen: Rattle's
+//! `#[total]` means "it doesn't panic, and it ends", and the reference adds that
+//! "total code does no IO" — so the reading of files and printing of results
+//! cannot be inside a `#![total]` crate. It lives in the `validate` binary
+//! instead, as a thin shell around this.
+//!
+//! The effect is that the part that could get a verdict *wrong* is proved, and
+//! the part that is left unproved only moves bytes.
+
+#![total]
+#![targets("x86_64-linux")]
+
+use std::vec::Vec;
+
+use coilson::{Json, read};
+use rattle_crypto::{base64, constant_time_eq, sha256};
+use rattle_gzip::{gunzip, is_gzip};
+use rattle_tar::read_file;
+
+/// What a `source.json` records about one version.
+#[derive(Drop)]
+pub struct Source {
+    pub integrity: Vec<u8>,
+    pub url: Vec<u8>,
+    pub strip_prefix: Vec<u8>,
+}
+
+/// Why an artifact did not check out.
+///
+/// Each case is a distinct refusal because the difference between "this is not
+/// the file the registry recorded" and "this file is fine but `strip_prefix` is
+/// wrong" is the difference between an integrity alarm and a typo. A registry
+/// that collapses them makes the common mistake look like an attack.
+#[derive(Drop, Debug)]
+pub enum Verdict {
+    /// Everything checked: hash, archive shape, and the recorded MODULE.bazel.
+    Good,
+    /// The bytes do not hash to the recorded integrity.
+    IntegrityMismatch,
+    /// Not a gzip member at all.
+    NotGzip,
+    /// A gzip member that would not decompress, or failed its own CRC.
+    GunzipFailed,
+    /// No `<strip_prefix>/MODULE.bazel` in the archive, so the module will not
+    /// resolve for a consumer even though every hash matched.
+    ModuleMissing,
+    /// The archive's MODULE.bazel is not the one the registry recorded. This is
+    /// drift: the entry describes something other than what it points at.
+    ModuleDiffers,
+}
+
+/// Copy a byte run into an owned vector.
+fn owned(from: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < from.len() {
+        out.push(from[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The string value of a named member, or `None` if it is absent or not a
+/// string.
+fn member_text(tree: &Json, name: &str) -> Option<Vec<u8>> {
+    match tree.get(name) {
+        Some(value) => match value {
+            Json::String(text) => Some(owned(text.as_str().as_bytes())),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+/// Parse a `source.json`.
+///
+/// `strip_prefix` is optional in the Bazel registry format — an archive with no
+/// top-level directory has none — so its absence yields an empty prefix rather
+/// than a failure. `url` and `integrity` are required.
+pub fn parse_source(bytes: &[u8]) -> Option<Source> {
+    let tree = read(bytes)?;
+    let integrity = member_text(&tree, "integrity")?;
+    let url = member_text(&tree, "url")?;
+    let strip_prefix = match member_text(&tree, "strip_prefix") {
+        Some(p) => p,
+        None => Vec::new(),
+    };
+    Some(Source {
+        integrity: integrity,
+        url: url,
+        strip_prefix: strip_prefix,
+    })
+}
+
+/// The versions a `metadata.json` lists.
+pub fn parse_versions(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let tree = read(bytes)?;
+    let listed = tree.get("versions")?;
+    match listed {
+        Json::Array(items) => {
+            let mut out: Vec<Vec<u8>> = Vec::new();
+            let mut i: usize = 0;
+            while i < items.len() {
+                match &items[i] {
+                    Json::String(text) => out.push(owned(text.as_str().as_bytes())),
+                    _ => {}
+                }
+                i += 1;
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+/// Is `needle` one of `haystack`?
+pub fn listed(haystack: &Vec<Vec<u8>>, needle: &[u8]) -> bool {
+    let mut i: usize = 0;
+    let mut found: bool = false;
+    while i < haystack.len() {
+        if constant_time_eq(haystack[i].as_slice(), needle) {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Does `text` hold `needle` at `at`?
+fn matches_at(text: &[u8], at: usize, needle: &[u8]) -> bool {
+    if needle.len() > text.len() || at > text.len() - needle.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    let mut same: bool = true;
+    while i < needle.len() {
+        if text[at + i] != needle[i] {
+            same = false;
+        }
+        i += 1;
+    }
+    same
+}
+
+/// The offset just past the first occurrence of `needle`, or `0` for none.
+///
+/// `0` is never a real answer, since a found needle ends at least one byte in.
+/// The sentinel is here for the same reason as in `rattle-gzip`: a bound on a
+/// `usize` result is statable as an `ensures`, where the equivalent for an
+/// `Option<usize>` needs an option-lifted predicate.
+fn after(text: &[u8], from: usize, needle: &[u8]) -> usize
+    requires { from ≤ length text.now }
+    ensures { result ≤ length text.now }
+{
+    let mut i: usize = from;
+    let mut at: usize = 0;
+    while i < text.len() {
+        // The bound is established before the sum is formed. `matches_at` returns
+        // a `bool`, and a `bool` cannot be equated to a proposition, so its truth
+        // cannot by itself discharge `i + needle.len() ≤ text.len()`.
+        let room = needle.len() <= text.len() && i <= text.len() - needle.len();
+        if at == 0 && room && matches_at(text, i, needle) {
+            at = i + needle.len();
+        }
+        i += 1;
+    }
+    at
+}
+
+/// Read a double-quoted string starting at `from`, if that is where one starts.
+fn quoted(text: &[u8], from: usize) -> Option<Vec<u8>> {
+    if from >= text.len() || text[from] != b'"' {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = from + 1;
+    let mut closed: bool = false;
+    while i < text.len() {
+        if text[i] == b'"' {
+            closed = true;
+            i = text.len();
+        } else {
+            out.push(text[i]);
+            i += 1;
+        }
+    }
+    if closed {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// The value of `key = "..."` within `text`, searching from `from`.
+fn starlark_string(text: &[u8], from: usize, key: &[u8]) -> Option<Vec<u8>>
+    requires { from ≤ length text.now }
+{
+    let mut at = after(text, from, key);
+    if at == 0 {
+        return None;
+    }
+    // Step over the whitespace, `=` and whitespace between key and value.
+    let mut guard: usize = 0;
+    while at < text.len() && guard < 64 {
+        let c = text[at];
+        if c == b' ' || c == b'=' || c == b'\t' || c == b'\n' || c == b'\r' {
+            at += 1;
+            guard += 1;
+        } else {
+            guard = 64;
+        }
+    }
+    quoted(text, at)
+}
+
+/// The `name` and `version` a `MODULE.bazel` declares.
+///
+/// Only the `module(...)` call is read. A `bazel_dep(name = "...", version =
+/// "...")` further down the file also matches the shape, and reading that
+/// instead is the quiet way a registry validator reports the wrong module.
+pub fn module_decl(text: &[u8]) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+    let open = after(text, 0, "module(".as_bytes());
+    if open == 0 {
+        return (None, None);
+    }
+    // Find the matching close paren, so the search for name and version cannot
+    // wander into a later call.
+    let mut depth: usize = 1;
+    let mut i: usize = open;
+    let mut close: usize = text.len();
+    while i < text.len() {
+        let c = text[i];
+        if c == b'(' && depth < text.len() {
+            depth += 1;
+        } else if c == b')' {
+            if depth > 0 {
+                depth -= 1;
+            }
+            if depth == 0 && close == text.len() {
+                close = i;
+            }
+        }
+        i += 1;
+    }
+    // Copied rather than sliced. `&text[open..close]` needs `open ≤ close`
+    // proved, and `close` is whatever the scan found; for a file this size the
+    // copy costs nothing and the bound comes for free from the clamp.
+    let block = range_copy(text, open, close);
+    (
+        starlark_string(block.as_slice(), 0, "name".as_bytes()),
+        starlark_string(block.as_slice(), 0, "version".as_bytes()),
+    )
+}
+
+/// The bytes from `from` up to `to`, with both clamped into range so there is
+/// nothing for a caller to prove.
+fn range_copy(text: &[u8], from: usize, to: usize) -> Vec<u8> {
+    // `end` is clamped first and `start` against `end`, so `start ≤ end ≤ len`
+    // holds however the two arguments are related — including `from > to`.
+    let end = if to <= text.len() { to } else { text.len() };
+    let start = if from <= end { from } else { end };
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = start;
+    while i < end {
+        out.push(text[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The integrity string for these bytes, in the form a registry records:
+/// `sha256-` followed by standard padded base64 of the digest.
+pub fn integrity_of(data: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let prefix = "sha256-".as_bytes();
+    let mut i: usize = 0;
+    while i < prefix.len() {
+        out.push(prefix[i]);
+        i += 1;
+    }
+    let encoded = base64(&sha256(data));
+    let mut j: usize = 0;
+    while j < encoded.len() {
+        out.push(encoded[j]);
+        j += 1;
+    }
+    out
+}
+
+/// Join `prefix` and `name` with a `/`, or return `name` alone when the prefix
+/// is empty.
+fn joined(prefix: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < prefix.len() {
+        out.push(prefix[i]);
+        i += 1;
+    }
+    if prefix.len() > 0 {
+        out.push(b'/');
+    }
+    let mut j: usize = 0;
+    while j < name.len() {
+        out.push(name[j]);
+        j += 1;
+    }
+    out
+}
+
+/// Check an artifact against what the registry recorded about it.
+///
+/// Three things in order, because a later failure means nothing if an earlier
+/// one failed: the bytes hash to the recorded integrity; the archive opens and
+/// contains `<strip_prefix>/MODULE.bazel`; and that file is byte-for-byte the
+/// `MODULE.bazel` the registry stored beside the entry.
+///
+/// That third check is the one worth having. A registry's copy of a
+/// `MODULE.bazel` is what Bazel actually reads when resolving, while the archive
+/// is what gets built — so if the two disagree, consumers resolve against one
+/// file and compile another. Checking only that the file is *present* at
+/// `strip_prefix`, which is the usual check, cannot see that.
+pub fn verify_artifact(archive_gz: &[u8], source: &Source, recorded_module: &[u8]) -> Verdict {
+    if !constant_time_eq(integrity_of(archive_gz).as_slice(), source.integrity.as_slice()) {
+        return Verdict::IntegrityMismatch;
+    }
+    if !is_gzip(archive_gz) {
+        return Verdict::NotGzip;
+    }
+    let tar = match gunzip(archive_gz) {
+        Ok(bytes) => bytes,
+        Err(_) => return Verdict::GunzipFailed,
+    };
+    let wanted = joined(source.strip_prefix.as_slice(), "MODULE.bazel".as_bytes());
+    // `read_file` rather than `find`: an offset-and-length pair says nothing
+    // about lying inside the archive, and that reasoning belongs in the tar
+    // reader, which already has it, rather than being re-derived here.
+    match read_file(tar.as_slice(), wanted.as_slice()) {
+        Some(found) => {
+            if constant_time_eq(found.as_slice(), recorded_module) {
+                Verdict::Good
+            } else {
+                Verdict::ModuleDiffers
+            }
+        }
+        None => Verdict::ModuleMissing,
+    }
+}
+
+/// Is this a well-formed `sha256-<base64>` integrity string?
+///
+/// A malformed one is a worse failure than a wrong one: Bazel reports it as a
+/// download error, which looks like a network problem and sends whoever hits it
+/// looking in the wrong place entirely.
+pub fn integrity_well_formed(integrity: &[u8]) -> bool {
+    let prefix = "sha256-".as_bytes();
+    if integrity.len() != prefix.len() + 44 {
+        return false;
+    }
+    let mut i: usize = 0;
+    let mut ok: bool = true;
+    while i < prefix.len() {
+        if integrity[i] != prefix[i] {
+            ok = false;
+        }
+        i += 1;
+    }
+    // 32 bytes encode to 43 base64 characters plus one `=` of padding.
+    let mut j: usize = prefix.len();
+    while j < integrity.len() {
+        let c = integrity[j];
+        let is_b64 = (c >= b'A' && c <= b'Z')
+            || (c >= b'a' && c <= b'z')
+            || (c >= b'0' && c <= b'9')
+            || c == b'+'
+            || c == b'/';
+        let last = j == integrity.len() - 1;
+        if last {
+            if c != b'=' {
+                ok = false;
+            }
+        } else if !is_b64 {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}

@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+mod FitsLaws
+mod EqualLaws
+mod FindLaws
+pub mod Goals
+mod LoopLaws
+mod MadeLaws
+mod NumberLaws
+mod RoundTripLaws
+mod ShorterLaws
+mod SizeLaws
+mod StepLaws
+mod StringLaws
+mod TextLaws
+mod ValueLaws
+mod WriteLaws
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)

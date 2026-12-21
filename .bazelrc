@@ -1,0 +1,3 @@
+# Resolve this registry's own modules through this registry.
+common --registry=https://raw.githubusercontent.com/papaonlegs/rattle-registry/main
+common --registry=https://bcr.bazel.build

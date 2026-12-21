@@ -1,0 +1,96 @@
+//! Writing, without spaces. It escapes only what it has to.
+
+use crate::tree::Json;
+
+ghost { use Rattle.coilson.specs.Read as reading };
+ghost { use Rattle.coilson.specs.Write as twin };
+
+/// The text is UTF-8, and `read` gives the same tree back if it nests no deeper than `MAX_DEPTH`. It recurses, so a tree that was built by hand may be too deep for the stack.
+pub fn write(json: &Json) -> Vec<u8>
+    ensures value { result ≡ twin.write json.now }
+    ensures back { reading.Fits 128 json.now → reading.read 128 result ≡ Some json.now }
+{
+    let mut text = Vec::new();
+    put(json, &mut text);
+    text
+}
+
+fn put(json: &Json, text: &mut Vec<u8>)
+    ensures { text.new ≡ text.old ++ twin.write json.now }
+{
+    match json {
+        Json::Null => text.extend_from_slice(b"null"),
+        Json::Bool(true) => text.extend_from_slice(b"true"),
+        Json::Bool(false) => text.extend_from_slice(b"false"),
+        Json::Number(number) => text.extend_from_slice(number.as_str().as_bytes()),
+        Json::String(string) => put_string(string.as_str(), text),
+        Json::Array(items) => {
+            text.push(b'[');
+            let mut is_first = true;
+            for item in items {
+                if !is_first {
+                    text.push(b',');
+                }
+                is_first = false;
+                put(item, text);
+            }
+            text.push(b']');
+        }
+        Json::Object(members) => {
+            text.push(b'{');
+            let mut is_first = true;
+            for (name, value) in members {
+                if !is_first {
+                    text.push(b',');
+                }
+                is_first = false;
+                put_string(name.as_str(), text);
+                text.push(b':');
+                put(value, text);
+            }
+            text.push(b'}');
+        }
+    }
+}
+
+fn put_string(string: &str, text: &mut Vec<u8>)
+    ensures { text.new ≡ text.old ++ twin.string string.now }
+{
+    text.push(b'"');
+    for &byte in string.as_bytes() {
+        put_byte(byte, text);
+    }
+    text.push(b'"');
+}
+
+fn put_byte(byte: u8, text: &mut Vec<u8>)
+    ensures { text.new ≡ text.old ++ twin.escaped byte }
+{
+    if byte == b'"' || byte == b'\\' {
+        text.push(b'\\');
+        text.push(byte);
+    } else if byte >= 32 {
+        text.push(byte);
+    } else {
+        text.push(b'\\');
+        match byte {
+            8 => text.push(b'b'),
+            9 => text.push(b't'),
+            10 => text.push(b'n'),
+            12 => text.push(b'f'),
+            13 => text.push(b'r'),
+            _ => {
+                text.extend_from_slice(b"u00");
+                text.push(byte / 16 + 48);
+                text.push(hex_digit(byte % 16));
+            }
+        }
+    }
+}
+
+fn hex_digit(value: u8) -> u8
+    requires { value < 16 }
+    ensures { result ≡ twin.hex_digit value }
+{
+    if value < 10 { value + 48 } else { value + 87 }
+}

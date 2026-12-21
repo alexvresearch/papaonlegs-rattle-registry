@@ -1,0 +1,274 @@
+-- Reading, by the grammar of RFC 8259. Each reader gives what it read and the text that follows.
+--
+-- `fuel` only makes the recursion end. The length of the text is enough, as every step takes a byte.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.coilson.specs.Number use IsNumber, read as read_number
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair as Member, tree-Json-Object-pair-list as Members,
+    tree-Json-Object-pair-list-back as Members-back, tree-Json-Object-pair-list-cons as member-cons,
+    tree-Json-Object-pair-list-nil as member-nil, tree-Json-Object-pair-make as member-make,
+    tree-Json-list as Items, tree-Json-list-back as Items-back, tree-Json-list-cons as item-cons,
+    tree-Json-list-nil as item-nil
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+from RattleOwnership.References use RefValue
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- ---- Contracts
+
+abbrev pub seen : {A : Type 0} → Option (A × RefValue (List ℕ)) → Option (A × List ℕ)
+seen none = none
+seen (some it) = some (it.0, it.1.now)
+
+-- The result is the expected one if that is fine, and `none` otherwise.
+abbrev pub Gives : {A : Type 0} (IsFine : A → Type 0) (expected result : Option A) → Type 0
+Gives IsFine expected none = (it : _) → expected ≡ some it → ¬ (IsFine it)
+Gives IsFine expected (some it) = (expected ≡ some it) × IsFine it
+
+-- ---- Characters
+
+abbrev pub is_space : ℕ → Bool
+is_space c = eqb c 32 || eqb c 9 || eqb c 10 || eqb c 13
+
+abbrev pub skip_space : List ℕ → List ℕ
+skip_space [] = []
+skip_space (c ∷ rest) = cond (is_space c) (skip_space rest) (c ∷ rest)
+
+-- What follows the word, if the text starts with it.
+abbrev pub after : (word text : List ℕ) → Option (List ℕ)
+after [] text = some text
+after (_ ∷ _) [] = none
+after (letter ∷ word) (c ∷ rest) = cond (eqb c letter) (after word rest) none
+
+-- ---- Strings
+
+abbrev pub hex_digit : ℕ → Option ℕ
+hex_digit c = cond (ltb c 48) none (
+    cond (ltb c 58) (some (c - 48)) (
+      cond (ltb c 65) none (
+        cond (ltb c 71) (some (c - 55))
+          (cond (ltb c 97) none (cond (ltb c 103) (some (c - 87)) none)))))
+
+abbrev pub joined : (a b c d : Option ℕ) (rest : List ℕ) → Option (ℕ × List ℕ)
+joined (some a) (some b) (some c) (some d) rest = some (a * 4096 + b * 256 + c * 16 + d, rest)
+joined _ _ _ _ _ = none
+
+abbrev pub four_digits : List ℕ → Option (ℕ × List ℕ)
+four_digits (a ∷ b ∷ c ∷ d ∷ rest) =
+    joined (hex_digit a) (hex_digit b) (hex_digit c) (hex_digit d) rest
+four_digits _ = none
+
+abbrev pub is_high : ℕ → Bool
+is_high unit = ltb 0xd7ff unit && ltb unit 0xdc00
+
+abbrev pub is_low : ℕ → Bool
+is_low unit = ltb 0xdbff unit && ltb unit 0xe000
+
+abbrev pub paired : (high : ℕ) → Option (ℕ × List ℕ) → Option (ℕ × List ℕ)
+paired _ none = none
+paired high (some it) =
+    cond (is_low it.0) (some (0x1_0000 + (high - 0xd800) * 0x400 + (it.0 - 0xdc00), it.1)) none
+
+abbrev pub second : (high : ℕ) → Option (List ℕ) → Option (ℕ × List ℕ)
+second _ none = none
+second high (some rest) = paired high (four_digits rest)
+
+-- Half a surrogate pair is no character.
+abbrev pub character : Option (ℕ × List ℕ) → Option (ℕ × List ℕ)
+character none = none
+character (some it) =
+    cond (is_high it.0) (second it.0 (after [ 92, 117 ] it.1)) (cond (is_low it.0) none (some it))
+
+abbrev pub unicode : List ℕ → Option (ℕ × List ℕ)
+unicode text = character (four_digits text)
+
+-- What follows a backslash: one of "\/bfnrt, or u and digits.
+abbrev pub escape : List ℕ → Option (ℕ × List ℕ)
+escape [] = none
+escape (c ∷ rest) = cond (eqb c 34 || eqb c 92 || eqb c 47) (some (c, rest)) (
+    cond (eqb c 98) (some (8, rest)) (
+      cond (eqb c 102) (some (12, rest)) (
+        cond (eqb c 110) (some (10, rest)) (
+          cond (eqb c 114) (some (13, rest))
+            (cond (eqb c 116) (some (9, rest)) (cond (eqb c 117) (unicode rest) none))))))
+
+abbrev pub onto : (front : List ℕ) → Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+onto _ none = none
+onto front (some it) = some (front ++ it.0, it.1)
+
+abbrev pub unescaped :
+    (more : List ℕ → Option (List ℕ × List ℕ)) → Option (ℕ × List ℕ) → Option (List ℕ × List ℕ)
+unescaped _ none = none
+unescaped more (some it) = onto (encode it.0) (more it.1)
+
+-- Up to the quote that closes the string.
+abbrev pub string : (fuel : ℕ) → List ℕ → Option (List ℕ × List ℕ)
+string zero _ = none
+string (suc _) [] = none
+string (suc fuel) (c ∷ rest) = cond (eqb c 34) (some ([], rest)) (
+    cond (eqb c 92) (unescaped (string fuel) (escape rest))
+      (cond (ltb c 32) none (onto [ c ] (string fuel rest))))
+
+-- What follows the quote that opens a string.
+abbrev pub quoted : List ℕ → Option (List ℕ × List ℕ)
+quoted text = string (length text) text
+
+-- ---- Trees
+
+abbrev pub made : {A B : Type 0} (make : A → B) → Option (A × List ℕ) → Option (B × List ℕ)
+made _ none = none
+made make (some it) = some (make it.0, it.1)
+
+abbrev pub constant : Json → Option (List ℕ) → Option (Json × List ℕ)
+constant _ none = none
+constant json (some rest) = some (json, rest)
+
+-- A comma and more of the list, or what closes it.
+abbrev pub listed : {A : Type 0} (close : ℕ) (item : A) (more : List ℕ → Option (List A × List ℕ))
+    → List ℕ
+    → Option (List A × List ℕ)
+listed _ _ _ [] = none
+listed close item more (c ∷ rest) =
+    cond (eqb c 44) (made (λ items. item ∷ items) (more rest))
+      (cond (eqb c close) (some ([ item ], rest)) none)
+
+abbrev pub continued : {A : Type 0} (close : ℕ) (more : List ℕ → Option (List A × List ℕ))
+    → Option (A × List ℕ)
+    → Option (List A × List ℕ)
+continued _ _ none = none
+continued close more (some it) = listed close it.0 more (skip_space it.1)
+
+abbrev pub items : {A : Type 0} (close : ℕ) (item : List ℕ → Option (A × List ℕ)) (fuel : ℕ)
+    → List ℕ
+    → Option (List A × List ℕ)
+items _ _ zero _ = none
+items close item (suc fuel) text = continued close (items close item fuel) (item text)
+
+abbrev pub closed :
+    {A : Type 0} → Option (List ℕ) → Option (List A × List ℕ) → Option (List A × List ℕ)
+closed (some rest) _ = some ([], rest)
+closed none filled = filled
+
+-- What follows the bracket that opens a list. Only an empty list may close at once.
+abbrev pub list : {A : Type 0} (close : ℕ) (item : List ℕ → Option (A × List ℕ))
+    → List ℕ
+    → Option (List A × List ℕ)
+list close item text =
+    closed (after [ close ] (skip_space text)) (items close item (length text) text)
+
+abbrev pub opened : Option (List ℕ) → Option (List ℕ × List ℕ)
+opened none = none
+opened (some rest) = quoted rest
+
+abbrev pub named : (name : List ℕ) → Option (List ℕ) → Option (List ℕ × List ℕ)
+named _ none = none
+named name (some rest) = some (name, rest)
+
+abbrev pub before_colon : Option (List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+before_colon none = none
+before_colon (some it) = named it.0 (after [ 58 ] (skip_space it.1))
+
+-- A member's name and the colon.
+abbrev pub name : List ℕ → Option (List ℕ × List ℕ)
+name text = before_colon (opened (after [ 34 ] (skip_space text)))
+
+abbrev pub valued : (value : List ℕ → Option (Json × List ℕ))
+    → Option (List ℕ × List ℕ)
+    → Option ((List ℕ × Json) × List ℕ)
+valued _ none = none
+valued value (some it) = made (λ json. (it.0, json)) (value it.1)
+
+abbrev pub member :
+    (value : List ℕ → Option (Json × List ℕ)) → List ℕ → Option ((List ℕ × Json) × List ℕ)
+member value text = valued value (name text)
+
+-- A value that isn't an array or an object, after any spaces.
+abbrev pub scalar : List ℕ → Option (Json × List ℕ)
+scalar [] = none
+scalar (c ∷ rest) = cond (eqb c 110) (constant Null (after [ 117, 108, 108 ] rest)) (
+    cond (eqb c 116) (constant (Truth true) (after [ 114, 117, 101 ] rest)) (
+      cond (eqb c 102) (constant (Truth false) (after [ 97, 108, 115, 101 ] rest)) (
+        cond (eqb c 34) (made String (quoted rest))
+          (made (λ text. Number (record { text = text })) (read_number (c ∷ rest))))))
+
+abbrev pub nested : (value : List ℕ → Option (Json × List ℕ)) → List ℕ → Option (Json × List ℕ)
+nested _ [] = none
+nested value (c ∷ rest) =
+    cond (eqb c 91) (made (λ list. Array (Items-back list)) (list 93 value rest)) (
+      cond (eqb c 123) (made (λ list. Object (Members-back list)) (list 125 (member value) rest))
+        (scalar (c ∷ rest)))
+
+-- `depth` is how many more arrays and objects may open.
+abbrev pub value : (depth : ℕ) → List ℕ → Option (Json × List ℕ)
+value zero text = scalar (skip_space text)
+value (suc depth) text = nested (value depth) (skip_space text)
+
+abbrev pub ended : Json → List ℕ → Option Json
+ended json [] = some json
+ended _ (_ ∷ _) = none
+
+abbrev pub alone : Option (Json × List ℕ) → Option Json
+alone none = none
+alone (some it) = ended it.0 (skip_space it.1)
+
+abbrev pub read : (depth : ℕ) (text : List ℕ) → Option Json
+read depth text = alone (value depth text)
+
+-- ---- Trees that are fine
+
+-- Every string and every name is UTF-8.
+abbrev mutual
+  pub AreUtf8 : Json → Type 0
+  AreUtf8 Null = Unit {0}
+  AreUtf8 (Truth _) = Unit {0}
+  AreUtf8 (Number _) = Unit {0}
+  AreUtf8 (String text) = IsUtf8 text
+  AreUtf8 (Array items) = ItemsAreUtf8 items
+  AreUtf8 (Object members) = MembersAreUtf8 members
+
+  pub ItemsAreUtf8 : Items → Type 0
+  ItemsAreUtf8 item-nil = Unit {0}
+  ItemsAreUtf8 (item-cons item rest) = AreUtf8 item × ItemsAreUtf8 rest
+
+  pub MemberIsUtf8 : Member → Type 0
+  MemberIsUtf8 (member-make name json) = IsUtf8 name × AreUtf8 json
+
+  pub MembersAreUtf8 : Members → Type 0
+  MembersAreUtf8 member-nil = Unit {0}
+  MembersAreUtf8 (member-cons member rest) = MemberIsUtf8 member × MembersAreUtf8 rest
+
+abbrev pub ListIsUtf8 : List Json → Type 0
+ListIsUtf8 list = ItemsAreUtf8 (Items-back list)
+
+abbrev pub MemberListIsUtf8 : List (List ℕ × Json) → Type 0
+MemberListIsUtf8 list = MembersAreUtf8 (Members-back list)
+
+-- What reading gives back after it was written: each number is one, and no more than `depth` arrays and objects
+-- are open at once.
+abbrev mutual
+  pub Fits : (depth : ℕ) → Json → Type 0
+  Fits _ Null = Unit {0}
+  Fits _ (Truth _) = Unit {0}
+  Fits _ (Number number) = IsNumber number.text
+  Fits _ (String _) = Unit {0}
+  Fits zero (Array _) = ⊥
+  Fits (suc depth) (Array items) = ItemsFit depth items
+  Fits zero (Object _) = ⊥
+  Fits (suc depth) (Object members) = MembersFit depth members
+
+  pub ItemsFit : (depth : ℕ) → Items → Type 0
+  ItemsFit _ item-nil = Unit {0}
+  ItemsFit depth (item-cons item rest) = Fits depth item × ItemsFit depth rest
+
+  pub MemberFits : (depth : ℕ) → Member → Type 0
+  MemberFits depth (member-make _ json) = Fits depth json
+
+  pub MembersFit : (depth : ℕ) → Members → Type 0
+  MembersFit _ member-nil = Unit {0}
+  MembersFit depth (member-cons member rest) = MemberFits depth member × MembersFit depth rest

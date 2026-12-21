@@ -1,0 +1,135 @@
+-- What comparing two trees finds at each step.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.coilson.specs.Equal use items_same, members_same, same, texts_same, truths_same
+from Rattle.coilson.types use
+    tree-Json as Json, tree-Json-Object-pair-list-back as Members-back,
+    tree-Json-list-back as Items-back
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, beq, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub truths-agree : (a b : Bool) → beq a b ≡ truths_same a b
+truths-agree true true = refl
+truths-agree true false = refl
+truths-agree false true = refl
+truths-agree false false = refl
+
+pub texts-agree : (a b : List ℕ) → text_eq a b ≡ texts_same a b
+texts-agree [] [] = refl
+texts-agree [] (_ ∷ _) = grind
+texts-agree (_ ∷ _) [] = grind
+texts-agree (a ∷ left) (b ∷ right) =
+    grind (text_eq-eq (a ∷ left) (b ∷ right), text_eq-eq left right, texts-agree left right)
+
+-- ---- A member, whose name is compared first
+
+pub name-differs : (a b : List ℕ × Json) (one other : List ℕ) (is-same : Bool)
+    → one ≡ a.0
+    → other ≡ b.0
+    → is-same ≡ text_eq one other
+    → is-same ≡ false
+    → (texts_same a.0 b.0 && same a.1 b.1) ≡ false
+name-differs a b one other is-same one-is other-is found differs =
+    let names : texts_same a.0 b.0 ≡ false =
+      (λ i. texts_same (sym one-is i) (sym other-is i))
+      ∙ sym (texts-agree one other)
+      ∙ sym found
+      ∙ differs in
+    ap (λ it. it && same a.1 b.1) names
+
+pub value-differs :
+    (a b : List ℕ × Json) → same a.1 b.1 ≡ false → (texts_same a.0 b.0 && same a.1 b.1) ≡ false
+value-differs a b differs = go (texts_same a.0 b.0)
+  where
+    go : (it : Bool) → (it && same a.1 b.1) ≡ false
+    go true = differs
+    go false = refl
+
+pub member-agrees : (a b : List ℕ × Json) (one other : List ℕ) (is-same : Bool)
+    → one ≡ a.0
+    → other ≡ b.0
+    → is-same ≡ text_eq one other
+    → is-same ≡ true
+    → same a.1 b.1 ≡ true
+    → (texts_same a.0 b.0 && same a.1 b.1) ≡ true
+member-agrees a b one other is-same one-is other-is found agrees values =
+    let names : texts_same a.0 b.0 ≡ true =
+      (λ i. texts_same (sym one-is i) (sym other-is i))
+      ∙ sym (texts-agree one other)
+      ∙ sym found
+      ∙ agrees in
+    λ i. names i && values i
+
+pub members-differ : (one other left right : List (List ℕ × Json)) (a b : List ℕ × Json)
+    → one ≡ a ∷ left
+    → other ≡ b ∷ right
+    → (texts_same a.0 b.0 && same a.1 b.1) ≡ false
+    → members_same (Members-back one) (Members-back other) ≡ false
+members-differ one other left right a b one-is other-is differs =
+    (λ i. members_same (Members-back (one-is i)) (Members-back (other-is i)))
+    ∙ ap (λ it. it && members_same (Members-back left) (Members-back right)) differs
+
+pub members-next : (one other left right : List (List ℕ × Json)) (a b : List ℕ × Json)
+    → one ≡ a ∷ left
+    → other ≡ b ∷ right
+    → (texts_same a.0 b.0 && same a.1 b.1) ≡ true
+    → members_same (Members-back left) (Members-back right)
+      ≡ members_same (Members-back one) (Members-back other)
+members-next one other left right a b one-is other-is agrees = sym (
+    (λ i. members_same (Members-back (one-is i)) (Members-back (other-is i)))
+    ∙ ap (λ it. it && members_same (Members-back left) (Members-back right)) agrees)
+
+-- ---- At the end of one list
+
+pub items-both : (left right : List Json)
+    → eqb (length left) 0 ≡ true
+    → eqb (length right) 0 ≡ true
+    → items_same (Items-back left) (Items-back right) ≡ true
+items-both [] [] _ _ = refl
+items-both [] (_ ∷ _) _ none = absurd (grind only none)
+items-both (_ ∷ _) _ none _ = absurd (grind only none)
+
+pub items-longer : (left right : List Json)
+    → eqb (length left) 0 ≡ false
+    → length right < 1
+    → items_same (Items-back left) (Items-back right) ≡ false
+items-longer [] _ some-left _ = absurd (grind only some-left)
+items-longer (_ ∷ _) [] _ _ = refl
+items-longer (_ ∷ _) (_ ∷ _) _ none = absurd (omega only none)
+
+pub items-shorter : (left right : List Json)
+    → eqb (length left) 0 ≡ true
+    → eqb (length right) 0 ≡ false
+    → items_same (Items-back left) (Items-back right) ≡ false
+items-shorter [] [] _ some-left = absurd (grind only some-left)
+items-shorter [] (_ ∷ _) _ _ = refl
+items-shorter (_ ∷ _) _ none _ = absurd (grind only none)
+
+pub members-both : (left right : List (List ℕ × Json))
+    → eqb (length left) 0 ≡ true
+    → eqb (length right) 0 ≡ true
+    → members_same (Members-back left) (Members-back right) ≡ true
+members-both [] [] _ _ = refl
+members-both [] (_ ∷ _) _ none = absurd (grind only none)
+members-both (_ ∷ _) _ none _ = absurd (grind only none)
+
+pub members-longer : (left right : List (List ℕ × Json))
+    → eqb (length left) 0 ≡ false
+    → length right < 1
+    → members_same (Members-back left) (Members-back right) ≡ false
+members-longer [] _ some-left _ = absurd (grind only some-left)
+members-longer (_ ∷ _) [] _ _ = refl
+members-longer (_ ∷ _) (_ ∷ _) _ none = absurd (omega only none)
+
+pub members-shorter : (left right : List (List ℕ × Json))
+    → eqb (length left) 0 ≡ true
+    → eqb (length right) 0 ≡ false
+    → members_same (Members-back left) (Members-back right) ≡ false
+members-shorter [] [] _ some-left = absurd (grind only some-left)
+members-shorter [] (_ ∷ _) _ _ = refl
+members-shorter (_ ∷ _) _ none _ = absurd (grind only none)

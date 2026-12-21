@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The IO shell: walks directories, reads files, prints lines. Not #![total],
+# because Rattle's #[total] excludes IO — every verdict it prints comes from
+# //tools/check, which is.
+rattle_binary(
+    name = "validate",
+    deps = [
+        "@rattle//library/std",
+        "//tools/check:registry_check",
+    ],
+)

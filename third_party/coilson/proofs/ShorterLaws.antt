@@ -1,0 +1,364 @@
+-- Whatever is read, what is left is shorter. So each loop ends, and the text's length is fuel enough.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.coilson.specs.Number use
+    after_digits, after_exponent, after_fraction, after_number, after_whole, read as read_number,
+    skip_digits, split, then, without_minus, without_sign
+from Rattle.coilson.specs.Read use
+    after, before_colon, character, closed, constant, continued, escape, four_digits, hex_digit,
+    is_high, is_low, is_space, items, joined, list, listed, made, member, name, named, nested, onto,
+    opened, paired, quoted, scalar, second, skip_space, string, unescaped, unicode, value, valued
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair-list-back as Members-back, tree-Json-list-back as Items-back
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from Rattle.core.specs.Text.Utf8 use encode
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+abbrev pub Left : {A : Type 0} (size : ℕ) → Option (A × List ℕ) → Type 0
+Left _ none = Unit {0}
+Left size (some it) = length it.1 < size
+
+abbrev pub Rest : (size : ℕ) → Option (List ℕ) → Type 0
+Rest _ none = Unit {0}
+Rest size (some rest) = length rest < size
+
+nothing : Unit {0}
+nothing = record {}
+
+-- Both branches have it, so what is chosen has it.
+pub pick : {A : Type 0} (P : A → Type 0) (test : Bool) (a b : A) → P a → P b → P (cond test a b)
+pick P true a b pa pb = pa
+pick P false a b pa pb = pb
+
+left-weaken : {A : Type 0} (m n : ℕ) (it : Option (A × List ℕ)) → m ≤ n → Left m it → Left n it
+left-weaken m n none small left = nothing
+left-weaken m n (some it) small left = omega
+
+rest-weaken : (m n : ℕ) (it : Option (List ℕ)) → m ≤ n → Rest m it → Rest n it
+rest-weaken m n none small left = nothing
+rest-weaken m n (some it) small left = omega
+
+-- ---- Spaces and words
+
+pub length-skip_space : (text : List ℕ) → length (skip_space text) ≤ length text
+length-skip_space [] = omega
+length-skip_space (c ∷ rest) =
+    pick (λ it. length it ≤ length (c ∷ rest)) (is_space c) (skip_space rest) (c ∷ rest)
+      (omega (length-skip_space rest)) omega
+
+after-left : (word text : List ℕ) → Rest (suc (length text)) (after word text)
+after-left [] text = omega
+after-left (_ ∷ _) [] = nothing
+after-left (letter ∷ word) (c ∷ rest) =
+    pick (Rest (suc (length (c ∷ rest)))) (eqb c letter) (after word rest) none
+      (rest-weaken (suc (length rest)) (suc (length (c ∷ rest))) (after word rest) omega
+        (after-left word rest))
+      nothing
+
+after-shorter : (letter : ℕ) (word text : List ℕ) → Rest (length text) (after (letter ∷ word) text)
+after-shorter letter word [] = nothing
+after-shorter letter word (c ∷ rest) =
+    pick (Rest (length (c ∷ rest))) (eqb c letter) (after word rest) none
+      (rest-weaken (suc (length rest)) (length (c ∷ rest)) (after word rest) omega
+        (after-left word rest))
+      nothing
+
+made-left : {A B : Type 0} (make : A → B) (size : ℕ) (it : Option (A × List ℕ))
+    → Left size it
+    → Left size (made make it)
+made-left make size none left = nothing
+made-left make size (some it) left = left
+
+onto-left : (front : List ℕ) (size : ℕ) (it : Option (List ℕ × List ℕ))
+    → Left size it
+    → Left size (onto front it)
+onto-left front size none left = nothing
+onto-left front size (some it) left = left
+
+-- ---- Strings
+
+joined-left : (a b c d : Option ℕ) (rest : List ℕ) → Left (suc (length rest)) (joined a b c d rest)
+joined-left none b c d rest = nothing
+joined-left (some _) none c d rest = nothing
+joined-left (some _) (some _) none d rest = nothing
+joined-left (some _) (some _) (some _) none rest = nothing
+joined-left (some _) (some _) (some _) (some _) rest = omega
+
+four_digits-left : (text : List ℕ) → Left (length text) (four_digits text)
+four_digits-left [] = nothing
+four_digits-left [ _ ] = nothing
+four_digits-left [ _, _ ] = nothing
+four_digits-left [ _, _, _ ] = nothing
+four_digits-left (a ∷ b ∷ c ∷ d ∷ rest) =
+    left-weaken (suc (length rest)) (length (a ∷ b ∷ c ∷ d ∷ rest))
+      (four_digits (a ∷ b ∷ c ∷ d ∷ rest)) omega
+      (joined-left (hex_digit a) (hex_digit b) (hex_digit c) (hex_digit d) rest)
+
+paired-left : (high size : ℕ) (it : Option (ℕ × List ℕ)) → Left size it → Left size (paired high it)
+paired-left high size none left = nothing
+paired-left high size (some it) left = pick (Left size) (is_low it.0) _ none left nothing
+
+second-left : (high size : ℕ) (it : Option (List ℕ)) → Rest size it → Left size (second high it)
+second-left high size none left = nothing
+second-left high size (some rest) left =
+    paired-left high size (four_digits rest)
+      (left-weaken (length rest) size (four_digits rest) omega (four_digits-left rest))
+
+character-left : (size : ℕ) (it : Option (ℕ × List ℕ)) → Left size it → Left size (character it)
+character-left size none left = nothing
+character-left size (some it) left =
+    pick (Left size) (is_high it.0) (second it.0 (after [ 92, 117 ] it.1))
+      (cond (is_low it.0) none (some it))
+      (second-left it.0 size (after [ 92, 117 ] it.1) (
+        rest-weaken (suc (length it.1)) size (after [ 92, 117 ] it.1) omega
+          (after-left [ 92, 117 ] it.1)))
+      (pick (Left size) (is_low it.0) none (some it) nothing left)
+
+pub escape-left : (text : List ℕ) → Left (length text) (escape text)
+escape-left [] = nothing
+escape-left (c ∷ rest) =
+    let size = length (c ∷ rest) in
+    let is_short : length rest < size = omega in
+    pick (Left size) (eqb c 34 || eqb c 92 || eqb c 47) (some (c, rest)) _ is_short (
+      pick (Left size) (eqb c 98) (some (8, rest)) _ is_short (
+        pick (Left size) (eqb c 102) (some (12, rest)) _ is_short (
+          pick (Left size) (eqb c 110) (some (10, rest)) _ is_short (
+            pick (Left size) (eqb c 114) (some (13, rest)) _ is_short (
+              pick (Left size) (eqb c 116) (some (9, rest)) _ is_short (
+                pick (Left size) (eqb c 117) (unicode rest) none
+                  (character-left size (four_digits rest) (
+                    left-weaken (length rest) size (four_digits rest) omega
+                      (four_digits-left rest)))
+                  nothing))))))
+
+unescaped-left : (more : List ℕ → Option (List ℕ × List ℕ)) (size : ℕ) (it : Option (ℕ × List ℕ))
+    → ((text : List ℕ) → Left (length text) (more text))
+    → Left size it
+    → Left size (unescaped more it)
+unescaped-left more size none more-left left = nothing
+unescaped-left more size (some it) more-left left =
+    onto-left (encode it.0) size (more it.1)
+      (left-weaken (length it.1) size (more it.1) omega (more-left it.1))
+
+string-left : (fuel : ℕ) (text : List ℕ) → Left (length text) (string fuel text)
+string-left zero text = nothing
+string-left (suc fuel) [] = nothing
+string-left (suc fuel) (c ∷ rest) =
+    let size = length (c ∷ rest) in
+    pick (Left size) (eqb c 34) (some ([], rest)) _ omega (
+      pick (Left size) (eqb c 92) (unescaped (string fuel) (escape rest)) _
+        (unescaped-left (string fuel) size (escape rest) (string-left fuel)
+          (left-weaken (length rest) size (escape rest) omega (escape-left rest)))
+        (pick (Left size) (ltb c 32) none (onto [ c ] (string fuel rest)) nothing (
+          onto-left [ c ] size (string fuel rest)
+            (left-weaken (length rest) size (string fuel rest) omega (string-left fuel rest)))))
+
+-- ---- Numbers
+
+pub length-skip_digits : (text : List ℕ) → length (skip_digits text) ≤ length text
+length-skip_digits [] = omega
+length-skip_digits (c ∷ rest) =
+    pick (λ it. length it ≤ length (c ∷ rest)) (is_ascii_digit c) (skip_digits rest) (c ∷ rest)
+      (omega (length-skip_digits rest)) omega
+
+pub after_digits-left : (text : List ℕ) → Rest (length text) (after_digits text)
+after_digits-left [] = nothing
+after_digits-left (c ∷ rest) =
+    pick (Rest (length (c ∷ rest))) (is_ascii_digit c) (some (skip_digits rest)) none
+      (omega (length-skip_digits rest)) nothing
+
+pub after_whole-left : (text : List ℕ) → Rest (length text) (after_whole text)
+after_whole-left [] = nothing
+after_whole-left (c ∷ rest) =
+    pick (Rest (length (c ∷ rest))) (eqb c 48) (some rest) (after_digits (c ∷ rest)) omega
+      (after_digits-left (c ∷ rest))
+
+pub after_fraction-left : (text : List ℕ) → Rest (suc (length text)) (after_fraction text)
+after_fraction-left [] = omega
+after_fraction-left (c ∷ rest) =
+    pick (Rest (suc (length (c ∷ rest)))) (eqb c 46) (after_digits rest) (some (c ∷ rest))
+      (rest-weaken (length rest) (suc (length (c ∷ rest))) (after_digits rest) omega
+        (after_digits-left rest))
+      omega
+
+pub length-without_sign : (text : List ℕ) → length (without_sign text) ≤ length text
+length-without_sign [] = omega
+length-without_sign (c ∷ rest) =
+    pick (λ it. length it ≤ length (c ∷ rest)) (eqb c 43 || eqb c 45) rest (c ∷ rest) omega omega
+
+pub after_exponent-left : (text : List ℕ) → Rest (suc (length text)) (after_exponent text)
+after_exponent-left [] = omega
+after_exponent-left (c ∷ rest) =
+    pick (Rest (suc (length (c ∷ rest)))) (eqb c 69 || eqb c 101) (after_digits (without_sign rest))
+      (some (c ∷ rest))
+      (rest-weaken (length (without_sign rest)) (suc (length (c ∷ rest)))
+        (after_digits (without_sign rest)) (omega (length-without_sign rest))
+        (after_digits-left (without_sign rest)))
+      omega
+
+pub length-without_minus : (text : List ℕ) → length (without_minus text) ≤ length text
+length-without_minus [] = omega
+length-without_minus (c ∷ rest) =
+    pick (λ it. length it ≤ length (c ∷ rest)) (eqb c 45) rest (c ∷ rest) omega omega
+
+then-left : (next : List ℕ → Option (List ℕ)) (size : ℕ) (it : Option (List ℕ))
+    → ((text : List ℕ) → Rest (suc (length text)) (next text))
+    → Rest size it
+    → Rest size (then next it)
+then-left next size none next-left left = nothing
+then-left next size (some rest) next-left left =
+    rest-weaken (suc (length rest)) size (next rest) omega (next-left rest)
+
+pub after_number-left : (text : List ℕ) → Rest (length text) (after_number text)
+after_number-left text =
+    let unsigned = without_minus text in
+    then-left after_exponent (length text) (then after_fraction (after_whole unsigned))
+      after_exponent-left
+      (then-left after_fraction (length text) (after_whole unsigned) after_fraction-left (
+        rest-weaken (length unsigned) (length text) (after_whole unsigned)
+          (length-without_minus text) (after_whole-left unsigned)))
+
+split-left : (text : List ℕ) (it : Option (List ℕ))
+    → Rest (length text) it
+    → Left (length text) (split text it)
+split-left text none left = nothing
+split-left text (some rest) left = left
+
+-- ---- Lists
+
+mod _ {A : Type 0} (close : ℕ) where
+  listed-left : (first : A) (more : List ℕ → Option (List A × List ℕ))
+      → ((text : List ℕ) → Left (length text) (more text))
+      → (text : List ℕ) → Left (length text) (listed close first more text)
+  listed-left first more more-left [] = nothing
+  listed-left first more more-left (c ∷ rest) =
+      let size = length (c ∷ rest) in
+      pick (Left size) (eqb c 44) (made (λ items. first ∷ items) (more rest)) _
+        (made-left (λ items. first ∷ items) size (more rest)
+          (left-weaken (length rest) size (more rest) omega (more-left rest)))
+        (pick (Left size) (eqb c close) (some ([ first ], rest)) none omega nothing)
+
+  continued-left : (more : List ℕ → Option (List A × List ℕ)) (size : ℕ) (it : Option (A × List ℕ))
+      → ((text : List ℕ) → Left (length text) (more text))
+      → Left size it
+      → Left size (continued close more it)
+  continued-left more size none more-left left = nothing
+  continued-left more size (some it) more-left left =
+      left-weaken (length (skip_space it.1)) size (listed close it.0 more (skip_space it.1))
+        (omega (length-skip_space it.1)) (listed-left it.0 more more-left (skip_space it.1))
+
+  mod _ (item : List ℕ → Option (A × List ℕ))
+      (item-left : (text : List ℕ) → Left (length text) (item text)) where
+    items-left : (fuel : ℕ) (text : List ℕ) → Left (length text) (items close item fuel text)
+    items-left zero text = nothing
+    items-left (suc fuel) text =
+        continued-left (items close item fuel) (length text) (item text) (items-left fuel)
+          (item-left text)
+
+    closed-left : (size : ℕ) (it : Option (List ℕ)) (filled : Option (List A × List ℕ))
+        → Rest size it
+        → Left size filled
+        → Left size (closed it filled)
+    closed-left size none filled left filled-left = filled-left
+    closed-left size (some rest) filled left filled-left = left
+
+    list-left : (text : List ℕ) → Left (suc (length text)) (list close item text)
+    list-left text =
+        closed-left (suc (length text)) (after [ close ] (skip_space text))
+          (items close item (length text) text)
+          (rest-weaken (suc (length (skip_space text))) (suc (length text))
+            (after [ close ] (skip_space text)) (omega (length-skip_space text))
+            (after-left [ close ] (skip_space text)))
+          (left-weaken (length text) (suc (length text)) (items close item (length text) text) omega
+            (items-left (length text) text))
+
+-- ---- Trees
+
+opened-left : (size : ℕ) (it : Option (List ℕ)) → Rest size it → Left size (opened it)
+opened-left size none left = nothing
+opened-left size (some rest) left =
+    left-weaken (length rest) size (quoted rest) omega (string-left (length rest) rest)
+
+named-left :
+    (text : List ℕ) (size : ℕ) (it : Option (List ℕ)) → Rest size it → Left size (named text it)
+named-left text size none left = nothing
+named-left text size (some rest) left = left
+
+before_colon-left :
+    (size : ℕ) (it : Option (List ℕ × List ℕ)) → Left size it → Left size (before_colon it)
+before_colon-left size none left = nothing
+before_colon-left size (some it) left =
+    let rest = skip_space it.1 in
+    named-left it.0 size (after [ 58 ] rest) (
+      rest-weaken (length rest) size (after [ 58 ] rest) (omega (length-skip_space it.1))
+        (after-shorter 58 [] rest))
+
+pub name-left : (text : List ℕ) → Left (length text) (name text)
+name-left text =
+    let rest = skip_space text in
+    before_colon-left (length text) (opened (after [ 34 ] rest)) (
+      opened-left (length text) (after [ 34 ] rest) (
+        rest-weaken (length rest) (length text) (after [ 34 ] rest) (length-skip_space text)
+          (after-shorter 34 [] rest)))
+
+constant-left :
+    (json : Json) (size : ℕ) (it : Option (List ℕ)) → Rest size it → Left size (constant json it)
+constant-left json size none left = nothing
+constant-left json size (some rest) left = left
+
+scalar-left : (text : List ℕ) → Left (length text) (scalar text)
+scalar-left [] = nothing
+scalar-left (c ∷ rest) =
+    let size = length (c ∷ rest) in
+    let word-left : (json : Json) (word : List ℕ) → Left size (constant json (after word rest)) =
+      λ json word.
+        constant-left json size (after word rest)
+          (rest-weaken (suc (length rest)) size (after word rest) omega (after-left word rest)) in
+    pick (Left size) (eqb c 110) _ _ (word-left Null [ 117, 108, 108 ]) (
+      pick (Left size) (eqb c 116) _ _ (word-left (Truth true) [ 114, 117, 101 ]) (
+        pick (Left size) (eqb c 102) _ _ (word-left (Truth false) [ 97, 108, 115, 101 ]) (
+          pick (Left size) (eqb c 34) (made String (quoted rest)) _
+            (made-left String size (quoted rest)
+              (left-weaken (length rest) size (quoted rest) omega (string-left (length rest) rest)))
+            (made-left (λ text. Number (record { text = text })) size (read_number (c ∷ rest))
+              (split-left (c ∷ rest) (after_number (c ∷ rest)) (after_number-left (c ∷ rest)))))))
+
+mod _ (value : List ℕ → Option (Json × List ℕ))
+    (value-left : (text : List ℕ) → Left (length text) (value text)) where
+  valued-left :
+      (size : ℕ) (it : Option (List ℕ × List ℕ)) → Left size it → Left size (valued value it)
+  valued-left size none left = nothing
+  valued-left size (some it) left =
+      made-left (λ json. (it.0, json)) size (value it.1)
+        (left-weaken (length it.1) size (value it.1) omega (value-left it.1))
+
+  pub member-left : (text : List ℕ) → Left (length text) (member value text)
+  member-left text = valued-left (length text) (name text) (name-left text)
+
+  nested-left : (text : List ℕ) → Left (length text) (nested value text)
+  nested-left [] = nothing
+  nested-left (c ∷ rest) =
+      let size = length (c ∷ rest) in
+      pick (Left size) (eqb c 91) (made (λ list. Array (Items-back list)) (list 93 value rest)) _
+        (made-left (λ list. Array (Items-back list)) size (list 93 value rest)
+          (left-weaken (suc (length rest)) size (list 93 value rest) omega
+            (list-left 93 value value-left rest)))
+        (pick (Left size) (eqb c 123)
+          (made (λ list. Object (Members-back list)) (list 125 (member value) rest)) _
+          (made-left (λ list. Object (Members-back list)) size (list 125 (member value) rest)
+            (left-weaken (suc (length rest)) size (list 125 (member value) rest) omega
+              (list-left 125 (member value) member-left rest)))
+          (scalar-left (c ∷ rest)))
+
+pub value-left : (depth : ℕ) (text : List ℕ) → Left (length text) (value depth text)
+value-left zero text =
+    left-weaken (length (skip_space text)) (length text) (scalar (skip_space text))
+      (length-skip_space text) (scalar-left (skip_space text))
+value-left (suc depth) text =
+    left-weaken (length (skip_space text)) (length text) (nested (value depth) (skip_space text))
+      (length-skip_space text) (nested-left (value depth) (value-left depth) (skip_space text))

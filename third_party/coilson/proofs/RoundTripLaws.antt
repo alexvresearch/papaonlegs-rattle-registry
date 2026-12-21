@@ -1,0 +1,275 @@
+-- Reading gives back what was written.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.coilson.crate.proofs.NumberLaws use Ends, first-is, read-append
+from Rattle.coilson.crate.proofs.StringLaws use string-written
+from Rattle.coilson.specs.Number use IsNumber
+from Rattle.coilson.specs.Read use
+    Fits, ItemsFit, MemberFits, MembersFit, after, alone, before_colon, closed, continued, is_space,
+    items, list, listed, made, member, name, opened, read, scalar, skip_space, string, value, valued
+from Rattle.coilson.specs.Write use
+    escaped_all, items as write_items, member as write_member, members as write_members, more_items,
+    more_members, string as write_string, write
+from Rattle.coilson.types use
+    Array, Bool as Truth, Null, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair as Member, tree-Json-Object-pair-list as Members,
+    tree-Json-Object-pair-list-back as Members-back, tree-Json-Object-pair-list-cons as member-cons,
+    tree-Json-Object-pair-list-nil as member-nil, tree-Json-Object-pair-make as member-make,
+    tree-Json-list as Items, tree-Json-list-back as Items-back, tree-Json-list-cons as item-cons,
+    tree-Json-list-nil as item-nil
+from native.Bool use eqb
+from native.List use length, length-append
+from std.Bool use false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Lists as the reader gives them
+
+pair_of : Member → List ℕ × Json
+pair_of (member-make name json) = (name, json)
+
+items_of : Items → List Json
+items_of item-nil = []
+items_of (item-cons item rest) = item ∷ items_of rest
+
+members_of : Members → List (List ℕ × Json)
+members_of member-nil = []
+members_of (member-cons it rest) = pair_of it ∷ members_of rest
+
+items-back : (list : Items) → Items-back (items_of list) ≡ list
+unfolding items_of
+items-back item-nil = refl
+items-back (item-cons item rest) = ap (item-cons item) (items-back rest)
+
+members-back : (list : Members) → Members-back (members_of list) ≡ list
+unfolding members_of pair_of
+members-back member-nil = refl
+members-back (member-cons (member-make name json) rest) =
+    ap (member-cons (member-make name json)) (members-back rest)
+
+-- ---- Scalars
+
+-- A value that starts with neither a space nor an opening bracket is a scalar, at any depth.
+value-scalar : (depth c : ℕ) (rest : List ℕ)
+    → is_space c ≡ false
+    → eqb c 91 ≡ false
+    → eqb c 123 ≡ false
+    → value depth (c ∷ rest) ≡ scalar (c ∷ rest)
+value-scalar zero c rest no-space no-list no-object = grind only no-space
+value-scalar (suc depth) c rest no-space no-list no-object =
+    grind only (no-space, no-list, no-object)
+
+value-number : (depth : ℕ) (text rest : List ℕ)
+    → IsNumber text
+    → Ends rest
+    → value depth (text ++ rest) ≡ some (Number (record { text = text }), rest)
+value-number depth [] rest is ends = absurd cc
+value-number depth (c ∷ text) rest is ends =
+    let first = first-is c text is in
+    let no-space : is_space c ≡ false = grind only first in
+    let no-list : eqb c 91 ≡ false = grind only first in
+    let no-object : eqb c 123 ≡ false = grind only first in
+    let is_read = read-append (c ∷ text) rest is ends in
+    value-scalar depth c (text ++ rest) no-space no-list no-object ∙ grind only (first, is_read)
+
+value-string : (depth : ℕ) (text rest : List ℕ)
+    → value depth (write_string text ++ rest) ≡ some (String text, rest)
+value-string depth text rest =
+    let tail : (escaped_all text ++ [ 34 ]) ++ rest ≡ escaped_all text ++ 34 ∷ rest =
+      append_assoc (escaped_all text) [ 34 ] rest in
+    value-scalar depth 34 ((escaped_all text ++ [ 34 ]) ++ rest) refl refl refl
+    ∙ ap (λ tail. made String (string (length tail) tail)) tail
+    ∙ ap (made String) (string-written text rest)
+
+name-written : (text rest : List ℕ) → name (write_string text ++ 58 ∷ rest) ≡ some (text, rest)
+name-written text rest =
+    let tail : (escaped_all text ++ [ 34 ]) ++ 58 ∷ rest ≡ escaped_all text ++ 34 ∷ 58 ∷ rest =
+      append_assoc (escaped_all text) [ 34 ] (58 ∷ rest) in
+    ap (λ tail. before_colon (opened (some tail))) tail
+    ∙ ap before_colon (string-written text (58 ∷ rest))
+
+-- ---- Lists
+
+-- One item, if the rest of the list is read to the answer with enough fuel.
+items-first :
+    {A : Type 0} (close : ℕ) (item : List ℕ → Option (A × List ℕ)) (count fuel : ℕ)
+    (text rest : List ℕ) (first : A) (answer : Option (List A × List ℕ))
+    → item text ≡ some (first, rest)
+    → ((fuel : ℕ)
+        → count ≤ fuel
+        → listed close first (items close item fuel) (skip_space rest) ≡ answer)
+    → count < fuel
+    → items close item fuel text ≡ answer
+items-first close item count zero text rest first answer is then_is enough = absurd omega
+items-first close item count (suc fuel) text rest first answer is then_is enough =
+    ap (continued close (items close item fuel)) is ∙ then_is fuel omega
+
+more_items-ends : (list : Items) (rest : List ℕ) → Ends (more_items list ++ 93 ∷ rest)
+more_items-ends item-nil rest = refl
+more_items-ends (item-cons _ _) rest = refl
+
+more_members-ends : (list : Members) (rest : List ℕ) → Ends (more_members list ++ 125 ∷ rest)
+more_members-ends member-nil rest = refl
+more_members-ends (member-cons _ _) rest = refl
+
+-- Each has a comma, so the text's length is fuel enough.
+length-more_items : (list : Items) → length (items_of list) ≤ length (more_items list)
+unfolding items_of
+length-more_items item-nil = omega
+length-more_items (item-cons item rest) =
+    omega (length-more_items rest, length-append (write item) (more_items rest))
+
+length-more_members : (list : Members) → length (members_of list) ≤ length (more_members list)
+unfolding members_of
+length-more_members member-nil = omega
+length-more_members (member-cons it rest) =
+    omega (length-more_members rest, length-append (write_member it) (more_members rest))
+
+-- What is left of a list after its first item, with the bracket that closes it.
+item-tail : (first more rest : List ℕ) (close : ℕ)
+    → ((first ++ more) ++ [ close ]) ++ rest ≡ first ++ (more ++ close ∷ rest)
+item-tail first more rest close =
+    append_assoc (first ++ more) [ close ] rest ∙ append_assoc first more (close ∷ rest)
+
+fuel-enough : (first more rest : List ℕ) (close count : ℕ)
+    → count ≤ length more
+    → count < length (((first ++ more) ++ [ close ]) ++ rest)
+fuel-enough first more rest close count small =
+    omega (length-append ((first ++ more) ++ [ close ]) rest,
+      length-append (first ++ more) [ close ], length-append first more)
+
+-- No value starts with the bracket that closes a list.
+not-closed : (depth : ℕ) (json : Json) (rest : List ℕ)
+    → Fits depth json
+    → after [ 93 ] (skip_space (write json ++ rest)) ≡ none
+not-closed depth Null rest fits = refl
+not-closed depth (Truth true) rest fits = refl
+not-closed depth (Truth false) rest fits = refl
+not-closed depth (Number (record { text = [] })) rest fits = absurd cc
+not-closed depth (Number (record { text = c ∷ text })) rest fits = grind only (first-is c text fits)
+not-closed depth (String text) rest fits = refl
+not-closed depth (Array list) rest fits = refl
+not-closed depth (Object list) rest fits = refl
+
+member-not-closed :
+    (it : Member) (rest : List ℕ) → after [ 125 ] (skip_space (write_member it ++ rest)) ≡ none
+member-not-closed (member-make name json) rest = refl
+
+-- ---- Trees
+
+mutual
+  unfolding items_of members_of pair_of
+
+  pub value-write : (json : Json) (depth : ℕ) (rest : List ℕ)
+      → Fits depth json
+      → Ends rest
+      → value depth (write json ++ rest) ≡ some (json, rest)
+  value-write Null depth rest fits ends = value-scalar depth 110 _ refl refl refl
+  value-write (Truth true) depth rest fits ends = value-scalar depth 116 _ refl refl refl
+  value-write (Truth false) depth rest fits ends = value-scalar depth 102 _ refl refl refl
+  value-write (Number number) depth rest fits ends = value-number depth number.text rest fits ends
+  value-write (String text) depth rest fits ends = value-string depth text rest
+  value-write (Array list) zero rest fits ends = absurd fits
+  value-write (Array list) (suc depth) rest fits ends =
+      ap (made λ list. Array (Items-back list)) (array-write list depth rest fits)
+      ∙ ap (λ list. some (Array list, rest)) (items-back list)
+  value-write (Object list) zero rest fits ends = absurd fits
+  value-write (Object list) (suc depth) rest fits ends =
+      ap (made λ list. Object (Members-back list)) (object-write list depth rest fits)
+      ∙ ap (λ list. some (Object list, rest)) (members-back list)
+
+  array-write : (items : Items) (depth : ℕ) (rest : List ℕ)
+      → ItemsFit depth items
+      → list 93 (value depth) ((write_items items ++ [ 93 ]) ++ rest) ≡ some (items_of items, rest)
+  array-write item-nil depth rest fits = refl
+  array-write (item-cons item more) depth rest fits =
+      let text = ((write item ++ more_items more) ++ [ 93 ]) ++ rest in
+      let after-item = more_items more ++ 93 ∷ rest in
+      let text-is : text ≡ write item ++ after-item =
+        item-tail (write item) (more_items more) rest 93 in
+      let is_open : after [ 93 ] (skip_space text) ≡ none =
+        ap (λ text. after [ 93 ] (skip_space text)) text-is
+        ∙ not-closed depth item after-item fits.0 in
+      let item-is : value depth text ≡ some (item, after-item) =
+        ap (value depth) text-is
+        ∙ value-write item depth after-item fits.0 (more_items-ends more rest) in
+      ap (λ it. closed it (items 93 (value depth) (length text) text)) is_open
+      ∙ items-first 93 (value depth) (length (items_of more)) (length text) text after-item item
+          (some (item ∷ items_of more, rest)) item-is (more_items-write more depth item rest fits.1)
+          (fuel-enough (write item) (more_items more) rest 93 (length (items_of more))
+            (length-more_items more))
+
+  more_items-write : (more : Items) (depth : ℕ) (item : Json) (rest : List ℕ)
+      → ItemsFit depth more
+      → (fuel : ℕ) → length (items_of more) ≤ fuel
+      → listed 93 item (items 93 (value depth) fuel) (skip_space (more_items more ++ 93 ∷ rest))
+        ≡ some (item ∷ items_of more, rest)
+  more_items-write item-nil depth item rest fits fuel enough = refl
+  more_items-write (item-cons next more) depth item rest fits fuel enough =
+      let after-next = more_items more ++ 93 ∷ rest in
+      let text = (write next ++ more_items more) ++ 93 ∷ rest in
+      let next-is : value depth text ≡ some (next, after-next) =
+        ap (value depth) (append_assoc (write next) (more_items more) (93 ∷ rest))
+        ∙ value-write next depth after-next fits.0 (more_items-ends more rest) in
+      ap (made λ items. item ∷ items) (
+        items-first 93 (value depth) (length (items_of more)) fuel text after-next next
+          (some (next ∷ items_of more, rest)) next-is (more_items-write more depth next rest fits.1)
+          omega)
+
+  member-write : (it : Member) (depth : ℕ) (rest : List ℕ)
+      → MemberFits depth it
+      → Ends rest
+      → member (value depth) (write_member it ++ rest) ≡ some (pair_of it, rest)
+  member-write (member-make text json) depth rest fits ends =
+      ap (λ text. valued (value depth) (name text))
+        (append_assoc (write_string text) (58 ∷ write json) rest)
+      ∙ ap (valued (value depth)) (name-written text (write json ++ rest))
+      ∙ ap (made λ json. (text, json)) (value-write json depth rest fits ends)
+
+  object-write : (members : Members) (depth : ℕ) (rest : List ℕ)
+      → MembersFit depth members
+      → list 125 (member (value depth)) ((write_members members ++ [ 125 ]) ++ rest)
+        ≡ some (members_of members, rest)
+  object-write member-nil depth rest fits = refl
+  object-write (member-cons it more) depth rest fits =
+      let text = ((write_member it ++ more_members more) ++ [ 125 ]) ++ rest in
+      let after-it = more_members more ++ 125 ∷ rest in
+      let text-is : text ≡ write_member it ++ after-it =
+        item-tail (write_member it) (more_members more) rest 125 in
+      let is_open : after [ 125 ] (skip_space text) ≡ none =
+        ap (λ text. after [ 125 ] (skip_space text)) text-is ∙ member-not-closed it after-it in
+      let it-is : member (value depth) text ≡ some (pair_of it, after-it) =
+        ap (member (value depth)) text-is
+        ∙ member-write it depth after-it fits.0 (more_members-ends more rest) in
+      ap (λ it. closed it (items 125 (member (value depth)) (length text) text)) is_open
+      ∙ items-first 125 (member (value depth)) (length (members_of more)) (length text) text
+          after-it (pair_of it) (some (pair_of it ∷ members_of more, rest)) it-is
+          (more_members-write more depth (pair_of it) rest fits.1)
+          (fuel-enough (write_member it) (more_members more) rest 125 (length (members_of more))
+            (length-more_members more))
+
+  more_members-write : (more : Members) (depth : ℕ) (it : List ℕ × Json) (rest : List ℕ)
+      → MembersFit depth more
+      → (fuel : ℕ) → length (members_of more) ≤ fuel
+      → listed 125 it
+          (items 125 (member (value depth)) fuel)
+          (skip_space (more_members more ++ 125 ∷ rest))
+        ≡ some (it ∷ members_of more, rest)
+  more_members-write member-nil depth it rest fits fuel enough = refl
+  more_members-write (member-cons next more) depth it rest fits fuel enough =
+      let after-next = more_members more ++ 125 ∷ rest in
+      let text = (write_member next ++ more_members more) ++ 125 ∷ rest in
+      let next-is : member (value depth) text ≡ some (pair_of next, after-next) =
+        ap (member (value depth))
+          (append_assoc (write_member next) (more_members more) (125 ∷ rest))
+        ∙ member-write next depth after-next fits.0 (more_members-ends more rest) in
+      ap (made λ items. it ∷ items) (
+        items-first 125 (member (value depth)) (length (members_of more)) fuel text after-next
+          (pair_of next) (some (pair_of next ∷ members_of more, rest)) next-is
+          (more_members-write more depth (pair_of next) rest fits.1) omega)
+
+pub read-write : (depth : ℕ) (json : Json) → Fits depth json → read depth (write json) ≡ some json
+read-write depth json fits =
+    ap alone (
+      ap (value depth) (sym (append-nil (write json))) ∙ value-write json depth [] fits (record {}))

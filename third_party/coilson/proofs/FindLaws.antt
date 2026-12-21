@@ -1,0 +1,24 @@
+-- What looking at one more member finds.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.specs.Equal use texts_same
+from Rattle.coilson.specs.Find use last
+from Rattle.coilson.types use tree-Json as Json, tree-Json-Object-pair-list-back as Members-back
+from std.Bool use Bool, cond
+from std.List use List, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub member-seen :
+    (name : List ℕ) (it : List ℕ × Json) (members left : List (List ℕ × Json)) (is-same : Bool)
+    (before now all : Option Json)
+    → members ≡ it ∷ left
+    → is-same ≡ texts_same it.0 name
+    → now ≡ cond is-same (some it.1) before
+    → last name before (Members-back members) ≡ all
+    → last name now (Members-back left) ≡ all
+member-seen name it members left is-same before now all first same found so-far =
+    ap (λ now. last name now (Members-back left))
+      (found ∙ ap (λ same. cond same (some it.1) before) same)
+    ∙ ap (λ members. last name before (Members-back members)) (sym first)
+    ∙ so-far

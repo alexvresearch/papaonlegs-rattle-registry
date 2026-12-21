@@ -1,0 +1,8 @@
+coilson
+Copyright 2026 the coilson authors
+
+Licensed under the Apache License, Version 2.0, which is in LICENSE.
+
+tests/json_test_suite.zip holds the folder test_parsing of the JSONTestSuite (https://github.com/nst/JSONTestSuite) at
+commit 1ef36fa. It is under the MIT License, Copyright (c) 2016 Nicolas Seriot, whose text is in the archive. Only the
+tests use it.

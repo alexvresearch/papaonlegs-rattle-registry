@@ -1,0 +1,58 @@
+-- Reading a string gives back what was escaped.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.coilson.specs.Read use four_digits, hex_digit as value_of, onto, string, unicode
+from Rattle.coilson.specs.Write use escaped, escaped_all, hex_digit
+from native.List use length, length-append
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+value_of-hex_digit : (n : ℕ) → n < 16 → value_of (hex_digit n) ≡ some n
+value_of-hex_digit n small = grind
+
+-- \u00 and two digits.
+unicode-control : (c : ℕ) (rest : List ℕ)
+    → c < 32
+    → unicode (48 ∷ 48 ∷ (c / 16 + 48) ∷ hex_digit (c % 16) ∷ rest) ≡ some (c, rest)
+unicode-control c rest small =
+    let third : value_of (c / 16 + 48) ≡ some (c / 16) = grind in
+    let fourth : value_of (hex_digit (c % 16)) ≡ some (c % 16) =
+      value_of-hex_digit (c % 16) omega in
+    let whole : 0 * 4096 + 0 * 256 + c / 16 * 16 + c % 16 ≡ c = omega in
+    let digits : four_digits (48 ∷ 48 ∷ (c / 16 + 48) ∷ hex_digit (c % 16) ∷ rest)
+        ≡ some (c, rest) =
+      grind only (third, fourth, whole) in
+    grind only (digits, small)
+
+-- One step of reading takes what one byte was escaped as.
+string-escaped : (c : ℕ) (rest : List ℕ) (fuel : ℕ)
+    → string (suc fuel) (escaped c ++ rest) ≡ onto [ c ] (string fuel rest)
+string-escaped c rest fuel = grind (unicode-control c rest)
+
+string-escaped_all : (text rest : List ℕ) (fuel : ℕ)
+    → length text < fuel
+    → string fuel (escaped_all text ++ 34 ∷ rest) ≡ some (text, rest)
+string-escaped_all text rest zero small = absurd omega
+string-escaped_all [] rest (suc fuel) small = refl
+string-escaped_all (c ∷ text) rest (suc fuel) small =
+    let more = escaped_all text ++ 34 ∷ rest in
+    ap (string (suc fuel)) (append_assoc (escaped c) (escaped_all text) (34 ∷ rest))
+    ∙ string-escaped c more fuel
+    ∙ ap (onto [ c ]) (string-escaped_all text rest fuel omega)
+
+length-escaped : (c : ℕ) → 1 ≤ length (escaped c)
+length-escaped c = grind
+
+length-escaped_all : (text : List ℕ) → length text ≤ length (escaped_all text)
+length-escaped_all [] = omega
+length-escaped_all (c ∷ text) =
+    omega (length-escaped c, length-escaped_all text, length-append (escaped c) (escaped_all text))
+
+-- What follows the quote that opens a string, with the text's length as fuel.
+pub string-written : (text rest : List ℕ)
+    → string (length (escaped_all text ++ 34 ∷ rest)) (escaped_all text ++ 34 ∷ rest)
+      ≡ some (text, rest)
+string-written text rest =
+    string-escaped_all text rest (length (escaped_all text ++ 34 ∷ rest))
+      (omega (length-escaped_all text, length-append (escaped_all text) (34 ∷ rest)))

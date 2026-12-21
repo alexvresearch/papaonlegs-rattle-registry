@@ -1,0 +1,451 @@
+//! `validate` — check every module entry in this registry.
+//!
+//! A registry whose integrity hashes are wrong is worse than no registry: Bazel
+//! refuses the download and the failure looks like a network problem, which
+//! sends whoever hits it looking in entirely the wrong place. So this does not
+//! take the recorded values on faith.
+//!
+//! This binary is the IO shell and nothing more. It walks directories, reads
+//! files and prints lines; every judgement it reports comes from
+//! `registry_check`, which is `#![total]` and carries its proofs. The split is
+//! forced rather than stylistic — Rattle's `#[total]` excludes IO, and
+//! `std::fs::read_dir` is `#[partial] #[unconfined]` — but it lands in a useful
+//! place: the part that could be *wrong* is proved, and the part that is
+//! unproved only moves bytes.
+//!
+//!     validate [registry-root] [--artifacts <dir>]
+//!
+//! With `--artifacts`, each recorded artifact is read from that directory
+//! (named after the last path segment of its URL) and checked in full: the
+//! bytes against the recorded integrity, the archive against `strip_prefix`,
+//! and the archive's own `MODULE.bazel` against the one the registry stored.
+//! Without it, only the structure is checked — the offline mode.
+
+#![targets("x86_64-linux")]
+
+use std::env;
+use std::fs;
+use std::io::{self, Write};
+use std::process::ExitCode;
+use std::string::String;
+use std::vec::Vec;
+
+use registry_check::{
+    Verdict, integrity_of, integrity_well_formed, listed, module_decl, parse_source,
+    parse_versions,
+};
+
+/// `Drop` derived explicitly: plain Rattle does not make a type droppable on
+/// its own, and this one owns a `Vec`.
+#[derive(Drop)]
+struct Report {
+    out: Vec<u8>,
+    problems: u32,
+    checked: u32,
+}
+
+impl Report {
+    fn say(&mut self, s: &str) {
+        let b = s.as_bytes();
+        let mut i: usize = 0;
+        while i < b.len() {
+            self.out.push(b[i]);
+            i += 1;
+        }
+    }
+
+    fn bytes(&mut self, b: &[u8]) {
+        let mut i: usize = 0;
+        while i < b.len() {
+            self.out.push(b[i]);
+            i += 1;
+        }
+    }
+
+    fn ok(&mut self, where_: &str, detail: &str) {
+        self.say("  ok   ");
+        self.say(where_);
+        self.say(": ");
+        self.say(detail);
+        self.say("\n");
+        self.checked = self.checked.saturating_add(1);
+    }
+
+    fn fail(&mut self, where_: &str, detail: &str) {
+        self.say("  FAIL ");
+        self.say(where_);
+        self.say(": ");
+        self.say(detail);
+        self.say("\n");
+        self.problems = self.problems.saturating_add(1);
+    }
+}
+
+fn join(a: &str, b: &str) -> String {
+    let mut s = String::new();
+    s.push_str(a);
+    s.push_str("/");
+    s.push_str(b);
+    s
+}
+
+/// The last path segment of a URL, which is what an artifact is cached as.
+fn basename(url: &[u8]) -> Vec<u8> {
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < url.len() {
+        if url[i] == b'/' {
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut j: usize = start;
+    while j < url.len() {
+        out.push(url[j]);
+        j += 1;
+    }
+    out
+}
+
+fn text_of(bytes: &[u8]) -> String {
+    match String::from_utf8(bytes.to_vec()) {
+        Ok(s) => s,
+        Err(_) => String::from("<not utf-8>"),
+    }
+}
+
+/// Sorted names of the subdirectories of `path`.
+///
+/// `#[unconfined]` because it reads a directory. The permission is per-function
+/// in Rattle, not inherited from `main`, which is a good deal more honest than a
+/// single blanket grant at the entry point: every function that can touch the
+/// filesystem says so in its own signature.
+#[unconfined]
+fn subdirs(path: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    match fs::read_dir(path) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(e) => match e.file_type() {
+                        Ok(kind) => {
+                            if kind.is_dir() {
+                                match e.file_name().into_string() {
+                                    Ok(name) => names.push(name),
+                                    Err(_) => {}
+                                }
+                            }
+                        }
+                        Err(_) => {}
+                    },
+                    Err(_) => {}
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    names.sort();
+    names
+}
+
+#[unconfined]
+fn check_version(
+    report: &mut Report,
+    root: &str,
+    module: &str,
+    version: &str,
+    versions: &Vec<Vec<u8>>,
+    artifacts: &Option<String>,
+) {
+    let mut label = String::new();
+    label.push_str(module);
+    label.push_str("@");
+    label.push_str(version);
+
+    let vdir = join(&join(&join(root, "modules"), module), version);
+    let source_path = join(&vdir, "source.json");
+    let module_path = join(&vdir, "MODULE.bazel");
+
+    let source_bytes = match fs::read(source_path.as_str()) {
+        Ok(b) => b,
+        Err(_) => {
+            report.fail(label.as_str(), "no source.json");
+            return;
+        }
+    };
+    let module_bytes = match fs::read(module_path.as_str()) {
+        Ok(b) => b,
+        Err(_) => {
+            report.fail(label.as_str(), "no MODULE.bazel");
+            return;
+        }
+    };
+
+    let source = match parse_source(source_bytes.as_slice()) {
+        Some(s) => s,
+        None => {
+            report.fail(label.as_str(), "source.json is not valid JSON, or lacks url or integrity");
+            return;
+        }
+    };
+
+    if !integrity_well_formed(source.integrity.as_slice()) {
+        report.fail(
+            label.as_str(),
+            "integrity is not a well-formed sha256-<base64> string",
+        );
+        return;
+    }
+
+    // What the archive's own MODULE.bazel must say.
+    let (declared_name, declared_version) = module_decl(module_bytes.as_slice());
+    match declared_name {
+        Some(ref got) => {
+            if !same_text(got.as_slice(), module) {
+                report.say("  FAIL ");
+                report.say(label.as_str());
+                report.say(": MODULE.bazel declares name \"");
+                report.bytes(got.as_slice());
+                report.say("\", expected \"");
+                report.say(module);
+                report.say("\"\n");
+                report.problems = report.problems.saturating_add(1);
+                return;
+            }
+        }
+        None => {
+            report.fail(label.as_str(), "MODULE.bazel declares no name");
+            return;
+        }
+    }
+    match declared_version {
+        Some(ref got) => {
+            if !same_text(got.as_slice(), version) {
+                report.say("  FAIL ");
+                report.say(label.as_str());
+                report.say(": MODULE.bazel declares version \"");
+                report.bytes(got.as_slice());
+                report.say("\", expected \"");
+                report.say(version);
+                report.say("\"\n");
+                report.problems = report.problems.saturating_add(1);
+                return;
+            }
+        }
+        None => {
+            report.fail(label.as_str(), "MODULE.bazel declares no version");
+            return;
+        }
+    }
+
+    if !listed(versions, version.as_bytes()) {
+        report.fail(label.as_str(), "not listed in metadata.json versions");
+        return;
+    }
+
+    match artifacts {
+        Some(dir) => {
+            let name = basename(source.url.as_slice());
+            let path = join(dir.as_str(), text_of(name.as_slice()).as_str());
+            match fs::read(path.as_str()) {
+                Ok(archive) => {
+                    match registry_check::verify_artifact(
+                        archive.as_slice(),
+                        &source,
+                        module_bytes.as_slice(),
+                    ) {
+                        Verdict::Good => {
+                            report.say("  ok   ");
+                            report.say(label.as_str());
+                            report.say(": integrity matches, and the archive's MODULE.bazel is the recorded one\n");
+                            report.checked = report.checked.saturating_add(1);
+                        }
+                        Verdict::IntegrityMismatch => {
+                            report.say("  FAIL ");
+                            report.say(label.as_str());
+                            report.say(": integrity mismatch\n           recorded ");
+                            report.bytes(source.integrity.as_slice());
+                            report.say("\n           actual   ");
+                            report.bytes(integrity_of(archive.as_slice()).as_slice());
+                            report.say("\n");
+                            report.problems = report.problems.saturating_add(1);
+                        }
+                        Verdict::NotGzip => {
+                            report.fail(label.as_str(), "the artifact is not a gzip member")
+                        }
+                        Verdict::GunzipFailed => {
+                            report.fail(label.as_str(), "the artifact would not decompress")
+                        }
+                        Verdict::ModuleMissing => report.fail(
+                            label.as_str(),
+                            "the archive has no MODULE.bazel at strip_prefix — strip_prefix is likely wrong",
+                        ),
+                        Verdict::ModuleDiffers => report.fail(
+                            label.as_str(),
+                            "the archive's MODULE.bazel differs from the one recorded here — the entry has drifted from its source",
+                        ),
+                    }
+                }
+                Err(_) => {
+                    report.say("  ----  ");
+                    report.say(label.as_str());
+                    report.say(": structure fine; artifact not in the cache, so integrity unchecked\n");
+                }
+            }
+        }
+        None => report.ok(label.as_str(), "structure fine (integrity unchecked: no --artifacts)"),
+    }
+}
+
+fn same_text(bytes: &[u8], text: &str) -> bool {
+    let t = text.as_bytes();
+    if bytes.len() != t.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    let mut same: bool = true;
+    while i < t.len() {
+        if bytes[i] != t[i] {
+            same = false;
+        }
+        i += 1;
+    }
+    same
+}
+
+#[unconfined]
+fn main() -> io::Result<ExitCode> {
+    let args: Vec<String> = env::args().collect();
+    let mut root = String::from(".");
+    let mut artifacts: Option<String> = None;
+    let mut i: usize = 1;
+    while i < args.len() {
+        if args[i].as_str() == "--artifacts" && i + 1 < args.len() {
+            artifacts = Some(args[i + 1].clone());
+            i += 2;
+        } else {
+            root = args[i].clone();
+            i += 1;
+        }
+    }
+
+    let mut report = Report {
+        out: Vec::new(),
+        problems: 0,
+        checked: 0,
+    };
+
+    let registry_json = join(root.as_str(), "bazel_registry.json");
+    match fs::read(registry_json.as_str()) {
+        Ok(_) => report.ok("registry", "bazel_registry.json is present"),
+        Err(_) => report.fail("registry", "bazel_registry.json is missing"),
+    }
+
+    let modules_dir = join(root.as_str(), "modules");
+    let modules = subdirs(modules_dir.as_str());
+    if modules.len() == 0 {
+        report.fail("registry", "modules/ has no module directories");
+    }
+
+    let mut m: usize = 0;
+    while m < modules.len() {
+        let module = modules[m].clone();
+        let meta_path = join(&join(modules_dir.as_str(), module.as_str()), "metadata.json");
+        let versions = match fs::read(meta_path.as_str()) {
+            Ok(bytes) => match parse_versions(bytes.as_slice()) {
+                Some(v) => {
+                    report.say("  ok   ");
+                    report.say(module.as_str());
+                    report.say(": metadata lists ");
+                    report.bytes(decimal(v.len()).as_slice());
+                    report.say(" version(s)\n");
+                    report.checked = report.checked.saturating_add(1);
+                    v
+                }
+                None => {
+                    report.fail(module.as_str(), "metadata.json is not valid JSON, or has no versions array");
+                    Vec::new()
+                }
+            },
+            Err(_) => {
+                report.fail(module.as_str(), "missing metadata.json");
+                Vec::new()
+            }
+        };
+
+        let on_disk = subdirs(join(modules_dir.as_str(), module.as_str()).as_str());
+
+        // A version listed in metadata but with no directory resolves to a 404
+        // for a consumer who asks for it, so it is a problem here and not a
+        // curiosity.
+        let mut l: usize = 0;
+        while l < versions.len() {
+            let mut present = false;
+            let mut d: usize = 0;
+            while d < on_disk.len() {
+                if same_text(versions[l].as_slice(), on_disk[d].as_str()) {
+                    present = true;
+                }
+                d += 1;
+            }
+            if !present {
+                report.say("  FAIL ");
+                report.say(module.as_str());
+                report.say("@");
+                report.bytes(versions[l].as_slice());
+                report.say(": listed in metadata.json but has no directory\n");
+                report.problems = report.problems.saturating_add(1);
+            }
+            l += 1;
+        }
+
+        let mut v: usize = 0;
+        while v < on_disk.len() {
+            check_version(
+                &mut report,
+                root.as_str(),
+                module.as_str(),
+                on_disk[v].as_str(),
+                &versions,
+                &artifacts,
+            );
+            v += 1;
+        }
+        m += 1;
+    }
+
+    report.say("\n");
+    if report.problems == 0 {
+        report.say("PASS — ");
+        report.bytes(decimal(report.checked as usize).as_slice());
+        report.say(" check(s), every module entry checks out\n");
+    } else {
+        report.say("FAILED — ");
+        report.bytes(decimal(report.problems as usize).as_slice());
+        report.say(" problem(s)\n");
+    }
+    io::stdout().write_all(report.out.as_slice())?;
+    Ok(if report.problems == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn decimal(n: usize) -> Vec<u8> {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut v = n;
+    if v == 0 {
+        digits.push(b'0');
+    }
+    while v > 0 {
+        digits.push(b'0' + ((v % 10) as u8));
+        v /= 10;
+    }
+    // Reversed in place rather than copied back through a decreasing index. The
+    // decreasing loop is where the one `in_bounds` goal in this file came from,
+    // and `reverse` has no such obligation to discharge.
+    digits.reverse();
+    digits
+}

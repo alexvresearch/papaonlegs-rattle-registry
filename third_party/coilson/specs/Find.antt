@@ -1,0 +1,27 @@
+-- Which member has a name.
+
+from Prim.Native.Nat use ℕ
+from Rattle.coilson.specs.Equal use texts_same
+from Rattle.coilson.types use
+    Object, tree-Json as Json, tree-Json-Object-pair-list as Members,
+    tree-Json-Object-pair-list-cons as member-cons, tree-Json-Object-pair-list-nil as member-nil,
+    tree-Json-Object-pair-make as member-make
+from RattleOwnership.References use RefValue
+from std.Bool use cond
+from std.List use List
+from std.Option use Option, none, some
+
+abbrev pub seen : Option (RefValue Json) → Option Json
+seen none = none
+seen (some it) = some it.now
+
+-- The value of the last member with this name, and what was found before if there is none.
+abbrev pub last : (name : List ℕ) (found : Option Json) → Members → Option Json
+last _ found member-nil = found
+last name found (member-cons (member-make key value) rest) =
+    last name (cond (texts_same key name) (some value) found) rest
+
+-- Only an object has members.
+abbrev pub member_of : (name : List ℕ) → Json → Option Json
+member_of name (Object members) = last name none members
+member_of _ _ = none

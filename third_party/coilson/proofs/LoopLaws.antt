@@ -1,0 +1,184 @@
+-- What one step of each loop in `read.rt` does to the result that is left. The text's length is the fuel.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.coilson.crate.invariants.Loops use filled, prepended
+from Rattle.coilson.crate.proofs.ShorterLaws use Left, escape-left, length-skip_space
+from Rattle.coilson.specs.Read use
+    ListIsUtf8, MemberListIsUtf8, continued, escape, items, listed, made, onto, quoted, skip_space,
+    string, unescaped
+from Rattle.coilson.types use tree-Json as Json
+from Rattle.core.specs.Text.Utf8 use encode
+from native.Bool use eqb, ltb
+from native.List use length
+from std.Bool use cond, false
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use ◌↔◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Strings
+
+pub onto-nil : (it : Option (List ℕ × List ℕ)) → onto [] it ≡ it
+onto-nil none = refl
+onto-nil (some it) = refl
+
+pub onto-onto :
+    (a b : List ℕ) (it : Option (List ℕ × List ℕ)) → onto a (onto b it) ≡ onto (a ++ b) it
+onto-onto a b none = refl
+onto-onto a b (some it) = ap (λ front. some (front, it.1)) (sym (append_assoc a b it.0))
+
+unescaped-same :
+    (more other : List ℕ → Option (List ℕ × List ℕ)) (size : ℕ) (it : Option (ℕ × List ℕ))
+    → Left size it
+    → ((text : List ℕ) → length text < size → more text ≡ other text)
+    → unescaped more it ≡ unescaped other it
+unescaped-same more other size none left same = refl
+unescaped-same more other size (some it) left same = ap (onto (encode it.0)) (same it.1 left)
+
+-- Any fuel gives the same, if it is enough.
+string-same :
+    (f g : ℕ) (text : List ℕ) → length text ≤ f → length text ≤ g → string f text ≡ string g text
+string-same zero zero text f-enough g-enough = refl
+string-same zero (suc g) [] f-enough g-enough = refl
+string-same zero (suc g) (c ∷ rest) f-enough g-enough = absurd omega
+string-same (suc f) zero [] f-enough g-enough = refl
+string-same (suc f) zero (c ∷ rest) f-enough g-enough = absurd omega
+string-same (suc f) (suc g) [] f-enough g-enough = refl
+string-same (suc f) (suc g) (c ∷ rest) f-enough g-enough =
+    let plain : string f rest ≡ string g rest = string-same f g rest omega omega in
+    let escaped : unescaped (string f) (escape rest) ≡ unescaped (string g) (escape rest) =
+      unescaped-same (string f) (string g) (length rest) (escape rest) (escape-left rest)
+        λ text small. string-same f g text omega omega in
+    λ i.
+      cond (eqb c 34) (some ([], rest))
+        (cond (eqb c 92) (escaped i) (cond (ltb c 32) none (onto [ c ] (plain i))))
+
+pub quoted-end : (rest : List ℕ) → quoted (34 ∷ rest) ≡ some ([], rest)
+quoted-end rest = refl
+
+pub quoted-escape : (rest : List ℕ) (it : ℕ × List ℕ)
+    → escape rest ≡ some it
+    → quoted (92 ∷ rest) ≡ onto (encode it.0) (quoted it.1)
+quoted-escape rest it is =
+    let left : length it.1 < length rest = subst (Left (length rest)) is (escape-left rest) in
+    ap (unescaped (string (length rest))) is
+    ∙ ap (onto (encode it.0)) (string-same (length rest) (length it.1) it.1 omega omega)
+
+pub quoted-no_escape : (rest : List ℕ) → escape rest ≡ none → quoted (92 ∷ rest) ≡ none
+quoted-no_escape rest is = ap (unescaped (string (length rest))) is
+
+pub quoted-control : (c : ℕ) (rest : List ℕ) → c < 32 → quoted (c ∷ rest) ≡ none
+quoted-control c rest small = grind only small
+
+pub quoted-plain : (c : ℕ) (rest : List ℕ)
+    → eqb c 34 ≡ false
+    → eqb c 92 ≡ false
+    → ltb c 32 ≡ false
+    → quoted (c ∷ rest) ≡ onto [ c ] (quoted rest)
+quoted-plain c rest no-end no-escape no-control = λ i. cond (no-end i) (some ([], rest)) (
+    cond (no-escape i) (unescaped (string (length rest)) (escape rest))
+      (cond (no-control i) none (onto [ c ] (quoted rest))))
+
+-- ---- Lists
+
+pub prepended-nil : {A : Type 0} (it : Option (List A × List ℕ)) → prepended [] it ≡ it
+prepended-nil none = refl
+prepended-nil (some it) = refl
+
+pub prepended-cons : {A : Type 0} (front : List A) (next : A) (it : Option (List A × List ℕ))
+    → prepended front (made (λ back. next ∷ back) it) ≡ prepended (front ++ [ next ]) it
+prepended-cons front next none = refl
+prepended-cons front next (some it) =
+    ap (λ list. some (list, it.1)) (sym (append_assoc front [ next ] it.0))
+
+mod _ {A : Type 0} (close : ℕ) where
+  listed-same : (first : A) (more other : List ℕ → Option (List A × List ℕ)) (text : List ℕ)
+      → ((rest : List ℕ) → length rest < length text → more rest ≡ other rest)
+      → listed close first more text ≡ listed close first other text
+  listed-same first more other [] same = refl
+  listed-same first more other (c ∷ rest) same = λ i.
+      cond (eqb c 44) (made (λ items. first ∷ items) (same rest omega i))
+        (cond (eqb c close) (some ([ first ], rest)) none)
+
+  continued-same :
+      (more other : List ℕ → Option (List A × List ℕ)) (size : ℕ) (it : Option (A × List ℕ))
+      → Left size it
+      → ((rest : List ℕ) → suc (length rest) < size → more rest ≡ other rest)
+      → continued close more it ≡ continued close other it
+  continued-same more other size none left same = refl
+  continued-same more other size (some it) left same =
+      listed-same it.0 more other (skip_space it.1)
+        λ rest small. same rest (omega (length-skip_space it.1))
+
+  mod _ (item : List ℕ → Option (A × List ℕ))
+      (item-left : (text : List ℕ) → Left (length text) (item text)) where
+    items-same : (f g : ℕ) (text : List ℕ)
+        → length text ≤ f
+        → length text ≤ g
+        → items close item f text ≡ items close item g text
+    items-same zero zero text f-enough g-enough = refl
+    items-same zero (suc g) [] f-enough g-enough = sym (nothing-left g)
+      where
+        nothing-left : (g : ℕ) → items close item (suc g) [] ≡ none
+        nothing-left g = go (item []) (item-left [])
+          where
+            go : (it : Option (A × List ℕ))
+                → Left 0 it
+                → continued close (items close item g) it ≡ none
+            go none left = refl
+            go (some it) left = absurd omega
+    items-same zero (suc g) (c ∷ rest) f-enough g-enough = absurd omega
+    items-same (suc f) zero [] f-enough g-enough = go (item []) (item-left [])
+      where
+        go : (it : Option (A × List ℕ)) → Left 0 it → continued close (items close item f) it ≡ none
+        go none left = refl
+        go (some it) left = absurd omega
+    items-same (suc f) zero (c ∷ rest) f-enough g-enough = absurd omega
+    items-same (suc f) (suc g) text f-enough g-enough =
+        continued-same (items close item f) (items close item g) (length text) (item text)
+          (item-left text) λ rest small. items-same f g rest omega omega
+
+    -- One item, and then the text from the comma or the bracket on.
+    pub filled-item : (text rest : List ℕ) (first : A)
+        → item text ≡ some (first, rest)
+        → filled close item text ≡ listed close first (filled close item) (skip_space rest)
+    filled-item text rest first is =
+        let left : length rest < length text = subst (Left (length text)) is (item-left text) in
+        go (length text) refl left
+      where
+        go : (size : ℕ)
+            → length text ≡ size
+            → length rest < size
+            → items close item size text ≡ listed close first (filled close item) (skip_space rest)
+        go zero size-is left = absurd omega
+        go (suc fuel) size-is left =
+            ap (continued close (items close item fuel)) is
+            ∙ listed-same first (items close item fuel) (filled close item) (skip_space rest)
+                λ more small.
+                  items-same fuel (length more) more (omega (length-skip_space rest)) omega
+
+    pub filled-no_item : (text : List ℕ) → item text ≡ none → filled close item text ≡ none
+    filled-no_item text is = go (length text)
+      where
+        go : (fuel : ℕ) → items close item fuel text ≡ none
+        go zero = refl
+        go (suc fuel) = ap (continued close (items close item fuel)) is
+
+-- ---- UTF-8
+
+-- A list is fine if both of its parts are.
+pub ListIsUtf8-append :
+    (front back : List Json) → ListIsUtf8 (front ++ back) ↔ (ListIsUtf8 front × ListIsUtf8 back)
+ListIsUtf8-append [] back = (λ are. (record {}, are), λ both. both.1)
+ListIsUtf8-append (first ∷ front) back =
+    let rest = ListIsUtf8-append front back in
+    (λ are. let both = rest.0 are.1 in ((are.0, both.0), both.1),
+      λ both. (both.0.0, rest.1 (both.0.1, both.1)))
+
+pub MemberListIsUtf8-append : (front back : List (List ℕ × Json))
+    → MemberListIsUtf8 (front ++ back) ↔ (MemberListIsUtf8 front × MemberListIsUtf8 back)
+MemberListIsUtf8-append [] back = (λ are. (record {}, are), λ both. both.1)
+MemberListIsUtf8-append (first ∷ front) back =
+    let rest = MemberListIsUtf8-append front back in
+    (λ are. let both = rest.0 are.1 in ((are.0, both.0), both.1),
+      λ both. (both.0.0, rest.1 (both.0.1, both.1)))

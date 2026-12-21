@@ -1,0 +1,147 @@
+-- A number's text is ASCII, and what is left follows it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌
+from Rattle.coilson.specs.Number use
+    after_digits, after_exponent, after_fraction, after_number, after_whole, skip_digits, then,
+    without_minus, without_sign
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from native.Bool use eqb
+from native.List use drop, drop_left, get_elem?, length, length-append, take, take_left
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev AreAscii : List ℕ → Type 0
+AreAscii [] = Unit {0}
+AreAscii (c ∷ rest) = c < 128 × AreAscii rest
+
+ascii-append : (front back : List ℕ) → AreAscii front → AreAscii back → AreAscii (front ++ back)
+ascii-append [] back are more = more
+ascii-append (c ∷ front) back are more = (are.0, ascii-append front back are.1 more)
+
+ascii-at :
+    (text : List ℕ) → AreAscii text → (i byte : ℕ) → get_elem? text i ≡ some byte → byte < 128
+ascii-at [] are i byte at = absurd cc
+ascii-at (c ∷ rest) are zero byte at = grind only (at, are.0)
+ascii-at (c ∷ rest) are (suc i) byte at = ascii-at rest are.1 i byte at
+
+-- The text is ASCII up to the rest.
+abbrev Cut : (text rest : List ℕ) → Type 0
+Cut text rest = (front : List ℕ) × AreAscii front × (text ≡ front ++ rest)
+
+abbrev Cuts : (text : List ℕ) → Option (List ℕ) → Type 0
+Cuts text none = Unit {0}
+Cuts text (some rest) = Cut text rest
+
+cut-nothing : (text : List ℕ) → Cut text text
+cut-nothing text = ([], record {}, refl)
+
+cut-one : (c : ℕ) (rest more : List ℕ) → c < 128 → Cut rest more → Cut (c ∷ rest) more
+cut-one c rest more small (front, are, is) = (c ∷ front, (small, are), ap (λ it. c ∷ it) is)
+
+cut-join : (text rest more : List ℕ) → Cut text rest → Cut rest more → Cut text more
+cut-join text rest more (front, are, is) (next, are-next, is-next) = (front ++ next,
+    ascii-append front next are are-next,
+    is ∙ ap (λ it. front ++ it) is-next ∙ sym (append_assoc front next more))
+
+cuts-one :
+    (c : ℕ) (rest : List ℕ) (it : Option (List ℕ)) → c < 128 → Cuts rest it → Cuts (c ∷ rest) it
+cuts-one c rest none small cuts = record {}
+cuts-one c rest (some more) small cuts = cut-one c rest more small cuts
+
+cuts-join :
+    (text rest : List ℕ) (it : Option (List ℕ)) → Cut text rest → Cuts rest it → Cuts text it
+cuts-join text rest none cut cuts = record {}
+cuts-join text rest (some more) cut cuts = cut-join text rest more cut cuts
+
+-- What is chosen has it, where the first branch knows why it was.
+pick-first : {A : Type 0} (P : A → Type 0) (test : Bool) (a b : A)
+    → (test ≡ true → P a)
+    → P b
+    → P (cond test a b)
+pick-first P true a b pa pb = pa refl
+pick-first P false a b pa pb = pb
+
+digit-small : (c : ℕ) → is_ascii_digit c ≡ true → c < 128
+digit-small c is = grind
+
+skip_digits-cut : (text : List ℕ) → Cut text (skip_digits text)
+skip_digits-cut [] = cut-nothing []
+skip_digits-cut (c ∷ rest) =
+    pick-first (Cut (c ∷ rest)) (is_ascii_digit c) (skip_digits rest) (c ∷ rest)
+      (λ is. cut-one c rest (skip_digits rest) (digit-small c is) (skip_digits-cut rest))
+      (cut-nothing (c ∷ rest))
+
+after_digits-cut : (text : List ℕ) → Cuts text (after_digits text)
+after_digits-cut [] = record {}
+after_digits-cut (c ∷ rest) =
+    pick-first (Cuts (c ∷ rest)) (is_ascii_digit c) (some (skip_digits rest)) none
+      (λ is. cut-one c rest (skip_digits rest) (digit-small c is) (skip_digits-cut rest))
+      (record {})
+
+after_whole-cut : (text : List ℕ) → Cuts text (after_whole text)
+after_whole-cut [] = record {}
+after_whole-cut (c ∷ rest) =
+    pick-first (Cuts (c ∷ rest)) (eqb c 48) (some rest) (after_digits (c ∷ rest))
+      (λ is. cut-one c rest rest grind (cut-nothing rest)) (after_digits-cut (c ∷ rest))
+
+after_fraction-cut : (text : List ℕ) → Cuts text (after_fraction text)
+after_fraction-cut [] = cut-nothing []
+after_fraction-cut (c ∷ rest) =
+    pick-first (Cuts (c ∷ rest)) (eqb c 46) (after_digits rest) (some (c ∷ rest))
+      (λ is. cuts-one c rest (after_digits rest) grind (after_digits-cut rest))
+      (cut-nothing (c ∷ rest))
+
+without_sign-cut : (text : List ℕ) → Cut text (without_sign text)
+without_sign-cut [] = cut-nothing []
+without_sign-cut (c ∷ rest) =
+    pick-first (Cut (c ∷ rest)) (eqb c 43 || eqb c 45) rest (c ∷ rest)
+      (λ is. cut-one c rest rest grind (cut-nothing rest)) (cut-nothing (c ∷ rest))
+
+after_exponent-cut : (text : List ℕ) → Cuts text (after_exponent text)
+after_exponent-cut [] = cut-nothing []
+after_exponent-cut (c ∷ rest) =
+    let digits = after_digits (without_sign rest) in
+    pick-first (Cuts (c ∷ rest)) (eqb c 69 || eqb c 101) digits (some (c ∷ rest))
+      (λ is. cuts-one c rest digits grind (
+        cuts-join rest (without_sign rest) digits (without_sign-cut rest)
+          (after_digits-cut (without_sign rest))))
+      (cut-nothing (c ∷ rest))
+
+without_minus-cut : (text : List ℕ) → Cut text (without_minus text)
+without_minus-cut [] = cut-nothing []
+without_minus-cut (c ∷ rest) =
+    pick-first (Cut (c ∷ rest)) (eqb c 45) rest (c ∷ rest)
+      (λ is. cut-one c rest rest grind (cut-nothing rest)) (cut-nothing (c ∷ rest))
+
+then-cut : (next : List ℕ → Option (List ℕ))
+    → ((text : List ℕ) → Cuts text (next text))
+    → (text : List ℕ) (it : Option (List ℕ)) → Cuts text it
+    → Cuts text (then next it)
+then-cut next each text none cuts = record {}
+then-cut next each text (some rest) cuts = cuts-join text rest (next rest) cuts (each rest)
+
+after_number-cut : (text : List ℕ) → Cuts text (after_number text)
+after_number-cut text =
+    let unsigned = without_minus text in
+    then-cut after_exponent after_exponent-cut text (then after_fraction (after_whole unsigned)) (
+      then-cut after_fraction after_fraction-cut text (after_whole unsigned) (
+        cuts-join text unsigned (after_whole unsigned) (without_minus-cut text)
+          (after_whole-cut unsigned)))
+
+-- Cutting the text where the rest starts gives the number, which is UTF-8, and the rest.
+pub number-cut : (text rest : List ℕ)
+    → after_number text ≡ some rest
+    → IsUtf8 (take (length text - length rest) text)
+      × (drop (length text - length rest) text ≡ rest)
+number-cut text rest is =
+    let (front, are, whole) : Cut text rest = subst (Cuts text) is (after_number-cut text) in
+    let size : length text - length rest ≡ length front =
+      omega only (ap length whole, length-append front rest) in
+    let taken : take (length text - length rest) text ≡ front =
+      (λ i. take (size i) (whole i)) ∙ take_left front rest in
+    (subst IsUtf8 (sym taken) (utf8_of_ascii front λ i byte small at. ascii-at front are i byte at),
+      (λ i. drop (size i) (whole i)) ∙ drop_left front rest)

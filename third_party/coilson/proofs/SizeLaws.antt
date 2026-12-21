@@ -1,0 +1,49 @@
+-- What a tree holds is smaller than the tree.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌
+from Rattle.coilson.crate.invariants.Loops use MembersFitIn
+from Rattle.coilson.crate.invariants.Sizes use size, size_of_items, size_of_members
+from Rattle.coilson.types use
+    Array, Object, tree-Json as Json, tree-Json-Object-pair-list-back as Members-back,
+    tree-Json-list-back as Items-back
+from native.List use get_elem?
+from std.List use List, [], ◌∷◌
+from std.Option use some
+from std.Path use ap, ◌≡◌
+
+item-size : (items : List Json) (index : ℕ) (item : Json)
+    → get_elem? items index ≡ some item
+    → size item ≤ size_of_items (Items-back items)
+item-size [] index item at = absurd (cc only at)
+item-size (first ∷ rest) zero item at =
+    let same : first ≡ item = cc only at in omega only (ap size same)
+item-size (first ∷ rest) (suc index) item at = omega only (item-size rest index item at)
+
+pub item-is_smaller : (json : Json) (items : List Json) (index : ℕ) (item : Json)
+    → json ≡ Array (Items-back items)
+    → get_elem? items index ≡ some item
+    → size item < size json
+item-is_smaller json items index item is at = omega only (ap size is, item-size items index item at)
+
+member-size : (members : List (List ℕ × Json)) (index : ℕ) (it : List ℕ × Json)
+    → get_elem? members index ≡ some it
+    → size it.1 ≤ size_of_members (Members-back members)
+member-size [] index it at = absurd (cc only at)
+member-size (first ∷ rest) zero it at =
+    let same : first.1 ≡ it.1 = cc only at in omega only (ap size same)
+member-size (first ∷ rest) (suc index) it at = omega only (member-size rest index it at)
+
+pub member-is_smaller :
+    (json : Json) (members : List (List ℕ × Json)) (index : ℕ) (it : List ℕ × Json)
+    → json ≡ Object (Members-back members)
+    → get_elem? members index ≡ some it
+    → size it.1 < size json
+member-is_smaller json members index it is at =
+    omega only (ap size is, member-size members index it at)
+
+pub members-fit : (one left members : List (List ℕ × Json)) (it : List ℕ × Json)
+    → one ≡ it ∷ left
+    → MembersFitIn one members
+    → MembersFitIn left members
+members-fit one left members it is fits =
+    omega only (ap (λ it. size_of_members (Members-back it)) is, fits)

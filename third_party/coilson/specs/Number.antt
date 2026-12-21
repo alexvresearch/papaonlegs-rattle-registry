@@ -1,0 +1,91 @@
+-- Numbers, as RFC 8259 defines them in section 6. Each function gives what follows a part of one.
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from Rattle.coilson.types use number-Number as Number
+use Rattle.core.specs.Numbers.F64 as f64
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+use Rattle.core.specs.Numbers.FloatDigits as float_digits
+use Rattle.core.specs.Numbers.FloatText as float_text
+from Rattle.core.specs.Text.Char use is_ascii_digit
+from RattleIeee.Float use Float
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use length, take
+from std.Bool use cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+abbrev pub seen : Option (RefValue (List ℕ)) → Option (List ℕ)
+seen none = none
+seen (some it) = some it.now
+
+abbrev pub seen_number : Option (Number × RefValue (List ℕ)) → Option (List ℕ × List ℕ)
+seen_number none = none
+seen_number (some it) = some (it.0.text, it.1.now)
+
+abbrev pub skip_digits : List ℕ → List ℕ
+skip_digits [] = []
+skip_digits (c ∷ rest) = cond (is_ascii_digit c) (skip_digits rest) (c ∷ rest)
+
+-- At least one digit.
+abbrev pub after_digits : List ℕ → Option (List ℕ)
+after_digits [] = none
+after_digits (c ∷ rest) = cond (is_ascii_digit c) (some (skip_digits rest)) none
+
+-- No digit may follow a zero that comes first.
+abbrev pub after_whole : List ℕ → Option (List ℕ)
+after_whole [] = none
+after_whole (c ∷ rest) = cond (eqb c 48) (some rest) (after_digits (c ∷ rest))
+
+abbrev pub after_fraction : List ℕ → Option (List ℕ)
+after_fraction [] = some []
+after_fraction (c ∷ rest) = cond (eqb c 46) (after_digits rest) (some (c ∷ rest))
+
+abbrev pub without_sign : List ℕ → List ℕ
+without_sign [] = []
+without_sign (c ∷ rest) = cond (eqb c 43 || eqb c 45) rest (c ∷ rest)
+
+abbrev pub after_exponent : List ℕ → Option (List ℕ)
+after_exponent [] = some []
+after_exponent (c ∷ rest) =
+    cond (eqb c 69 || eqb c 101) (after_digits (without_sign rest)) (some (c ∷ rest))
+
+abbrev pub without_minus : List ℕ → List ℕ
+without_minus [] = []
+without_minus (c ∷ rest) = cond (eqb c 45) rest (c ∷ rest)
+
+abbrev pub then : (List ℕ → Option (List ℕ)) → Option (List ℕ) → Option (List ℕ)
+then _ none = none
+then next (some rest) = next rest
+
+abbrev pub after_number : List ℕ → Option (List ℕ)
+after_number text = then after_exponent (then after_fraction (after_whole (without_minus text)))
+
+abbrev pub IsNumber : List ℕ → Type 0
+IsNumber text = after_number text ≡ some []
+
+-- What is made of a text: a number that keeps it, if it is one.
+abbrev pub Makes : (text : List ℕ) → Option Number → Type 0
+Makes text none = ¬ (IsNumber text)
+Makes text (some number) = (number.text ≡ text) × IsNumber text
+
+-- What is made of a float: its digits, which are a number too, if it is finite.
+abbrev pub Shows : (value : Float) → Option Number → Type 0
+Shows value none = is_finite value ≡ false
+Shows value (some number) =
+    (is_finite value ≡ true)
+    × (number.text ≡ float_digits.text float_digits.binary64 (f64.to_bits value))
+    × IsNumber number.text
+
+-- The nearest float, and at a tie the even one.
+abbrev pub nearest : (text : List ℕ) → Option Float
+nearest text = float_text.float_of float_text.binary64 text
+
+-- The number's text, and what follows it.
+abbrev pub split : (text : List ℕ) → Option (List ℕ) → Option (List ℕ × List ℕ)
+split _ none = none
+split text (some rest) = some (take (length text - length rest) text, rest)
+
+abbrev pub read : List ℕ → Option (List ℕ × List ℕ)
+read text = split text (after_number text)

@@ -1,0 +1,98 @@
+//! The tree that reading gives.
+
+use crate::number::Number;
+
+ghost { use Rattle.coilson.specs.Equal as twin };
+ghost { use Rattle.coilson.specs.Find as find };
+
+/// It loses nothing but spaces and how a string was escaped.
+#[derive(Drop)]
+pub enum Json {
+    Null,
+    Bool(bool),
+    Number(Number),
+    String(String),
+    Array(Vec<Json>),
+    /// In the order of the text, with every name that occurs twice.
+    Object(Vec<(String, Json)>),
+}
+
+impl Json {
+    /// The last member with this name, as most parsers choose.
+    pub fn get(&self, name: &str) -> Option<&Json>
+        ensures { find.seen result ≡ find.member_of name.now self.now }
+    {
+        let Json::Object(members) = self else {
+            return None;
+        };
+        let mut found = None;
+        for (key, value) in members {
+            if key.as_str() == name {
+                found = Some(value);
+            }
+        }
+        found
+    }
+}
+
+/// Not derived, as a derived one would have to clone any pair of a name and a value, and not just smaller ones.
+impl Clone for Json {
+    ghost is_clone = { λ original clone. clone ≡ original };
+
+    fn clone(&self) -> Json {
+        match self {
+            Json::Null => Json::Null,
+            Json::Bool(is_true) => Json::Bool(*is_true),
+            Json::Number(number) => Json::Number(number.clone()),
+            Json::String(string) => Json::String(string.clone()),
+            Json::Array(items) => Json::Array(items.clone()),
+            Json::Object(members) => {
+                let mut clones = Vec::new();
+                'member: for (name, value) in members {
+                    clones.push((name.clone(), value.clone()));
+                }
+                Json::Object(clones)
+            }
+        }
+    }
+}
+
+/// Members have to be in the same order too.
+impl PartialEq for Json {
+    ghost eq = { twin.same };
+    ghost laws = { record { symm = twin.same-symm; trans = twin.same-trans } };
+
+    fn eq(&self, other: &Json) -> bool {
+        match (self, other) {
+            (Json::Null, Json::Null) => true,
+            (Json::Bool(left), Json::Bool(right)) => *left == *right,
+            (Json::Number(left), Json::Number(right)) => left.as_str() == right.as_str(),
+            (Json::String(left), Json::String(right)) => left.as_str() == right.as_str(),
+            (Json::Array(left), Json::Array(right)) => {
+                let mut left = left.as_slice();
+                let mut right = right.as_slice();
+                'items: while let ([first, rest @ ..], [other, others @ ..]) = (left, right) {
+                    if *first != *other {
+                        return false;
+                    }
+                    left = rest;
+                    right = others;
+                }
+                left.is_empty() && right.is_empty()
+            }
+            (Json::Object(left), Json::Object(right)) => {
+                let mut left = left.as_slice();
+                let mut right = right.as_slice();
+                'members: while let ([first, rest @ ..], [other, others @ ..]) = (left, right) {
+                    if first.0.as_str() != other.0.as_str() || first.1 != other.1 {
+                        return false;
+                    }
+                    left = rest;
+                    right = others;
+                }
+                left.is_empty() && right.is_empty()
+            }
+            _ => false,
+        }
+    }
+}

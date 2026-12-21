@@ -1,0 +1,165 @@
+//! The examples of RFC 8259, and texts that reading has to refuse.
+
+use crate::{Json, MAX_DEPTH, Number, read, write};
+
+/// Reads the text, and requires that it is written like this.
+#[partial]
+fn check(text: &[u8], written: &[u8]) {
+    match read(text) {
+        Some(json) => assert!(write(&json).as_slice() == written),
+        None => panic!(),
+    }
+}
+
+#[partial]
+fn refuse(text: &[u8]) {
+    assert!(read(text).is_none());
+}
+
+#[partial]
+fn nested(depth: usize) -> Vec<u8> {
+    let mut text = Vec::new();
+    for _ in 0..depth {
+        text.push(b'[');
+    }
+    for _ in 0..depth {
+        text.push(b']');
+    }
+    text
+}
+
+#[test]
+#[partial]
+fn reads_the_rfcs_examples() {
+    check(
+        b"{ \"Image\": { \"Width\": 800, \"Title\": \"View from 15th Floor\", \"Animated\" : false, \"IDs\": [116, 943] } }",
+        b"{\"Image\":{\"Width\":800,\"Title\":\"View from 15th Floor\",\"Animated\":false,\"IDs\":[116,943]}}",
+    );
+    check(b"\"Hello world!\"", b"\"Hello world!\"");
+    check(b"42", b"42");
+    check(b" true\r\n", b"true");
+    check(b"\t[ ]", b"[]");
+    check(b"{ }", b"{}");
+    check(b"null", b"null");
+}
+
+#[test]
+#[partial]
+fn unescapes_strings() {
+    check(b"\"\\u0041\\/\\u00e9\"", b"\"A/\xc3\xa9\"");
+    check(b"\"\\uD834\\uDD1E\"", b"\"\xf0\x9d\x84\x9e\"");
+    check(b"\"\\b\\f\\n\\r\\t\\\"\\\\\"", b"\"\\b\\f\\n\\r\\t\\\"\\\\\"");
+    check(b"\"\\u0000\\u001F\x7f\"", b"\"\\u0000\\u001f\x7f\"");
+    refuse(b"\"\\ud834\"");
+    refuse(b"\"\\udd1e\"");
+    refuse(b"\"\\ud834\\u0041\"");
+    refuse(b"\"\\x41\"");
+    refuse(b"\"\\u12g4\"");
+    refuse(b"\"a\nb\"");
+    refuse(b"\"\xff\"");
+    refuse(b"\"open");
+}
+
+#[test]
+#[partial]
+fn keeps_numbers_as_written() {
+    check(b"123456789012345678901234567890.10E+400", b"123456789012345678901234567890.10E+400");
+    check(b"-0", b"-0");
+    refuse(b"01");
+    refuse(b"+1");
+    refuse(b"1.");
+    refuse(b".5");
+    refuse(b"1e");
+    refuse(b"-");
+    refuse(b"NaN");
+}
+
+#[test]
+#[partial]
+fn refuses_what_is_no_json() {
+    refuse(b"");
+    refuse(b"[1,]");
+    refuse(b"[1 2]");
+    refuse(b"[1");
+    refuse(b"{\"a\":1,}");
+    refuse(b"{\"a\" 1}");
+    refuse(b"{a:1}");
+    refuse(b"{1:1}");
+    refuse(b"nul");
+    refuse(b"true false");
+    refuse(b"\xef\xbb\xbf1");
+}
+
+#[test]
+#[partial]
+fn limits_the_depth() {
+    let depth = MAX_DEPTH as usize;
+    assert!(read(nested(depth).as_slice()).is_some());
+    assert!(read(nested(depth + 1).as_slice()).is_none());
+    assert!(read(nested(100_000).as_slice()).is_none());
+}
+
+#[test]
+#[partial]
+fn finds_the_last_member() {
+    let Some(json) = read(b"{\"a\":1,\"b\":2,\"a\":3}") else {
+        panic!();
+    };
+    let Some(Json::Number(number)) = json.get("a") else {
+        panic!();
+    };
+    assert!(number.as_i64() == Some(3));
+    assert!(json.get("c").is_none());
+}
+
+#[partial]
+fn number(text: &str) -> Number {
+    Number::new(text).unwrap()
+}
+
+#[test]
+#[partial]
+fn converts_numbers() {
+    assert!(number("-9223372036854775808").as_i64() == Some(i64::MIN));
+    assert!(number("9223372036854775808").as_i64().is_none());
+    assert!(number("18446744073709551615").as_u64() == Some(u64::MAX));
+    assert!(number("1.0").as_i64().is_none());
+    assert!(number("1e2").as_f64() == Some(100.0));
+    assert!(number("1e999").as_f64() == Some(f64::INFINITY));
+    assert!(Number::from(-5i64).as_str() == "-5");
+    assert!(Number::from_f64(0.1).unwrap().as_str() == "0.1");
+    assert!(Number::from_f64(f64::NAN).is_none());
+    assert!(Number::new("1 ").is_none());
+}
+
+#[test]
+#[partial]
+fn compares_and_clones_trees() {
+    let texts: [&[u8]; 18] = [
+        b"null",
+        b"true",
+        b"false",
+        b"1",
+        b"1.0",
+        b"\"\"",
+        b"\"1\"",
+        b"[]",
+        b"[1]",
+        b"[2]",
+        b"[1,2]",
+        b"[[1]]",
+        b"{}",
+        b"{\"a\":1}",
+        b"{\"a\":2}",
+        b"{\"b\":1}",
+        b"{\"a\":1,\"b\":2}",
+        b"{\"b\":2,\"a\":1}",
+    ];
+    for i in 0..texts.len() {
+        let json = read(texts[i]).unwrap();
+        assert!(write(&json.clone()).as_slice() == texts[i]);
+        for j in 0..texts.len() {
+            assert!((json == read(texts[j]).unwrap()) == (i == j));
+        }
+    }
+}

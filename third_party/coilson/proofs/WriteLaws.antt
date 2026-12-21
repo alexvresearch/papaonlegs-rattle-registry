@@ -1,0 +1,98 @@
+-- What each loop in `write.rt` keeps, about what is left to write.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.coilson.crate.invariants.Loops use OutArray, OutObject, rest_of_items, rest_of_members
+from Rattle.coilson.crate.invariants.Sizes use size, size_of_items, size_of_members
+from Rattle.coilson.specs.Write use items as write_items, members as write_members, string, write
+from Rattle.coilson.types use
+    Array, Object, tree-Json as Json, tree-Json-Object-pair-list-back as Members-back,
+    tree-Json-list-back as Items-back
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- What a list holds is smaller than the tree
+
+pub item-smaller : (json item : Json) (items left : List Json)
+    → json ≡ Array (Items-back items)
+    → size_of_items (Items-back (item ∷ left)) ≤ size_of_items (Items-back items)
+    → size item < size json
+item-smaller json item items left is fits = omega only (ap size is, fits)
+
+pub member-smaller : (json : Json) (it : List ℕ × Json) (members left : List (List ℕ × Json))
+    → json ≡ Object (Members-back members)
+    → size_of_members (Members-back (it ∷ left)) ≤ size_of_members (Members-back members)
+    → size it.1 < size json
+member-smaller json it members left is fits = omega only (ap size is, fits)
+
+-- ---- One more item, with the comma that it may need
+
+abbrev comma : (is_first : Bool) → List ℕ
+comma true = []
+comma false = [ 44 ]
+
+items-split : (is_first : Bool) (item : Json) (left : List Json)
+    → rest_of_items is_first (item ∷ left)
+      ≡ comma is_first ++ (write item ++ rest_of_items false left)
+items-split true item left = refl
+items-split false item left = refl
+
+members-split : (is_first : Bool) (it : List ℕ × Json) (left : List (List ℕ × Json))
+    → rest_of_members is_first (it ∷ left)
+      ≡ comma is_first ++ ((string it.0 ++ 58 ∷ write it.1) ++ rest_of_members false left)
+members-split true it left = refl
+members-split false it left = refl
+
+append-three : (a b c d : List ℕ) → ((a ++ b) ++ c) ++ d ≡ a ++ (b ++ (c ++ d))
+append-three a b c d = append_assoc (a ++ b) c d ∙ append_assoc a b (c ++ d)
+
+pub item-written :
+    (before text next : List ℕ) (is_first : Bool) (items left : List Json) (item : Json)
+    → next ≡ (text ++ comma is_first) ++ write item
+    → OutArray before text is_first items (item ∷ left)
+    → OutArray before next false items left
+item-written before text next is_first items left item is so-far =
+    ap (λ it. it ++ rest_of_items false left) is
+    ∙ append-three text (comma is_first) (write item) (rest_of_items false left)
+    ∙ ap (λ it. text ++ it) (sym (items-split is_first item left))
+    ∙ so-far
+
+pub member-written :
+    (before text next : List ℕ) (is_first : Bool) (members left : List (List ℕ × Json))
+    (it : List ℕ × Json)
+    → next ≡ (text ++ comma is_first) ++ (string it.0 ++ 58 ∷ write it.1)
+    → OutObject before text is_first members (it ∷ left)
+    → OutObject before next false members left
+member-written before text next is_first members left it is so-far =
+    ap (λ it. it ++ rest_of_members false left) is
+    ∙ append-three text (comma is_first) (string it.0 ++ 58 ∷ write it.1)
+        (rest_of_members false left)
+    ∙ ap (λ it. text ++ it) (sym (members-split is_first it left))
+    ∙ so-far
+
+-- ---- The end of the list
+
+items-none : (is_first : Bool) → rest_of_items is_first [] ≡ []
+items-none true = refl
+items-none false = refl
+
+members-none : (is_first : Bool) → rest_of_members is_first [] ≡ []
+members-none true = refl
+members-none false = refl
+
+pub array-written : (before text : List ℕ) (is_first : Bool) (items : List Json)
+    → OutArray before text is_first items []
+    → text ++ [ 93 ] ≡ before ++ (91 ∷ write_items (Items-back items) ++ [ 93 ])
+array-written before text is_first items so-far =
+    let all : text ≡ before ++ 91 ∷ write_items (Items-back items) =
+      sym (append-nil text) ∙ ap (λ it. text ++ it) (sym (items-none is_first)) ∙ so-far in
+    ap (λ it. it ++ [ 93 ]) all ∙ append_assoc before (91 ∷ write_items (Items-back items)) [ 93 ]
+
+pub object-written : (before text : List ℕ) (is_first : Bool) (members : List (List ℕ × Json))
+    → OutObject before text is_first members []
+    → text ++ [ 125 ] ≡ before ++ (123 ∷ write_members (Members-back members) ++ [ 125 ])
+object-written before text is_first members so-far =
+    let all : text ≡ before ++ 123 ∷ write_members (Members-back members) =
+      sym (append-nil text) ∙ ap (λ it. text ++ it) (sym (members-none is_first)) ∙ so-far in
+    ap (λ it. it ++ [ 125 ]) all
+    ∙ append_assoc before (123 ∷ write_members (Members-back members)) [ 125 ]

@@ -1,0 +1,876 @@
+-- The goals that the default tactic leaves open.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Goals {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.coilson.crate.invariants.Loops use InString, ItemsFitIn, MembersFitIn, filled
+use Rattle.coilson.crate.needs as needs
+from Rattle.coilson.crate.proofs.EqualLaws use
+    items-both, items-longer, items-shorter, member-agrees, members-both, members-differ,
+    members-longer, members-next, members-shorter, name-differs, texts-agree, truths-agree,
+    value-differs
+from Rattle.coilson.crate.proofs.FindLaws use member-seen
+from Rattle.coilson.crate.proofs.MadeLaws use
+    float-number, integer-number, natural-number, parsed-float
+from Rattle.coilson.crate.proofs.RoundTripLaws use read-write
+from Rattle.coilson.crate.proofs.ShorterLaws use
+    Left, Rest, after_number-left, escape-left, member-left, name-left, value-left
+from Rattle.coilson.crate.proofs.SizeLaws use item-is_smaller, member-is_smaller, members-fit
+from Rattle.coilson.crate.proofs.StepLaws use
+    MemberFine, escape-shorter, given-none, given-some, item-of-list, last-one, list-grows,
+    list-not_closed, member-is, member-of-list, members-grow, next-shorter, no-bracket, no-name,
+    no-value, none-fine, one-more, other-byte, peeled, starts-with, string-escape, string-plain,
+    unicode-half, unicode-one, unicode-two
+from Rattle.coilson.crate.proofs.TextLaws use number-cut
+from Rattle.coilson.crate.proofs.ValueLaws use
+    digits-none, digits-some, number-not_whole, number-whole, opened-smaller, value-array,
+    value-false, value-null, value-number, value-object, value-string, value-true
+from Rattle.coilson.crate.proofs.WriteLaws use item-smaller, member-smaller
+from Rattle.coilson.specs.Equal use items_same, members_same, same, texts_same
+from Rattle.coilson.specs.Find use last, seen as found_before
+from Rattle.coilson.specs.Number use
+    IsNumber, Makes, Shows, after_digits, after_number, nearest, read as read_number,
+    seen as seen-rest, seen_number, skip_digits, split
+from Rattle.coilson.specs.Read use
+    AreUtf8, Gives, ListIsUtf8, MemberListIsUtf8, after, escape, four_digits, list, made, member,
+    name, quoted, read as read_json, seen, skip_space, unicode, value
+from Rattle.coilson.specs.Write use write as write_json
+from Rattle.coilson.types use
+    Array, Number, Object, String, tree-Json as Json,
+    tree-Json-Object-pair-list-back as Members-back, tree-Json-list-back as Items-back
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones
+from Rattle.core.specs.Numbers.F64.Plain use is_finite
+from Rattle.core.specs.Text.Utf8 use IsScalar, IsUtf8, encode
+from Rattle.core.specs.Traits.Cmp use text_eq
+from RattleOwnership.References use RefValue
+from native.Bool use eqb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Finding a member
+
+pub tree-impl-Json-get-loop-key-preserved : needs.tree-impl-Json-get-loop-key-preserved-goal {𝓁}
+tree-impl-Json-get-loop-key-preserved known =
+    let name = known.args.name.now in
+    let it = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let before = found_before known.loop-key.found in
+    let first : known.loop-key.key-iterator ≡ it ∷ left =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    let same : known.eq.result ≡ texts_same it.0 name =
+      known.eq.ensures.value
+      ∙ ap (λ key. text_eq key name) known.as_str.ensures.value
+      ∙ texts-agree it.0 name in
+    let found : found_before known.if-eq.found ≡ cond known.eq.result (some it.1) before =
+      elim known.if-eq.branch [
+        | inl way ↦
+            ap found_before way.found-is ∙ ap (λ is. cond is (some it.1) before) (sym way.if-eq.is)
+        | inr way ↦
+            ap found_before way.found-is ∙ ap (λ is. cond is (some it.1) before) (sym way.if-eq.is)
+      ] in
+    member-seen name it known.loop-key.key-iterator left known.eq.result before
+      (found_before known.if-eq.found) (last name none (Members-back known.in-Object.field-0)) first
+      same found known.loop-key.invariant
+
+-- ---- Numbers
+
+pub number-impl-Number-from_f64-returns : needs.number-impl-Number-from_f64-returns-goal {𝓁}
+number-impl-Number-from_f64-returns known =
+    let value = known.args.value in
+    elim known.if-is_finite.branch [
+      | inl way ↦
+          let finite : is_finite value ≡ true =
+            sym known.is_finite.ensures.value ∙ way.if-is_finite.is in
+          let shown = way.to_string.ensures.value in
+          subst (Shows value) (sym way.value-is) (finite, shown,
+            subst IsNumber (sym shown) (float-number value known.ranges.value.0 finite))
+      | inr way ↦
+          subst (Shows value) (sym way.value-is)
+            (sym known.is_finite.ensures.value ∙ way.if-is_finite.is)
+    ]
+
+pub number-impl-Number-as_f64-returns : needs.number-impl-Number-as_f64-returns-goal {𝓁}
+number-impl-Number-as_f64-returns known =
+    known.ok.ensures.value
+    ∙ parsed-float known.deref.result.now known.parse.result known.parse.ensures.value
+    ∙ ap nearest known.deref.ensures.value
+
+pub number-impl-From-i64-for-Number-from-returns :
+    needs.number-impl-From-i64-for-Number-from-returns-goal {𝓁}
+number-impl-From-i64-for-Number-from-returns known =
+    let shown = known.to_string.ensures.value in
+    (shown, subst IsNumber (sym shown) (integer-number known.args.value))
+
+pub number-impl-From-u64-for-Number-from-returns :
+    needs.number-impl-From-u64-for-Number-from-returns-goal {𝓁}
+number-impl-From-u64-for-Number-from-returns known =
+    let shown = known.to_string.ensures.value in
+    (shown, subst IsNumber (sym shown) (natural-number known.args.value))
+
+pub number-impl-Number-new-returns : needs.number-impl-Number-new-returns-goal {𝓁}
+number-impl-Number-new-returns known =
+    let text = known.args.text.now in
+    let number = known.in_ok-number.field-0.0 in
+    let rest = known.in_ok-number.field-0.1.now in
+    let is : read_number text ≡ some (number.text, rest) =
+      ap read_number (sym known.as_bytes.ensures.same)
+      ∙ sym known.read-number.ensures.value
+      ∙ ap seen_number known.in_ok-number.is in
+    elim known.if-is_empty.branch [
+      | inl way ↦ subst (Makes text) (sym way.value-is) (
+          number-whole text number.text rest is
+            (sym known.is_empty.ensures.value ∙ way.if-is_empty.is))
+      | inr way ↦ subst (Makes text) (sym way.value-is) (
+          number-not_whole text number.text rest is
+            (sym known.is_empty.ensures.value ∙ way.if-is_empty.is))
+    ]
+
+pub number-read-overflow_sub-number : needs.number-read-overflow_sub-number-goal {𝓁}
+number-read-overflow_sub-number known =
+    let text = known.args.text.now in
+    let rest = known.in_ok-rest.field-0.now in
+    let is : after_number text ≡ some rest =
+      sym known.after_number-rest.ensures.value ∙ ap seen-rest known.in_ok-rest.is in
+    let shorter : length rest < length text =
+      subst (Rest (length text)) is (after_number-left text) in
+    omega only (shorter, known.len.ensures.value, known.len-2.ensures.value)
+
+pub number-read-returns-in_err-ok : needs.number-read-returns-in_err-ok-goal {𝓁}
+number-read-returns-in_err-ok known =
+    let text = known.args.text.now in
+    let rest = known.in_ok-rest.field-0.now in
+    let is : after_number text ≡ some rest =
+      sym known.after_number-rest.ensures.value ∙ ap seen-rest known.in_ok-rest.is in
+    let middle : known.len.result - known.len-2.result ≡ length text - length rest =
+      λ i. known.len.ensures.value i - known.len-2.ensures.value i in
+    let bytes : known.to_vec.result ≡ take (length text - length rest) text =
+      equal_clones known.split_at-number.result.0.now known.to_vec.result known.to_vec.ensures.value
+      ∙ known.split_at-number.ensures.front
+      ∙ ap (λ size. take size text) middle in
+    let fine : IsUtf8 known.to_vec.result = subst IsUtf8 (sym bytes) (number-cut text rest is).0 in
+    absurd
+      (grind only (known.ok.ensures.value, known.in_err-ok.is, known.from_utf8.ensures.value, fine))
+
+pub number-read-returns : needs.number-read-returns-goal {𝓁}
+number-read-returns known =
+    let text = known.args.text.now in
+    let rest = known.in_ok-rest.field-0.now in
+    let is : after_number text ≡ some rest =
+      sym known.after_number-rest.ensures.value ∙ ap seen-rest known.in_ok-rest.is in
+    let middle : known.len.result - known.len-2.result ≡ length text - length rest =
+      λ i. known.len.ensures.value i - known.len-2.ensures.value i in
+    let bytes : known.to_vec.result ≡ take (length text - length rest) text =
+      equal_clones known.split_at-number.result.0.now known.to_vec.result known.to_vec.ensures.value
+      ∙ known.split_at-number.ensures.front
+      ∙ ap (λ size. take size text) middle in
+    let front : known.in_ok-ok.field-0 ≡ take (length text - length rest) text =
+      grind only
+        (known.ok.ensures.value, known.in_ok-ok.is, known.from_utf8.ensures.value, bytes) in
+    let back : known.split_at-number.result.1.now ≡ rest =
+      known.split_at-number.ensures.rest
+      ∙ ap (λ size. drop size text) middle
+      ∙ (number-cut text rest is).1 in
+    (λ i. some (front i, back i)) ∙ sym (ap (split text) is)
+
+pub number-after_digits-returns : needs.number-after_digits-returns-goal {𝓁}
+number-after_digits-returns known =
+    let text = known.args.text.now in
+    let rest = known.skip_digits-rest.result.now in
+    let is : rest ≡ skip_digits text = known.skip_digits-rest.ensures.value in
+    elim known.if-len-len.branch [
+      | inl way ↦
+          ap seen-rest way.value-is
+          ∙ ap some is
+          ∙ sym (
+              digits-some text (
+                omega only (ap length is, way.if-len-len.is, known.len.ensures.value,
+                  known.len-2.ensures.value)))
+      | inr way ↦
+          ap seen-rest way.value-is
+          ∙ sym (
+              digits-none text (
+                omega only (ap length is, way.if-len-len.is, known.len.ensures.value,
+                  known.len-2.ensures.value)))
+    ]
+
+-- ---- Characters
+
+pub read-unicode-returns-in_err-from_u32 : needs.read-unicode-returns-in_err-from_u32-goal {𝓁}
+read-unicode-returns-in_err-from_u32 known =
+    let text = known.args.text.now in
+    let high = known.in_ok-high.field-0 in
+    let is : four_digits text ≡ some (high.0, high.1.now) =
+      sym known.four_digits-high.ensures.value ∙ ap seen known.in_ok-high.is in
+    let no-high : high.0 < 55296 ⊎ 56319 < high.0 = elim known.after-if-high-lt55296-2.branch [
+      | inl way ↦ inl way.if-high-lt55296.is
+      | inr way ↦ inr way.if-high-gt56319.is
+    ] in
+    sym (
+      unicode-half text high.1.now high.0 is no-high
+        (known.four_digits-high.ensures.small high known.in_ok-high.is)
+        λ scalar. absurd (
+          cc only (
+            sym known.in_err-from_u32.is ∙ (known.from_u32.ensures.value high.0).1 (refl, scalar))))
+
+pub read-unicode-returns-then-high-gt56319 : needs.read-unicode-returns-then-high-gt56319-goal {𝓁}
+read-unicode-returns-then-high-gt56319 known =
+    let text = known.args.text.now in
+    let high = known.in_ok-high.field-0 in
+    let is : four_digits text ≡ some (high.0, high.1.now) =
+      sym known.four_digits-high.ensures.value ∙ ap seen known.in_ok-high.is in
+    let no-high : high.0 < 55296 ⊎ 56319 < high.0 = elim known.after-if-high-lt55296-2.branch [
+      | inl way ↦ inl way.if-high-lt55296.is
+      | inr way ↦ inr way.if-high-gt56319.is
+    ] in
+    let both =
+      (known.from_u32.ensures.value known.in_ok-from_u32.field-0).0 known.in_ok-from_u32.is in
+    ap (λ code. some (code, high.1.now)) both.0
+    ∙ sym (unicode-one text high.1.now high.0 is no-high both.1)
+
+pub read-unicode-returns-in_err-from_u32-2 : needs.read-unicode-returns-in_err-from_u32-2-goal {𝓁}
+read-unicode-returns-in_err-from_u32-2 known =
+    let code = known.code.result in
+    let scalar : IsScalar code = inr (omega only known.code.is,
+      omega only (known.code.is, known.if-high-lt55296.is, known.if-high-gt56319.is,
+        known.if-low-lt56320.is, known.if-low-gt57343.is)) in
+    absurd (
+      cc only
+        (sym known.in_err-from_u32-2.is ∙ (known.from_u32-2.ensures.value code).1 (refl, scalar)))
+
+pub read-unicode-returns : needs.read-unicode-returns-goal {𝓁}
+read-unicode-returns known =
+    let text = known.args.text.now in
+    let high = known.in_ok-high.field-0 in
+    let low = known.in_ok-low.field-0 in
+    let rest = known.middle-rest.result.now in
+    let is : four_digits text ≡ some (high.0, high.1.now) =
+      sym known.four_digits-high.ensures.value ∙ ap seen known.in_ok-high.is in
+    let more-is : four_digits rest ≡ some (low.0, low.1.now) =
+      sym known.four_digits-low.ensures.value ∙ ap seen known.in_ok-low.is in
+    let rest-is : high.1.now ≡ 92 ∷ 117 ∷ rest = cc only (known.element-rest.starts,
+      known.if-rest-eq92.is, known.element-rest-2.starts, known.if-rest-eq117.is,
+      known.middle-rest.ensures.rest) in
+    let both =
+      (known.from_u32-2.ensures.value known.in_ok-from_u32-2.field-0).0 known.in_ok-from_u32-2.is in
+    ap (λ code. some (code, low.1.now)) (both.0 ∙ known.code.is)
+    ∙ sym (
+        unicode-two text high.1.now rest low.1.now high.0 low.0 is known.if-high-lt55296.is
+          known.if-high-gt56319.is rest-is more-is known.if-low-lt56320.is known.if-low-gt57343.is)
+
+-- ---- Strings
+
+pub read-string-loop-left-preserved : needs.read-string-loop-left-preserved-goal {𝓁}
+read-string-loop-left-preserved known =
+    let text = known.args.text.now in
+    let left = known.loop-left.left.now in
+    let rest = known.middle-rest.result.now in
+    let left-is : left ≡ known.element-left.value ∷ rest =
+      peeled left rest known.element-left.value known.element-left.starts
+        known.middle-rest.ensures.rest in
+    elim known.if-byte-eq92.branch [
+      | inl way ↦
+          let it = way.in_ok-character.field-0 in
+          let is : escape rest ≡ some (it.0, known.if-byte-eq92.left.now) =
+            sym way.escape-character.ensures.value
+            ∙ ap seen way.in_ok-character.is
+            ∙ ap (λ after. some (it.0, after.now)) (sym way.left-is) in
+          let added : known.if-byte-eq92.bytes ≡ known.loop-left.bytes ++ encode it.0 =
+            way.bytes-is
+            ∙ equal_appends way.extend_from_slice.ensures.value
+            ∙ ap (λ more. known.loop-left.bytes ++ more)
+                (way.as_bytes.ensures.same ∙ way.encode_utf8.ensures.value) in
+          string-escape text known.loop-left.bytes left rest known.if-byte-eq92.left.now
+            known.if-byte-eq92.bytes it.0 (left-is ∙ ap (λ c. c ∷ rest) way.if-byte-eq92.is) is
+            added known.loop-left.invariant
+      | inr way ↦
+          subst (λ after. InString text known.if-byte-eq92.bytes after.now) (sym way.left-is)
+            (string-plain text known.loop-left.bytes left rest known.if-byte-eq92.bytes
+              known.element-left.value left-is known.if-byte-eq34.is way.if-byte-eq92.is
+              way.if-byte-lt32.is (way.bytes-is ∙ way.push.ensures.value) known.loop-left.invariant)
+    ]
+
+pub read-string-loop-left-smaller : needs.read-string-loop-left-smaller-goal {𝓁}
+read-string-loop-left-smaller known =
+    let left = known.loop-left.left.now in
+    let rest = known.middle-rest.result.now in
+    let left-is : left ≡ known.element-left.value ∷ rest =
+      peeled left rest known.element-left.value known.element-left.starts
+        known.middle-rest.ensures.rest in
+    elim known.if-byte-eq92.branch [
+      | inl way ↦
+          let it = way.in_ok-character.field-0 in
+          let is : escape rest ≡ some (it.0, known.if-byte-eq92.left.now) =
+            sym way.escape-character.ensures.value
+            ∙ ap seen way.in_ok-character.is
+            ∙ ap (λ after. some (it.0, after.now)) (sym way.left-is) in
+          escape-shorter left rest known.if-byte-eq92.left.now it.0
+            (left-is ∙ ap (λ c. c ∷ rest) way.if-byte-eq92.is) is
+      | inr way ↦ omega only (ap length left-is, ap (λ after. length after.now) way.left-is)
+    ]
+
+-- ---- Arrays
+
+pub read-array-value-item-smaller : needs.read-array-value-item-smaller-goal {𝓁}
+read-array-value-item-smaller known _ = omega only known.items.invariant.2
+
+pub read-array-returns-in_err-item : needs.read-array-returns-in_err-item-goal {𝓁}
+read-array-returns-in_err-item known it is fine =
+    let text = known.args.text.now in
+    let left = known.items.left.now in
+    let item = value known.args.depth in
+    let skipped = known.skip_space.result.now in
+    let shut : after [ 93 ] skipped ≡ none = elim known.not-then-len-ge1.branch [
+      | inl way ↦ no-bracket 93 skipped way.if-len-ge1.is
+      | inr way ↦
+          other-byte 93 way.element-value.value skipped (drop 1 skipped) way.element-value.starts
+            way.if-skip_space-eq93.is
+    ] in
+    let filling =
+      list-not_closed 93 item (value-left known.args.depth) text
+        (ap (after [ 93 ]) (sym known.skip_space.ensures.value) ∙ shut) in
+    none-fine 93 item (value-left known.args.depth) AreUtf8 ListIsUtf8 item-of-list text left
+      known.items.items known.items.invariant.0
+      (given-none (λ it. AreUtf8 it.0) (item left) known.value-item.result known.in_err-item.is
+        known.value-item.ensures.value)
+      it (sym filling ∙ is) fine
+
+pub read-array-returns-then-skip_space-eq93-2 :
+    needs.read-array-returns-then-skip_space-eq93-2-goal {𝓁}
+read-array-returns-then-skip_space-eq93-2 known =
+    let text = known.args.text.now in
+    let left = known.items.left.now in
+    let item = value known.args.depth in
+    let skipped = known.skip_space.result.now in
+    let shut : after [ 93 ] skipped ≡ none = elim known.not-then-len-ge1.branch [
+      | inl way ↦ no-bracket 93 skipped way.if-len-ge1.is
+      | inr way ↦
+          other-byte 93 way.element-value.value skipped (drop 1 skipped) way.element-value.starts
+            way.if-skip_space-eq93.is
+    ] in
+    let filling =
+      list-not_closed 93 item (value-left known.args.depth) text
+        (ap (after [ 93 ]) (sym known.skip_space.ensures.value) ∙ shut) in
+    let first = known.in_ok-item.field-0 in
+    let more = known.middle-rest-then-skip_space-eq93.result.now in
+    let got =
+      given-some (λ it. AreUtf8 it.0) (item left) known.value-item.result first known.in_ok-item.is
+        known.value-item.ensures.value in
+    let next =
+      starts-with first.1.now known.skip_space-2.result.now more known.element-value.value 93
+        known.skip_space-2.ensures.value known.element-value.starts
+        known.if-skip_space-eq93-then-len-ge1.is
+        known.middle-rest-then-skip_space-eq93.ensures.rest in
+    (filling
+        ∙ last-one 93 item (value-left known.args.depth) text left first.1.now more
+            known.items.items known.borrow-push.new first.0 (λ is. absurd (omega only is)) got.0
+            next known.push.ensures.value known.items.invariant.0,
+      list-grows known.items.items known.borrow-push.new first.0 known.push.ensures.value
+        known.items.invariant.1 got.1)
+
+pub read-array-items-preserved : needs.read-array-items-preserved-goal {𝓁}
+read-array-items-preserved known =
+    let text = known.args.text.now in
+    let left = known.items.left.now in
+    let item = value known.args.depth in
+    let first = known.in_ok-item.field-0 in
+    let more = known.middle-rest-then-skip_space-eq44.result.now in
+    let got =
+      given-some (λ it. AreUtf8 it.0) (item left) known.value-item.result first known.in_ok-item.is
+        known.value-item.ensures.value in
+    let next =
+      starts-with first.1.now known.skip_space-2.result.now more known.element-value.value 44
+        known.skip_space-2.ensures.value known.element-value.starts known.if-skip_space-eq44.is
+        known.middle-rest-then-skip_space-eq44.ensures.rest in
+    (one-more 93 item (value-left known.args.depth) text left first.1.now more known.items.items
+        known.borrow-push.new first.0 got.0 next known.push.ensures.value known.items.invariant.0,
+      list-grows known.items.items known.borrow-push.new first.0 known.push.ensures.value
+        known.items.invariant.1 got.1,
+      omega only (known.items.invariant.2,
+        next-shorter 93 item (value-left known.args.depth) left first.1.now more first.0 44 got.0
+          next))
+
+pub read-array-items-smaller : needs.read-array-items-smaller-goal {𝓁}
+read-array-items-smaller known =
+    let left = known.items.left.now in
+    let item = value known.args.depth in
+    let first = known.in_ok-item.field-0 in
+    let more = known.middle-rest-then-skip_space-eq44.result.now in
+    let got =
+      given-some (λ it. AreUtf8 it.0) (item left) known.value-item.result first known.in_ok-item.is
+        known.value-item.ensures.value in
+    let next =
+      starts-with first.1.now known.skip_space-2.result.now more known.element-value.value 44
+        known.skip_space-2.ensures.value known.element-value.starts known.if-skip_space-eq44.is
+        known.middle-rest-then-skip_space-eq44.ensures.rest in
+    next-shorter 93 item (value-left known.args.depth) left first.1.now more first.0 44 got.0 next
+
+-- ---- Values
+
+pub read-value-array-items-smaller : needs.read-value-array-items-smaller-goal {𝓁}
+read-value-array-items-smaller known _ =
+    let rest = known.middle-rest-then-text-eq91.result.now in
+    opened-smaller known.args.text.now rest 91 (
+      starts-with known.args.text.now known.skip_space-text.result.now rest known.element-text.value
+        91 known.skip_space-text.ensures.value known.element-text.starts known.if-text-eq91.is
+        known.middle-rest-then-text-eq91.ensures.rest)
+
+pub read-value-object-members-smaller : needs.read-value-object-members-smaller-goal {𝓁}
+read-value-object-members-smaller known _ =
+    let rest = known.middle-rest-then-text-eq123.result.now in
+    opened-smaller known.args.text.now rest 123 (
+      starts-with known.args.text.now known.skip_space-text.result.now rest known.element-text.value
+        123 known.skip_space-text.ensures.value known.element-text.starts known.if-text-eq123.is
+        known.middle-rest-then-text-eq123.ensures.rest)
+
+pub read-value-returns : needs.read-value-returns-goal {𝓁}
+read-value-returns known =
+    let text = known.args.text.now in
+    let depth = known.args.depth in
+    let skipped = known.skip_space-text.result.now in
+    let Result = λ (found : Option (Json × RefValue (List ℕ))).
+      Gives (λ (it : Json × List ℕ). AreUtf8 it.0) (value depth text) (seen found) in
+    elim known.after-if-len-ge4.branch [
+      | inl way ↦
+          let rest = way.middle-rest.result.now in
+          let starts : skip_space text ≡ 110 ∷ 117 ∷ 108 ∷ 108 ∷ rest =
+            cc only (known.skip_space-text.ensures.value, way.element-text.starts,
+              way.if-text-eq110.is, way.element-text-2.starts, way.if-text-eq117.is,
+              way.element-text-3.starts, way.if-text-eq108.is, way.element-text-4.starts,
+              way.if-text-eq108-then-text-eq108.is, way.middle-rest.ensures.rest) in
+          subst Result (sym way.value-is) (value-null depth text rest starts, record {})
+      | inr (inl way) ↦
+          let rest = way.middle-rest-then-text-eq101.result.now in
+          let starts : skip_space text ≡ 116 ∷ 114 ∷ 117 ∷ 101 ∷ rest =
+            cc only (known.skip_space-text.ensures.value, way.element-text.starts,
+              way.if-text-eq116.is, way.element-text-2.starts, way.if-text-eq114.is,
+              way.element-text-3.starts, way.if-text-eq117-then-text-eq114.is,
+              way.element-text-4.starts, way.if-text-eq101.is,
+              way.middle-rest-then-text-eq101.ensures.rest) in
+          subst Result (sym way.value-is) (value-true depth text rest starts, record {})
+      | inr (inr (inl way)) ↦
+          let rest = way.middle-rest-then-text-eq101-2.result.now in
+          let starts : skip_space text ≡ 102 ∷ 97 ∷ 108 ∷ 115 ∷ 101 ∷ rest =
+            cc only (known.skip_space-text.ensures.value, way.element-text.starts,
+              way.if-text-eq102.is, way.element-text-2.starts, way.if-text-eq97.is,
+              way.element-text-3.starts, way.if-text-eq108-then-text-eq97.is,
+              way.element-text-4.starts, way.if-text-eq115.is, way.element-text-5.starts,
+              way.if-text-eq101-then-text-eq115.is,
+              way.middle-rest-then-text-eq101-2.ensures.rest) in
+          subst Result (sym way.value-is) (value-false depth text rest starts, record {})
+      | inr (inr (inr (inl way))) ↦
+          let rest = way.middle-rest-then-text-eq34.result.now in
+          let it = way.in_ok-string.field-0 in
+          let starts =
+            starts-with text skipped rest way.element-text.value 34
+              known.skip_space-text.ensures.value way.element-text.starts way.if-text-eq34.is
+              way.middle-rest-then-text-eq34.ensures.rest in
+          let got =
+            given-some (λ it. IsUtf8 it.0) (quoted rest) way.string-string.result it
+              way.in_ok-string.is way.string-string.ensures.value in
+          subst Result (sym way.value-is)
+            (value-string depth text rest starts ∙ ap (made String) got.0, got.1)
+      | inr (inr (inr (inr (inl way)))) ↦
+          let rest = way.middle-rest-then-text-eq91.result.now in
+          let it = way.in_ok-items.field-0 in
+          let starts =
+            starts-with text skipped rest way.element-text.value 91
+              known.skip_space-text.ensures.value way.element-text.starts way.if-text-eq91.is
+              way.middle-rest-then-text-eq91.ensures.rest in
+          let got =
+            given-some (λ it. ListIsUtf8 it.0) (list 93 (value (depth - 1)) rest)
+              way.array-items.result it way.in_ok-items.is way.array-items.ensures.value in
+          subst Result (sym way.value-is)
+            (value-array depth text rest way.if-depth-eq0.is starts
+                ∙ ap (made λ items. Array (Items-back items)) got.0,
+              got.1)
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+          let rest = way.middle-rest-then-text-eq123.result.now in
+          let it = way.in_ok-members.field-0 in
+          let starts =
+            starts-with text skipped rest way.element-text.value 123
+              known.skip_space-text.ensures.value way.element-text.starts way.if-text-eq123.is
+              way.middle-rest-then-text-eq123.ensures.rest in
+          let got =
+            given-some (λ it. MemberListIsUtf8 it.0) (list 125 (member (value (depth - 1))) rest)
+              way.object-members.result it way.in_ok-members.is way.object-members.ensures.value in
+          subst Result (sym way.value-is)
+            (value-object depth text rest way.if-depth-eq0-then-text-eq123.is starts
+                ∙ ap (made λ items. Object (Members-back items)) got.0,
+              got.1)
+      | inr (inr (inr (inr (inr (inr way))))) ↦
+          let it = way.in_ok-number.field-0 in
+          let is : read_number (skip_space text) ≡ some (it.0.text, it.1.now) =
+            ap read_number (sym known.skip_space-text.ensures.value)
+            ∙ sym way.read-number.ensures.value
+            ∙ ap seen_number way.in_ok-number.is in
+          subst Result (sym way.value-is)
+            (value-number depth text (it.0.text, it.1.now) is, record {})
+    ]
+
+-- ---- Objects
+
+pub read-object-value-value-smaller : needs.read-object-value-value-smaller-goal {𝓁}
+read-object-value-value-smaller known _ =
+    let left = known.members.left.now in
+    let named = known.in_ok-name.field-0 in
+    let got =
+      given-some (λ it. IsUtf8 it.0) (name left) known.name-name.result named known.in_ok-name.is
+        known.name-name.ensures.value in
+    let shorter : length named.1.now < length left =
+      subst (Left (length left)) got.0 (name-left left) in
+    omega only (shorter, known.members.invariant.2)
+
+pub read-object-returns-in_err-name : needs.read-object-returns-in_err-name-goal {𝓁}
+read-object-returns-in_err-name known it is fine =
+    let text = known.args.text.now in
+    let left = known.members.left.now in
+    let inner = value known.args.depth in
+    let inner-left = value-left known.args.depth in
+    let skipped = known.skip_space.result.now in
+    let shut : after [ 125 ] skipped ≡ none = elim known.not-then-len-ge1.branch [
+      | inl way ↦ no-bracket 125 skipped way.if-len-ge1.is
+      | inr way ↦
+          other-byte 125 way.element-value.value skipped (drop 1 skipped) way.element-value.starts
+            way.if-skip_space-eq125.is
+    ] in
+    let filling =
+      list-not_closed 125 (member inner) (member-left inner inner-left) text
+        (ap (after [ 125 ]) (sym known.skip_space.ensures.value) ∙ shut) in
+    none-fine 125 (member inner) (member-left inner inner-left) MemberFine MemberListIsUtf8
+      member-of-list text left known.members.members known.members.invariant.0
+      (no-name inner left (
+        given-none (λ it. IsUtf8 it.0) (name left) known.name-name.result known.in_err-name.is
+          known.name-name.ensures.value))
+      it (sym filling ∙ is) fine
+
+pub read-object-returns-in_err-value : needs.read-object-returns-in_err-value-goal {𝓁}
+read-object-returns-in_err-value known it is fine =
+    let text = known.args.text.now in
+    let left = known.members.left.now in
+    let inner = value known.args.depth in
+    let inner-left = value-left known.args.depth in
+    let skipped = known.skip_space.result.now in
+    let named = known.in_ok-name.field-0 in
+    let got =
+      given-some (λ it. IsUtf8 it.0) (name left) known.name-name.result named known.in_ok-name.is
+        known.name-name.ensures.value in
+    let shut : after [ 125 ] skipped ≡ none = elim known.not-then-len-ge1.branch [
+      | inl way ↦ no-bracket 125 skipped way.if-len-ge1.is
+      | inr way ↦
+          other-byte 125 way.element-value.value skipped (drop 1 skipped) way.element-value.starts
+            way.if-skip_space-eq125.is
+    ] in
+    let filling =
+      list-not_closed 125 (member inner) (member-left inner inner-left) text
+        (ap (after [ 125 ]) (sym known.skip_space.ensures.value) ∙ shut) in
+    none-fine 125 (member inner) (member-left inner inner-left) MemberFine MemberListIsUtf8
+      member-of-list text left known.members.members known.members.invariant.0
+      (no-value inner left named.1.now named.0 got.0 (
+        given-none (λ it. AreUtf8 it.0) (inner named.1.now) known.value-value.result
+          known.in_err-value.is known.value-value.ensures.value))
+      it (sym filling ∙ is) fine
+
+pub read-object-returns-then-skip_space-eq125-2 :
+    needs.read-object-returns-then-skip_space-eq125-2-goal {𝓁}
+read-object-returns-then-skip_space-eq125-2 known =
+    let text = known.args.text.now in
+    let left = known.members.left.now in
+    let inner = value known.args.depth in
+    let inner-left = value-left known.args.depth in
+    let skipped = known.skip_space.result.now in
+    let shut : after [ 125 ] skipped ≡ none = elim known.not-then-len-ge1.branch [
+      | inl way ↦ no-bracket 125 skipped way.if-len-ge1.is
+      | inr way ↦
+          other-byte 125 way.element-value.value skipped (drop 1 skipped) way.element-value.starts
+            way.if-skip_space-eq125.is
+    ] in
+    let filling =
+      list-not_closed 125 (member inner) (member-left inner inner-left) text
+        (ap (after [ 125 ]) (sym known.skip_space.ensures.value) ∙ shut) in
+    let named = known.in_ok-name.field-0 in
+    let valued = known.in_ok-value.field-0 in
+    let first : List ℕ × Json = (named.0, valued.0) in
+    let more = known.middle-rest-then-skip_space-eq125.result.now in
+    let got-name =
+      given-some (λ it. IsUtf8 it.0) (name left) known.name-name.result named known.in_ok-name.is
+        known.name-name.ensures.value in
+    let got =
+      given-some (λ it. AreUtf8 it.0) (inner named.1.now) known.value-value.result valued
+        known.in_ok-value.is known.value-value.ensures.value in
+    let is = member-is inner left named.1.now valued.1.now named.0 valued.0 got-name.0 got.0 in
+    let next =
+      starts-with valued.1.now known.skip_space-2.result.now more known.element-value.value 125
+        known.skip_space-2.ensures.value known.element-value.starts
+        known.if-skip_space-eq125-then-len-ge1.is
+        known.middle-rest-then-skip_space-eq125.ensures.rest in
+    (filling
+        ∙ last-one 125 (member inner) (member-left inner inner-left) text left valued.1.now more
+            known.members.members known.borrow-push.new first (λ is. absurd (omega only is)) is next
+            known.push.ensures.value known.members.invariant.0,
+      members-grow known.members.members known.borrow-push.new first known.push.ensures.value
+        known.members.invariant.1 (got-name.1, got.1))
+
+pub read-object-members-preserved : needs.read-object-members-preserved-goal {𝓁}
+read-object-members-preserved known =
+    let text = known.args.text.now in
+    let left = known.members.left.now in
+    let inner = value known.args.depth in
+    let inner-left = value-left known.args.depth in
+    let named = known.in_ok-name.field-0 in
+    let valued = known.in_ok-value.field-0 in
+    let first : List ℕ × Json = (named.0, valued.0) in
+    let more = known.middle-rest-then-skip_space-eq44.result.now in
+    let got-name =
+      given-some (λ it. IsUtf8 it.0) (name left) known.name-name.result named known.in_ok-name.is
+        known.name-name.ensures.value in
+    let got =
+      given-some (λ it. AreUtf8 it.0) (inner named.1.now) known.value-value.result valued
+        known.in_ok-value.is known.value-value.ensures.value in
+    let is = member-is inner left named.1.now valued.1.now named.0 valued.0 got-name.0 got.0 in
+    let next =
+      starts-with valued.1.now known.skip_space-2.result.now more known.element-value.value 44
+        known.skip_space-2.ensures.value known.element-value.starts known.if-skip_space-eq44.is
+        known.middle-rest-then-skip_space-eq44.ensures.rest in
+    (one-more 125 (member inner) (member-left inner inner-left) text left valued.1.now more
+        known.members.members known.borrow-push.new first is next known.push.ensures.value
+        known.members.invariant.0,
+      members-grow known.members.members known.borrow-push.new first known.push.ensures.value
+        known.members.invariant.1 (got-name.1, got.1),
+      omega only (known.members.invariant.2,
+        next-shorter 125 (member inner) (member-left inner inner-left) left valued.1.now more first
+          44 is next))
+
+pub read-object-members-smaller : needs.read-object-members-smaller-goal {𝓁}
+read-object-members-smaller known =
+    let left = known.members.left.now in
+    let inner = value known.args.depth in
+    let inner-left = value-left known.args.depth in
+    let named = known.in_ok-name.field-0 in
+    let valued = known.in_ok-value.field-0 in
+    let more = known.middle-rest-then-skip_space-eq44.result.now in
+    let got-name =
+      given-some (λ it. IsUtf8 it.0) (name left) known.name-name.result named known.in_ok-name.is
+        known.name-name.ensures.value in
+    let got =
+      given-some (λ it. AreUtf8 it.0) (inner named.1.now) known.value-value.result valued
+        known.in_ok-value.is known.value-value.ensures.value in
+    let is = member-is inner left named.1.now valued.1.now named.0 valued.0 got-name.0 got.0 in
+    let next =
+      starts-with valued.1.now known.skip_space-2.result.now more known.element-value.value 44
+        known.skip_space-2.ensures.value known.element-value.starts known.if-skip_space-eq44.is
+        known.middle-rest-then-skip_space-eq44.ensures.rest in
+    next-shorter 125 (member inner) (member-left inner inner-left) left valued.1.now more
+      (named.0, valued.0) 44 is next
+
+-- ---- Trees: cloning, comparing and dropping one ends, since what it holds is smaller
+
+pub tree-Json-impl-Drop-drop-drop-value-field-0-ends :
+    needs.tree-Json-impl-Drop-drop-drop-value-field-0-ends-goal {𝓁}
+tree-Json-impl-Drop-drop-drop-value-field-0-ends known ends limit within =
+    (λ index item at. (record {},
+        omega only (within,
+          item-is_smaller known.args.self known.in-Array.field-0 index item known.in-Array.is at)),
+      (λ _ _ _. record {}, (λ _ _ _ _. record {}, (λ _ _ _. record {}, (λ _ _ _ _ _. record {},
+        record {})))),
+      λ _. record {})
+
+pub tree-Json-impl-Drop-drop-drop-value-field-0-ends-2 :
+    needs.tree-Json-impl-Drop-drop-drop-value-field-0-ends-2-goal {𝓁}
+tree-Json-impl-Drop-drop-drop-value-field-0-ends-2 known ends limit within =
+    (λ index it at. record {
+      lower = (record {}, (record {},
+          omega only (within,
+            member-is_smaller known.args.self known.in-Object.field-0 index it known.in-Object.is
+              at)));
+    },
+      (λ _ _ _. record {}, (λ _ _ _ _. record {}, (λ _ _ _. record {}, (λ _ _ _ _ _. record {},
+        record {})))),
+      λ _. record {})
+
+pub tree-impl-Clone-for-Json-clone-clone-in-Array-ends :
+    needs.tree-impl-Clone-for-Json-clone-clone-in-Array-ends-goal {𝓁}
+tree-impl-Clone-for-Json-clone-clone-in-Array-ends known ends limit within =
+    (λ index item at. (record {},
+        omega only (within,
+          item-is_smaller known.args.self.now known.in-Array.field-0 index item known.in-Array.is
+            at)),
+      (λ _ _ _. record {}, (λ _ _ _ _. record {}, (λ _ _ _. record {}, (λ _ _ _ _ _. record {},
+      record {})))))
+
+pub tree-impl-PartialEq-for-Json-eq-returns-then-not-eq-2 :
+    needs.tree-impl-PartialEq-for-Json-eq-returns-then-not-eq-2-goal {𝓁}
+tree-impl-PartialEq-for-Json-eq-returns-then-not-eq-2 known =
+    let a = known.element-value-field-0.value in
+    let b = known.element-value-field-1.value in
+    let left = known.members.left.now in
+    let right = known.members.right.now in
+    let differs : (texts_same a.0 b.0 && same a.1 b.1) ≡ false =
+      elim known.after-if-not-eq-then-len-ge1.branch [
+        | inl way ↦
+            name-differs a b known.as_str-then-len-ge1.result.now
+              known.as_str-then-len-ge1-2.result.now known.eq-then-len-ge1-2.result
+              known.as_str-then-len-ge1.ensures.value known.as_str-then-len-ge1-2.ensures.value
+              known.eq-then-len-ge1-2.ensures.value way.if-not-eq-then-len-ge1.is
+        | inr way ↦
+            value-differs a b (sym way.eq-else-not-eq.ensures.value ∙ way.if-not-eq-else-not-eq.is)
+      ] in
+    sym (
+      (λ i. same (known.in-Object.is i) (known.in-Object-2.is i))
+      ∙ sym known.members.invariant.0
+      ∙ members-differ left right (drop 1 left) (drop 1 right) a b
+          known.element-value-field-0.starts known.element-value-field-1.starts differs)
+
+pub tree-impl-PartialEq-for-Json-eq-members-preserved :
+    needs.tree-impl-PartialEq-for-Json-eq-members-preserved-goal {𝓁}
+tree-impl-PartialEq-for-Json-eq-members-preserved known =
+    let a = known.element-value-field-0.value in
+    let b = known.element-value-field-1.value in
+    let left = known.members.left.now in
+    let right = known.members.right.now in
+    let agrees : (texts_same a.0 b.0 && same a.1 b.1) ≡ true =
+      member-agrees a b known.as_str-then-len-ge1.result.now known.as_str-then-len-ge1-2.result.now
+        known.eq-then-len-ge1-2.result known.as_str-then-len-ge1.ensures.value
+        known.as_str-then-len-ge1-2.ensures.value known.eq-then-len-ge1-2.ensures.value
+        known.if-not-eq-then-len-ge1.is
+        (sym known.eq-else-not-eq.ensures.value ∙ known.if-not-eq-else-not-eq.is) in
+    let rest : drop 1 left ≡ known.middle-rest-then-len-ge1.result.now =
+      known.middle-rest-then-len-ge1.ensures.rest in
+    let others : drop 1 right ≡ known.middle-others-then-len-ge1.result.now =
+      known.middle-others-then-len-ge1.ensures.rest in
+    let left-is : left ≡ a ∷ known.middle-rest-then-len-ge1.result.now =
+      known.element-value-field-0.starts ∙ ap (λ it. a ∷ it) rest in
+    let right-is : right ≡ b ∷ known.middle-others-then-len-ge1.result.now =
+      known.element-value-field-1.starts ∙ ap (λ it. b ∷ it) others in
+    (members-next left right known.middle-rest-then-len-ge1.result.now
+          known.middle-others-then-len-ge1.result.now a b left-is right-is agrees
+        ∙ known.members.invariant.0,
+      members-fit left known.middle-rest-then-len-ge1.result.now known.in-Object.field-0 a left-is
+        known.members.invariant.1)
+
+pub tree-impl-PartialEq-for-Json-eq-returns : needs.tree-impl-PartialEq-for-Json-eq-returns-goal {𝓁}
+tree-impl-PartialEq-for-Json-eq-returns known =
+    let Result : Bool → Type 0 = λ it. it ≡ same known.args.self.now known.args.other.now in
+    elim known.after-match.branch [
+      | inl way ↦ grind only (way.value-is, way.in-Null.is, way.in-Null-2.is)
+      | inr (inl way) ↦ way.value-is ∙ truths-agree way.in-Bool.field-0 way.in-Bool-2.field-0 ∙ λ i.
+          same (sym way.in-Bool.is i) (sym way.in-Bool-2.is i)
+      | inr (inr (inl way)) ↦
+          way.value-is
+          ∙ way.eq.ensures.value
+          ∙ texts-agree way.as_str.result.now way.as_str-in-Number.result.now
+          ∙ (λ i. texts_same (way.as_str.ensures.value i) (way.as_str-in-Number.ensures.value i))
+          ∙ λ i. same (sym way.in-Number.is i) (sym way.in-Number-2.is i)
+      | inr (inr (inr (inl way))) ↦
+          way.value-is
+          ∙ way.eq-in-String.ensures.value
+          ∙ texts-agree way.as_str-in-String.result.now way.as_str-in-String-2.result.now
+          ∙ (λ i.
+              texts_same (way.as_str-in-String.ensures.value i)
+                (way.as_str-in-String-2.ensures.value i))
+          ∙ λ i. same (sym way.in-String.is i) (sym way.in-String-2.is i)
+      | inr (inr (inr (inr (inl way)))) ↦
+          let left = way.items.left.now in
+          let right = way.items.right.now in
+          way.value-is
+          ∙ elim way.after-if-is_empty.branch [
+            | inl end ↦
+                end.value-is
+                ∙ sym (
+                    items-both left right (sym way.is_empty.ensures.value ∙ end.if-is_empty.is) (
+                      sym end.is_empty-then-is_empty.ensures.value
+                      ∙ end.if-is_empty-then-is_empty.is))
+            | inr end ↦
+                end.value-is
+                ∙ sym (elim end.not-then-is_empty.branch [
+                  | inl more ↦
+                      let some-left : eqb (length left) 0 ≡ false =
+                        sym way.is_empty.ensures.value ∙ more.if-is_empty.is in
+                      elim way.not-then-len-ge1.branch [
+                        | inl stop ↦ absurd (grind only (some-left, stop.if-len-ge1.is))
+                        | inr stop ↦
+                            items-longer left right some-left stop.if-len-ge1-then-len-ge1.is
+                      ]
+                  | inr more ↦
+                      items-shorter left right
+                        (sym way.is_empty.ensures.value ∙ more.if-is_empty.is)
+                        (sym more.is_empty-then-is_empty.ensures.value
+                          ∙ more.if-is_empty-then-is_empty.is)
+                ])
+          ]
+          ∙ way.items.invariant.0
+          ∙ λ i. same (sym way.in-Array.is i) (sym way.in-Array-2.is i)
+      | inr (inr (inr (inr (inr (inl way))))) ↦
+          let left = way.members.left.now in
+          let right = way.members.right.now in
+          way.value-is
+          ∙ elim way.after-if-is_empty-in-Object.branch [
+            | inl end ↦
+                end.value-is
+                ∙ sym (
+                    members-both left right
+                      (sym way.is_empty-in-Object.ensures.value ∙ end.if-is_empty-in-Object.is)
+                      (sym end.is_empty-then-is_empty-2.ensures.value
+                        ∙ end.if-is_empty-then-is_empty-2.is))
+            | inr end ↦
+                end.value-is
+                ∙ sym (elim end.not-then-is_empty-in-Object.branch [
+                  | inl more ↦
+                      let some-left : eqb (length left) 0 ≡ false =
+                        sym way.is_empty-in-Object.ensures.value ∙ more.if-is_empty-in-Object.is in
+                      elim way.not-then-len-ge1-in-Object.branch [
+                        | inl stop ↦ absurd (grind only (some-left, stop.if-len-ge1-in-Object.is))
+                        | inr stop ↦
+                            members-longer left right some-left stop.if-len-ge1-then-len-ge1-2.is
+                      ]
+                  | inr more ↦
+                      members-shorter left right
+                        (sym way.is_empty-in-Object.ensures.value ∙ more.if-is_empty-in-Object.is)
+                        (sym more.is_empty-then-is_empty-2.ensures.value
+                          ∙ more.if-is_empty-then-is_empty-2.is)
+                ])
+          ]
+          ∙ way.members.invariant.0
+          ∙ λ i. same (sym way.in-Object.is i) (sym way.in-Object-2.is i)
+      | inr (inr (inr (inr (inr (inr way))))) ↦ elim way.match.branch [
+        | inl kind ↦ grind only (way.value-is, kind.in-Null.is, kind.in_default.is)
+        | inr (inl kind) ↦ grind only (way.value-is, kind.in-Bool.is, kind.in_default-2.is)
+        | inr (inr (inl kind)) ↦ grind only (way.value-is, kind.in-Number.is, kind.in_default-3.is)
+        | inr (inr (inr (inl kind))) ↦
+            grind only (way.value-is, kind.in-String.is, kind.in_default-4.is)
+        | inr (inr (inr (inr (inl kind)))) ↦
+            grind only (way.value-is, kind.in-Array.is, kind.in_default-5.is)
+        | inr (inr (inr (inr (inr kind)))) ↦
+            grind only (way.value-is, kind.in-Object.is, kind.in_default-6.is)
+      ]
+    ]
+
+-- ---- Writing
+
+pub write-put-put-smaller : needs.write-put-put-smaller-goal {𝓁}
+write-put-put-smaller known _ =
+    let item = known.in-Some.field-0.now in
+    let left = known.borrow-next.new in
+    let first : known.loop-item.item-iterator ≡ item ∷ left =
+      grind only (known.next.ensures.value, known.in-Some.is) in
+    item-smaller known.args.json.now item known.in-Array.field-0 left known.in-Array.is
+      (subst (λ it. ItemsFitIn it known.in-Array.field-0) first known.loop-item.invariant.1)
+
+pub write-put-put-in-Object-smaller : needs.write-put-put-in-Object-smaller-goal {𝓁}
+write-put-put-in-Object-smaller known _ =
+    let it = known.in-Some-next.field-0.now in
+    let left = known.borrow-next-in-Object.new in
+    let first : known.loop-name.name-iterator ≡ it ∷ left =
+      grind only (known.next-in-Object.ensures.value, known.in-Some-next.is) in
+    member-smaller known.args.json.now it known.in-Object.field-0 left known.in-Object.is
+      (subst (λ it. MembersFitIn it known.in-Object.field-0) first known.loop-name.invariant.1)
+
+pub write-write-returns-clause-back : needs.write-write-returns-clause-back-goal {𝓁}
+write-write-returns-clause-back known fits =
+    let json = known.args.json.now in
+    let written : known.borrow-put.new ≡ write_json json =
+      known.put.ensures.value ∙ ap (λ it. it ++ write_json json) known.new-text.ensures.value in
+    ap (read_json 128) written ∙ read-write 128 json fits
