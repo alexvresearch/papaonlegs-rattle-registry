@@ -119,7 +119,7 @@
         "http",
         "protocol"
       ],
-      "proof": "#![total(derives)]",
+      "proof": "#![total]",
       "licence": "Apache-2.0",
       "repo": "bigthonk/exograph",
       "tests": "62 #[test] functions, incl. loopback server tests",
@@ -128,7 +128,7 @@
       ],
       "mirror": true,
       "mirror_pin": "814532774a27b2a352b0b5467f7a15168a7f0cc6 (rattle/rt/crates/exo_http, standalone repack)",
-      "caveats": "The crate-level mark only makes derives total; parse, response and policy are #[total] function by function, and the server, which does IO, is not. The mirror drops upstream's differential tests, which need a Rust twin outside this folder."
+      "caveats": "Only the pure half is total: crate mark #![total(derives)], with parse, response and policy #[total] function by function; the server, which does IO, is not. The mirror drops upstream's differential tests, which need a Rust twin outside this folder."
     },
     "rattle_http": {
       "description": "What a small web app needs on top of exo_http_rt: a (method, pattern) routing table with {name} and {name:int} segments that answers Found, 404 or 405 with an allow header, and application/x-www-form-urlencoded decoding for query strings and form bodies.",
@@ -137,7 +137,7 @@
         "http",
         "parsing"
       ],
-      "proof": "#![total(derives)]",
+      "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-http",
       "tests": "13 cases",
@@ -145,7 +145,7 @@
         "std",
         "exo_http_rt"
       ],
-      "caveats": "Every function is marked #[total] individually; the crate-level mark covers the derives."
+      "caveats": "Crate mark is #![total(derives)]; every function is marked #[total] individually, and the crate does no IO."
     },
     "coilregex": {
       "description": "Verified byte regex engine in plain Rattle (#![total]): proved whole-text match and first-match/longest-end search with * + ?, alternation and classes. No captures, anchors or counted repetition; POSIX leftmost-longest.",
@@ -196,6 +196,23 @@
         "coilson"
       ],
       "caveats": "Two Bazel packages in one module: //core:mcp_core is #![total] and does no IO; //io:mcp_io moves bytes and is not total. Only the lifecycle gate has a functional contract; the rest of the protocol behaviour is tested, not proved."
+    },
+    "rattle_store": {
+      "description": "Durable typed record store on rattle-journal: tables with composite primary keys, unique and secondary indexes, atomic multi-table batches, crash recovery and checkpoints. Total, proved core; no query language.",
+      "tags": [
+        "storage",
+        "database",
+        "persistence"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-store",
+      "tests": "63 cases, incl. crash simulation at every byte of a batch",
+      "deps": [
+        "std",
+        "rattle_journal"
+      ],
+      "caveats": "Only the pure core is total (crate mark #![total(derives)], every pure function #[total]); the IO shell Store is #[partial] and #[unconfined], and rests on the kernel honouring fsync. Totality is proved, functional correctness is tested. Nothing here is a crash-consistency theorem."
     }
   }
 }
