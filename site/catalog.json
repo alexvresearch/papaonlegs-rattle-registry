@@ -111,6 +111,91 @@
         "std"
       ],
       "caveats": "The IO half cannot be #[total] — Rattle excludes IO from that mark — so it rests on the kernel honouring fsync. Nothing here is a crash-consistency theorem."
+    },
+    "exo_http_rt": {
+      "description": "A verified HTTP/1.1 server transport: request parsing proved against RFC 9112 twins (Content-Length/Transfer-Encoding conflicts, bare CR and LF, chunked bodies, every size cap), response serialisation, and a keep-alive accept loop. Transport only: no TLS, no routing.",
+      "tags": [
+        "network",
+        "http",
+        "protocol"
+      ],
+      "proof": "#![total(derives)]",
+      "licence": "Apache-2.0",
+      "repo": "bigthonk/exograph",
+      "tests": "62 #[test] functions, incl. loopback server tests",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "814532774a27b2a352b0b5467f7a15168a7f0cc6 (rattle/rt/crates/exo_http, standalone repack)",
+      "caveats": "The crate-level mark only makes derives total; parse, response and policy are #[total] function by function, and the server, which does IO, is not. The mirror drops upstream's differential tests, which need a Rust twin outside this folder."
+    },
+    "rattle_http": {
+      "description": "What a small web app needs on top of exo_http_rt: a (method, pattern) routing table with {name} and {name:int} segments that answers Found, 404 or 405 with an allow header, and application/x-www-form-urlencoded decoding for query strings and form bodies.",
+      "tags": [
+        "network",
+        "http",
+        "parsing"
+      ],
+      "proof": "#![total(derives)]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-http",
+      "tests": "13 cases",
+      "deps": [
+        "std",
+        "exo_http_rt"
+      ],
+      "caveats": "Every function is marked #[total] individually; the crate-level mark covers the derives."
+    },
+    "coilregex": {
+      "description": "Verified byte regex engine in plain Rattle (#![total]): proved whole-text match and first-match/longest-end search with * + ?, alternation and classes. No captures, anchors or counted repetition; POSIX leftmost-longest.",
+      "tags": [
+        "text",
+        "regex",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coilregex",
+      "tests": "differential vs a Python reference search and re; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "5699f986b129d503f6bdb610dc2fe2850ac99053 (library identical to v0.1.0)",
+      "caveats": "Leftmost-longest, as in POSIX, not the match Perl, Python or Rust's regex prefer: cat|category finds category in category. Works on bytes, not UTF-8 characters."
+    },
+    "rattle_time": {
+      "description": "Civil dates and times in UTC: epoch seconds to and from a proleptic Gregorian date, strict RFC 3339 formatting and parsing, weekdays, leap years and month lengths, for years 0000 to 9999. Out-of-range input is None, never wrapped or clamped.",
+      "tags": [
+        "time",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-time",
+      "tests": "4,740 differential vectors vs CPython datetime and calendar",
+      "deps": [
+        "std"
+      ],
+      "caveats": "UTC only: no timezone database and no leap seconds. Totality is proved; the calendar arithmetic itself is tested, not proved."
+    },
+    "rattle_mcp": {
+      "description": "The Model Context Protocol, server side: JSON-RPC 2.0 framing, the initialize lifecycle, tools with JSON Schema validation, a stdio transport, and the Streamable HTTP rules behind a hook any HTTP server can call. JSON comes from coilson.",
+      "tags": [
+        "network",
+        "protocol",
+        "json"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-mcp",
+      "tests": "90 checks, each refusal paired with a positive control",
+      "deps": [
+        "std",
+        "coilson"
+      ],
+      "caveats": "Two Bazel packages in one module: //core:mcp_core is #![total] and does no IO; //io:mcp_io moves bytes and is not total. Only the lifecycle gate has a functional contract; the rest of the protocol behaviour is tested, not proved."
     }
   }
 }

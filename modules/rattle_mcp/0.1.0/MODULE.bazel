@@ -1,0 +1,19 @@
+"""rattle-mcp: the Model Context Protocol, server side, in plain Rattle."""
+
+module(
+    name = "rattle_mcp",
+    version = "0.1.0",
+)
+
+# Rattle ships no prebuilt toolchain and is in no registry, so a local checkout is the
+# only way to depend on it. This path expects the checkout next to this repository;
+# point it elsewhere with `--override_module=rattle=/path/to/rattle` in user.bazelrc.
+# An override in the root module also stands in for coilson's own `bazel_dep(rattle)`.
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
+
+# From the Rattle community registry; see .bazelrc.
+bazel_dep(name = "coilson", version = "0.1.2")
