@@ -1,0 +1,97 @@
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.List use length
+use Rattle.registry_scan.crate.given {𝓁} as given
+from Rattle.registry_scan.specs use member_from, unallowed_from
+from std.Bool use false
+from std.List use []
+from std.Path use ◌≡◌
+
+-- Index loops end because the index rises towards the length, and never
+-- passes it.
+
+abbrev pub find_from : given.find_from-given
+find_from = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.hay - now.i;
+}
+
+abbrev pub count : given.count-given
+count = record {
+  scan = λ now. now.i ≤ length now.hay.now;
+  scan-measure = λ now. length now.hay - now.i;
+}
+
+abbrev pub occurs_after : given.occurs_after-given
+occurs_after = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.hay - now.i;
+}
+
+abbrev pub list_value : given.list_value-given
+list_value = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub bazel_deps : given.bazel_deps-given
+bazel_deps = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub expand_std_groups : given.expand_std_groups-given
+expand_std_groups = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.sq - now.i;
+}
+
+abbrev pub says_io : given.says_io-given
+says_io = record {
+  scan = λ now. ⊤;
+  scan-measure = λ now. length now.caveats - now.i;
+}
+
+abbrev pub pax_value : given.pax_value-given
+pax_value = record {
+  records = λ now. now.at_ ≤ length now.data.now;
+  records-measure = λ now. length now.data - now.at_;
+}
+
+abbrev pub walk : given.walk-given
+walk = record {
+  headers = λ now. now.pos ≤ length now.tar.now;
+  headers-measure = λ now. length now.tar - now.pos;
+}
+
+abbrev pub strip_rust : given.strip_rust-given
+strip_rust = record {
+  bytes = λ now. now.i ≤ length now.text.now;
+  bytes-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub strip_hash : given.strip_hash-given
+strip_hash = record {
+  bytes = λ now. now.i ≤ length now.text.now;
+  bytes-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub strip_antt : given.strip_antt-given
+strip_antt = record {
+  bytes = λ now. now.i ≤ length now.text.now;
+  bytes-measure = λ now. length now.text - now.i;
+}
+
+-- The verdict's folds: what the entries left would give, from what the ones
+-- before gave, is what all of them give.
+
+abbrev pub allowed : given.allowed-given
+allowed = record {
+  find = λ now. member_from now.key.now now.found now.find-iterator ≡ member_from now.key.now false now.allow.now;
+}
+
+abbrev pub unallowed : given.unallowed-given
+unallowed = record {
+  keys = λ now. unallowed_from now.out now.keys-iterator now.allow.now ≡ unallowed_from [] now.keys.now now.allow.now;
+}

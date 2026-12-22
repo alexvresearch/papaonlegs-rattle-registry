@@ -75,7 +75,8 @@
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "v0.1.2 (21ad7073eb4210c91eb3564391a5488dfbb6db36)"
+      "mirror_pin": "v0.1.2 (21ad7073eb4210c91eb3564391a5488dfbb6db36)",
+      "caveats": "The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO; it is not part of the library target @coilson//coilson, which is plain Rattle."
     },
     "curdle": {
       "description": "A verified curl subset: HTTP/1.1 over TLS 1.3, with a proved redirect driver, CA-bundle loader, chunked decoder and RFC 3986 relative-Location resolver. Fetches over the network without you owning any unproved network code.",
@@ -94,7 +95,7 @@
       ],
       "mirror": true,
       "mirror_pin": "0bae322137ed03f594b7536656d1c9bf7f74d449",
-      "caveats": "One cipher suite (ChaCha20-Poly1305) and one group (X25519); TLS 1.3 only; no revocation checking."
+      "caveats": "One cipher suite (ChaCha20-Poly1305) and one group (X25519); TLS 1.3 only; no revocation checking. The cli/ binary is the IO shell: it opens TCP connections, writes the output file, reads its arguments and calls getrandom; the libraries beneath it are #![total]."
     },
     "rattle_journal": {
       "description": "A durable append-only journal: framing, CRC-32C, torn-tail recovery, and the atomic-snapshot dance including the directory fsync that implementations routinely omit. A batch is written as one frame, so it survives a crash whole or not at all; cross-table transactions fall out of that.",
@@ -110,7 +111,7 @@
       "deps": [
         "std"
       ],
-      "caveats": "The IO half cannot be #[total] — Rattle excludes IO from that mark — so it rests on the kernel honouring fsync. Nothing here is a crash-consistency theorem."
+      "caveats": "Crate mark is #![total(derives)]; the pure half is #[total] function by function. The IO half cannot be #[total] — Rattle excludes IO from that mark — so it rests on the kernel honouring fsync. Nothing here is a crash-consistency theorem."
     },
     "exo_http_rt": {
       "description": "A verified HTTP/1.1 server transport: request parsing proved against RFC 9112 twins (Content-Length/Transfer-Encoding conflicts, bare CR and LF, chunked bodies, every size cap), response serialisation, and a keep-alive accept loop. Transport only: no TLS, no routing.",
@@ -163,7 +164,7 @@
       ],
       "mirror": true,
       "mirror_pin": "5699f986b129d503f6bdb610dc2fe2850ac99053 (library identical to v0.1.0)",
-      "caveats": "Leftmost-longest, as in POSIX, not the match Perl, Python or Rust's regex prefer: cat|category finds category in category. Works on bytes, not UTF-8 characters."
+      "caveats": "Leftmost-longest, as in POSIX, not the match Perl, Python or Rust's regex prefer: cat|category finds category in category. Works on bytes, not UTF-8 characters. The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO; it is not part of the library target @coilregex//coilregex, which is plain Rattle."
     },
     "rattle_time": {
       "description": "Civil dates and times in UTC: epoch seconds to and from a proleptic Gregorian date, strict RFC 3339 formatting and parsing, weekdays, leap years and month lengths, for years 0000 to 9999. Out-of-range input is None, never wrapped or clamped.",

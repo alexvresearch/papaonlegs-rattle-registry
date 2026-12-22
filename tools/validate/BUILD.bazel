@@ -7,6 +7,8 @@ rattle_binary(
     name = "validate",
     deps = [
         "@rattle//library/std",
+        "@rattle_gzip//:rattle_gzip",
         "//tools/check:registry_check",
+        "//tools/scan:registry_scan",
     ],
 )

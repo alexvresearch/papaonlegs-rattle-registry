@@ -1,0 +1,26 @@
+-- What the scan's verdict means. Read this file to know what PASS promises.
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Traits.Cmp use text_eq
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- Whether `key` is among `allow`, folding left from `found`. `text_eq` is the
+-- library's equality of byte strings: `text_eq-eq` in
+-- Rattle.core.specs.Lemmas.Text.Pattern shows it is true exactly when they are equal.
+abbrev pub member_from : List ℕ → Bool → List (List ℕ) → Bool
+member_from _ found [] = found
+member_from key found (entry ∷ rest) = member_from key (cond (text_eq entry key) true found) rest
+
+-- Whether `key` is allowlisted.
+abbrev pub member : List ℕ → List (List ℕ) → Bool
+member key allow = member_from key false allow
+
+-- The keys not allowlisted, in order, appended to `acc`.
+abbrev pub unallowed_from : List (List ℕ) → List (List ℕ) → List (List ℕ) → List (List ℕ)
+unallowed_from acc [] _ = acc
+unallowed_from acc (key ∷ rest) allow = unallowed_from (cond (member key allow) acc (acc ++ [ key ])) rest allow
+
+-- The findings that no allowlist entry covers. The scan passes exactly when this is [].
+abbrev pub unallowed : List (List ℕ) → List (List ℕ) → List (List ℕ)
+unallowed keys allow = unallowed_from [] keys allow
