@@ -15,7 +15,9 @@ has no `gh`, and the repository has no self-hosted runner. This side
   * fetches the commits into a local bare mirror, and packs a trusted tree
     (main, or a pull request from the owner's own branch) and the data under
     test (modules/, bazel_registry.json, site/catalog.json, security/, regular
-    files only) into one bundle;
+    files only) into one bundle. A pull request checked with main's tools is
+    checked as a data-level merge onto main (merge_data), with main's own data
+    alongside, so that only what it is responsible for counts (attribute);
   * ships the bundle and remote.py over `tailscale ssh`, checking sha256 on
     both ends, and runs remote.py under the droplet's lock;
   * posts the commit status and, on a failure or a pass with notes, one PR
@@ -89,7 +91,13 @@ def changed_build_paths(files):
 
 
 def plan_pr(pr, files, main_sha, main_key, pr_key):
-    """What to build, what to run and what to say, for one pull request revision."""
+    """What to build, what to run and what to say, for one pull request revision.
+
+    `merge` is True when the pull request's data is checked as a data-level
+    merge onto main (merge_data) and judged only on what it is responsible
+    for (attribute): every pull request whose tools are main's. An owner's
+    pull request that changes the tools keeps checking its own head with its
+    own tools, as before."""
     sha = pr["head"]["sha"]
     notes = []
     if is_owner_pr(pr):
@@ -103,6 +111,7 @@ def plan_pr(pr, files, main_sha, main_key, pr_key):
             "output_base": "registry-check" if same else "registry-check-pr",
             "compare_main": not same,
             "differential": True,
+            "merge": same,
         }
     else:
         plan = {
@@ -114,6 +123,7 @@ def plan_pr(pr, files, main_sha, main_key, pr_key):
             "output_base": "registry-check",
             "compare_main": False,
             "differential": False,
+            "merge": True,
         }
         tools = changed_build_paths(files)
         if tools:
@@ -121,11 +131,13 @@ def plan_pr(pr, files, main_sha, main_key, pr_key):
             notes.append("This pull request changes the validator (%s). Those changes were **not run**: "
                          "a pull request that is not from the owner's own branch is checked with main's tools "
                          "on its data only, so a maintainer has to review the tool changes by hand." % shown)
-    if pr.get("mergeable") is False:
+    if pr.get("mergeable") is False and not plan["merge"]:
         notes.append("This pull request conflicts with main, so there is no merge result to check. Its head was "
                      "checked as it is; entries added to main since it branched are not in it. Rebase or merge "
                      "main and the new revision is checked again.")
     plan["sha"] = sha
+    plan["main_sha"] = main_sha
+    plan["mergeable"] = pr.get("mergeable")
     plan["notes"] = notes
     return plan
 
@@ -133,7 +145,509 @@ def plan_pr(pr, files, main_sha, main_key, pr_key):
 def plan_main(sha, key):
     return {"trust": "main", "sha": sha, "tools_sha": sha, "tools_key": key, "tools_label": "main's",
             "workspace": "src-main", "output_base": "registry-check", "compare_main": False,
-            "differential": True, "notes": []}
+            "differential": True, "merge": False, "notes": []}
+
+
+# ---------------------------------------------------------------------------
+# The data-level merge onto main (pure; tested)
+# ---------------------------------------------------------------------------
+
+CATALOG = "site/catalog.json"
+ALLOWLIST = "security/allowlist.json"
+CAPABILITIES = "security/capabilities.json"
+
+
+def module_of(path):
+    """The module a data path belongs to, or None if it is not under modules/."""
+    parts = path.split("/")
+    return parts[1] if len(parts) >= 2 and parts[0] == "modules" and parts[1] else None
+
+
+def _json(data):
+    """Parsed JSON, None for a missing file; raises ValueError."""
+    if data is None:
+        return None
+    return json.loads(data.decode("utf-8"))
+
+
+def _dump(obj):
+    return (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _canon(obj):
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False)
+
+
+def _allow_key(e):
+    if isinstance(e, dict) and all(isinstance(e.get(k), str) for k in ("module", "version", "finding")):
+        return (e["module"], e["version"], e["finding"])
+    return None
+
+
+def merge_data(main, head, base, changed, owner=False):
+    """Lay a pull request's data changes over main's data.
+
+    main, head and base are {path: bytes} of the plain data files of main, the
+    pull request's head and their merge base; changed is every path the diff
+    base..head touches. Returns (files, info):
+
+      files  main's data, with every changed file under modules/<m>/ taken from
+             the head (or removed, if the head removed it), the head's
+             site/catalog.json entries for those modules laid over main's key
+             by key, and the head's new security/allowlist.json and
+             security/capabilities.json entries for them added;
+      info   {"touched": [modules], "problems": [...], "notes": [...],
+              "conflicts": [module files changed on both sides]}.
+
+    A pull request that is not the owner's may change only the modules whose
+    directories it changes. Adding, changing or removing allowlist entries,
+    capabilities or catalogue entries of any other module, or changing or
+    removing main's own allowlist entries or capabilities, is a problem and is
+    not applied; so is a change to any other data file. The owner's pull
+    requests may change any entry, and each module whose entries they change
+    counts as touched."""
+    problems, notes, conflicts = [], [], []
+    files = dict(main)
+    touched = {m for m in (module_of(p) for p in changed) if m}
+
+    def load(tree, path, what):
+        try:
+            return _json(tree.get(path)), True
+        except ValueError:
+            problems.append("`%s` at this pull request's %s is not valid JSON, so none of its changes were "
+                            "applied." % (path, what))
+            return None, False
+
+    def obj(x, key=None):
+        if key is not None:
+            x = x.get(key) if isinstance(x, dict) else None
+        return x if isinstance(x, dict) else {}
+
+    # Which entries of the shared files the head changes (base..head).
+    cat_changes = {}
+    if CATALOG in changed:
+        (cat_h, ok_h), (cat_b, ok_b) = load(head, CATALOG, "head"), load(base, CATALOG, "merge base")
+        if ok_h and ok_b:
+            hm, bm = obj(cat_h, "modules"), obj(cat_b, "modules")
+            for m in sorted(set(hm) | set(bm)):
+                if _canon(hm.get(m)) != _canon(bm.get(m)):
+                    cat_changes[m] = hm.get(m)
+            others = sorted(k for k in set(obj(cat_h)) | set(obj(cat_b))
+                            if k != "modules" and _canon(obj(cat_h).get(k)) != _canon(obj(cat_b).get(k)))
+            if others:
+                notes.append("Its changes to `site/catalog.json` outside `modules` (%s) were not applied."
+                             % ", ".join("`%s`" % k for k in others))
+
+    allow_added, allow_removed, bcr_added, bcr_removed = [], [], [], []
+    if ALLOWLIST in changed:
+        (al_h, ok_h), (al_b, ok_b) = load(head, ALLOWLIST, "head"), load(base, ALLOWLIST, "merge base")
+        if ok_h and ok_b and al_h is None:
+            problems.append("It deletes `security/allowlist.json`; that was not applied.")
+        elif ok_h and ok_b:
+            def entries(a):
+                e = a.get("entries") if isinstance(a, dict) else None
+                return e if isinstance(e, list) else []
+
+            def bcr(a):
+                b = a.get("bcr_modules") if isinstance(a, dict) else None
+                return [x for x in b if isinstance(x, str)] if isinstance(b, list) else []
+            he, be = entries(al_h), entries(al_b)
+            hc, bc = [_canon(e) for e in he], [_canon(e) for e in be]
+            allow_added = [e for e, c in zip(he, hc) if c not in bc]
+            allow_removed = [e for e, c in zip(be, bc) if c not in hc]
+            bcr_added = sorted(set(bcr(al_h)) - set(bcr(al_b)))
+            bcr_removed = sorted(set(bcr(al_b)) - set(bcr(al_h)))
+
+    cap_changes = {}
+    if CAPABILITIES in changed:
+        (cap_h, ok_h), (cap_b, ok_b) = load(head, CAPABILITIES, "head"), load(base, CAPABILITIES, "merge base")
+        if ok_h and ok_b:
+            for m in sorted(set(obj(cap_h)) | set(obj(cap_b))):
+                vh, vb = obj(obj(cap_h).get(m)), obj(obj(cap_b).get(m))
+                for v in sorted(set(vh) | set(vb)):
+                    if _canon(vh.get(v)) != _canon(vb.get(v)):
+                        cap_changes.setdefault(m, {})[v] = vh.get(v)
+
+    if owner:
+        touched |= set(cat_changes) | set(cap_changes)
+        touched |= {e["module"] for e in allow_added + allow_removed
+                    if isinstance(e, dict) and isinstance(e.get("module"), str)}
+
+    # modules/: file by file, so main's own changes to a touched module stay.
+    for p in sorted(changed):
+        if module_of(p) is None:
+            continue
+        if main.get(p) != base.get(p) and head.get(p) != main.get(p):
+            conflicts.append(p)
+        if p in head:
+            files[p] = head[p]
+        else:
+            files.pop(p, None)
+
+    # site/catalog.json: the touched modules' entries, key by key.
+    if cat_changes:
+        try:
+            cat = _json(main.get(CATALOG))
+        except ValueError:
+            cat = None
+        if not (isinstance(cat, dict) and isinstance(cat.get("modules"), dict)):
+            problems.append("Main's `site/catalog.json` has no modules object, so this pull request's catalogue "
+                            "entries could not be laid over it.")
+        else:
+            applied = False
+            for m, entry in cat_changes.items():
+                if m not in touched:
+                    problems.append("It changes the `site/catalog.json` entry of `%s`, a module it does not "
+                                    "touch; that was not applied." % m)
+                    continue
+                if entry is None:
+                    cat["modules"].pop(m, None)
+                else:
+                    cat["modules"][m] = entry
+                applied = True
+            if applied:
+                files[CATALOG] = _dump(cat)
+
+    # security/allowlist.json: new entries for the touched modules only.
+    if allow_added or allow_removed or bcr_added or bcr_removed:
+        try:
+            al = _json(main.get(ALLOWLIST))
+        except ValueError:
+            al = None
+        if not (isinstance(al, dict) and isinstance(al.get("entries"), list)):
+            problems.append("Main's `security/allowlist.json` has no entries array, so this pull request's "
+                            "entries could not be added to it.")
+        else:
+            def index():
+                out = {}
+                for i, x in enumerate(al["entries"]):
+                    if _allow_key(x) is not None:
+                        out.setdefault(_allow_key(x), i)
+                return out
+            mains = index()
+            added_keys = {_allow_key(e) for e in allow_added}
+            applied = False
+            for e in allow_removed:
+                k = _allow_key(e)
+                if k is None or k not in mains or k in added_keys:
+                    continue  # malformed, already gone from main, or a change (reported below)
+                if owner:
+                    al["entries"] = [x for x in al["entries"] if _allow_key(x) != k]
+                    mains = index()
+                    applied = True
+                else:
+                    problems.append("It removes main's allowlist entry `%s@%s %s`; that was not applied." % k)
+            for e in allow_added:
+                k = _allow_key(e)
+                m = e.get("module") if isinstance(e, dict) else None
+                if not owner and m not in touched:
+                    problems.append("It adds or changes an allowlist entry for `%s`, a module it does not touch; "
+                                    "that was not applied." % (m if isinstance(m, str) else "?"))
+                    continue
+                if k is not None and k in mains:
+                    if _canon(al["entries"][mains[k]]) == _canon(e):
+                        continue  # main already has this exact entry
+                    if not owner:
+                        problems.append("It changes main's allowlist entry `%s@%s %s`; that was not applied." % k)
+                        continue
+                    al["entries"][mains[k]] = e
+                else:
+                    al["entries"].append(e)
+                applied = True
+            if bcr_added:
+                have = al.get("bcr_modules") if isinstance(al.get("bcr_modules"), list) else []
+                new = [b for b in bcr_added if b not in have]
+                if new:
+                    al["bcr_modules"] = have + new
+                    notes.append("It adds %s to `bcr_modules` in `security/allowlist.json`; a maintainer should "
+                                 "confirm each is needed." % ", ".join("`%s`" % b for b in new))
+                    applied = True
+            for b in bcr_removed:
+                have = al.get("bcr_modules") if isinstance(al.get("bcr_modules"), list) else []
+                if b in have and owner:
+                    al["bcr_modules"] = [x for x in have if x != b]
+                    applied = True
+                elif b in have:
+                    problems.append("It removes `%s` from `bcr_modules`; that was not applied." % b)
+            if applied:
+                files[ALLOWLIST] = _dump(al)
+
+    # security/capabilities.json: the touched modules' new versions only.
+    if cap_changes:
+        try:
+            caps = _json(main.get(CAPABILITIES))
+        except ValueError:
+            caps = None
+        caps = caps if isinstance(caps, dict) else {}
+        applied = False
+        for m, versions in cap_changes.items():
+            for v, value in versions.items():
+                on_main = isinstance(caps.get(m), dict) and v in caps[m]
+                same = on_main and _canon(caps[m][v]) == _canon(value)
+                if not owner and m not in touched:
+                    problems.append("It changes the capabilities of `%s@%s` in `security/capabilities.json`, a "
+                                    "module it does not touch; that was not applied." % (m, v))
+                elif not owner and on_main and not same:
+                    problems.append("It changes main's capabilities for `%s@%s` in `security/capabilities.json`; "
+                                    "that was not applied." % (m, v))
+                elif not same:
+                    if value is None:
+                        obj(caps.get(m)).pop(v, None)
+                    else:
+                        if not isinstance(caps.get(m), dict):
+                            caps[m] = {}
+                        caps[m][v] = value
+                    applied = True
+        if applied:
+            files[CAPABILITIES] = _dump(caps)
+
+    # Every other data file stays main's (the owner's changes are taken).
+    for p in sorted(changed):
+        if module_of(p) is not None or p in (CATALOG, ALLOWLIST, CAPABILITIES):
+            continue
+        if not any(p == d or p.startswith(d + "/") for d in DATA_PATHS):
+            continue
+        if owner:
+            if p in head:
+                files[p] = head[p]
+            else:
+                files.pop(p, None)
+        else:
+            problems.append("It changes `%s`, which only a maintainer may change; that was not applied." % p)
+
+    return files, {"touched": sorted(touched), "problems": problems, "notes": notes, "conflicts": conflicts}
+
+
+# ---------------------------------------------------------------------------
+# What the pull request is responsible for (pure; tested)
+# ---------------------------------------------------------------------------
+
+SECURITY_MD = "https://github.com/%s/blob/main/SECURITY.md#acknowledging-a-finding" % REPO
+FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S+)$")
+CHECK_FAIL = re.compile(r"^  FAIL ([^\s:]+): (.*)$")
+STALE = re.compile(r"^  note stale allowlist entry ([^\s@]+)@(\S+) (\S+)$")
+UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
+GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
+DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path")
+
+
+def classify(finding):
+    """("disclosure", None), or ("problem", what kind), for a scan finding id."""
+    rule = finding.split(":", 1)[0]
+    if rule.startswith("cap-") or rule.startswith("hatch-") or rule in DISCLOSURES:
+        return "disclosure", None
+    for prefix, kind in (("provenance-", "provenance"), ("tar-", "archive or tar trick"),
+                         ("text-", "text trick"), ("build-", "build-time execution"),
+                         ("bazelrc-", "build-time execution"), ("claim-", "claim mismatch"),
+                         ("new-cap-", "capability gained since the previous version"),
+                         ("new-hatch-", "proof escape hatch gained since the previous version"),
+                         ("artifact-", "integrity")):
+        if rule.startswith(prefix):
+            return "problem", kind
+    if rule in ("binary", "blob", "file-large", "minified"):
+        return "problem", "binary or opaque content"
+    return "problem", "finding"
+
+
+def failing_items(output, upstream=""):
+    """Every failing (or stale-allowlist) line of a validator run, with its
+    continuation lines, and every failing line of fetch_upstream.py, as dicts
+    with a `key` that compares across runs."""
+    items = []
+    for line in output.splitlines():
+        if line.startswith("           ") and items and items[-1]["type"] == "check":
+            items[-1]["text"] += "; " + line.strip()
+            items[-1]["key"] += "\n" + line.strip()
+            continue
+        m = FINDING.match(line)
+        if m:
+            _, mod, ver, fid = m.groups()
+            items.append({"type": "finding", "module": mod, "version": ver, "finding": fid,
+                          "key": "finding %s@%s %s" % (mod, ver, fid), "text": "%s@%s %s" % (mod, ver, fid)})
+            continue
+        m = STALE.match(line)
+        if m:
+            mod, ver, fid = m.groups()
+            items.append({"type": "stale", "module": mod, "version": ver, "finding": fid,
+                          "key": "stale %s@%s %s" % (mod, ver, fid), "text": line.strip()})
+            continue
+        m = CHECK_FAIL.match(line)
+        if m:
+            label, text = m.groups()
+            mod = label.split("@", 1)[0]
+            items.append({"type": "check", "module": None if label in GLOBAL_LABELS else mod,
+                          "key": "check " + line.strip(), "text": "%s: %s" % (label, text)})
+    for line in (upstream or "").splitlines():
+        m = UPSTREAM_FAIL.match(line)
+        if m:
+            mod, ver, text = m.groups()
+            items.append({"type": "upstream", "module": mod, "version": ver,
+                          "key": "upstream " + line.strip(), "text": "%s@%s: %s" % (mod, ver, text)})
+    return items
+
+
+def attribute(run, baseline, touched):
+    """Split the merged tree's failing lines into this pull request's and main's.
+
+    A line is the pull request's unless main's own data, under the same tools,
+    prints it too. Without a baseline, the lines of the touched modules and the
+    registry-wide lines are the pull request's. Returns ({module: group},
+    main's failing items); the registry-wide group is under ""."""
+    mine = failing_items(run.get("output", ""), run.get("upstream", ""))
+    if baseline is not None:
+        base = failing_items(baseline.get("output", ""), baseline.get("upstream", ""))
+        main_keys = {i["key"] for i in base}
+        pr = [i for i in mine if i["key"] not in main_keys]
+        on_main = [i for i in base if i["type"] != "stale"]
+    else:
+        ours = [i.get("module") is None or i.get("module") in touched for i in mine]
+        pr = [i for i, o in zip(mine, ours) if o]
+        on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
+    groups = {}
+    for i in pr:
+        g = groups.setdefault(i.get("module") or "", {"problems": [], "disclosures": [], "notes": []})
+        if i["type"] == "stale":
+            g["notes"].append("allowlist entry `%s@%s %s` matches no finding" % (i["module"], i["version"],
+                                                                                  i["finding"]))
+        elif i["type"] == "finding":
+            kind, what = classify(i["finding"])
+            if kind == "disclosure":
+                g["disclosures"].append((i["version"], i["finding"]))
+            else:
+                g["problems"].append("%s: `%s`" % (what, i["text"]))
+        elif i["type"] == "upstream":
+            what = "mirror pin not on a ref" if "on no branch or tag" in i["text"] else "provenance"
+            g["problems"].append("%s: %s" % (what, i["text"]))
+        else:
+            what = "integrity" if ("integrity" in i["text"] or "artifact" in i["text"]) else "structure"
+            g["problems"].append("%s: %s" % (what, i["text"]))
+    return groups, on_main
+
+
+def allowlist_stub(module, disclosures):
+    """The entries to paste into security/allowlist.json, with each reason left to write."""
+    return ",\n".join(json.dumps({"module": module, "version": v, "finding": f, "reason": ""}, indent=2)
+                      for v, f in disclosures)
+
+
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def scoped_verdict(plan, result):
+    """(state, description, notes, blocks, sections) for a pull request checked
+    as a data-level merge onto main. sections are the markdown lines of the
+    per-module report."""
+    notes = list(plan["notes"])
+    merge = plan.get("merge_info") or {"touched": [], "problems": [], "notes": [], "conflicts": []}
+    notes += merge["notes"]
+    blocks = []
+    if result is None:
+        return "error", "droplet unreachable", notes, blocks, []
+    if result.get("error"):
+        return "error", "droplet run failed: " + result["error"], notes, blocks, []
+    if result.get("refused"):
+        return "failure", "data refused: not plain files", notes + [result["refused"]], blocks, []
+    builds = result.get("builds", {})
+    if not builds.get("tools", {}).get("ok"):
+        blocks.append(("Bazel build of the tools (last lines)", builds.get("tools", {}).get("log", "")))
+        return "error", "main's tools/validate did not build on the droplet", notes, blocks, []
+    notes += result.get("notes", [])
+    if result.get("live_hooks"):
+        notes.append("The droplet's clone cache has %d git hook(s) that are not samples; a maintainer should look."
+                     % result["live_hooks"])
+    runs = result.get("runs", [])
+    if not runs:
+        return "error", "the validator did not run", notes, blocks, []
+    run = dict(runs[0], upstream=(result.get("fetch_upstream") or {}).get("output", ""))
+    baseline = result.get("baseline")
+    if baseline is not None:
+        baseline = dict(baseline, upstream=(baseline.get("fetch_upstream") or {}).get("output", ""))
+    word, _ = summary_line(run["output"])
+    groups, on_main = attribute(run, baseline, merge["touched"])
+
+    def group(m):
+        return groups.setdefault(m, {"problems": [], "disclosures": [], "notes": []})
+    if merge["problems"]:
+        group("")["problems"][:0] = merge["problems"]
+    if word is None:
+        group("")["problems"].append("the validator did not finish (exit %d); see its output below" % run["exit"])
+
+    n_prob = sum(len(g["problems"]) for g in groups.values())
+    n_disc = sum(len(g["disclosures"]) for g in groups.values())
+    mods = sorted(set(merge["touched"]) | {m for m in groups if m})
+    desc = "%s: %s, %s needed" % (plural(len(mods), "module"), plural(n_prob, "problem"),
+                                  plural(n_disc, "disclosure"))
+    conflicted = plan.get("conflicted_files") or []
+    if plan.get("mergeable") is False or conflicted:
+        desc += "; conflicts with main"
+        shown = (" (%s)" % ", ".join("`%s`" % f for f in conflicted[:10])) if conflicted else ""
+        notes.append("This pull request conflicts with main%s. Its data was checked as a merge onto main all the "
+                     "same, so the conflict changes nothing below, but it has to be resolved before merging."
+                     % shown)
+    if merge["conflicts"]:
+        notes.append("Files of the modules it touches that main has also changed since it branched (this pull "
+                     "request's version was used): %s" % ", ".join("`%s`" % c for c in merge["conflicts"][:10]))
+    main_failing = bool(on_main) or (baseline is not None and baseline.get("exit") not in (0, None))
+    if main_failing:
+        desc += "; main is failing, not this PR"
+
+    sections = []
+    for m in sorted(groups, key=lambda k: (k == "", k)):
+        g = groups[m]
+        if not (g["problems"] or g["disclosures"] or g["notes"]):
+            continue
+        sections += ["", "#### %s" % ("`%s`" % m if m else "Registry-wide")]
+        if g["problems"]:
+            sections += ["", "**Problems** (%d): these have to be fixed, or explained to a maintainer."
+                         % len(g["problems"]), ""]
+            sections += ["- " + p for p in g["problems"]]
+        if g["disclosures"]:
+            sections += ["", "**Disclosures needed** (%d): not a sign of anything wrong, but each has to be "
+                         "acknowledged in `security/allowlist.json` with a reason a reviewer can check "
+                         "([SECURITY.md](%s))." % (len(g["disclosures"]), SECURITY_MD), ""]
+            sections += ["- `%s@%s %s`" % (m, v, f) for v, f in g["disclosures"]]
+            if any(f.startswith("claim-") for _, f in g["disclosures"]):
+                sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
+                             "`caveats` in `site/catalog.json` than by an allowlist entry."]
+            stub = allowlist_stub(m, g["disclosures"])
+            f = fence(stub)
+            sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
+                         "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
+                         "", f + "json", stub, f, "", "</details>"]
+        if g["notes"]:
+            sections += [""] + ["- note: " + n for n in g["notes"]]
+    if not sections:
+        sections = ["", "Nothing to fix: every module this pull request touches checks out."]
+
+    if main_failing:
+        listed = sorted({i["text"] for i in on_main})
+        sections += ["", "#### main is failing, not this pull request", "",
+                     "Main's own data fails the same tools (%s, below). They are not this pull request's to fix "
+                     "and do not count against it." % plural(len(listed), "line")]
+        if listed:
+            blocks.append(("main's own failures (not this pull request's)", "\n".join(listed)))
+
+    title = "Rattle `tools/validate --artifacts --scan --upstream` on the merged data, %s tools" % plan["tools_label"]
+    blocks.insert(0, (title, run["output"]))
+    fu = result.get("fetch_upstream") or {}
+    if fu.get("exit"):
+        blocks.append(("fetch_upstream.py problems (provenance)", fu.get("output", "")))
+    ok = n_prob == 0 and n_disc == 0
+    diff = result.get("differential")
+    if plan.get("differential"):
+        if diff is None:
+            notes.append("The differential (Rattle vs tools/ci Python port) did not run.")
+            ok = False
+        else:
+            last = diff["output"].strip().splitlines()[-1:] or [""]
+            if diff["exit"] != 0:
+                notes.append("The Python port in tools/ci disagrees with the Rattle validator: %s" % last[0])
+                ok = False
+                desc += "; Python port differs"
+            blocks.append(("tools/ci/differential.py: Rattle binary vs the Python port (%s)" % last[0],
+                           diff["output"]))
+    return ("success" if ok else "failure"), desc, notes, blocks, sections
 
 
 SUMMARY = re.compile(r"^(PASS|FAILED) — (\d+) (check|problem)")
@@ -228,21 +742,44 @@ def clip(text, limit=BLOCK):
     return "%s\n[... %d characters cut ...]\n%s" % (head, len(text) - len(head) - len(tail), tail)
 
 
-def comment_body(plan, state, desc, notes, blocks):
+def comment_body(plan, state, desc, notes, blocks, sections=None):
     head = {"success": "PASS", "failure": "FAILED", "error": "ERROR"}.get(state, state)
-    who = {"owner": "a pull request from the owner's own branch: it was checked with its own tools",
-           "fork": "a pull request from a fork: its data was checked with main's tools (main at `%s`)" % plan["tools_sha"][:7],
-           "other": "not the owner's pull request: its data was checked with main's tools (main at `%s`)" % plan["tools_sha"][:7],
-           "main": "main"}[plan["trust"]]
-    lines = [MARKER,
-             "### Rattle validator on the build droplet: %s" % head,
-             "",
-             "Revision `%s`, %s. %s." % (plan["sha"][:7], who, desc),
-             "",
-             "This is the real Rattle `tools/validate`, built on the maintainers' build machine; CI's `validate` job "
-             "runs its Python port. This comment is edited for each new revision rather than posted again."]
+    if plan.get("merge"):
+        main7 = (plan.get("main_sha") or plan["tools_sha"])[:7]
+        who = {"owner": "a pull request from the owner's own branch",
+               "fork": "a pull request from a fork",
+               "other": "not the owner's pull request"}[plan["trust"]]
+        lines = [MARKER,
+                 "### Rattle validator on the build droplet: %s" % head,
+                 "",
+                 "Revision `%s`, %s. **%s.**" % (plan["sha"][:7], who, desc),
+                 "",
+                 "Its data was checked as a merge onto main (`%s`), with main's tools: main's registry, with this "
+                 "pull request's changes to the modules it adds or changes laid over it (their files, catalogue "
+                 "entries and new allowlist entries). Only what it is responsible for counts: anything main's own "
+                 "data also fails is not this pull request's. **Problems** have to be fixed; **disclosures** are "
+                 "not a sign of anything wrong, but each has to be acknowledged, with a reason, before the module "
+                 "is served." % main7,
+                 "",
+                 "This is the real Rattle `tools/validate`, built on the maintainers' build machine; CI's `validate` "
+                 "job runs its Python port on the pull request as it is. This comment is edited for each new "
+                 "revision rather than posted again."]
+    else:
+        who = {"owner": "a pull request from the owner's own branch: it was checked with its own tools",
+               "fork": "a pull request from a fork: its data was checked with main's tools (main at `%s`)" % plan["tools_sha"][:7],
+               "other": "not the owner's pull request: its data was checked with main's tools (main at `%s`)" % plan["tools_sha"][:7],
+               "main": "main"}[plan["trust"]]
+        lines = [MARKER,
+                 "### Rattle validator on the build droplet: %s" % head,
+                 "",
+                 "Revision `%s`, %s. %s." % (plan["sha"][:7], who, desc),
+                 "",
+                 "This is the real Rattle `tools/validate`, built on the maintainers' build machine; CI's `validate` job "
+                 "runs its Python port. This comment is edited for each new revision rather than posted again."]
     if notes:
         lines += ["", "**Notes**", ""] + ["- " + n for n in notes]
+    if sections:
+        lines += sections
     for title, text in blocks:
         text = clip(text.rstrip("\n"))
         f = fence(text)
@@ -335,10 +872,31 @@ class Mirror:
         """A trusted tree (main, or the owner's branch), for building."""
         return self.git("archive", "--format=tar.gz", sha)
 
-    def data_tar(self, sha):
-        """The data paths of `sha` as a tar of regular files, and what was left out.
+    def merge_base(self, a, b):
+        try:
+            return self.git("merge-base", a, b).decode().strip() or None
+        except RuntimeError:
+            return None
 
-        Built from the object database rather than `git archive`, so the
+    def changed(self, base, head):
+        """Every path the diff base..head adds, changes or removes (renames as both)."""
+        out = self.git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", base, head)
+        return sorted(p.decode("utf-8", "replace") for p in out.split(b"\0") if p)
+
+    def conflicted(self, a, b):
+        """The files a merge of a and b would conflict in ([] if none), or None
+        if this git cannot say."""
+        p = subprocess.run(["git", "-C", self.path, "merge-tree", "--write-tree", "--name-only", "--no-messages",
+                            a, b], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+        if p.returncode not in (0, 1):
+            return None
+        lines = [l for l in p.stdout.decode("utf-8", "replace").splitlines() if l]
+        return lines[1:] if p.returncode == 1 else []
+
+    def data_files(self, sha):
+        """The data paths of `sha`: ({path: bytes} of regular files, [what was left out]).
+
+        Read from the object database rather than `git archive`, so the
         pull request's .gitattributes play no part, and a symlink or submodule
         is reported instead of being shipped."""
         listing = self.git("ls-tree", "-r", "-z", "--full-tree", sha, "--", *DATA_PATHS)
@@ -353,25 +911,37 @@ class Mirror:
                 files.append((name, obj.decode()))
             else:
                 odd.append("%s (%s)" % (name, {b"120000": "symlink", b"160000": "submodule"}.get(mode, mode.decode())))
-        buf = io.BytesIO()
+        out_files = {}
         total = 0
-        with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as t:
-            if files:
-                req = "".join(o + "\n" for _, o in files).encode()
-                out = self.git("cat-file", "--batch", data=req)
-                pos = 0
-                for name, obj in files:
-                    nl = out.index(b"\n", pos)
-                    size = int(out[pos:nl].split()[2])
-                    blob = out[nl + 1: nl + 1 + size]
-                    pos = nl + 1 + size + 1
-                    total += size
-                    if total > MAX_DATA:
-                        raise RuntimeError("data paths exceed %d bytes" % MAX_DATA)
-                    info = tarfile.TarInfo(name)
-                    info.size, info.mode, info.mtime = size, 0o644, 0
-                    t.addfile(info, io.BytesIO(blob))
-        return buf.getvalue(), odd
+        if files:
+            req = "".join(o + "\n" for _, o in files).encode()
+            out = self.git("cat-file", "--batch", data=req)
+            pos = 0
+            for name, obj in files:
+                nl = out.index(b"\n", pos)
+                size = int(out[pos:nl].split()[2])
+                out_files[name] = out[nl + 1: nl + 1 + size]
+                pos = nl + 1 + size + 1
+                total += size
+                if total > MAX_DATA:
+                    raise RuntimeError("data paths exceed %d bytes" % MAX_DATA)
+        return out_files, odd
+
+    def data_tar(self, sha):
+        """The data paths of `sha` as a tar of regular files, and what was left out."""
+        files, odd = self.data_files(sha)
+        return pack(files), odd
+
+
+def pack(files):
+    """{path: bytes} as an uncompressed tar of regular files, in path order."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as t:
+        for name in sorted(files):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode, info.mtime = len(files[name]), 0o644, 0
+            t.addfile(info, io.BytesIO(files[name]))
+    return buf.getvalue()
 
 
 # ---------------------------------------------------------------------------
@@ -427,10 +997,12 @@ class Droplet:
         return {"error": "no result (exit %d): %s" % (p.returncode, p.stderr.decode(errors="replace")[-300:].strip())}
 
 
-def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None):
+def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None, baseline=None):
     parts = {"tools.tar.gz": tools_tgz, "data.tar": data}
     if main_tgz is not None:
         parts["main.tar.gz"] = main_tgz
+    if baseline is not None:
+        parts["baseline.tar"] = baseline
     job = {"id": "%s-%s" % (plan.get("target", "x").replace("/", "-"), plan["sha"][:12]),
            "tools_key": plan["tools_key"], "tools_label": plan["tools_label"],
            "workspace": plan["workspace"], "output_base": plan["output_base"],
@@ -439,7 +1011,7 @@ def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None):
     parts["job.json"] = json.dumps(job, sort_keys=True).encode()
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as t:
-        for name in ("job.json", "tools.tar.gz", "data.tar", "main.tar.gz"):
+        for name in ("job.json", "tools.tar.gz", "data.tar", "main.tar.gz", "baseline.tar"):
             if name in parts:
                 info = tarfile.TarInfo(name)
                 info.size, info.mode, info.mtime = len(parts[name]), 0o600, 0
@@ -606,29 +1178,58 @@ class Checker:
             return "unreachable"
         self.status(sha, "pending", "running the Rattle validator on the build droplet")
 
-        data, odd = self.mirror.data_tar(sha)
+        baseline = None
+        if plan.get("merge"):
+            data, odd, baseline = self.merged(plan, sha, main_sha)
+        else:
+            data, odd = self.mirror.data_tar(sha)
         if odd:
             plan["notes"].append("The data paths hold entries that are not plain files, which the droplet does "
                                  "not take: " + ", ".join("`%s`" % o for o in odd[:10]))
         tools = self.mirror.archive(plan["tools_sha"])
         main_tgz = self.mirror.archive(main_sha) if plan["compare_main"] else None
         try:
-            result = self.droplet.run(self.script, bundle(plan, tools, data, main_tgz, main_key))
+            result = self.droplet.run(self.script, bundle(plan, tools, data, main_tgz, main_key, baseline))
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             result = {"error": str(e)[:200]}
-        state, desc, notes, blocks = verdict(plan, result)
+        sections = None
+        if plan.get("merge"):
+            state, desc, notes, blocks, sections = scoped_verdict(plan, result)
+        else:
+            state, desc, notes, blocks = verdict(plan, result)
         if odd and state == "success":
             state, desc = "failure", "FAILED: data paths hold symlinks or submodules"
         if self.dry_run:
-            self.log(comment_body(plan, state, desc, notes, blocks))
+            self.log(comment_body(plan, state, desc, notes, blocks, sections))
         url = None
         if pr is not None and state != "error":
-            body = ipv4_free(comment_body(plan, state, desc, notes, blocks))
+            body = ipv4_free(comment_body(plan, state, desc, notes, blocks, sections))
             url = self.comment(pr, body, create=(state == "failure" or bool(notes)))
         self.status(sha, state, desc, url)
         if not self.dry_run:
             record(self.db, target, sha, state, desc)
         return state
+
+    def merged(self, plan, sha, main_sha):
+        """(merged data tar, non-plain entries of the head, main's data tar) for a
+        pull request checked as a data-level merge onto main; fills
+        plan["merge_info"] and plan["conflicted_files"]."""
+        main_files, _ = self.mirror.data_files(main_sha)
+        head_files, odd = self.mirror.data_files(sha)
+        base = self.mirror.merge_base(main_sha, sha)
+        if base is None:
+            # No common history: everything the head has is a change.
+            base_files, changed = {}, sorted(set(head_files) | {o.rsplit(" (", 1)[0] for o in odd})
+        else:
+            base_files, _ = self.mirror.data_files(base)
+            changed = self.mirror.changed(base, sha)
+        files, info = merge_data(main_files, head_files, base_files, changed, owner=plan["trust"] == "owner")
+        plan["merge_info"] = info
+        plan["merge_base"] = base
+        plan["conflicted_files"] = self.mirror.conflicted(main_sha, sha) or []
+        self.log("merge onto main %s: touched %s, %d problem(s)" % (
+            main_sha[:7], ", ".join(info["touched"]) or "none", len(info["problems"])))
+        return pack(files), odd, pack(main_files)
 
     def run(self, only=None, recheck=None):
         main, todo = self.targets(only, recheck)

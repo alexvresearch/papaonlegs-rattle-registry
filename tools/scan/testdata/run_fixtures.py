@@ -4,7 +4,7 @@
     python3 -I tools/scan/testdata/run_fixtures.py <fixtures-dir> <registry-root> --python
     python3 -I tools/scan/testdata/run_fixtures.py <fixtures-dir> <registry-root> --rattle <validate-binary>
 
-Each case in cases.json lists findings that must be reported as FAIL (or, for
+Each case in cases.json lists findings that must be reported as unacknowledged (or, for
 the passing case, as allowed), findings that must not appear, and whether the
 Python copy in tools/ci covers it (`ci`; it now covers every case, provenance
 included). Exits 1 if any expectation fails.
@@ -39,8 +39,8 @@ def main(argv):
         fails, allowed = [], []
         for line in out.splitlines():
             parts = line.strip().split(" ", 2)
-            if len(parts) == 3 and parts[0] in ("FAIL", "allowed"):
-                (fails if parts[0] == "FAIL" else allowed).append(parts[1] + " " + parts[2])
+            if len(parts) == 3 and parts[0] in ("unacknowledged", "allowed"):
+                (fails if parts[0] == "unacknowledged" else allowed).append(parts[1] + " " + parts[2])
 
         def seen(want, lines):
             if " " in want:

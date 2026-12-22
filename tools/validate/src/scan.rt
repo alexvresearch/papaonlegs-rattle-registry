@@ -220,8 +220,11 @@ pub fn run(
                 used.push(key);
                 put(out, "  allowed ");
             } else {
+                // Unacknowledged, not "FAIL": a finding is something to
+                // explain or allowlist, not a verdict that the module is
+                // malicious. It still fails the scan.
                 count_one(&mut fail);
-                put(out, "  FAIL ");
+                put(out, "  unacknowledged ");
             }
             put(out, job.module.as_str());
             put(out, "@");

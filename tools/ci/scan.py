@@ -1145,7 +1145,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
                 out.append("  allowed %s %s\n" % (label, fid))
             else:
                 fail += 1
-                out.append("  FAIL %s %s\n" % (label, fid))
+                out.append("  unacknowledged %s %s\n" % (label, fid))
     # The whole-registry verdict over every key, as scan.rt computes it.
     if all(k in allow for k in all_keys) != (fail == 0):
         out.append("  FAIL internal: per-finding and overall verdicts disagree\n")

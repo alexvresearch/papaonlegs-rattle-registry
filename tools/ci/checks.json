@@ -340,6 +340,7 @@
     " ",
     "  FAIL allowlist: ",
     "  allowed ",
+    "  unacknowledged ",
     "  note stale allowlist entry ",
     " allowlisted finding(s), no unallowlisted finding\n",
     " partial=",
