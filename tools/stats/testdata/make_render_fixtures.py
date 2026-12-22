@@ -71,9 +71,12 @@ def main(out: Path) -> None:
     build(out / "empty.db", [], as_of="2026-12-30T12:00:00Z")
 
     # partial: three days of logging (22-24 Dec), as of the 24th.
-    #   rattle_crypto 3 (0.3.0 x2 GB, 0.1.0 x1 US), top GB, 2 countries
+    #   rattle_crypto 3 (0.3.0 x2 GB, 0.1.0 x1 US), top GB, 2 countries. The
+    #     second 0.3.0 is from a GitHub Actions range on the 24th, after the
+    #     2026-12-22T12:30Z cut-over: someone else's project, so it counts.
     #   coilson 1 (DE)
-    #   excluded source.json fetches: 2 (one GitHub Actions, one our own UA)
+    #   excluded source.json fetches: 2 (one to the reserved host
+    #     rattle-registry-261221.web.app, one our own UA)
     #   not downloads at all: MODULE.bazel, a 404, a HEAD, a page view,
     #   Firebase's verification request.
     build(out / "partial.db", [

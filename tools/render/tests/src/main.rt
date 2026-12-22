@@ -369,13 +369,13 @@ fn db_cases(r: &mut Run, dir: &str) {
     match open(dir, "partial.db") {
         Ok(f) => {
             r.eq(f.hits.len(), 4, "four counted downloads");
-            r.eq(f.excluded, 2, "two source.json fetches excluded (GitHub Actions, our UA)");
+            r.eq(f.excluded, 2, "two source.json fetches excluded (the reserved web.app host, our UA)");
             let mods = registry(&f);
             r.check(same(names_in_order(&mods, SORT_DOWNLOADS).as_slice(), "rattle_crypto coilson rattle_gzip rattle_tar rattle_time "), "by downloads, zeros by name after");
             r.check(same(names_in_order(&mods, SORT_NAME).as_slice(), "coilson rattle_crypto rattle_gzip rattle_tar rattle_time "), "by name");
             match stats_of(&mods, "rattle_crypto") {
                 Some(s) => {
-                    r.eq(s.total, 3, "rattle_crypto: 3 (both hostnames, no HEAD, no 404, no MODULE.bazel)");
+                    r.eq(s.total, 3, "rattle_crypto: 3 (rattle.onle.gs only, an Actions address after the cut-over counts, no HEAD, no 404, no MODULE.bazel)");
                     r.eq(s.recent, 3, "rattle_crypto: 3 in 30 days");
                     r.check(same(s.top_country.as_slice(), "GB"), "rattle_crypto: top GB");
                     r.check(same(s.top_country_name.as_slice(), "United Kingdom"), "named United Kingdom");

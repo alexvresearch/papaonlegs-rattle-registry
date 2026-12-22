@@ -8,7 +8,9 @@ reads them with `rattle_sqlite` from a SQLite database that is **not** in git.
 ## What a download is
 
 A successful (`200`) `GET` of `/modules/<module>/<version>/source.json` on
-`rattle.onle.gs` or `rattle-registry-261221.web.app`, minus our own traffic.
+`rattle.onle.gs`, minus the registry's own work (below). Requests to
+`rattle-registry-261221.web.app`, the same site under Firebase's own name, are
+all the registry's own and never count.
 
 Bazel reads `source.json` when it resolves a module from this registry; the
 tarball it then fetches is on GitHub, which we cannot see. So one download is
@@ -43,30 +45,75 @@ for BCR modules and never count. `metadata.json` (fetched alongside, for
 yanked versions) is recorded as kind `metadata` and not counted, so the two
 cannot double-count one resolution.
 
-## Exclusions
+## Exclusions: the registry's own work, and nothing else
+
+The stats leave out work the registry itself does, and count everyone else,
+including the council and anyone else who builds on the machines the registry
+also uses. A request is excluded for **what it is**, not for where it came
+from:
+
+| Rule | When | Why |
+|---|---|---|
+| `rattle-registry-*` user agent | always | our own tools (below) |
+| `Google-Firebase*` user agent | always | Firebase's domain-verification requests |
+| host `rattle-registry-261221.web.app` | always | **reserved for the registry's own test and consumer builds** (below) |
+| the build droplet's and this box's addresses | before 2026-12-22T12:30:00Z | historical: see the cut-over |
+| GitHub Actions' published ranges | before 2026-12-22T12:30:00Z | historical: see the cut-over |
+| anything else | as given | `stats.py exclude add --ua/--host/--cidr ... [--after T] [--before T] --reason ...` |
 
 Every request is kept, with an `excluded_reason` when it is ours. Rules live in
-the `exclusions` table and are re-applied to every stored row on each ingest
-(and by `stats.py reclassify`), so adding or removing a rule changes past
-counts too. The first matching user-agent rule wins, then the CIDR rule with the
-lowest id.
+the `exclusions` table, each with an optional window (`valid_after` <= request
+time < `valid_before`, either end open when NULL), and are re-applied to every
+stored row on each ingest (and by `stats.py reclassify`), so adding, removing or
+re-bounding a rule changes past counts too. User-agent rules are tried first,
+then host rules, then CIDR rules; within a kind the lowest id in force at the
+request's time names the reason. Opening an older database adds the window
+columns and, that once, bounds the stored own-machine and GitHub Actions rules
+to before the cut-over.
 
-| Rule | Source |
-|---|---|
-| `Google-Firebase*` user agent | built in: Firebase's domain-verification requests |
-| `rattle-registry-*` user agent | built in: our own tools (below) |
-| GitHub Actions ranges | `https://api.github.com/meta` `actions`, refreshed every ingest; ranges GitHub drops are kept |
-| this box's public IPv4/IPv6 | detected (`ifconfig.me`) at most once a day by `ingest` |
-| the build droplet's public addresses | added by `refresh-site.sh` each run, or by hand with `exclude own-ip --label "build droplet" --ip ...` |
-| anything else | `stats.py exclude add --cidr ... / --ua ... --reason ...` |
+### The reserved host
 
-Our tools' user agents: CI's curl is `rattle-registry-ci/1` (it only fetches
-from GitHub, never from this host); the stats tooling and `refresh-site.sh`'s
-checks are `rattle-registry-stats/1`; the checks `tools/deploy.sh` suggests are
-`rattle-registry-deploy/1`. `tools/validate` and `tools/publish` make no HTTP
-requests (they read artifacts from disk), so they have none. The registry's own
-Bazel builds resolve through raw.githubusercontent.com (`.bazelrc`), not this
-host.
+`https://rattle-registry-261221.web.app` serves exactly what
+`https://rattle.onle.gs` serves, and every request to it is excluded. It is for
+the registry's own test and consumer builds: Bazel's user agent cannot be set,
+so a Bazel build the registry runs to test itself must either resolve through
+this host or through
+`https://raw.githubusercontent.com/papaonlegs/rattle-registry/main` (which the
+repository's own `.bazelrc` uses, and a test checks), **never through
+`rattle.onle.gs`**, or it is counted as a download. Real consumers are told to
+use `https://rattle.onle.gs` (the README, the site, `site/install.sh`), so a
+consumer who somehow uses the web.app host is left out; that is the price of a
+rule that needs no list of our machines.
+
+### The cut-over: 2026-12-22T12:30:00Z
+
+Before then nobody but the registry resolved through these hosts from the build
+droplet or this box: every request from them was an agent's test build or
+probe. At about that time the council (council PR #17) began resolving through
+`https://rattle.onle.gs`, and it builds on the build droplet and sometimes on
+this box. So the stored addresses of those two machines are excluded before the
+cut-over only; after it they count like anyone else, and registry work from
+them is told apart by user agent or by the reserved host. The GitHub Actions
+ranges are bounded the same way: after the cut-over a project on Actions is a
+real consumer, and our own CI is known by `rattle-registry-ci/1`. The ingest no
+longer looks up this box's address or refreshes GitHub's ranges; the rules
+stored on 2026-12-22 cover the time before the cut-over. `stats.py exclude
+own-ip` still exists for correcting that history and always adds a rule that
+ends at the cut-over.
+
+### Which tool sends what
+
+| Tool | Requests to our hosts | User agent / host |
+|---|---|---|
+| CI (`.github/workflows/ci.yml`) | none: artifacts and their digests come from GitHub, upstream archives from `github.com` (`tools/scan/fetch_upstream.py`, git only), the allowlist check from BCR | its curls say `rattle-registry-ci/1` anyway |
+| `tools/deploy.sh` | none itself; the checks it suggests | `rattle-registry-deploy/1` on the web.app host |
+| `tools/stats/refresh-site.sh` | the post-deploy check | `rattle-registry-deploy/1` on the web.app host |
+| its droplet build | none: `.bazelrc` resolves through raw.githubusercontent.com and BCR | (Bazel) |
+| `tools/droplet-check` | none: builds with the trusted tree's `.bazelrc`; downloads only from `github.com` release assets | `rattle-registry-droplet-check/1` |
+| `tools/stats/stats.py` | none: Cloud Logging, GitHub's API | `rattle-registry-stats/1` |
+| `tools/validate`, `tools/publish`, `tools/ci/*.py` | none: they read from disk | - |
+| a manual or agent check of the live site | whatever it fetches | `curl -A rattle-registry-ops/1 https://rattle-registry-261221.web.app/...` |
+| a manual or agent test build | everything Bazel resolves | `--registry=https://rattle-registry-261221.web.app` (or raw GitHub), never `rattle.onle.gs` |
 
 ## The database
 
@@ -76,7 +123,7 @@ host.
 | Table | |
 |---|---|
 | `requests` | one row per log entry: `insert_id` (the log's insertId, primary key), `ts`, `host`, `method`, `path`, `status`, `ua`, `ip`, `country`, `city`, `module`, `version`, `kind` (`source`, `module_file`, `metadata`, `registry`, `page`, ...), `excluded_reason` |
-| `exclusions` | `kind` (`cidr` or `ua`), `pattern`, `reason`, `source`, `added`, `last_seen` |
+| `exclusions` | `kind` (`ua`, `host` or `cidr`), `pattern`, `reason`, `source` (`builtin`, `own-ip`, `github-actions`, `manual`), `added`, `last_seen`, `valid_after`, `valid_before` |
 | `ingest_state` | `receive_cursor` (newest `receiveTimestamp` read), `as_of`, `logging_since` |
 | `meta` | GitHub stars and latest release per first-party module (read-only API calls) |
 | `countries` | ISO 3166-1 alpha-2 code to name, for the page |
@@ -102,7 +149,7 @@ about eight minutes late and not always in order. Cloud Logging keeps entries
 ```bash
 python3 tools/stats/stats.py ingest            # hourly, from the timer below
 python3 tools/stats/stats.py summary           # the numbers the site will show
-python3 tools/stats/stats.py exclude list      # rules (add --all for GitHub's)
+python3 tools/stats/stats.py exclude list      # rules (add --all for GitHub's; prints addresses)
 python3 -m unittest discover -s tools/stats    # tests, offline
 
 # render tests (Rattle; on a machine with a bootstrapped toolchain)
@@ -111,7 +158,7 @@ bazel run //tools/render/tests:cases -- /tmp/fx
 ```
 
 `refresh-site.sh [checkout] [--no-deploy] [--check]` does the whole loop:
-ingest, exclude the droplet's current addresses, refresh `meta`, export the
+ingest, refresh `meta`, export the
 IP-free copy, build and render on the build droplet (Bazel never runs on the
 maintainer box), bring the site back, compare it with the database
 (`check_render.py`, with `--check`) and deploy it with `tools/deploy.sh`.
