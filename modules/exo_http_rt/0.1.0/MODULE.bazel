@@ -1,0 +1,9 @@
+"""exo_http_rt: verified HTTP/1.1 server transport in Rattle, from bigthonk/exograph (rattle/rt/crates/exo_http)."""
+
+module(
+    name = "exo_http_rt",
+    version = "0.1.0",
+)
+
+# Rattle is in no registry. user.bazelrc overrides this with a checkout of the pinned commit.
+bazel_dep(name = "rattle")
