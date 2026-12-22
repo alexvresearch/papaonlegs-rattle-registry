@@ -1424,49 +1424,108 @@ pub fn cap_labels(c: Caps) -> Vec<Vec<u8>> {
     out
 }
 
-/// Squeezed source with every `std::{a, b::c}` group also written out as
-/// `std::a` and `std::b::c`, after the original text.
-pub fn expand_std_groups(sq: &[u8]) -> Vec<u8> {
-    let needle = "std::{".as_bytes();
-    let mut out = owned(sq);
-    let mut i: usize = 0;
-    'scan: while i < sq.len() {
-        if rest_of(sq, i).starts_with(needle) {
-            expand_group(&mut out, rest_of(sq, i.saturating_add(needle.len())));
+/// A byte that can continue a squeezed `use` path: an identifier byte, `:` or
+/// the `*` of a glob.
+fn use_path_byte(c: u8) -> bool {
+    is_ident(c) || c == 58 || c == 42
+}
+
+/// The last entry of `stack`, or 0 when it is empty.
+fn top_of(stack: &[usize]) -> usize {
+    let mut last: usize = 0;
+    for &n in stack.iter() {
+        last = n;
+    }
+    last
+}
+
+/// `stack` without its last entry.
+fn drop_last(stack: &[usize]) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    let mut seen: usize = 0;
+    for &n in stack.iter() {
+        seen = seen.saturating_add(1);
+        if seen < stack.len() {
+            out.push(n);
         }
-        i += 1;
     }
     out
 }
 
-/// Write out one `std::{...}` group whose body starts at `body`.
-fn expand_group(out: &mut Vec<u8>, body: &[u8]) {
-    let mut depth: usize = 1;
-    let mut item: Vec<u8> = Vec::new();
-    let mut done: bool = false;
-    for &c in body.iter() {
-        if !done {
-            if c == 123 {
-                depth = depth.saturating_add(1);
-                item.push(c);
-            } else if c == 125 {
-                depth = if depth > 0 { depth - 1 } else { 0 };
-                if depth == 0 {
-                    done = true;
-                } else {
-                    item.push(c);
+/// The path one item of a use-group names: `cur`, whose group's prefix is its
+/// first `top` bytes. `self` (or `self as x`, which squeezes to `selfasx`)
+/// names the prefix itself, without its `::`.
+fn use_leaf(cur: &[u8], top: usize) -> Vec<u8> {
+    let item = rest_of(cur, top);
+    if same(item, "self".as_bytes()) || (item.starts_with("selfas".as_bytes()) && item.len() > 6) {
+        let p = sub(cur, 0, top);
+        if p.len() >= 2 && p.ends_with("::".as_bytes()) {
+            return owned(sub(p, 0, p.len() - 2));
+        }
+        return owned(p);
+    }
+    owned(cur)
+}
+
+/// Squeezed source with every path a `std::` use-tree names also written out
+/// in full after it, one per line: `std::os::{fd::AsRawFd,linux}` adds
+/// `std::os::fd::AsRawFd` and `std::os::linux`. Groups nest to any depth;
+/// `self`, `as` renames, `*` globs and trailing commas are understood.
+///
+/// One pass. A tree starts at any `std::` met outside a tree, and runs over
+/// path bytes and the `{`, `,`, `}` of its groups; any other byte, or a `,` or
+/// `}` outside every group, ends it. Only items inside a group are written
+/// out: a path with no group is already in the text as it is.
+pub fn expand_std_groups(sq: &[u8]) -> Vec<u8> {
+    let needle = "std::".as_bytes();
+    let mut out = owned(sq);
+    let mut active: bool = false;
+    let mut cur: Vec<u8> = Vec::new();
+    let mut stack: Vec<usize> = Vec::new();
+    let mut pending: bool = false;
+    let mut i: usize = 0;
+    'scan: while i < sq.len() {
+        let c = at(sq, i);
+        if !active && rest_of(sq, i).starts_with(needle) {
+            active = true;
+            cur = Vec::new();
+            stack = Vec::new();
+            pending = false;
+        }
+        if active {
+            if use_path_byte(c) {
+                cur.push(c);
+                pending = true;
+            } else if c == 123 {
+                stack.push(cur.len());
+                pending = false;
+            } else if c == 44 && stack.len() > 0 {
+                let top = top_of(stack.as_slice());
+                if pending {
+                    out.push(10);
+                    push_all(&mut out, use_leaf(cur.as_slice(), top).as_slice());
                 }
-            } else if c == 44 && depth == 1 {
-                push_all(out, "\nstd::".as_bytes());
-                push_all(out, item.as_slice());
-                item = Vec::new();
+                cur = owned(sub(cur.as_slice(), 0, top));
+                pending = false;
+            } else if c == 125 && stack.len() > 0 {
+                let top = top_of(stack.as_slice());
+                if pending {
+                    out.push(10);
+                    push_all(&mut out, use_leaf(cur.as_slice(), top).as_slice());
+                }
+                cur = owned(sub(cur.as_slice(), 0, top));
+                stack = drop_last(stack.as_slice());
+                pending = false;
+                if stack.len() == 0 {
+                    active = false;
+                }
             } else {
-                item.push(c);
+                active = false;
             }
         }
+        i += 1;
     }
-    push_all(out, "\nstd::".as_bytes());
-    push_all(out, item.as_slice());
+    out
 }
 
 /// What one source file can do, how many `#[unconfined]` and `#[partial]`

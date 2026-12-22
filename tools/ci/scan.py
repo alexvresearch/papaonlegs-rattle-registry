@@ -746,34 +746,68 @@ def bazelrc_findings(stripped):
     return found
 
 
+def use_path_byte(c):
+    """A byte that can continue a squeezed `use` path: an identifier byte,
+    `:` or the `*` of a glob."""
+    return is_ident(c) or c == 58 or c == 42
+
+
+def use_leaf(cur, top):
+    """The path one item of a use-group names. `self` (or `self as x`, which
+    squeezes to `selfasx`) names the group's own prefix, without its `::`."""
+    item = cur[top:]
+    if item == b"self" or (item.startswith(b"selfas") and len(item) > 6):
+        p = cur[:top]
+        return p[:-2] if p.endswith(b"::") else p
+    return bytes(cur)
+
+
 def expand_std_groups(sq):
-    """Squeezed Rust text with every `std::{a,b::c}` group written out as
-    `std::a` and `std::b::c`, appended to the text after a newline."""
+    """Squeezed Rust text with every path a `std::` use-tree names written out
+    in full after it, one per line: `std::os::{fd::AsRawFd,linux}` adds
+    `std::os::fd::AsRawFd` and `std::os::linux`. Groups nest to any depth;
+    `self`, `as` renames, `*` globs and trailing commas are understood.
+
+    One pass. A tree starts at any `std::` met outside a tree, and runs over
+    path bytes and the `{`, `,`, `}` of its groups; any other byte, or a `,`
+    or `}` outside every group, ends it. Only items inside a group are
+    written out: a path with no group is already in the text as it is."""
     extra = bytearray()
-    needle = b"std::{"
-    at = sq.find(needle)
-    while at >= 0:
-        j = at + len(needle)
-        depth = 1
-        item = bytearray()
-        while j < len(sq) and depth > 0:
-            c = sq[j]
-            if c == 123:
-                depth += 1
-                item.append(c)
-            elif c == 125:
-                depth -= 1
-                if depth == 0:
-                    break
-                item.append(c)
-            elif c == 44 and depth == 1:
-                extra += b"\nstd::" + item
-                item = bytearray()
+    active = False
+    cur = bytearray()
+    stack = []
+    pending = False
+    i = 0
+    while i < len(sq):
+        c = sq[i]
+        if not active and sq.startswith(b"std::", i):
+            active = True
+            cur = bytearray()
+            stack = []
+            pending = False
+        if active:
+            if use_path_byte(c):
+                cur.append(c)
+                pending = True
+            elif c == 123:
+                stack.append(len(cur))
+                pending = False
+            elif c == 44 and stack:
+                if pending:
+                    extra += b"\n" + use_leaf(cur, stack[-1])
+                cur = cur[:stack[-1]]
+                pending = False
+            elif c == 125 and stack:
+                if pending:
+                    extra += b"\n" + use_leaf(cur, stack[-1])
+                cur = cur[:stack[-1]]
+                stack = stack[:-1]
+                pending = False
+                if not stack:
+                    active = False
             else:
-                item.append(c)
-            j += 1
-        extra += b"\nstd::" + item
-        at = sq.find(needle, at + 1)
+                active = False
+        i += 1
     return sq + extra
 
 

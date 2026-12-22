@@ -357,6 +357,36 @@ def main(out):
                   "absent": ["claim-mirror-patch-missing", "claim-mirror-differs-undeclared",
                              "claim-mirror-patch-undeclared:MIRROR.patch"], "ci": True})
 
+    # 8g. Capability imports hidden inside nested use-groups. A capability
+    #     path need not appear as one run of text: `std::os::{fd::AsRawFd,
+    #     linux}` names `std::os::fd` and `std::os::linux` without either
+    #     string occurring. The first line is verbatim from a published module.
+    fang = base("fx_group_fang", "1.0.0", CLEAN_LIB + "\nuse std::os::{fd::AsRawFd, linux};\n")
+    deep = base("fx_group_deep", "1.0.0", CLEAN_LIB + (
+        "\nuse std::{\n    // the socket\n    os::{ unix::{ net::{UnixStream, /* listener */ UnixListener,}, },\n"
+        "        unix::{process::CommandExt} },\n    vec::Vec,\n};\n"))
+    selfs = base("fx_group_self", "1.0.0", CLEAN_LIB + "\nuse std::{fs::{self}, env::{self as e,}, string::String};\n")
+    cases.append({"name": "capabilities imported through nested use-groups",
+                  "fixtures": [write("fx_group_fang", "1.0.0", tar_bytes("fx_group_fang-1.0.0", fang)),
+                               write("fx_group_deep", "1.0.0", tar_bytes("fx_group_deep-1.0.0", deep)),
+                               write("fx_group_self", "1.0.0", tar_bytes("fx_group_self-1.0.0", selfs))],
+                  "expect": ["fx_group_fang@1.0.0 cap-os", "fx_group_fang@1.0.0 cap-fs",
+                             "fx_group_deep@1.0.0 cap-net", "fx_group_deep@1.0.0 cap-os",
+                             "fx_group_self@1.0.0 cap-fs", "fx_group_self@1.0.0 cap-env"],
+                  "absent": ["fx_group_fang@1.0.0 cap-net", "fx_group_deep@1.0.0 cap-fs",
+                             "fx_group_self@1.0.0 cap-os"], "ci": True})
+
+    # 8h. The same shapes over pure paths, with IO names only in comments, a
+    #     struct literal on a std path and a trailing comma: nothing to report.
+    pure = base("fx_group_pure", "1.0.0", CLEAN_LIB + (
+        "\nuse std::{\n    collections::{BTreeMap, btree_map::{self, Entry as E},},\n"
+        "    // fs::File, net::TcpStream\n    string::{String as S, /* os::linux */ ToString},\n"
+        "    vec::*,\n};\n\npub fn r() -> std::ops::Range<u8> { std::ops::Range { start: 0, end: 1 } }\n"))
+    cases.append({"name": "pure nested use-groups pass", "pass": True,
+                  "fixtures": [write("fx_group_pure", "1.0.0", tar_bytes("fx_group_pure-1.0.0", pure))],
+                  "absent": ["cap-fs", "cap-net", "cap-os", "cap-env", "cap-process", "cap-io", "cap-unsafe"],
+                  "ci": True})
+
     # 9. Clean modules pass; an allowlisted finding is reported but passes.
     allowed = base("fx_allowed", "1.0.0", CLEAN_LIB + "\nuse std::net::TcpStream;\n")
     cases.append({"name": "clean and allowlisted modules pass", "pass": True,

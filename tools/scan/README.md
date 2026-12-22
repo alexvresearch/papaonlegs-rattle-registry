@@ -46,7 +46,9 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     link escaping the prefix, `..` and absolute paths, setuid, a device node, an
     executable non-script, content after the end of the archive, a corrupt
     header, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
-    line, a new `net` capability in a patch version, an undisclosed
+    line, a new `net` capability in a patch version, `fs`/`os`/`net`/`env`
+    imports hidden in nested `use std::{...}` groups (and pure ones that must
+    not count), an undisclosed
     `#[unconfined]` under a `#![total]` claim, an axiom, unproved modules,
     `proved = False`, foreign code, a tarball that differs from its tag, one
     missing a file of its tag, an empty one, the two tar readers disagreeing,
