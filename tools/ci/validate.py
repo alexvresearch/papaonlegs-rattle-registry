@@ -88,6 +88,84 @@ def mirror_patch_shape(catalog, module, versions):
     return wrong, unknown
 
 
+def _digit(c):
+    return 48 <= c <= 57
+
+
+def _lower(c):
+    return 97 <= c <= 122
+
+
+def _letter(c):
+    return _lower(c) or 65 <= c <= 90
+
+
+def approval_owner(url):
+    """registry_check::approval_owner: the owner in
+    https://github.com/<owner>/<repo>/(issues|pull)/<n>#issuecomment-<id>, or None."""
+    head = b"https://github.com/"
+    if not url.startswith(head):
+        return None
+    state, owner, repo_not_dots = 0, bytearray(), False
+    kind, number, fragment = bytearray(), bytearray(), bytearray()
+    for c in url[len(head):]:
+        if state == 0:
+            if c == 47 and owner:
+                state = 1
+            elif _letter(c) or _digit(c) or c == 45:
+                owner.append(c)
+            else:
+                return None
+        elif state == 1:
+            if c == 47 and repo_not_dots:
+                state = 2
+            elif _letter(c) or _digit(c) or c in (45, 95):
+                repo_not_dots = True
+            elif c != 46:
+                return None
+        elif state == 2:
+            if c == 47 and bytes(kind) in (b"issues", b"pull"):
+                state = 3
+            elif _lower(c):
+                kind.append(c)
+            else:
+                return None
+        elif state == 3:
+            if c == 35 and number:
+                state = 4
+            elif _digit(c):
+                number.append(c)
+            else:
+                return None
+        elif state == 4:
+            if _digit(c) and bytes(fragment) == b"issuecomment-":
+                state = 5
+            elif _lower(c) or c == 45:
+                fragment.append(c)
+            else:
+                return None
+        elif not _digit(c):
+            return None
+    return bytes(owner) if state == 5 else None
+
+
+def mirror_approval_shape(catalog, module):
+    """registry_check::mirror_approval_shape: (not_mirror, bad_link, wrong_owner)."""
+    tree = compat.json_or_none(catalog)
+    mods = tree.get("modules") if isinstance(tree, dict) else None
+    entry = mods.get(module) if isinstance(mods, dict) else None
+    if not isinstance(entry, dict) or "mirror_approval" not in entry:
+        return False, False, False
+    url = entry["mirror_approval"]
+    not_mirror = entry.get("mirror") is not True
+    owner = approval_owner(url.encode()) if isinstance(url, str) else None
+    if owner is None:
+        return not_mirror, True, False
+    repo = _text(entry, "repo") or b""
+    wrong_owner = b"/" not in repo or repo.split(b"/", 1)[0] != owner
+    return not_mirror, False, wrong_owner
+
+
 def _after(text, needle):
     i = text.find(needle)
     return 0 if i < 0 else i + len(needle)
@@ -417,6 +495,13 @@ def main(argv):
             report.say(b"  FAIL " + module.encode() + b"@" + k +
                        b": mirror_patch in site/catalog.json names a version metadata.json does not list\n")
             report.problems += 1
+        not_mirror, bad_link, wrong_owner = mirror_approval_shape(catalog_bytes, module)
+        if not_mirror:
+            report.fail(module, "mirror_approval in site/catalog.json is only for a mirror, and this module is not one")
+        if bad_link:
+            report.fail(module, "mirror_approval in site/catalog.json must be the https link to one GitHub comment, github.com/<owner>/<repo>/issues/<n>#issuecomment-<id> (or pull/<n>)")
+        if wrong_owner:
+            report.fail(module, "mirror_approval in site/catalog.json links a comment outside the upstream owner's repositories (the owner in repo)")
         for v in on_disk:
             check_version(report, root, module, v, versions, artifacts)
 

@@ -59,3 +59,29 @@ checked with `main`'s tools on their data only; the differential runs there on
 every push to `main` and on the owner's own pull requests, so a change to
 `tools/` that alters a verdict without changing a message is caught on the
 pull request that makes it.
+
+## Mirrors the author approved
+
+A mirror (`"mirror": true` in `site/catalog.json`) says where the bytes come
+from: upstream publishes no release asset, so this registry hosts a repack of a
+pinned commit. It does not say the author was asked. When the upstream author
+has explicitly said yes to the listing, the catalogue records where, and the
+site shows an **author approved** pill next to **mirrored** that links to it:
+
+```json
+"mirror_approval": "https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>"
+```
+
+`tools/validate` (and its Python copy) accepts it only on a mirror, only as a
+link to one comment (`issues/<n>` or `pull/<n>`, nothing after the comment id),
+and only in a repository of the module's upstream owner, the owner in its
+catalogue `repo`. Each has a fixture in `tools/check/testdata`.
+
+What it means: the upstream author agreed to this listing, in the comment it
+links. What it does not mean: the author does not maintain the entry, has not
+reviewed the repack, and has not published a release; the archive is still
+this registry's, under the same checks as every other mirror. An explicit yes
+counts; a reaction, a thank-you, or merging a packaging pull request does not.
+`maintainers` in `metadata.json` stays empty unless the author asks to maintain
+the entry, and a module that moves to the author's own release asset stops
+being a mirror and drops the field.
