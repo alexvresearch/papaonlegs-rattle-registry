@@ -68,6 +68,11 @@
       "io"
     ]
   },
+  "hermes_kexparse": {
+    "0.0.0-20261222": [
+      "pure"
+    ]
+  },
   "html5_parser": {
     "0.0.0-20261220": [
       "dialect",
