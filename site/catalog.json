@@ -190,12 +190,12 @@
       "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-mcp",
-      "tests": "90 checks, each refusal paired with a positive control",
+      "tests": "109 checks, each refusal paired with a positive control; byte-for-byte differential against the Python SDK (mcp 2.3.0) server in the Council port",
       "deps": [
         "std",
         "coilson"
       ],
-      "caveats": "Two Bazel packages in one module: //core:mcp_core is #![total] and does no IO; //io:mcp_io moves bytes and is not total. Only the lifecycle gate has a functional contract; the rest of the protocol behaviour is tested, not proved."
+      "caveats": "Two Bazel packages in one module: //core:mcp_core is #![total] and does no IO; //io:mcp_io moves bytes and is not total. Only the lifecycle gate (stateful and stateless) has a functional contract; the rest of the protocol behaviour is tested, not proved. 0.2.0 writes MCP objects in the Python SDK's member order."
     },
     "rattle_store": {
       "description": "Durable typed record store on rattle-journal: tables with composite primary keys, unique and secondary indexes, atomic multi-table batches, crash recovery and checkpoints. Total, proved core; no query language.",
