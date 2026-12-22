@@ -343,6 +343,11 @@
       "io"
     ]
   },
+  "rattlestack_core": {
+    "0.0.0-20261222": [
+      "pure"
+    ]
+  },
   "sidewinder": {
     "0.0.0-20261221": [
       "unsafe",
