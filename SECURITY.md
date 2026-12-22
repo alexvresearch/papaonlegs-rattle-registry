@@ -111,8 +111,10 @@ Add an entry to [`security/allowlist.json`](security/allowlist.json):
 Please do not open a public issue for a module you believe is malicious.
 Report it privately, with the module, the version, and what you found: through
 GitHub's private vulnerability reporting on this repository
-(**Security → Report a vulnerability**) once a maintainer has enabled it, and
-until then by contacting the maintainer, papaonlegs on GitHub, directly. Published versions are never rewritten; a confirmed malicious version
+(**Security → Report a vulnerability**,
+<https://github.com/papaonlegs/rattle-registry/security/advisories/new>).
+For a first-party module, its own repository accepts private reports the same
+way. Published versions are never rewritten; a confirmed malicious version
 is yanked in its module's `metadata.json` and removed from the site, and its
 artifact's URL is reported to the host. If the problem is in Rattle itself,
 report it to the Rattle project instead.
