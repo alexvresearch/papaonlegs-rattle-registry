@@ -69,6 +69,18 @@
       "env"
     ]
   },
+  "ironwire": {
+    "0.0.0-20261222": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "process",
+      "env",
+      "os",
+      "io"
+    ]
+  },
   "ml_with_rattle": {
     "0.0.0-20261221": [
       "dialect",

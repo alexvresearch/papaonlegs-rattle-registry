@@ -720,6 +720,27 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "ironwire": {
+      "description": "Proven building blocks for an HTTP/1.1 backend: request-line, header and body parsing (chunked included) that refuses ambiguous framing, a router with parameter and query checks, response writers, keep-alive and connection lifecycle, static-path safety, a JSON validator, access logs and configuration. Thirteen crates; @ironwire//crates/ironwire is the handler API.",
+      "tags": [
+        "network",
+        "http",
+        "parsing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "chtouroudev-ui/Ironwire",
+      "tests": "118 #[test] functions in the crates; upstream's fuzzer, RFC 9112/9110 conformance cases and differential tests against httparse (scripts/, bench/, not run here)",
+      "deps": [
+        "std",
+        "rules_cc"
+      ],
+      "mirror": true,
+      "mirror_pin": "fffa9efcfa4473c4ce638c581db13c7c29e78619 (upstream tag v0.12.0, its latest release; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The pin is upstream's latest release tag, v0.12.0, which has no release asset and whose MODULE.bazel declares no version, so this registry did not take 0.12.0; upstream main has moved on since. A research project on a research preview by its author's account, not for production use. The library crates are @ironwire//crates/accesslog, body, config, connection, headers, ironwire, json, lifecycle, paths, request, request_line, response and router: plain Rattle, built with proofs on, with no IO; none declares a crate-level mark (each has #![targets(\"x86_64-linux\")] only), so it declares no proof mark, and their functions carry their own contracts. x86-64 Linux only. The archive also carries code that is not proved and not part of the library crates: server/, an experimental HTTP server binary (proved = False) that does network, file and other IO (TCP sockets, epoll through std::os::linux, static files, its config file, std::env, std::process::exit); ffi/, the crates as a C shared library (rattle_library ironwire_core, proved = False, with unsafe extern \"C\" exports and a cc_binary through rules_cc 0.2.18); ffi/native and bench/rattle, unproved drivers that read files; framework/, Rust (Cargo) crates that wrap that shared library with unsafe FFI and add a tokio web framework and a SeaORM/PostgreSQL data layer, with dependencies from crates.io; and bench/rust, deploy/ (Dockerfile, Caddy, compose) and scripts/ (shell and Python, some driving Docker). Bazel builds none of these for a consumer that depends on the library crates."
     }
   }
 }

@@ -1534,6 +1534,114 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream fffa9ef and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "build-cc-deps:ffi/BUILD.bazel",
+      "reason": "cc_deps = [] on rattle_library ironwire_core (the comment says no library but libc), plus a cc_binary image from rules_cc that links the exports into libironwire_core.so; only built on request, never by a consumer of the library crates. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:server/BUILD.bazel",
+      "reason": "proved = False on rattle_binary //server:server, the experimental HTTP server (its BUILD comment: the socket loop and handlers are not covered by any proof; what they call on the bytes is). Not a library crate; disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:ffi/BUILD.bazel",
+      "reason": "proved = False on rattle_library //ffi:ironwire_core, the C-interface glue around the proven crates (BUILD comment: UNPROVEN, no verdict covers the joined library). No library crate depends on it; disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:ffi/native/BUILD.bazel",
+      "reason": "proved = False on rattle_binary //ffi/native:native, a driver that prints what the crates answer for framework/'s tests to compare with the shared library. Not a library crate."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:bench/rattle/BUILD.bazel",
+      "reason": "proved = False on rattle_binary //bench/rattle:bench, the benchmark driver (BUILD comment: driver code, outside any proof). Not a library crate."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:ffi/src/lib.rt",
+      "reason": "ffi/src/lib.rt: 16 #[unsafe(no_mangle)] pub extern \"C\" fn ironwire_* exports, each calling a proven crate function and copying the answer into a #[repr(C)] struct or the caller's buffer (file header: UNPROVEN glue, keeps no pointer). Part of //ffi:ironwire_core only. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:framework/ironwire-core/src/raw.rs",
+      "reason": "framework/ironwire-core/src/raw.rs: the unsafe extern \"C\" block declaring the same ironwire_* functions for the Cargo crate ironwire-core, which links libironwire_core.so. Cargo only; Bazel never builds framework/. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-unsafe",
+      "reason": "ffi/src/lib.rt (#[unsafe(no_mangle)] exports) and framework/ironwire-core/src/{lib,lifecycle,raw,routes,write}.rs (unsafe calls through raw.rs into the shared library, passing slices' pointer and length). None is in a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-dialect",
+      "reason": "Rust-dialect files only outside the library crates: framework/ (Cargo crates ironwire-core, ironwire-data, ironwire-test, ironwire-web and examples, incl. build.rs) and bench/rust (an httparse comparison, conformance, fuzz and load tool). Bazel builds none of them. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-net",
+      "reason": "server/src/main.rt and events.rt (TcpListener/TcpStream: the experimental server), framework/ironwire-web/src/{server,connection,config,extract}.rs (tokio TcpListener, socket addresses) and bench/rust/src/bin/{conform,fuzz,load}.rs (clients that send requests to a server under test). None is in a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-os",
+      "reason": "server/src/events.rt only: std::os::linux epoll_create1/epoll_ctl_*/epoll_wait and AsRawFd for the server's epoll mode. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-fs",
+      "reason": "server/src/main.rt (std::fs: reads its config file and serves static files behind the proven paths check) and server/src/events.rt (std::os::fd::AsRawFd, the socket fds it registers with epoll), ffi/native/src/main.rt and bench/rattle/src/main.rt (read input files), bench/rust/src/main.rs (reads inputs), framework/ironwire-core/build.rs (copies the prebuilt libironwire_core.so into OUT_DIR). None is in a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "std::env in server/src/main.rt (arguments), ffi/native and bench/rattle main.rt (arguments), bench/rust (arguments), framework/ironwire-core/build.rs (IRONWIRE_CORE_LIB_DIR, OUT_DIR), framework/ironwire-data/src/{config,testing}.rs and ironwire-web/src/{config,logging}.rs (configuration variables, TEST_DATABASE_URL, LOG_FORMAT). None is in a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-process",
+      "reason": "server/src/main.rt: std::process::exit(2) on bad arguments or config and exit(0) on shutdown. It spawns nothing. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "std::io and #[unconfined] functions in server/ (sockets, stderr logging), ffi/native/src/{main,calls}.rt and bench/rattle (stdout), framework/ironwire-web and ironwire-data (sockets, config errors, logging) and bench/rust. The library crates do no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "minified:crates/request/src/corpus.rt",
+      "reason": "Lines 51-52 and 67-68 (1.5 to 4.1 kB) are single test cases: check(complete_head(...)) and check(prefixes_partial(...)) on a request head with many X-A..X-Z headers or one long X-Long: vvvv... value, written with \\x0D\\x0A escapes. Read: test input only, no hidden content."
     }
   ]
 }
