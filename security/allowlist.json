@@ -1534,6 +1534,66 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 3aa71ee and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "cap-dialect",
+      "reason": "Only bench/rust/bench.rs, a plain Rust program (std only), built with rustc -O for upstream's bench/run-benchmarks.mjs to compare timings with the Rattle, JavaScript and Python versions; no BUILD file references it and the Bazel build never compiles it. Not part of the libraries. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "std::env::args in bench/rust/bench.rs (line 231) and rattle/bench_harness/src/main.rt (lines 16-17), each reading the workload and phase names it is run with. Both are benchmark programs, not part of the libraries. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "std::io::stdin in the five harness binaries' rattle/*harness/src/main.rt and in bench/rust/bench.rs: each reads its input lines from stdin and prints results, for upstream's cross-language comparisons. None is part of the library targets, which import no std IO. Disclosed in catalog caveats (IO)."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/bench_harness/BUILD.bazel",
+      "reason": "rattle_binary bench_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/cost_harness/BUILD.bazel",
+      "reason": "rattle_binary cost_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/exec_harness/BUILD.bazel",
+      "reason": "rattle_binary exec_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/harness/BUILD.bazel",
+      "reason": "rattle_binary ledger_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/order_harness/BUILD.bazel",
+      "reason": "rattle_binary order_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
     }
   ]
 }

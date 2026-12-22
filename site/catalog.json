@@ -720,6 +720,25 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_quant": {
+      "description": "Spot-trading ledgers over u64 integer ticks, each a port of a written contract with a JavaScript reference model: buy and sell fills with fees, cost basis and realized P&L, execution accounting for one order, an offline order lifecycle with limit prices and cancellation, visibility of closed bars, and composition theorems across them.",
+      "tags": [
+        "finance",
+        "accounting"
+      ],
+      "licence": "MIT",
+      "repo": "guofeng201507/rattle-quant",
+      "tests": "JavaScript reference models with fixtures and exhaustive small-domain cases; step-by-step comparisons of the Rattle ledgers with them; AnTT replay and conservation theorems",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "3aa71ee13b1b78ff7755dea88fe87115255246c0 (tag v0.1.0; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this commit and has a GitHub release with no assets, but MODULE.bazel at that tag declares no version, so the registry did not take 0.1.0; upstream main has moved on since. Upstream calls the Rattle ports experimental; its reference implementations are the JavaScript files at the root. The library targets are @rattle_quant//rattle:spot_ledger, //rattle/cost:cost_ledger, //rattle/exec:exec_ledger, //rattle/order:order_ledger, //rattle/time:time_visibility, //rattle/compose:composition and //rattle/balance; only balance declares a crate-level mark (#![total]), and the others are proved function by function. The libraries do no IO. The archive also carries five harness binaries (rattle/harness, cost_harness, exec_harness, order_harness and bench_harness) built with proved = False, which do IO (they read stdin, and bench_harness its arguments) to compare the ledgers with the JavaScript models; bench/rust/bench.rs, a Rust-dialect benchmark that no BUILD file builds; and Node and Python scripts. None is part of the libraries. Its MODULE.bazel has bazel_dep(name = \"rattle\", version = \"0.0.0\"), which a consumer's override of rattle replaces."
     }
   }
 }
