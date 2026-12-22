@@ -90,6 +90,11 @@
       "pure"
     ]
   },
+  "rattle_cron": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
   "rattle_crypto": {
     "0.1.0": [
       "dialect"
