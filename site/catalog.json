@@ -287,6 +287,23 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattlejson": {
+      "description": "A strict, lossless JSON library (RFC 8259) in Rattle's Rust dialect: exact diagnostics with line and column, numbers that keep their digits, a streaming pull reader and JSON Lines, resource limits, JSON Pointer, JSON Patch with diff, canonical JSON (RFC 8785) and opt-in repair with a record of every fix.",
+      "tags": [
+        "json",
+        "parsing",
+        "serialisation"
+      ],
+      "licence": "MIT OR Apache-2.0",
+      "repo": "Layfate/RattleJSON",
+      "tests": "JSONTestSuite (95/95 y_, 188/188 n_), JSON Patch and RFC 8785 suites, property tests and fuzz targets (cargo); 69 unit tests",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "fbb18f118a6af9a008aa638bfdb8485d3d38617f (the commit 'RattleJSON 0.1.0' that CHANGELOG.md dates 2026-12-21; upstream has no tags or releases, and main has later unreleased changes under the same version)",
+      "caveats": "Upstream has no tag or release. Its MODULE.bazel has declared 0.1.0 since the first commit, fbb18f1, which CHANGELOG.md records as the 0.1.0 release; main has since gained unreleased changes (a repair fix, a proved kernel crate, a C interface, bindings) still under 0.1.0, so this mirror is fbb18f1, not main. Experimental by its author's account, and at this commit no proof had been run by upstream. The library @rattlejson//:rattlejson is Rust dialect (src/*.rs, #![forbid(unsafe_code)]): a Rattle build proves it free of undefined behaviour only, not panic-free or correct, and it declares no proof mark. parse_reader and the streaming Reader read from any std::io::Read the caller passes (IO through the caller's source); the library opens nothing itself. The archive also carries code that is not part of the library: the rattlejson cli (file and stdin/stdout IO, std::env), a benchmark and fuzz targets, all Rust dialect; tests/data holds JSONTestSuite, whose cases include deliberate zero-width characters."
     }
   }
 }

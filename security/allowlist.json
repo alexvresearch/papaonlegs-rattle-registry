@@ -322,6 +322,48 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The library itself, src/*.rs (crate root src/lib.rs, //:rattlejson), is Rust dialect by design (#![forbid(unsafe_code)]), which a Rattle build proves free of undefined behaviour; also cli/, bench/ and fuzz/. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "std::env in cli/src/main.rs (env::var_os(\"NO_COLOR\")) and bench/src/main.rs (env::args for the corpus size). Neither is part of the library target //:rattlejson, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "cli/src/main.rs only: the rattlejson command reads the files it is given and rewrites them atomically (fs::write to a temporary, fs::rename). Not part of the library target. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "src/lib.rs parse_reader, src/reader.rs and src/tree.rs: the streaming Reader is generic over a caller-supplied std::io::Read; the library opens nothing itself. cli/src/main.rs reads stdin and files and writes stdout; fuzz/fuzz_targets/parse.rs feeds the reader. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "text-zero-width:tests/data/JSONTestSuite/test_parsing/n_structure_U+2060_word_joined.json",
+      "reason": "JSONTestSuite case [U+2060] that a parser must refuse; the U+2060 is the point of the test. Git blob 81156a69 identical to nst/JSONTestSuite test_parsing/ (checked 2026-12-22). Test data only."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "text-zero-width:tests/data/JSONTestSuite/test_parsing/n_structure_whitespace_U+2060_word_joiner.json",
+      "reason": "JSONTestSuite case [U+2060] (word joiner is not JSON whitespace) that a parser must refuse. Git blob 81156a69 identical to nst/JSONTestSuite test_parsing/ (checked 2026-12-22). Test data only."
     }
   ]
 }
