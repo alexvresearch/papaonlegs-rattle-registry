@@ -83,9 +83,12 @@ jobs:
             # standard padded base64, prefixed with "sha256-".
             hash_of() { echo "sha256-$(sha256sum "$1" | cut -d' ' -f1 | xxd -r -p | base64 -w0)"; }
 
-            # Cached under a name derived from the integrity, so a changed
-            # entry can never be satisfied by the old bytes.
-            cached=".artifact-cache/$(printf '%s' "$want" | sha256sum | cut -d' ' -f1)"
+            # Cached under a name derived from the integrity and the URL, so a
+            # changed entry can never be satisfied by old bytes: a new URL (or a
+            # new integrity) is downloaded afresh. Keyed on the integrity alone,
+            # a URL changed to one that serves nothing, or an integrity swapped
+            # for another entry's, would be answered from the cache.
+            cached=".artifact-cache/$(printf '%s %s' "$want" "$url" | sha256sum | cut -d' ' -f1)"
             how="cached"
             if [ ! -f "$cached" ] || [ "$(hash_of "$cached")" != "$want" ]; then
               rm -f "$cached"
