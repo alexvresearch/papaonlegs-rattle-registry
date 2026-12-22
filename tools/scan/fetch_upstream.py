@@ -20,15 +20,19 @@ network access and `git`. CI runs it on every pull request and push, and so does
 a maintainer before `validate --scan --upstream`.
 
 Each tag is first resolved to its commit with `git ls-remote`, and the archive
-is made from that commit, so a moved tag is seen as moved. With `--cache <dir>`
-the clones are kept there and reused: a commit already in a cached clone is not
-fetched again, and since git names objects by their hash, a cached clone can
-only supply the commit that was asked for. `--pins <file>` writes the resolved
-commits, one `<module>@<version> <repo> <commit>[:<subtree>]` per line, which
-CI uses as the cache key.
+is made from that commit, so a moved tag is seen as moved. Every clone's
+branches and tags are refreshed (and pruned) on every run, and a pin must be
+reachable from one of them: GitHub serves commits from forks and pull requests
+through the parent repository's URL, so a commit that is merely fetchable says
+nothing about whether the project ever had it. With `--cache <dir>` the clones
+are kept there and reused (CI caches them between runs); git names objects by
+their hash, so a cached clone can only supply the commit that was asked for.
 
     python3 -I tools/scan/fetch_upstream.py <registry-root> <out-dir>
-        [--cache <dir>] [--pins <file>]
+        [--cache <dir>] [--github-base <url>]
+
+`--github-base` replaces https://github.com in clone URLs; the tests use it to
+point at local repositories.
 """
 
 import json
@@ -65,14 +69,22 @@ def has_commit(d, sha):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
-def main(root, out, cache=None, pins_path=None):
+def on_a_ref(d, sha):
+    """Is `sha` reachable from one of upstream's branches or tags?"""
+    if not has_commit(d, sha):
+        return False
+    refs = git("for-each-ref", "--contains", sha, "--format=%(refname)",
+               "refs/remotes/origin", "refs/tags", cwd=d)
+    return bool(refs.strip())
+
+
+def main(root, out, cache=None, github="https://github.com"):
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(root, "site", "catalog.json"), "rb") as f:
         catalog = json.load(f).get("modules", {})
     work = cache or tempfile.mkdtemp(prefix="upstream-")
     os.makedirs(work, exist_ok=True)
     clones = {}
-    pins = []
     status = 0
     mods = os.path.join(root, "modules")
     for module in sorted(os.listdir(mods)):
@@ -85,7 +97,7 @@ def main(root, out, cache=None, pins_path=None):
             print("skip %s: homepage %r is not a GitHub repository" % (module, homepage))
             continue
         owner, repo, subtree = m.group(1), m.group(2), m.group(3)
-        url = "https://github.com/%s/%s.git" % (owner, repo)
+        url = "%s/%s/%s.git" % (github, owner, repo)
         key = owner + "/" + repo
         entry = catalog.get(module, {})
         for version in sorted(os.listdir(os.path.join(mods, module))):
@@ -109,16 +121,21 @@ def main(root, out, cache=None, pins_path=None):
                     status = 1
                     continue
             tree = sha + (":" + subtree if subtree else "")
-            pins.append("%s@%s %s %s" % (module, version, key, tree))
-            d = os.path.join(work, owner + "-" + repo)
+            d = os.path.join(work, owner, repo)
             try:
                 if key not in clones:
                     if not os.path.isdir(os.path.join(d, ".git")):
                         shutil.rmtree(d, ignore_errors=True)
                         git("clone", "--quiet", "--filter=blob:none", "--no-checkout", url, d)
+                    # Upstream's branches and tags as they are now, and nothing
+                    # else: no refs/pull/*, no commits fetched by hash.
+                    git("fetch", "--quiet", "--prune", "--filter=blob:none", "origin",
+                        "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*", cwd=d)
                     clones[key] = d
-                if not has_commit(d, sha):
-                    git("fetch", "--quiet", "--filter=blob:none", "origin", sha, cwd=d)
+                if not on_a_ref(d, sha):
+                    print("FAIL %s@%s: %s is on no branch or tag of %s" % (module, version, sha, key))
+                    status = 1
+                    continue
                 data = git("archive", "--format=tar", "--prefix=%s/" % PREFIX, tree, cwd=d)
             except subprocess.CalledProcessError as e:
                 print("FAIL %s@%s: cannot archive %s (%s): %s" % (module, version, tree, ref,
@@ -131,9 +148,6 @@ def main(root, out, cache=None, pins_path=None):
             with open(base + ".prefix", "w") as f:
                 f.write(PREFIX + "\n")
             print("ok   %s@%s: %s %s (%s)" % (module, version, key, tree, ref))
-    if pins_path:
-        with open(pins_path, "w") as f:
-            f.write("".join(p + "\n" for p in pins))
     if not cache:
         shutil.rmtree(work, ignore_errors=True)
     return status
@@ -142,10 +156,10 @@ def main(root, out, cache=None, pins_path=None):
 if __name__ == "__main__":
     args = sys.argv[1:]
     opts = {}
-    while len(args) > 2 and args[-2] in ("--cache", "--pins"):
+    while len(args) > 2 and args[-2] in ("--cache", "--github-base"):
         opts[args[-2][2:]] = args[-1]
         args = args[:-2]
     if len(args) != 2:
         print(__doc__)
         sys.exit(2)
-    sys.exit(main(args[0], args[1], opts.get("cache"), opts.get("pins")))
+    sys.exit(main(args[0], args[1], opts.get("cache"), opts.get("github-base", "https://github.com")))

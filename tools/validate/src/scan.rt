@@ -61,6 +61,17 @@ fn decimal(n: usize) -> String {
     }
 }
 
+/// Does the catalogue parse, with a `modules` object?
+fn catalog_parses(bytes: &[u8]) -> bool {
+    match coilson::read(bytes) {
+        Some(tree) => match tree.get("modules") {
+            Some(coilson::Json::Object(_)) => true,
+            _ => false,
+        },
+        None => false,
+    }
+}
+
 #[unconfined]
 fn read_or_empty(path: &str) -> Option<Vec<u8>> {
     match fs::read(path) {
@@ -104,6 +115,9 @@ pub fn run(
         Some(b) => b,
         None => Vec::new(),
     };
+    // A catalogue that does not parse would make every module look
+    // uncatalogued and silently skip the claim checks, so it is a failure.
+    let catalog_ok = catalog_parses(catalog.as_slice());
     let mut problems: Vec<String> = Vec::new();
     let allow = match read_or_empty(allowlist_path) {
         Some(b) => parse_allowlist(b.as_slice()),
@@ -229,6 +243,10 @@ pub fn run(
         put(out, "  FAIL allowlist: ");
         put(out, p.as_str());
         put(out, "\n");
+        count_one(&mut fail);
+    }
+    if !catalog_ok {
+        put(out, "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n");
         count_one(&mut fail);
     }
     if !fixtures {

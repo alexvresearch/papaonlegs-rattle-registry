@@ -181,6 +181,14 @@ def cases():
     yield "provenance", tag_differs, "  FAIL fx_a@1.0.0 provenance-differs:src/lib.rt", std
     yield "provenance-available", lambda c: c["upstream"].clear(), "  FAIL fx_a@1.0.0 provenance-unavailable", std
 
+    # An unparseable catalogue would silently skip every claim check.
+    yield "catalog-parses", put("site/catalog.json", b'{"modules": {"fx_a": {"proof": "#![total]"}}, "weight": NaN}'), \
+        "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object", std
+    yield "probe-catalog-bom", lambda c: c["registry"].__setitem__("site/catalog.json", b"\xef\xbb\xbf" + c["registry"]["site/catalog.json"]), \
+        "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object", std
+    yield "probe-catalog-missing", drop("site/catalog.json"), \
+        "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object", std
+
     # Probes for the differential (tools/ci/differential.py): inputs where
     # Python's own json, gzip or os.walk would answer differently from
     # coilson, rattle_gzip or read_dir. They pin down the Rattle behaviour.

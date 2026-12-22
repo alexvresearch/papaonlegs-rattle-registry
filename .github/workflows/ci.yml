@@ -148,6 +148,7 @@ jobs:
           restore-keys: upstream-clones-
 
       - name: Fetch what each entry claims to be (git archive of its tag or mirror pin)
+        if: ${{ !cancelled() }}
         run: python3 -I tools/scan/fetch_upstream.py . "$RUNNER_TEMP/upstream" --cache "$RUNNER_TEMP/clones"
 
       # Runs even if the integrity step failed, so every problem is reported.
@@ -197,6 +198,9 @@ jobs:
         run: |
           python3 -I tools/ci/check_manifest.py . \
             "$RUNNER_TEMP/check-fixtures" "$RUNNER_TEMP/scan-fixtures"
+
+      - name: A mirror pin must be on an upstream branch or tag, not only fetchable
+        run: python3 -I tools/scan/testdata/test_fetch_upstream.py .
 
       - name: Every check rejects its broken registry
         run: python3 -I tools/check/testdata/run_fixtures.py "$RUNNER_TEMP/check-fixtures" --python .

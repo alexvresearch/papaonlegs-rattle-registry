@@ -1092,6 +1092,9 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     """Scan `jobs` [(module, version, prefix, path)]. Returns (output bytes,
     number of unallowlisted findings, {module: {version: caps}})."""
     catalog = compat.json_or_none(compat_read(catalog_path) or b"")
+    # A catalogue that does not parse would make every module look
+    # uncatalogued and silently skip the claim checks, so it is a failure.
+    catalog_ok = isinstance(catalog, dict) and isinstance(catalog.get("modules"), dict)
     keys, bcr, malformed, parsed = parse_allowlist(compat_read(allowlist_path))
     problems = []
     if not parsed:
@@ -1150,6 +1153,9 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     for p in problems:
         fail += 1
         out.append("  FAIL allowlist: " + p + "\n")
+    if not catalog_ok:
+        fail += 1
+        out.append("  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n")
     if not fixtures:
         for key in keys:
             if key not in used and not (" provenance-" in key and upstream is None):

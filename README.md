@@ -123,8 +123,9 @@ Every check below, and the malicious-code scan with provenance, runs on every
 entry, on every pull request and every push to `main` — nothing is taken on
 faith. For each entry, `tools/validate` checks that:
 
-* the registry has `bazel_registry.json` and a well-formed scan allowlist, and
-  each module's `metadata.json` parses and lists its versions;
+* the registry has `bazel_registry.json`, a well-formed scan allowlist and a
+  catalogue that parses, and each module's `metadata.json` parses and lists its
+  versions;
 * `source.json` parses and carries `url` and `integrity`;
 * the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
   *worse* failure than a wrong one, because Bazel reports it as a download error
