@@ -90,6 +90,12 @@
       "pure"
     ]
   },
+  "rattle_base32": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
   "rattle_crypto": {
     "0.1.0": [
       "dialect"

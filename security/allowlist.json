@@ -1534,6 +1534,36 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 26c56ee and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_base32//:rattle_base32 is Rust dialect (src/codec.rt) apart from src/trunc.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:base32 program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:base32 program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_base32//:rattle_base32, which imports nothing from std::env. Disclosed in catalog caveats."
     }
   ]
 }
