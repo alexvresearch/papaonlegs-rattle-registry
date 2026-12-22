@@ -2163,7 +2163,37 @@
       "module": "discord_rt",
       "version": "0.1.0",
       "finding": "cap-io",
-      "reason": "src/all/collection.rt: random_indices, random, random_n, random_key and random_keys (lines 413-476) and one test are #[unconfined] because they seed from std's RandomState (OS entropy); doc comment line 412 says so. No std::io, fs or net anywhere. Disclosed in catalog caveats."
+      "reason": "src/all/collection.rt: random_indices, random, random_n, random_key and random_keys (lines 413-476) and one test are #[unconfined] because they seed from std's RandomState (OS entropy); doc comment line 412 says so. The only std::io import is in the #[cfg(test)] module of src/all/rest.rt (line 1037), whose loopback mock servers read and write TcpStreams. No std::fs anywhere. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "src/all/rest.rt: RestClient is a blocking HTTPS REST client for the Discord API, and that is its purpose. The requests themselves go through libcurl in ffi/rest_curl.c (curl_easy_perform; HTTPS only, TLS peer and host verification on, no redirects, bounded body and headers, plain http only for 127.0.0.1/localhost/[::1] base URLs, which only the private for_test constructors allow). The std::net import that this finding keys on is the #[cfg(test)] module (lines 1029-1762), whose tests bind TcpListener on 127.0.0.1:0 as mock servers. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "src/all/rest.rt only: the unsafe extern \"C\" block (lines 59-80) declaring ffi/rest_curl.c's discord_rest_perform and discord_rest_result_* accessors, the unsafe calls to them in perform_once (lines 634-688), and from_raw_parts over the body and header bytes the C result owns until discord_rest_result_free (copy_ffi_string, line 712, copied into a String before the free). No other unsafe in the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:src/all/rest.rt",
+      "reason": "Lines 59-80: unsafe extern \"C\" block for the libcurl shim ffi/rest_curl.c (discord_rest_perform, which builds the request and runs curl_easy_perform, and the discord_rest_result_* getters and free). The crate is proved = False, so nothing is proved about these calls or anything else in it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "proved = False on rattle_library //:discord, the library itself, and on rattle_test //:discord_test. Upstream added it with the libcurl transport in 2be06c9, because the crate now calls foreign code. A build of @discord_rt//:discord type-checks and compiles but proves nothing, including the memory-safety proofs a48bad1 had. Disclosed in catalog caveats, which no longer say it is proved memory safe."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:BUILD.bazel",
+      "reason": "cc_deps = [\":rest_curl\"] on //:discord and //:discord_test: a rules_cc cc_library compiling ffi/rest_curl.c (-std=c11 -Wall -Wextra) and linking the system libcurl with linkopts -lcurl. Read: 607 lines of C that call only libcurl (curl_easy_*, curl_slist_*) and libc malloc/calloc/realloc/free/memcpy/memcmp/memset/strlen; no system, exec, getenv, file or socket calls of its own. It is compiled when a program links the crate, not when the library is built. It needs libcurl 7.85+ development headers on the build machine. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_toposort",
