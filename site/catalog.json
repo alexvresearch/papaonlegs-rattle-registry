@@ -287,6 +287,25 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "bplustree": {
+      "description": "A B+ tree map from u64 keys to any value type, with new, len, is_empty, get, insert, remove and a range iterator, proved with no axioms against the map seen as its ascending list of entries; nodes split above 64 entries and merge below 32.",
+      "tags": [
+        "collections",
+        "data-structures"
+      ],
+      "licence": "MIT",
+      "repo": "KentBeck/BPlusTreeRattle",
+      "tests": "#[test] functions; the bench driver checks the map against std's BTreeMap on 400,000 random operations",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "d4fc82396d99cb3c3b19ddf05abeec83955e8456 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Work in progress by its author's account (README, CLAUDE.md): upstream was still committing on the day it was mirrored. The library @bplustree//:bplustree declares no crate-level mark; its functions carry their own #[total] marks and contracts, and it does no IO. Keys are u64 only. The archive also carries bench/, an unproved timing driver (proved = False) that reads its arguments (std::env) and prints timings with #[unconfined] functions (IO); it is not part of the library."
     }
   }
 }

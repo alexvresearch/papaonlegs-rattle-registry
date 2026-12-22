@@ -322,6 +322,42 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream d4fc823 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "bench/src/main.rt: the //bench:bench timing driver reads its arguments with env::args (key count and mode). Not part of the library target @bplustree//:bplustree, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "bench/src/main.rt and bench/src/bytes.rt: ten #[unconfined] functions of the //bench:bench timing driver, which println! timings and compare the map with std's BTreeMap. Not part of the library target, which has no #[unconfined] item and does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:bench/BUILD.bazel",
+      "reason": "proved = False on rattle_binary //bench:bench only, the timing driver (its BUILD comment: 'Only this timing driver is unproved. The map it times is the proved library'). The library target @bplustree//:bplustree is built with proofs on."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "minified:specs/Lib.antt",
+      "reason": "Line 18 (1307 bytes) is one import line of the spec: `from ... use` with about 75 'Name as KName' aliases (Above as KAbove, Below as KBelow, ...). Read: identifiers only, no hidden content."
     }
   ]
 }
