@@ -287,6 +287,26 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle-geo": {
+      "description": "The OGC spatial predicates and the DE-9IM matrix (relate) for points, lines and polygons, with GEOS 3.15.1's results, plus validity checking and repair after GEOSMakeValid, and a multi-threaded batch over many pairs. Robust orientation follows JTS.",
+      "tags": [
+        "geometry",
+        "geospatial"
+      ],
+      "proof": "#![total]",
+      "licence": "LGPL-2.1 (copyleft); robust/src/lib.rt is derived from JTS under EDL-1.0, see LICENSE-JTS",
+      "repo": "mraad/rattle-geo",
+      "tests": "parity with GEOS 3.15.1 on millions of random and suite cases (parity/, needs GEOS); #[test] functions",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "cb4d53cc8edadfef69e504de30dee0493c645aae (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "Licensed LGPL-2.1, which is copyleft: modified versions of this library must be released under LGPL-2.1 with their source, and a program that links it and is distributed must let users relink it with a modified version (LGPL-2.1 section 6). The archive is the complete source of the pinned commit with LICENSE and LICENSE-JTS. 0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The module name has a hyphen, so the repository is @rattle-geo; its ten library crates are @rattle-geo//batch, edges, geometry, index, locate, node, relate, repair, robust and rules. Nine are #![total]; batch, which runs pairs on many threads, is #![never_panics], not total. The only #[partial] items are in the crates' test modules. repair returns an error for some shapes (results/repair.md). The library crates do no IO. The archive also carries cli/, a Rust-dialect binary that reads arguments (std::env) and stdin/stdout (IO), and server/ (a Python MCP server), parity/ and bench/ scripts that need GEOS; none is part of a library target."
     }
   }
 }

@@ -18,3 +18,4 @@ The modules this registry serves. Each has a page at
 | [`curdle`](https://github.com/oddurs/curdle) | 0.1.0 | verified HTTP/1.1 + TLS 1.3 client, `#![never_panics]` — **mirrored** |
 | [`exo_http_rt`](https://github.com/bigthonk/exograph/tree/main/rattle/rt/crates/exo_http) | 0.1.0 | verified HTTP/1.1 server transport (RFC 9112 parser, responses, keep-alive) — parse/response/policy `#[total]` — **mirrored**, standalone repack of a monorepo folder |
 | [`coilregex`](https://github.com/iluebbe/coilregex) | 0.1.0 | verified byte regex engine, POSIX leftmost-longest, `#![total]` — **mirrored**, upstream publishes no release asset |
+| [`rattle-geo`](https://github.com/mraad/rattle-geo) | 0.0.0-20261221 | OGC spatial predicates, DE-9IM relate, validity and repair with GEOS's results, nine crates `#![total]`, `batch` `#![never_panics]` — **LGPL-2.1 (copyleft)** — **mirrored**; upstream declares no version, so 0.0.0-20261221 is registry-assigned, not an upstream release |

@@ -322,6 +322,36 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream cb4d53c and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "cli/src/{main,bench,many,primitives}.rs, the Rust-dialect //cli:cli driver used by parity/ and bench/. Not part of the ten library crates, which are plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "cli/src/main.rs: the //cli:cli driver reads its arguments with std::env::args. Not part of any library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "cli/src/{main,bench,many,primitives}.rs: the //cli:cli driver reads cases from stdin and writes answers to stdout with std::io. Not part of any library crate, none of which imports std::io. Disclosed in catalog caveats."
     }
   ]
 }

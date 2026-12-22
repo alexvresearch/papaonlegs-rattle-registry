@@ -26,6 +26,13 @@
       "io"
     ]
   },
+  "rattle-geo": {
+    "0.0.0-20261221": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
   "rattle_args": {
     "0.1.0": [
       "pure"
