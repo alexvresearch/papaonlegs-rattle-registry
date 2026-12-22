@@ -181,11 +181,23 @@
     },
     {
       "module": "rattle_journal",
+      "version": "0.2.1",
+      "finding": "cap-fs",
+      "reason": "Durable journal: the IO half opens, appends to, fsyncs and renames files with std::fs. Disclosed in caveats (IO half). Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_journal",
       "version": "0.2.0",
       "finding": "cap-io",
       "reason": "The #[unconfined] #[partial] IO half (Journal); the pure half is #[total]. Disclosed in caveats."
     },
     {
+      "module": "rattle_journal",
+      "version": "0.2.1",
+      "finding": "cap-io",
+      "reason": "The #[unconfined] #[partial] IO half (Journal); the pure half is #[total]. Disclosed in caveats. Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
+    },
+    {
       "module": "rattle_mcp",
       "version": "0.1.0",
       "finding": "build-local-path:MODULE.bazel",
@@ -205,9 +217,21 @@
     },
     {
       "module": "rattle_mcp",
+      "version": "0.2.1",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (../rattle/rattle). Ignored by Bazel in non-root modules, so it has no effect on a consumer. Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_mcp",
       "version": "0.2.0",
       "finding": "cap-io",
       "reason": "//io:mcp_io is the stdio transport: std::io::read and write_all on stdin/stdout in #[unconfined] functions. No network, file or process access. Disclosed in caveats."
+    },
+    {
+      "module": "rattle_mcp",
+      "version": "0.2.1",
+      "finding": "cap-io",
+      "reason": "//io:mcp_io is the stdio transport: std::io::read and write_all on stdin/stdout in #[unconfined] functions. No network, file or process access. Disclosed in caveats. Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
     },
     {
       "module": "rattle_store",
@@ -229,9 +253,21 @@
     },
     {
       "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-mixed-script:tests/toml-test/valid/multibyte.toml",
+      "reason": "toml-test 1.0.0 fixture that deliberately mixes Latin and Greek letters to test multibyte parsing; test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_toml",
       "version": "0.1.0",
       "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-01.toml",
       "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-01.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
     },
     {
       "module": "rattle_toml",
@@ -241,9 +277,21 @@
     },
     {
       "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-02.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_toml",
       "version": "0.1.0",
       "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-03.toml",
       "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-03.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
     },
     {
       "module": "rattle_process",
