@@ -267,6 +267,13 @@
       "io"
     ]
   },
+  "rattle_quant": {
+    "0.0.0-20261222": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
   "rattle_queue": {
     "0.1.0": [
       "dialect",
