@@ -1,5 +1,8 @@
 # rattle-registry
 
+> **Unofficial.** This is a community registry. It is not affiliated with or
+> endorsed by Anthropic or the Rattle project.
+
 A lightweight [Bazel module registry](https://bazel.build/external/registry) for
 [Rattle](https://github.com/anthropics/rattle) packages.
 

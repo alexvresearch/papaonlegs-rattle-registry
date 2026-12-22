@@ -512,3 +512,23 @@ a.tag:hover { color: var(--fg); text-decoration-color: var(--fg); }
   main { padding-top: 3rem; }
   .row-head { flex-direction: column; gap: 0.15rem; }
 }
+
+/* The registry is a community project; say so plainly on every page. */
+.unofficial-badge {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+  color: var(--warn);
+  border: 1px solid var(--warn);
+  border-radius: 3px;
+  padding: 0.1rem 0.4rem;
+  white-space: nowrap;
+}
+.unofficial-note {
+  font-size: 0.9rem;
+  border-left: 3px solid var(--warn);
+  padding: 0.5rem 0.75rem;
+  margin: -1.25rem 0 2rem;
+  color: var(--fg);
+}
