@@ -651,3 +651,4 @@ td .note { white-space: nowrap; }
   font-weight: 400;
   color: var(--muted);
 }
+#stat-country dd { font-size: 1rem; line-height: 1.3; }

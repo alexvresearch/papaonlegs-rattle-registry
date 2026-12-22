@@ -488,7 +488,7 @@ pub fn row_downloads(m: &Mod) -> Vec<u8> {
         put(&mut out, " since ".as_bytes());
         put(&mut out, escape(day_label(m.stats.since_day).as_slice()).as_slice());
     }
-    if m.mirror_pin.len() > 0 && m.stats.known {
+    if m.mirror_pin.len() > 0 && m.stats.known && m.stats.total > 0 {
         put(&mut out, " &middot; via our mirror".as_bytes());
     }
     put(&mut out, "</span>\n".as_bytes());
