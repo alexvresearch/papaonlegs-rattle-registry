@@ -302,7 +302,10 @@
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "8fe38d3e48001ee482b96c6ea157f1fe6d37cc20 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_pin": "8fe38d3e48001ee482b96c6ea157f1fe6d37cc20 (upstream declares no version)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel gains version = \"0.0.0-20261220\" in its module() call, which upstream does not declare, and a four-line comment saying rattle-registry modified the file and assigned that version (GPL-3.0 section 5(a)). MIRROR.patch, the diff itself, is added. Every other file is upstream's at the pinned commit, unmodified."
+      },
       "caveats": "Licensed GPL-3.0-only, which is copyleft: a program that links this module and is distributed must be released under GPL-3.0 with its complete source. The archive is the complete source of the pinned commit with LICENSE. 0.0.0-20261220 is a version this registry assigned from the pinned commit's date, not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Research code by its author's own account, not audited; x86-64 Linux only. The library @base64_rattle//base64 is plain #![total] Rattle with no IO. The archive also carries example/, whose #[unconfined] main prints to stdout (IO), and bench/, a Rust-dialect benchmark (bench/src/*.rs; bench/rust is a Cargo project that would download the base64 crate, which the Bazel build never does); neither is part of the library target."
     }
   }
