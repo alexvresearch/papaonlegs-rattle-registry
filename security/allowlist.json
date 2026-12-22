@@ -1534,6 +1534,18 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilback",
+      "version": "0.1.2",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 24, 42). It is not part of the library target @coilback//coilback, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilback",
+      "version": "0.1.2",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 24, 42). It is not part of the library target @coilback//coilback, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
     }
   ]
 }
