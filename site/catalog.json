@@ -720,6 +720,28 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_http1": {
+      "description": "A bounded HTTP/1.1 profile (RFC 9110, RFC 9112): request and response parsing, serialisation and sans-IO client and server engines for origin-form GET, HEAD and POST with Content-Length or no body, each public function proved equal to an independent AnTT twin of the RFCs, with theorems about the twin (stability, partition, at most one dispatch, bounded state).",
+      "tags": [
+        "http",
+        "network",
+        "protocol",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT; third-party material under Apache-2.0 (Rattle), see NOTICE",
+      "repo": "mikekelly/rattle-http1",
+      "tests": "171 known answers proved by kernel evaluation; boundary, split, EOF and compatibility tests vs Python's http.client/http.server, run against the proved test driver",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "035478dda4948a3703af4dfe3f744a85e7e7af43 (upstream declares no version)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel gains version = \"0.0.0-20261221\" in its module() call, which upstream does not declare, and a four-line comment saying rattle-registry modified the file and assigned that version. MIRROR.patch, the diff itself, is added. Every other file is upstream's at the pinned commit, unmodified."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's date, not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Research code by its author's own account: no security audit; timing, memory use and side channels are not claimed; a test subset of HTTP/1.1 (one request per connection, no chunked encoding, declared deviations D-H1 to D-H5), not a general implementation. No socket or TLS: callers supply the IO. The code crates //types:http1_types, //wire:http1_wire, //fields:http1_fields, //encode:http1_encode and //engine:http1_engine are #![total]; //rfc9112 (the twin), //rfc9112/theorems and //rfc9112/kats hold specifications, lemmas and known answers and no executable code, and declare no crate mark, so they are not total by declaration. The archive also carries cli/, the proved test driver http1cli, which does stdin/stdout IO (std::io, #[unconfined] #[partial]). Its MODULE.bazel depends on rules_rust 0.74.0 (the version Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"), byte for byte as rattle_sha2's does; see the PR for the consumer-impact check. x86-64 Linux only."
     }
   }
 }
