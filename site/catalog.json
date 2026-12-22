@@ -287,6 +287,25 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_iter": {
+      "description": "Sequence algorithms over slices (map, filter, fold, count, any, all, position, enumerate, zip, take, skip, checked_sum) whose contracts say what each computes as a list, and whose closures may carry a requires, which core's iterator adapters do not allow. Exports lemmas about those lists for callers' proofs.",
+      "tags": [
+        "collections",
+        "iterators"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-iter",
+      "tests": "contracts proved on every build; src/example.rt proves a use of each function; upstream CI builds //:iter with proofs on",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "af7cdec312ef90e2ac1baa0aaaa5eb3672fd441a (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The crate declares no crate-level mark: each public function is #[total] with its own contract. Plain Rattle with no IO. Checked by its author against Rattle 3237c14."
     }
   }
 }

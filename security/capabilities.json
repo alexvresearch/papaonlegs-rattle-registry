@@ -58,6 +58,11 @@
       "pure"
     ]
   },
+  "rattle_iter": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
   "rattle_journal": {
     "0.1.0": [
       "fs",
