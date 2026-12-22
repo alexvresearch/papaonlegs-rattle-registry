@@ -322,6 +322,114 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 745f759 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked with bazel mod graph on 2026-12-22: the only new node is rattle_sha3 itself)."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings (sha256-pinned static.rust-lang.org URLs). rules_rust reads toolchain tags only from the root module; checked on 2026-12-22 that a consumer's rust extension generates the same repositories with and without this module, and nothing new is downloaded."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust's own MODULE.bazel already registers, so it adds no toolchain. Checked on 2026-12-22 with --toolchain_resolution_debug: the same Rust toolchain is selected for Rattle's antt and for a consumer's own rust_binary (with the consumer's own rust.toolchain) with and without this module."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, copied from Rattle's own .bazelrc for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in cli/src/main.rt: mod serving (std::io, #[unconfined] serve and main), the sha3cli test driver that tests/*.py feed requests. It is not part of the library target @rattle_sha3//sha3, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "binary:testdata/nist/sha-3bytetestvectors.zip",
+      "reason": "NIST CAVP SHA-3 byte-oriented test vectors (SHA3_*.rsp), byte-identical to the file at csrc.nist.gov (sha256 cd07701a..., checked 2026-12-22) and recorded in testdata/nist/SOURCES.md; read only by upstream's tests."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "binary:testdata/nist/shakebytetestvectors.zip",
+      "reason": "NIST CAVP SHAKE byte-oriented test vectors (SHAKE*.rsp), byte-identical to the file at csrc.nist.gov (sha256 debfebc3..., checked 2026-12-22) and recorded in testdata/nist/SOURCES.md; read only by upstream's tests."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/nist/sha-3bytetestvectors.zip",
+      "reason": "2.8 MB NIST CAVP vector archive, byte-identical to NIST's (see the binary entry); test data only."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/nist/shakebytetestvectors.zip",
+      "reason": "2.1 MB NIST CAVP vector archive, byte-identical to NIST's (see the binary entry); test data only."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "minified:fips202/kats/specs/Cavp.antt",
+      "reason": "Five lines of 1.0 to 2.7 kB, each one known-answer theorem 'pub kat-<alg>-<vector> : <alg> [bytes] ... = [bytes]' over CAVP long-message vectors as decimal byte lists. Read: only digits, commas, brackets and the theorem name."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "minified:keccak/proofs/Steps.antt",
+      "reason": "Line 67 (2024 bytes) is one simp step of the theta proof listing lane_bits-rotl of code.column_sum over the 25 lanes a0..a24 with nested bit_xor-lt-two-pow bounds, generated by tools/gen_steps.py. Read: plain proof term, no hidden content."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:docs/SPEC-REVIEW.md",
+      "reason": "Greek rho in the identifier ρ_walk (line 45), the name FIPS 202 gives the rho step's walk; quoted from the twin. Read: no Latin look-alike substitution, it is the step's Greek name."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:fips202/specs/Fips202.antt",
+      "reason": "Identifiers ρ_walk, ρ_Offsets and ρ_offset (lines 114-123) name FIPS 202's rho step with the standard's Greek letter, as the SymCrypt Lean spec it transliterates does. Read: used consistently, no Latin look-alike."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:keccak/proofs/Steps.antt",
+      "reason": "Identifier ι_RC (lines 10 and 83), the iota step's round constants, named with FIPS 202's Greek letter. Read: used consistently, no Latin look-alike."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:tools/gen_steps.py",
+      "reason": "The generator of keccak/proofs/Steps.antt emits the identifier ι_RC (lines 53 and 111), FIPS 202's iota round constants. Read: a string it writes into the proof file, no Latin look-alike."
     }
   ]
 }

@@ -18,3 +18,4 @@ The modules this registry serves. Each has a page at
 | [`curdle`](https://github.com/oddurs/curdle) | 0.1.0 | verified HTTP/1.1 + TLS 1.3 client, `#![never_panics]` — **mirrored** |
 | [`exo_http_rt`](https://github.com/bigthonk/exograph/tree/main/rattle/rt/crates/exo_http) | 0.1.0 | verified HTTP/1.1 server transport (RFC 9112 parser, responses, keep-alive) — parse/response/policy `#[total]` — **mirrored**, standalone repack of a monorepo folder |
 | [`coilregex`](https://github.com/iluebbe/coilregex) | 0.1.0 | verified byte regex engine, POSIX leftmost-longest, `#![total]` — **mirrored**, upstream publishes no release asset |
+| [`rattle_sha3`](https://github.com/mikekelly/rattle-sha3) | 0.0.0-20261221 | SHA-3 and SHAKE (FIPS 202), one-shot and streaming, ported from SymCrypt and proved against a FIPS 202 twin, `#![total]` — **mirrored**; upstream declares no version, so 0.0.0-20261221 is registry-assigned, not an upstream release |

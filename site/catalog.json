@@ -287,6 +287,23 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_sha3": {
+      "description": "SHA3-224/256/384/512 and SHAKE128/256 (FIPS 202), one-shot and streaming, ported from Microsoft SymCrypt's Lean-verified Rust, with Keccak-f[1600] and the sponge proved in AnTT against a transliteration of FIPS 202.",
+      "tags": [
+        "crypto",
+        "hashing"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT; ported from SymCrypt (MIT), with Rattle's toolchain settings (Apache-2.0) and NIST test vectors, see NOTICE",
+      "repo": "mikekelly/rattle-sha3",
+      "tests": "23 NIST CAVP vectors proved against the twin; all 4,042 CAVP byte-oriented vectors one-shot and streamed, and differential vs Python hashlib, run against the proved test driver",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "745f7592404bb44cf12e1ea9e576c299af7a7482 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's date, not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Research code by its author's own account: not audited, constant time not claimed, wiping not tested. The library @rattle_sha3//sha3 is #![total]; @rattle_sha3//keccak, which it depends on, declares no crate mark, so it is not total by declaration, although each of its functions is #[total]; fips202 and fips202/kats hold only the FIPS 202 specification twin and its known-answer theorems, no code, and declare no crate mark, so they are not total by declaration. The archive also carries the cli/ test driver, which does stdin/stdout IO (std::io, #[unconfined]). Its MODULE.bazel depends on rules_rust 0.74.0 (the version Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"); rules_rust reads toolchain settings only from the root module, and in a consumer build checked on 2026-12-22 adding this module changed neither the resolved rules_rust version, the Rust toolchain selected for Rattle's own antt or for the consumer's own Rust code, nor what was downloaded. testdata/nist/ holds NIST's CAVP vector zips (over 1 MiB), used only by upstream's tests."
     }
   }
 }
