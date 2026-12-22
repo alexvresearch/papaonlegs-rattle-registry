@@ -322,6 +322,24 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.5.0",
+      "finding": "cap-dialect",
+      "reason": "Every library crate root is a .rs file (crates/{check,frame,http,iotest,model,repo}/src/lib.rs, adapters/postgres/src/lib.rs, plus model's database.rs, select.rs, frame's rust_compat.rs and the examples); each crate's verified.rt is plain Rattle. This is how upstream structures the crates (Cargo builds the same sources). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.5.0",
+      "finding": "cap-net",
+      "reason": "crates/repo/src/lib.rs and transaction.rs: pack_repo is a PostgreSQL v3 client; connect() opens std::net::TcpStream to Ipv4Addr::LOCALHOST on the configured port only (read). examples/notes and examples/dispatch are demo services that listen with TcpListener. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.5.0",
+      "finding": "cap-io",
+      "reason": "std::io Read/Write in pack_repo (the PostgreSQL socket), pack_iotest (scripted in-memory streams that implement Read/Write for fault injection) and the examples. Disclosed in catalog caveats."
     }
   ]
 }

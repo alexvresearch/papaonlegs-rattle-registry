@@ -83,6 +83,13 @@
       "io"
     ]
   },
+  "rattle_pack": {
+    "0.5.0": [
+      "dialect",
+      "net",
+      "io"
+    ]
+  },
   "rattle_process": {
     "0.1.0": [
       "unsafe",
