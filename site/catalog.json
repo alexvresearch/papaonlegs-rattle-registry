@@ -720,6 +720,25 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_graph": {
+      "description": "The first proved piece of a planned graph library: the out-degree of a vertex in a compressed sparse row (CSR) graph, from its offsets, with a contract that says exactly when a row exists and what its degree is.",
+      "tags": [
+        "graph",
+        "algorithms"
+      ],
+      "licence": "MIT",
+      "repo": "0xR3da/rattle-graph",
+      "tests": "17 #[test] functions; contracts proved on every build",
+      "deps": [
+        "core"
+      ],
+      "mirror": true,
+      "mirror_pin": "acd577cc65485dd3e147bf0ba997b043053de6f6 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "A standalone repack of upstream's native/ folder, which holds the module's MODULE.bazel. MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it; upstream's repository-root LICENSE (MIT) is added, byte-for-byte, since native/ has none; and MIRROR.patch is added. Every other file is upstream's native/, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). This archive is upstream's native/ folder only, plus the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. Early-stage by its author's own account: the library @rattle_graph//:csr has two functions, degree and row_degree, both #[total]; the crate declares no crate-level mark. row_degree does not check that a graph is valid. Plain Rattle, depends only on Rattle's core, no IO. native/check.sh is upstream's developer script, which the Bazel build never runs."
     }
   }
 }

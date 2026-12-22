@@ -114,6 +114,11 @@
       "pure"
     ]
   },
+  "rattle_graph": {
+    "0.0.0-20261222": [
+      "pure"
+    ]
+  },
   "rattle_gzip": {
     "0.1.0": [
       "pure"
