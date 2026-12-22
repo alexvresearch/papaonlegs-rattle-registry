@@ -720,6 +720,23 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattlestack_core": {
+      "description": "Three small independent libraries: stack_math (IEEE reciprocal square roots for f32 and f64, and a two-step binary32 approximation), stack_bytes (16-bit words in wire order) and stack_spans (clipping half-open byte ranges and consuming complete frames, without wrapping at u32::MAX).",
+      "tags": [
+        "math",
+        "encoding"
+      ],
+      "licence": "Apache-2.0; NOTICE",
+      "repo": "rattle-stack/core",
+      "tests": "contracts proved on every build; deliberately wrong twins that must fail verification; a C sweep against reference square roots",
+      "deps": [],
+      "mirror": true,
+      "mirror_pin": "6fbc4f13e4c102bc24d9fb420192c6dad43412f0 (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Three library crates, @rattlestack_core//math:stack_math, //bytes:stack_bytes and //spans:stack_spans; none declares a crate-level mark, and their public functions are #[total] with contracts. Plain Rattle, no IO. NaN payloads from stack_math are unspecified. The archive also carries examples/, including a separate example module (examples/standalone/MODULE.bazel) that points rattlestack_core at ../.. with local_path_override, and math/tests (a C sweep and shell scripts)."
     }
   }
 }
