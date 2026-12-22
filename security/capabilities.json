@@ -26,6 +26,11 @@
       "io"
     ]
   },
+  "rattle_args": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_crypto": {
     "0.1.0": [
       "dialect"
@@ -63,6 +68,20 @@
     ],
     "0.2.0": [
       "io"
+    ]
+  },
+  "rattle_process": {
+    "0.1.0": [
+      "unsafe",
+      "process",
+      "env",
+      "os",
+      "io"
+    ]
+  },
+  "rattle_sqlite": {
+    "0.1.0": [
+      "pure"
     ]
   },
   "rattle_store": {

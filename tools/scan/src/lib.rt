@@ -1201,6 +1201,7 @@ pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
     call(&mut out, s, "register_toolchains(", 0, "build-register-toolchains");
     call(&mut out, s, "register_execution_platforms(", 0, "build-register-toolchains");
     call(&mut out, s, "rattle_logic(", 0, "hatch-logic");
+    call(&mut out, s, "cc_deps=", 0, "build-cc-deps");
     if list_value(s, "axioms=[") {
         insert(&mut out, "hatch-axioms".as_bytes());
     }
@@ -1493,13 +1494,18 @@ pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
     let rs = ends(rel, ".rs");
     let ffi = contains(c, "extern\"".as_bytes()) || contains(c, "externfn".as_bytes())
         || contains(c, "asmfn".as_bytes());
+    // Foreign functions reach the system without any std import, so a file
+    // with `extern` is also read for the libc names that do each kind of IO.
+    let ffi_process = ffi && any_word(st, &["posix_spawn", "posix_spawnp", "fork", "vfork", "execve", "execv", "execvp", "system", "popen", "kill"]);
+    let ffi_net = ffi && any_word(st, &["socket", "connect", "bind", "accept", "sendto", "recvfrom"]);
+    let ffi_fs = ffi && any_word(st, &["open", "openat", "creat", "unlink", "unlinkat", "rename", "renameat", "mkdir", "rmdir"]);
     let caps = Caps {
         dialect: rs || contains(c, "#![dialect(Rust)]".as_bytes()),
         unsafe_: has_word(st, "unsafe".as_bytes()) || ffi || contains(c, "intrinsics::".as_bytes()),
-        fs: contains(c, "std::fs".as_bytes()) || contains(c, "std::os::fd".as_bytes())
+        fs: ffi_fs || contains(c, "std::fs".as_bytes()) || contains(c, "std::os::fd".as_bytes())
             || contains(c, "std::os::unix::fs".as_bytes()),
-        net: contains(c, "std::net".as_bytes()) || contains(c, "std::os::unix::net".as_bytes()),
-        process: (contains(c, "std::process".as_bytes())
+        net: ffi_net || contains(c, "std::net".as_bytes()) || contains(c, "std::os::unix::net".as_bytes()),
+        process: ffi_process || (contains(c, "std::process".as_bytes())
             && (has_word(st, "Command".as_bytes()) || has_word(st, "Child".as_bytes())
                 || has_word(st, "Stdio".as_bytes())))
             || contains(c, "std::signal".as_bytes()),
@@ -1528,6 +1534,17 @@ pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
         ffi: ffi,
         mark: mark,
     }
+}
+
+/// Is any of `words` a whole word of `text`?
+fn any_word(text: &[u8], words: &[&str]) -> bool {
+    let mut found: bool = false;
+    for w in words.iter() {
+        if has_word(text, w.as_bytes()) {
+            found = true;
+        }
+    }
+    found
 }
 
 /// Does comment-stripped AnTT declare or import an axiom?

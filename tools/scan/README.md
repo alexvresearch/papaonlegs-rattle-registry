@@ -52,7 +52,7 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     clean and an allowlisted module that must pass). `run_fixtures.py` checks
     each expected finding is reported, some near-misses are not (a link inside
     the prefix; `axiom` in a comment), and the clean cases pass;
-  * differentially against `tools/ci/scan.py`: on all 18 registry artifacts and
+  * differentially against `tools/ci/scan.py`: on all 21 registry artifacts and
     the nine fixture cases the CI subset covers, the two print byte-identical
     output.
 * **The shell** (`tools/validate/src/scan.rt`) is not total and has no

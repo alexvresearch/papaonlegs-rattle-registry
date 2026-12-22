@@ -244,6 +244,60 @@
       "version": "0.1.0",
       "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-03.toml",
       "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-process",
+      "reason": "Its purpose: starting programs with glibc's posix_spawn, signalling them with kill and reaping them with waitpid (src/ffi.rt, src/command.rt, src/child.rt). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "unsafe extern \"C\" declarations of the glibc posix_spawn family, waitpid and kill in src/ffi.rt, and the unsafe calls to them in the shell. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-os",
+      "reason": "Pipes, pidfd_open, poll, read, write, close and fcntl through std::os::linux in src/fd.rt and src/child.rt."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "The #[partial] #[unconfined] shell in src/ (pipes to and from the child); the core in core/ is #![total]. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only tool/src/main.rt, the test driver binary (process_tool), reads std::env::args; the library itself passes an explicit environment."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:src/ffi.rt",
+      "reason": "glibc's posix_spawn family, waitpid and kill, called through extern \"C\"; their contracts are axioms, as the catalog caveats say. Std has no fork/execve/wait4/kill, so there is no other way to start a program."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:BUILD.bazel",
+      "reason": "cc_deps = [] links glibc for the extern \"C\" calls above; no native source is built."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:tool/BUILD.bazel",
+      "reason": "cc_deps = [] links glibc into the test driver binary; no native source is built."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:tool/BUILD.bazel",
+      "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
     }
   ]
 }

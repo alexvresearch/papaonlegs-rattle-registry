@@ -89,6 +89,10 @@ BUILD_CALLS = [
     ("rattle_logic", "hatch-logic"),
 ]
 
+FFI_PROCESS = [b"posix_spawn", b"posix_spawnp", b"fork", b"vfork", b"execve", b"execv", b"execvp", b"system", b"popen", b"kill"]
+FFI_NET = [b"socket", b"connect", b"bind", b"accept", b"sendto", b"recvfrom"]
+FFI_FS = [b"open", b"openat", b"creat", b"unlink", b"unlinkat", b"rename", b"renameat", b"mkdir", b"rmdir"]
+
 BINARY_EXTS = [".so", ".a", ".o", ".dylib", ".dll", ".exe", ".jar", ".whl",
                ".zip", ".class", ".pyc", ".tar", ".tgz", ".gz", ".xz", ".bz2",
                ".7z", ".wasm"]
@@ -655,6 +659,8 @@ def find_calls(stripped):
     for name, rule in BUILD_CALLS:
         if occurs_after(sq, name.encode() + b"(", 1 if name in METHODS else 0):
             found.add(rule)
+    if occurs_after(sq, b"cc_deps=", 0):
+        found.add("build-cc-deps")
     return found
 
 
@@ -757,11 +763,13 @@ def capabilities(rel, data):
         caps.add("dialect")
     if b"unsafe" in ws or b'extern"' in code or b"externfn" in code or b"asmfn" in code or b"intrinsics::" in code:
         caps.add("unsafe")
-    if b"std::fs" in code or b"std::os::fd" in code or b"std::os::unix::fs" in code:
+    ffi = b'extern"' in code or b"externfn" in code or b"asmfn" in code
+    if b"std::fs" in code or b"std::os::fd" in code or b"std::os::unix::fs" in code or (
+            ffi and any(w in ws for w in FFI_FS)):
         caps.add("fs")
-    if b"std::net" in code or b"std::os::unix::net" in code:
+    if b"std::net" in code or b"std::os::unix::net" in code or (ffi and any(w in ws for w in FFI_NET)):
         caps.add("net")
-    if (b"std::process" in code and (b"Command" in ws or b"Child" in ws or b"Stdio" in ws)) or b"std::signal" in code:
+    if (ffi and any(w in ws for w in FFI_PROCESS)) or (b"std::process" in code and (b"Command" in ws or b"Child" in ws or b"Stdio" in ws)) or b"std::signal" in code:
         caps.add("process")
     if b"std::env" in code:
         caps.add("env")
