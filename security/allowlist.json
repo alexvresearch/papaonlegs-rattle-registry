@@ -1534,6 +1534,60 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream fd33f8a and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path .toolchain/rattle/rattle, where upstream's tools/setup.sh puts Rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "bazelrc-registry:.bazelrc",
+      "reason": "common --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/main: the BCR's own GitHub repository, which the comment above it says is for networks that can't reach bcr.bazel.build. A dependency's .bazelrc has no effect on a consumer's build. Disclosed in catalog caveats."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-dialect",
+      "reason": "#![dialect(Rust)] in every library crate except the four kernel crates (actors, backend, backend-both, backend-upstream, certify, checker, frontend, json, protocol, semantics, stateright, util) and in the engine, engine-both, engine-upstream and history binaries: upstream's port of Stateright-TL and Stateright Frontends, whose search is ordinary code that the #![total] kernels re-check. Read; disclosed in catalog caveats (Rust dialect)."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "std::env::var only for configuration: SR_TIMEOUT_MS in protocol/src/lib.rt (line 80, deadline) and SR_REPLAY, SR_RECORD and SR_CACHE_ROWS in backend-both/src/lib.rt (lines 29-31, Options::from_env). Disclosed in catalog caveats."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-fs",
+      "reason": "backend-both/src/lib.rt: load (line 100) reads a recording with std::fs::read_to_string, and save (line 119) writes one with OpenOptions create_new, at the paths given by SR_REPLAY and SR_RECORD. Disclosed in catalog caveats."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "std::io in protocol/src/lib.rt (the stateright/1 line protocol on stdin and stdout), backend-both/src/lib.rt (writing a recording), checker/src/report.rt (WriteReporter over any Write) and history/src/main.rt (a stdin/stdout binary). Disclosed in catalog caveats (IO)."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-process",
+      "reason": "std::process::exit only: in protocol/src/lib.rt line 90 (status 124 when SR_TIMEOUT_MS passes, from a timer thread) and in the engine, engine-both, engine-upstream and history binaries' main on error. No Command or spawning anywhere. Disclosed in catalog caveats."
     }
   ]
 }

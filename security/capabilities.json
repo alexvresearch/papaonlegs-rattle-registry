@@ -272,5 +272,14 @@
       "unsafe",
       "io"
     ]
+  },
+  "stateright_rattle": {
+    "0.0.0-20261222": [
+      "dialect",
+      "fs",
+      "process",
+      "env",
+      "io"
+    ]
   }
 }

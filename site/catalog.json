@@ -720,6 +720,26 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "stateright_rattle": {
+      "description": "A model checker for distributed systems, ported from Stateright-TL and Stateright Frontends: states and actions as closures or a Model type, LTL, CTL and CTL* properties with fairness, counterexamples to replay, actors over simulated networks and consistency checks such as linearizability, with #![total] kernels that re-check a supported verdict before it is reported.",
+      "tags": [
+        "testing",
+        "model-checking",
+        "concurrency"
+      ],
+      "licence": "MIT; NOTICE and licenses/ carry the notices of Stateright (MIT) and Stateright Frontends (BSD-3-Clause)",
+      "repo": "electronjoe/stateright-rattle",
+      "tests": "Rust-dialect test crates (tests/); differential tests against the original Stateright and Stateright-TL; mutation testing of the kernels",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "fd33f8a86ad55e32ffbaabdcfc19a948e96baa00 (main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Most of it is Rust dialect: every library crate except the kernels (//kernel:sr_kernel, //kernel/fair, //kernel/ltl and //kernel/word, plain #![total] Rattle) is #![dialect(Rust)], which Rattle proves memory safe only. The main library targets are @stateright_rattle//frontend:sr_frontend, //stateright, //checker:sr_checker and //actors:sr_actors. Some of it does IO: checker/src/report.rt writes reports through std::io; protocol/ and backend-both/ (which frontend uses) speak upstream's line protocol over stdin and stdout, read SR_TIMEOUT_MS, SR_REPLAY, SR_RECORD and SR_CACHE_ROWS from the environment, read and create the recording files those name, and exit the process when the timeout passes; the engine and history binaries exit through std::process::exit. Upstream builds with --jobs=3 because proving is memory hungry. NOTICE also names Stateright-TL (MIT), whose licence text is not in licenses/. The archive also carries upstream's tools/ and tests/ scripts (Python and shell; tools/setup.sh downloads Rattle and Bazel), examples/, docs/, AGENTS.md and CLAUDE.md; none is part of the library. Its MODULE.bazel keeps upstream's local_path_override for rattle (.toolchain/rattle/rattle), and its .bazelrc adds the BCR's GitHub repository as a registry; Bazel ignores both in a dependency. x86-64 Linux only."
     }
   }
 }
