@@ -1534,6 +1534,36 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 8f2b103 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "cap-dialect",
+      "reason": "The library itself is Rust dialect: src/lib.rs and its modules (bits, checksum, decoder/*, exec, fse, tables), plus bench/main.rs, build.rs and fuzz/. Only src/huf4.rt is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "cap-env",
+      "reason": "build.rs reads OUT_DIR (Cargo build script, never run by Bazel) and bench/main.rs reads its arguments with std::env::args (the //:bench binary). The library imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "cap-fs",
+      "reason": "build.rs reads src/huf4.rt and writes OUT_DIR/huf4.rs with std::fs (Cargo only); bench/main.rs reads the files named in its arguments with std::fs::read. The library does no IO. Disclosed in catalog caveats."
     }
   ]
 }

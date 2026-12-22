@@ -272,5 +272,12 @@
       "unsafe",
       "io"
     ]
+  },
+  "zstd_decoder": {
+    "0.0.0-20261220": [
+      "dialect",
+      "fs",
+      "env"
+    ]
   }
 }
