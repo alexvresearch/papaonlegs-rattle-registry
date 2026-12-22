@@ -287,6 +287,24 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "coilproto": {
+      "description": "Protocol Buffers wire format in plain Rattle (#![total]): read and write messages as numbered fields (varint, fixed32/64, length-delimited), packed lists and zigzag sint, with proved contracts that it accepts every valid message, refuses every other, reads back what it wrote and writes the fewest bytes. No .proto files or generated structs.",
+      "tags": [
+        "serialisation",
+        "protobuf",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coilproto",
+      "tests": "8 #[test] functions; differential vs a Python reader/writer; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.1.1 (fb37cda383697725727d141f598ac1039b258729)",
+      "caveats": "Groups (proto2) are refused, and the 2 GiB message limit is not checked. The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO for upstream's differential tests; it is not part of the library target @coilproto//coilproto, which is plain Rattle. Upstream main has a later doc-comment change under the same version; this mirror is the v0.1.1 tag."
     }
   }
 }
