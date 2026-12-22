@@ -72,6 +72,12 @@
       "io"
     ]
   },
+  "rattle_mark": {
+    "0.0.0-20261220": [
+      "dialect",
+      "io"
+    ]
+  },
   "rattle_mcp": {
     "0.1.0": [
       "io"

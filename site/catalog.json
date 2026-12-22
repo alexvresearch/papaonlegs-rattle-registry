@@ -287,6 +287,27 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_mark": {
+      "description": "Markdown (CommonMark with GitHub's extensions) to HTML that is safe to put into a page as it is: a port of goldmark 1.8 with GFM and hard wraps followed by bluemonday's user-content policy. The build proves that every output is a list of safe pieces, that link and image URLs are relative or http, https or mailto, and that render never panics and always ends.",
+      "tags": [
+        "text",
+        "markdown",
+        "html"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "benelog/rattle-mark",
+      "tests": "41 #[test] functions: about 200 cases by feature and the til site's entries, each with the Go pipeline's output",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "7d1599381379340069f666819dc2c11fca806fa9 (upstream main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it. MIRROR.patch is added. Nothing else changes."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20 UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_mark//:rattle_mark is #![total] and does no IO, but seven of its modules are .rs files (src/inline.rs, linkref.rs, render.rs, table.rs, tables.rs, tree.rs, unicode.rs), which Rattle compiles in the Rust dialect inside the total crate. By the author's account, that loop step counts are enough is tested, not proved, and that the HTML matches goldmark and bluemonday is tested, not proved. The archive also carries tools/, the Go and Rust programs the port was made with, which Bazel never builds; tools/batch/main.rs does stdin/stdout IO, and tools/tables/ent_gen.go is a generated Go table of HTML5 entities. BUILD.bazel also declares rattle_mark.quick, a private proved = False copy for fast test runs that nothing may depend on."
     }
   }
 }
