@@ -1534,6 +1534,24 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/all.rt opens with #![dialect(Rust)]: every public module of the library (src/all/*.rt) is Rust dialect. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "src/all/collection.rt: random_indices, random, random_n, random_key and random_keys (lines 413-476) and one test are #[unconfined] because they seed from std's RandomState (OS entropy); doc comment line 412 says so. No std::io, fs or net anywhere. Disclosed in catalog caveats."
     }
   ]
 }

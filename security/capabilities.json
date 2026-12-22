@@ -56,6 +56,12 @@
       "io"
     ]
   },
+  "discord_rt": {
+    "0.1.0": [
+      "dialect",
+      "io"
+    ]
+  },
   "exo_http_rt": {
     "0.1.0": [
       "net",

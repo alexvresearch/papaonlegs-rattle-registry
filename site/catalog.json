@@ -720,6 +720,23 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "discord_rt": {
+      "description": "Typed Discord API values after discord.js: snowflakes, an insertion-ordered Collection, intents and permission bitfields, colours, channel, message and component types, validated builders for buttons, select menus, action rows, text inputs, modals and embeds with JSON serialisation, and a REST v10 route catalogue. No HTTP client or Gateway yet.",
+      "tags": [
+        "protocol",
+        "json",
+        "web"
+      ],
+      "licence": "MIT",
+      "repo": "ry8h/discord.rt",
+      "tests": "80 #[test] functions (rattle_test //:discord_test)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "a48bad1f2f4dbd1fd7051336c69991837f35dcee (upstream main HEAD; upstream has no tags or releases, and MODULE.bazel declares 0.1.0)",
+      "caveats": "Early development by its author's account: the API is not stable. Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. The library @discord_rt//:discord exports everything from src/all.rt, which is Rust dialect (#![dialect(Rust)]), so it is proved memory safe only and declares no proof mark. Collection's random, random_n, random_key and random_keys are #[unconfined]: they draw OS entropy through std's RandomState, the only IO in the library. It makes no network calls. Its MODULE.bazel keeps a local_path_override for rattle that Bazel ignores in a dependency."
     }
   }
 }
