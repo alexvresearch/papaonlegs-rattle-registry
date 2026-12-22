@@ -1,6 +1,42 @@
 {
+  "base64_rattle": {
+    "0.0.0-20261220": [
+      "dialect",
+      "io"
+    ]
+  },
+  "bplustree": {
+    "0.0.0-20261222": [
+      "env",
+      "io"
+    ]
+  },
+  "coilbig": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilmend": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilproto": {
+    "0.1.1": [
+      "dialect",
+      "io"
+    ]
+  },
   "coilregex": {
     "0.1.0": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilroute": {
+    "0.1.1": [
       "dialect",
       "io"
     ]
@@ -26,6 +62,29 @@
       "io"
     ]
   },
+  "html5_parser": {
+    "0.0.0-20261220": [
+      "dialect",
+      "fs",
+      "env"
+    ]
+  },
+  "ml_with_rattle": {
+    "0.0.0-20261221": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "rattle-geo": {
+    "0.0.0-20261221": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
   "rattle_args": {
     "0.1.0": [
       "pure"
@@ -45,6 +104,16 @@
       "pure"
     ]
   },
+  "rattle_dns": {
+    "0.1.0": [
+      "io"
+    ]
+  },
+  "rattle_fin": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_gzip": {
     "0.1.0": [
       "pure"
@@ -53,8 +122,19 @@
       "pure"
     ]
   },
+  "rattle_hangul": {
+    "0.0.0-20261219": [
+      "env",
+      "io"
+    ]
+  },
   "rattle_http": {
     "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_iter": {
+    "0.0.0-20261220": [
       "pure"
     ]
   },
@@ -72,6 +152,17 @@
       "io"
     ]
   },
+  "rattle_lz4": {
+    "0.1.0": [
+      "io"
+    ]
+  },
+  "rattle_mark": {
+    "0.0.0-20261220": [
+      "dialect",
+      "io"
+    ]
+  },
   "rattle_mcp": {
     "0.1.0": [
       "io"
@@ -83,12 +174,44 @@
       "io"
     ]
   },
+  "rattle_pack": {
+    "0.5.0": [
+      "dialect",
+      "net",
+      "io"
+    ]
+  },
   "rattle_process": {
     "0.1.0": [
       "unsafe",
       "process",
       "env",
       "os",
+      "io"
+    ]
+  },
+  "rattle_queue": {
+    "0.1.0": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_roaringbitmap": {
+    "0.3.0": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_sha2": {
+    "0.0.0-20261221": [
+      "dialect",
+      "io"
+    ]
+  },
+  "rattle_sha3": {
+    "0.0.0-20261221": [
       "io"
     ]
   },
@@ -128,6 +251,26 @@
     ],
     "0.1.1": [
       "pure"
+    ]
+  },
+  "rattle_x25519": {
+    "0.0.0-20261221": [
+      "dialect",
+      "io"
+    ]
+  },
+  "rattlejson": {
+    "0.1.0": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "sidewinder": {
+    "0.0.0-20261221": [
+      "unsafe",
+      "io"
     ]
   }
 }

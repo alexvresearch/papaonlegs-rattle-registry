@@ -322,6 +322,1218 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "coilproto",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 129, 149). It is not part of the library target @coilproto//coilproto, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilproto",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 129, 149). It is not part of the library target @coilproto//coilproto, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_lz4",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's tools/diff_oracle (src/main.rt: use std::io at line 6, #[unconfined] fn main at line 169), a line-oriented oracle binary that upstream's tools/diff_test.py drives against liblz4. It is not part of the library target @rattle_lz4//:rattle_lz4, whose crates (xxh32, block, frame, src) are #![total] with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-2 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 70a0029 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-2 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked with bazel mod graph on 2026-12-22: the only new node is rattle_sha2 itself)."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings (sha256-pinned static.rust-lang.org URLs). rules_rust reads toolchain tags only from the root module; checked on 2026-12-22 that a consumer's rust extension generates the same repositories with and without this module, and nothing new is downloaded."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust's own MODULE.bazel already registers, so it adds no toolchain. Checked on 2026-12-22 with --toolchain_resolution_debug: the same Rust toolchain is selected for Rattle's antt and for a consumer's own rust_binary (with the consumer's own rust.toolchain) with and without this module."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, copied from Rattle's own .bazelrc for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "The only .rs files are third_party/libcrux/*.rs, unmodified copies of libcrux at ba253df469d8 (git blob hashes checked against cryspen/libcrux) kept as the reference the port started from; no BUILD file references them and nothing compiles them. The library is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in cli/src/main.rt: mod serving (std::io, #[unconfined] #[partial] serve and main), the test driver that tests/*.py feed requests. It is not part of the library target @rattle_sha2//sha2, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "binary:testdata/cavp/hmactestvectors.zip",
+      "reason": "NIST CAVP HMAC test vectors (one HMAC.rsp), byte-identical to the file at csrc.nist.gov (sha256 418c3837..., checked 2026-12-22) and recorded in SOURCES.md; read only by upstream's tests."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "binary:testdata/cavp/shabytetestvectors.zip",
+      "reason": "NIST CAVP SHAVS byte-oriented test vectors (.rsp and Readme.txt), byte-identical to the file at csrc.nist.gov (sha256 929ef80b..., checked 2026-12-22) and recorded in SOURCES.md; read only by upstream's tests."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/cavp/shabytetestvectors.zip",
+      "reason": "4.9 MB NIST CAVP vector archive, byte-identical to NIST's (see the binary entry); test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/acvp/SHA2-384-1.0-internalProjection.json",
+      "reason": "NIST ACVP-Server test vectors (gen-val/json-files at c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only, read by tests/acvp.py."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/acvp/SHA2-384-1.0-prompt.json",
+      "reason": "NIST ACVP-Server test vectors (gen-val/json-files at c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only, read by tests/acvp.py."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/acvp/SHA2-512-1.0-internalProjection.json",
+      "reason": "NIST ACVP-Server test vectors (gen-val/json-files at c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only, read by tests/acvp.py."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/acvp/SHA2-512-1.0-prompt.json",
+      "reason": "NIST ACVP-Server test vectors (gen-val/json-files at c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only, read by tests/acvp.py."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/HMAC-SHA2-384-1.0-internalProjection.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/HMAC-SHA2-384-1.0-prompt.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/HMAC-SHA2-512-1.0-internalProjection.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/HMAC-SHA2-512-1.0-prompt.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/SHA2-256-1.0-internalProjection.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/SHA2-256-1.0-prompt.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/SHA2-384-1.0-internalProjection.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/SHA2-384-1.0-prompt.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/SHA2-512-1.0-internalProjection.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/acvp/SHA2-512-1.0-prompt.json",
+      "reason": "Hex message and digest strings in NIST ACVP-Server test vectors (c719d09ba78c), git blob hash checked identical to usnistgov/ACVP-Server on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/wycheproof/hmac_sha384_test.json",
+      "reason": "Hex keys and messages in C2SP Wycheproof test vectors (cb2308fa39a7), git blob hash checked identical to C2SP/wycheproof on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "blob:testdata/wycheproof/hmac_sha512_test.json",
+      "reason": "Hex keys and messages in C2SP Wycheproof test vectors (cb2308fa39a7), git blob hash checked identical to C2SP/wycheproof on 2026-12-22; test data only."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "minified:fips180/lemmas/Kats.antt",
+      "reason": "Six lines of 1.1 to 1.7 kB, each one known-answer lemma whose message is a decimal byte list (SHA-384/512 of the 227-byte vector, RFC 4231 cases 6 and 7 with 131-byte keys). Read: only digits, commas, brackets and the lemma name."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "minified:sha2/proofs/Bytes.antt",
+      "reason": "Line 88 (1086 bytes) is one proof step listing the 16 big-endian words of a 128-byte window (get_or (window W 0) i 0 = of_big_endian ...) for rw ... refl. Read: plain proof term, no hidden content."
+    },
+    {
+      "module": "rattle_sha2",
+      "version": "0.0.0-20261221",
+      "finding": "minified:sha2/proofs/Bytes256.antt",
+      "reason": "Line 85 (1130 bytes) is the SHA-256 twin of the Bytes.antt step: the 16 big-endian words of a 64-byte window for rw ... refl. Read: plain proof term, no hidden content."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-2 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22 (GPL-3.0 section 5(a)). Diff checked against upstream 8fe38d3 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-2 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit, the registry-assigned version and the GPL-3.0 licence."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "cap-dialect",
+      "reason": "bench/src/main.rs and bench/src/times.rs, the Rust-dialect benchmark binary //bench (std::time::Instant, std::hint::black_box, and println! of the timings), and bench/rust/src/main.rs, a Cargo project for comparing with the base64 crate that the Bazel build never builds. Not part of the library target @base64_rattle//base64, which is plain #![total] Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "cap-io",
+      "reason": "example/src/main.rt: the #[unconfined] main of the //example binary asserts a few encodings and println!s one line. Not part of the library target @base64_rattle//base64, which does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilbig",
+      "version": "0.1.2",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 8, 127, 145). It is not part of the library target @coilbig//coilbig, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilbig",
+      "version": "0.1.2",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 8, 127, 145). It is not part of the library target @coilbig//coilbig, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilmend",
+      "version": "0.1.2",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 35, 48). It is not part of the library target @coilmend//coilmend, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilmend",
+      "version": "0.1.2",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 35, 48). It is not part of the library target @coilmend//coilmend, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilroute",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 8, 30, 62). It is not part of the library target @coilroute//coilroute, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilroute",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 8, 30, 62). It is not part of the library target @coilroute//coilroute, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_dns",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's tools/diff_oracle (src/main.rt: use std::io at line 6, #[unconfined] fns at lines 166 and 296), a line-oriented oracle binary that upstream's tools/diff_test.py drives against a Python reference. It is not part of the library target @rattle_dns//:rattle_dns, whose crates (name, wire, src) are #![total] with no std IO imports. benches/ is also #[unconfined] (it prints timings) but is not counted as shipped code. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_iter",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream af7cdec and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_iter",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261219\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 24dbc05 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "cap-env",
+      "reason": "cli/src/main.rt: the hangul_cli comparison driver reads its first argument with env::args to pick text or number mode. Not part of the library target @rattle_hangul//hangul, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "cap-io",
+      "reason": "cli/src/main.rt: the hangul_cli comparison driver reads stdin to the end and writes stdout with std::io read/write_all on fds 0 and 1, under the system-call contract in cli/specs/Io.antt. Not part of the library target @rattle_hangul//hangul, which does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "minified:hangul/proofs/Standard.antt",
+      "reason": "Six lines of 1033 bytes (vowels-0-0 to vowels-1-2), each one proof term nesting add_one (consonant_slice i j) k for k = 20 down to 0 over the vowel table. Read: only identifiers, digits and parentheses, no hidden content."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 745f759 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked with bazel mod graph on 2026-12-22: the only new node is rattle_sha3 itself)."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings (sha256-pinned static.rust-lang.org URLs). rules_rust reads toolchain tags only from the root module; checked on 2026-12-22 that a consumer's rust extension generates the same repositories with and without this module, and nothing new is downloaded."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust's own MODULE.bazel already registers, so it adds no toolchain. Checked on 2026-12-22 with --toolchain_resolution_debug: the same Rust toolchain is selected for Rattle's antt and for a consumer's own rust_binary (with the consumer's own rust.toolchain) with and without this module."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, copied from Rattle's own .bazelrc for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in cli/src/main.rt: mod serving (std::io, #[unconfined] serve and main), the sha3cli test driver that tests/*.py feed requests. It is not part of the library target @rattle_sha3//sha3, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "binary:testdata/nist/sha-3bytetestvectors.zip",
+      "reason": "NIST CAVP SHA-3 byte-oriented test vectors (SHA3_*.rsp), byte-identical to the file at csrc.nist.gov (sha256 cd07701a..., checked 2026-12-22) and recorded in testdata/nist/SOURCES.md; read only by upstream's tests."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "binary:testdata/nist/shakebytetestvectors.zip",
+      "reason": "NIST CAVP SHAKE byte-oriented test vectors (SHAKE*.rsp), byte-identical to the file at csrc.nist.gov (sha256 debfebc3..., checked 2026-12-22) and recorded in testdata/nist/SOURCES.md; read only by upstream's tests."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/nist/sha-3bytetestvectors.zip",
+      "reason": "2.8 MB NIST CAVP vector archive, byte-identical to NIST's (see the binary entry); test data only."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "file-large:testdata/nist/shakebytetestvectors.zip",
+      "reason": "2.1 MB NIST CAVP vector archive, byte-identical to NIST's (see the binary entry); test data only."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "minified:fips202/kats/specs/Cavp.antt",
+      "reason": "Five lines of 1.0 to 2.7 kB, each one known-answer theorem 'pub kat-<alg>-<vector> : <alg> [bytes] ... = [bytes]' over CAVP long-message vectors as decimal byte lists. Read: only digits, commas, brackets and the theorem name."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "minified:keccak/proofs/Steps.antt",
+      "reason": "Line 67 (2024 bytes) is one simp step of the theta proof listing lane_bits-rotl of code.column_sum over the 25 lanes a0..a24 with nested bit_xor-lt-two-pow bounds, generated by tools/gen_steps.py. Read: plain proof term, no hidden content."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:docs/SPEC-REVIEW.md",
+      "reason": "Greek rho in the identifier ρ_walk (line 45), the name FIPS 202 gives the rho step's walk; quoted from the twin. Read: no Latin look-alike substitution, it is the step's Greek name."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:fips202/specs/Fips202.antt",
+      "reason": "Identifiers ρ_walk, ρ_Offsets and ρ_offset (lines 114-123) name FIPS 202's rho step with the standard's Greek letter, as the SymCrypt Lean spec it transliterates does. Read: used consistently, no Latin look-alike."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:keccak/proofs/Steps.antt",
+      "reason": "Identifier ι_RC (lines 10 and 83), the iota step's round constants, named with FIPS 202's Greek letter. Read: used consistently, no Latin look-alike."
+    },
+    {
+      "module": "rattle_sha3",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:tools/gen_steps.py",
+      "reason": "The generator of keccak/proofs/Steps.antt emits the identifier ι_RC (lines 53 and 111), FIPS 202's iota round constants. Read: a string it writes into the proof file, no Latin look-alike."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream ea26aec and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked with bazel mod graph on 2026-12-22: the only new node is rattle_x25519 itself)."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings (sha256-pinned static.rust-lang.org URLs). rules_rust reads toolchain tags only from the root module; checked on 2026-12-22 that a consumer's rust extension generates the same repositories with and without this module, and nothing new is downloaded."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust's own MODULE.bazel already registers, so it adds no toolchain. Checked on 2026-12-22 with --toolchain_resolution_debug: the same Rust toolchain is selected for Rattle's antt and for a consumer's own rust_binary (with the consumer's own rust.toolchain) with and without this module."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, copied from Rattle's own .bazelrc for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "The only .rs files are third_party/libcrux/*.rs, unmodified copies of libcrux at ba253df469d8 crates/utils/hacl-rs/src (sha256 of all six checked against cryspen/libcrux on 2026-12-22, and as listed in SOURCES.md) kept as the reference the port started from; no BUILD file references them and nothing compiles them. The library is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_x25519",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in cli/src/main.rt: mod serving (std::io, #[unconfined] #[partial] serve and main), the x25519cli test driver that tests/*.py feed requests. It is not part of the library target @rattle_x25519//x25519, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream d4fc823 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "bench/src/main.rt: the //bench:bench timing driver reads its arguments with env::args (key count and mode). Not part of the library target @bplustree//:bplustree, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "bench/src/main.rt and bench/src/bytes.rt: ten #[unconfined] functions of the //bench:bench timing driver, which println! timings and compare the map with std's BTreeMap. Not part of the library target, which has no #[unconfined] item and does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:bench/BUILD.bazel",
+      "reason": "proved = False on rattle_binary //bench:bench only, the timing driver (its BUILD comment: 'Only this timing driver is unproved. The map it times is the proved library'). The library target @bplustree//:bplustree is built with proofs on."
+    },
+    {
+      "module": "bplustree",
+      "version": "0.0.0-20261222",
+      "finding": "minified:specs/Lib.antt",
+      "reason": "Line 18 (1307 bytes) is one import line of the spec: `from ... use` with about 75 'Name as KName' aliases (Above as KAbove, Below as KBelow, ...). Read: identifiers only, no hidden content."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 95132d5 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "cap-dialect",
+      "reason": "src/document.rs, src/dump.rs and src/tokens.rs are Rust-dialect modules of the library crate (root src/lib.rt), which Rattle checks for memory safety only; src/lib.rs, build.rs and fuzz/fuzz_targets/*.rs are for Cargo builds only. Disclosed in catalog caveats."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "cap-env",
+      "reason": "build.rs only: Cargo's build script reads OUT_DIR with std::env::var. Bazel never runs it, and the library imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "cap-fs",
+      "reason": "build.rs only: Cargo's build script reads src/{html_tables,tokenizer,tree,tree_tables}.rt with std::fs::read_to_string and writes the same text without contract lines to OUT_DIR. Bazel never runs it; the library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream cb4d53c and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "cli/src/{main,bench,many,primitives}.rs, the Rust-dialect //cli:cli driver used by parity/ and bench/. Not part of the ten library crates, which are plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "cli/src/main.rs: the //cli:cli driver reads its arguments with std::env::args. Not part of any library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-geo",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "cli/src/{main,bench,many,primitives}.rs: the //cli:cli driver reads cases from stdin and writes answers to stdout with std::io. Not part of any library crate, none of which imports std::io. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rattle_bytes",
+      "reason": "bazel_dep(rattle_bytes, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator and failure tests only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rattle_cli",
+      "reason": "bazel_dep(rattle_cli, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rattle_parse",
+      "reason": "bazel_dep(rattle_parse, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the dev-only rattle_bytes, rattle_parse and rattle_cli (../rattle-bytes, ../rattle-parse, ../rattle-cli). Bazel ignores overrides in non-root modules, so they have no effect on a consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-local-path:examples/consumer/MODULE.bazel",
+      "reason": "examples/consumer is a separate example module (lease_example) that points rattle_queue at ../rattle-queue with local_path_override; it is not part of this module's build and Bazel never reads it for a consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/queue.rt (#![dialect(Rust)]), the collection module of the library crate, which builds the FIFO on the checked transitions in src/lib.rt; plus simulator/src/main.rt, simulator/protocol/src/lib.rt and scripts/model.rs, the simulator and model, which are not part of the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "simulator/src/main.rt: the simulator reads its arguments with std::env::args_os. Not part of the library target @rattle_queue//:rattle_queue, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "minified:web/traces.js",
+      "reason": "One line (11 kB): globalThis.QUEUE_TRACES = {...}, the recorded native queue decisions (command, accepted, tick, jobs with id/phase/attempt/worker/deadline) that the browser demo replays. Read: plain JSON data, no code."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The library itself, src/*.rs (crate root src/lib.rs, //:rattlejson), is Rust dialect by design (#![forbid(unsafe_code)]), which a Rattle build proves free of undefined behaviour; also cli/, bench/ and fuzz/. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "std::env in cli/src/main.rs (env::var_os(\"NO_COLOR\")) and bench/src/main.rs (env::args for the corpus size). Neither is part of the library target //:rattlejson, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "cli/src/main.rs only: the rattlejson command reads the files it is given and rewrites them atomically (fs::write to a temporary, fs::rename). Not part of the library target. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "src/lib.rs parse_reader, src/reader.rs and src/tree.rs: the streaming Reader is generic over a caller-supplied std::io::Read; the library opens nothing itself. cli/src/main.rs reads stdin and files and writes stdout; fuzz/fuzz_targets/parse.rs feeds the reader. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "text-zero-width:tests/data/JSONTestSuite/test_parsing/n_structure_U+2060_word_joined.json",
+      "reason": "JSONTestSuite case [U+2060] that a parser must refuse; the U+2060 is the point of the test. Git blob 81156a69 identical to nst/JSONTestSuite test_parsing/ (checked 2026-12-22). Test data only."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "text-zero-width:tests/data/JSONTestSuite/test_parsing/n_structure_whitespace_U+2060_word_joiner.json",
+      "reason": "JSONTestSuite case [U+2060] (word joiner is not JSON whitespace) that a parser must refuse. Git blob 81156a69 identical to nst/JSONTestSuite test_parsing/ (checked 2026-12-22). Test data only."
+    },
+    {
+      "module": "rattle_fin",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 7d15993 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220",
+      "finding": "cap-dialect",
+      "reason": "Rust-dialect .rs files: src/inline.rs, linkref.rs, render.rs, table.rs, tables.rs, tree.rs and unicode.rs are modules of the #![total] library crate (src/lib.rt), so the build proves them total like the rest; tools/batch/main.rs and tools/tests_tail.rs are the port's helper program and test template, which Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in tools/batch/main.rs (std::io read_to_end and write_all): the renderer as a batch program that tools/gentests.py ran beside the Go oracle to write the tests. Not built by Bazel and not part of @rattle_mark//:rattle_mark, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_mark.quick and quick_test: the same crate with proofs off, for fast test runs while writing a proof; visibility is //visibility:private and the BUILD comment says nothing may depend on it. The public library rattle_mark keeps proofs on."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220",
+      "finding": "blob:tools/tables/ent_gen.go",
+      "reason": "Generated Go source (\"Code generated by _tools; DO NOT EDIT.\") holding the HTML5 named character references as packed literals: the names in one string, \\x-escaped length indexes, code points and UTF-8 bytes (read: AElig=198, AMP=38, Aacute=193 ...). tools/tables/main.go reads it to write src/tables.rs; Bazel never builds tools/."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "The library crate root src/lib.rt declares #![dialect(Rust)] (and src/main.rt, the native test executable, does too); tests/differential.rs, tests/interop/portable.rs and bench/baselines/roaring.rs are Rust comparison programs Bazel does not build. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "cap-fs",
+      "reason": "bench/rattle.rt: the #[unconfined] benchmark main reads its input file with std::fs::read. Not part of the library target @rattle_roaringbitmap//:rattle_roaringbitmap, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "cap-env",
+      "reason": "bench/rattle.rt: the #[unconfined] benchmark main takes the input path and a repeat factor from std::env::args. Not part of the library target. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "bench/rattle.rt: its main is #[unconfined] (file read, args). Not part of the library target, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.5.0",
+      "finding": "cap-dialect",
+      "reason": "Every library crate root is a .rs file (crates/{check,frame,http,iotest,model,repo}/src/lib.rs, adapters/postgres/src/lib.rs, plus model's database.rs, select.rs, frame's rust_compat.rs and the examples); each crate's verified.rt is plain Rattle. This is how upstream structures the crates (Cargo builds the same sources). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.5.0",
+      "finding": "cap-net",
+      "reason": "crates/repo/src/lib.rs and transaction.rs: pack_repo is a PostgreSQL v3 client; connect() opens std::net::TcpStream to Ipv4Addr::LOCALHOST on the configured port only (read). examples/notes and examples/dispatch are demo services that listen with TcpListener. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.5.0",
+      "finding": "cap-io",
+      "reason": "std::io Read/Write in pack_repo (the PostgreSQL socket), pack_iotest (scripted in-memory streams that implement Read/Write for fault injection) and the examples. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 1a5abb0 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0): a BCR module at the version Rattle's own MODULE.bazel depends on; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, bazel mod graph shows no version change, the only new node being ml_with_rattle."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0): a BCR module at the version Rattle's own MODULE.bazel depends on, so it resolves to the version already in a consumer's graph (bazel mod graph checked on 2026-12-22)."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings (sha256-pinned static.rust-lang.org URLs, x86-64 and aarch64). rules_rust reads toolchain tags only from the root module; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, the same toolchain repositories were generated and nothing new was fetched."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust already registers; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, --toolchain_resolution_debug selected the same Rust toolchain for Rattle's antt and for the consumer's rust_binary."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, as Rattle's own .bazelrc does, for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-genrule:cuda/BUILD.bazel",
+      "reason": "genrule rtcuda_archive_build: /usr/local/cuda/bin/nvcc -O3 -arch=sm_90 on cuda/rtcuda.cu (the repository's own CUDA/cuBLAS shim, read) then ar into librtcuda.a, tagged no-sandbox so nvcc can see the CUDA install. Runs only when a program links rt_tensor; it fetches nothing. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-cc-deps:crates/rt_tensor/BUILD.bazel",
+      "reason": "cc_deps = [\"//cuda:rtcuda\"]: links the CUDA shim (librtcuda.a from the genrule, plus -lcublas -lcudart -lstdc++ from /usr/local/cuda/lib64) into programs that use rt_tensor. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-cc-deps:crates/rt_nn/BUILD.bazel",
+      "reason": "cc_deps = [] on rt_nn_test: it adds no C dependency of its own (rt_tensor's shim comes through rt_tensor)."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-cc-deps:examples/examples.bzl",
+      "reason": "cc_deps = [] on the example binaries the rt_example macro declares; no C dependency of their own."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-cc-deps:examples/mnist_flow/BUILD.bazel",
+      "reason": "cc_deps = [] on the mnist_flow example binaries; no C dependency of their own."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:crates/rt_tensor/BUILD.bazel",
+      "reason": "axioms = [\"rt_tensor\"] on rt_tensor_test: the contracts of the CUDA shim's foreign functions (crates/rt_tensor/src/cuda.rt) are assumed, not proved, which any program using rt_tensor must also accept. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:crates/rt_nn/BUILD.bazel",
+      "reason": "axioms = [\"rt_tensor\"] on rt_nn_test: assumes the CUDA shim's foreign-function contracts, as any program using rt_tensor must. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:examples/examples.bzl",
+      "reason": "axioms = [\"rt_tensor\"] on the example binaries: assumes the CUDA shim's foreign-function contracts, as any program using rt_tensor must. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:crates/rt_tensor/src/cuda.rt",
+      "reason": "unsafe extern \"C\" { safe fn rtc_* } bindings to cuda/rtcuda.cu (device init, malloc/free, upload/download, elementwise ops, cuBLAS gemm): the GPU path of rt_tensor. Their contracts are axioms (see the hatch-axioms entries). Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-proved-false:examples/mnist_flow/BUILD.bazel",
+      "reason": "proved = False on the mnist_flow example binaries only; not part of any library target, which all build with proved = True."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "All four library crate roots are Rust dialect (crates/rt_tensor/src/lib.rt with #![dialect(Rust)], and rt_data, rt_nn, rt_plot with src/lib.rs), as are tools/*_to_rtd. Rattle proves them free of undefined behaviour; the kernels in cpu.rt, ops.rt, shape.rt and rt_nn's graph.rt are plain Rattle with contracts. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-unsafe",
+      "reason": "crates/rt_tensor/src/cuda.rt only: the unsafe extern \"C\" block declaring the CUDA shim's functions. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-fs",
+      "reason": "std::fs::read/write in crates/rt_data (dataset save/load, IDX reader), crates/rt_nn/src/checkpoint.rs (checkpoints), crates/rt_plot/src/canvas.rs (PNG save) and tools/*_to_rtd (converters): an ML library's file IO, on paths its caller gives. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "std::env::args in crates/rt_data/src/cli.rs (an argument helper for the examples) and tools/mnist_to_rtd, tools/text_to_rtd. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "std::io::Result returned by the save/load functions in crates/rt_data/src/lib.rs and crates/rt_plot/src/canvas.rs. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_nn/specs/FloatBwdLinear.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (patch_π, patch_σ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_nn/specs/FloatFwdFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_G, ε_O), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttentionErr.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e, Σ_j, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttentionRowMath.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdExp.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ρe), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdOut.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Nα, Nβ, Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdReal.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Pθφ, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdRow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e, Σ_j, Σ_k, ε_G, θq, φEq), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdScore.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdSoftmax.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/CrossEntropyFwdMath.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hΓ, Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/DerivCompound.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (aσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/ForwardCompound.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (aσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/GemmErr.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_p, βc), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/LayerNormFwdErr.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (sqδ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/LayerNormFwdReal.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ρW), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/LayerNormFwdValues.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_le, ε_r, ε_y, ρW), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/SoftmaxFwdMath.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (IΓ, IΔ, Γpos, Δpos, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/SoftmaxFwdReal.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Eη, IΓ, IΔ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/SoftmaxMath.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/Attention.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e, Σ_i, Σ_j, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/AttentionBwd.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_i, Σ_j, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/AttentionFwd.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e, Σ_j, ε_G, ε_O, ε_W), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/Gemm.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_p), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hπ, hσ, patch_π, patch_σ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow/Glue.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (patch_π, patch_σ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow/Perturb.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hπ, hσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow/ResidualFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_G, ε_O), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow/ResidualMove.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (patch_π, patch_σ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesPermute.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hπ, hσ, pπ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesPermute/Glue.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesPermute/Perturb.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesPermute/ResidualPermute.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/PerturbFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (eρ, hπ, hσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdCausalAttn.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_G, ε_W), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdLinearMove.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hσ, patch_π, patch_σ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdRows.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdRowsAttn.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_i, Σ_j, Σ_m), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdRowsLn.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j, δm, δr), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_G, ε_O, ε_W), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualRows.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/SoftmaxFwd.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/SoftmaxGrad.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/src/cpu.rt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_p), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:docs/PROVING.md",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ, pσ, Σ_a, Σ_c, Σ_e, Σ_i, Σ_j, Σ_k, ...), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares 0.1.0, which upstream has never tagged or released; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream ae24b5f and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit, the registry-assigned version and why upstream's 0.1.0 was not used."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path .rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:avx2/src/lib.rt",
+      "reason": "asm fn chacha20_xor_avx2_8x, _6x and _blocks (lines 12, 26, 40): AVX2 kernels whose bodies are the RattleAssembly programs in avx2/specs/Kernel8x.antt, Kernel6x.antt and Kernel.antt, each discharged by a proof (avx2/proofs/Lib.antt: implements8x, implements6x, implements from the *Proof.antt files), not assumed; no axiom in any .antt file. The x86-64 instruction model is trusted. Disclosed in catalog caveats."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:aead/src/lib.rt",
+      "reason": "asm fn chacha20_poly1305_seal_avx2_8x and _open_avx2_8x (lines 69, 147): the stitched AVX2 ChaCha20 + Poly1305 kernels in avx2/specs/Stitched8x.antt and StitchedOpen8x.antt, discharged by proofs in aead/proofs/Lib.antt (lines 231, 870) against the RattleAssembly model, not assumed; no axiom in any .antt file. Disclosed in catalog caveats."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "cap-unsafe",
+      "reason": "Only the five asm fn kernels in avx2/src/lib.rt and aead/src/lib.rt (see the hatch-ffi entries): no unsafe block, extern or intrinsic anywhere in the Rattle sources. Their machine code is proved against RattleAssembly, which is trusted. Disclosed in catalog caveats."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
     }
   ]
 }

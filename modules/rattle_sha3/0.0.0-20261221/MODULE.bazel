@@ -1,0 +1,45 @@
+"""rattle-sha3: SHA-3 and SHAKE (FIPS 202) in Rattle, ported from SymCrypt."""
+
+# The Rust toolchain settings below are copied from Rattle's rattle/MODULE.bazel, which is
+# Copyright 2026 Anthropic PBC, SPDX-License-Identifier: Apache-2.0 (see NOTICE).
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. rattle_sha3 declares no version upstream, so the
+# registry assigned 0.0.0-20261221 from the committer date (2026-12-21) of the mirrored commit 745f759.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "rattle_sha3", version = "0.0.0-20261221")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
+
+bazel_dep(name = "rules_rust", version = "0.74.0")
+
+# rules_rust reads only the root module's toolchain settings, so this repeats Rattle's
+# (rattle/MODULE.bazel): the nightly that antt's rust-toolchain.toml names.
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2024",
+    extra_exec_rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
+    extra_rustc_flags = [
+        "-Copt-level=3",
+        "-Clink-arg=-fuse-ld=bfd",
+        "-Clink-arg=-Wl,--build-id=sha1",
+    ],
+    rustfmt_version = "nightly/2026-08-15",
+    sha256s = {
+        "2026-08-15/cargo-nightly-x86_64-unknown-linux-gnu.tar.gz": "a00f701da31271c4fd1e1f1beb4a5b1fce24d734a7533cefacb347772ccfcf40",
+        "2026-08-15/clippy-nightly-x86_64-unknown-linux-gnu.tar.gz": "6030fa0c01ab0f6eb45d3be500f1568cb7a59e22b4224421200a5768e2a9220d",
+        "2026-08-15/llvm-tools-nightly-x86_64-unknown-linux-gnu.tar.gz": "de1ee71ba3231e13685acab396cc74dfed4b7c56f57fc2181b2b072db8e5b66c",
+        "2026-08-15/rust-std-nightly-x86_64-unknown-linux-gnu.tar.gz": "a35feec0624e680018e80408fd5dede4d434ba871b436cfe7a23dd6c7e36fbd0",
+        "2026-08-15/rustc-nightly-x86_64-unknown-linux-gnu.tar.gz": "c55dd47911d44fb0f14f4aafcbfed83489e6bb5ca3849adc9a1a8d6cadb2dca0",
+        "2026-08-15/rustfmt-nightly-x86_64-unknown-linux-gnu.tar.gz": "1a8b006754f0966fe3c7a7173f5a2ba599bf2886f3cf9110a4faf2c74302aa9f",
+    },
+    urls = ["https://static.rust-lang.org/dist/{}.tar.gz"],
+    versions = ["nightly/2026-08-15"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")

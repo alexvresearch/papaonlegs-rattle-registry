@@ -1,0 +1,12 @@
+"""RattleJSON: a JSON library written in Rattle."""
+
+module(name = "rattlejson", version = "0.1.0")
+
+bazel_dep(name = "rattle")
+
+# Rattle has no registry yet, so point this at your clone of
+# https://github.com/anthropics/rattle (the `rattle` folder inside it).
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
