@@ -13,9 +13,10 @@ A successful (`200`) `GET` of `/modules/<module>/<version>/source.json` on
 Bazel reads `source.json` when it resolves a module from this registry; the
 tarball it then fetches is on GitHub, which we cannot see. So one download is
 one Bazel resolution of that version through this registry, not one tarball
-fetch. Consumers who point `--registry` at
-`https://raw.githubusercontent.com/papaonlegs/rattle-registry/main` (what the
-top-level README shows) go to GitHub, not to this host, and are not counted.
+fetch. The README and the site tell consumers to use `https://rattle.onle.gs`;
+anyone who points `--registry` at
+`https://raw.githubusercontent.com/papaonlegs/rattle-registry/main` instead
+goes to GitHub, not to this host, and is not counted.
 
 ### What one real consumer build produces
 
