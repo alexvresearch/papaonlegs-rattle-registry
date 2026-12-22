@@ -38,6 +38,13 @@
       "io"
     ]
   },
+  "html5_parser": {
+    "0.0.0-20261220": [
+      "dialect",
+      "fs",
+      "env"
+    ]
+  },
   "rattle_args": {
     "0.1.0": [
       "pure"
