@@ -73,7 +73,11 @@ bazel run //tools/publish:publish -- \
 bazel run //tools/validate:validate -- . --artifacts /tmp/a
 ```
 
-then open a pull request.
+Then add the module to `site/catalog.json` — a description, two to four
+`tags` saying what kind of library it is (the site's front page filters on
+them; reuse existing tags where they fit), and the `proof` mark its source
+declares — and open a pull request. The catalogue's own `_comment` and
+[the add page](https://rattle.onle.gs/add/#catalog) say what each field means.
 
 `publish` takes the artifact as a **local file** rather than downloading it.
 Fetching is [`curdle`](https://github.com/oddurs/curdle)'s job — a formally
@@ -189,7 +193,8 @@ modules/<name>/<version>/source.json       # url + integrity + strip_prefix
 ```
 
 Everything else is tooling and is not part of the registry data: `tools/`,
-`third_party/`, the root `MODULE.bazel` and `.bazelrc`. A consumer fetches only
+`site/` (including `site/catalog.json`, the descriptions and tags the web pages
+are generated from), `third_party/`, the root `MODULE.bazel` and `.bazelrc`. A consumer fetches only
 the paths above.
 
 ## Licence

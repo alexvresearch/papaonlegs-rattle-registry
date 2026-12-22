@@ -8,7 +8,12 @@
     "'proof' is the crate-level claim the module makes about itself, as stated in",
     "its own source. It is not a claim this registry makes on its behalf.",
     "'mirror' means this registry hosts the artifact because upstream publishes no",
-    "release asset; see the mirror release notes for provenance."
+    "release asset; see the mirror release notes for provenance.",
+    "",
+    "'tags' say what kind of library it is, and are what the front page filters",
+    "on. Lowercase letters, digits and hyphens, no spaces; two to four, broadest",
+    "first. Reuse a tag another module already has before inventing a new one,",
+    "so that one kind of library is found under one word."
   ],
   "modules": {
     "rattle_crypto": {
@@ -75,9 +80,10 @@
     "curdle": {
       "description": "A verified curl subset: HTTP/1.1 over TLS 1.3, with a proved redirect driver, CA-bundle loader, chunked decoder and RFC 3986 relative-Location resolver. Fetches over the network without you owning any unproved network code.",
       "tags": [
+        "network",
         "http",
         "tls",
-        "network"
+        "protocol"
       ],
       "proof": "#![never_panics]",
       "licence": "MIT",

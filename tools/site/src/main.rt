@@ -135,6 +135,29 @@ fn listed_versions(bytes: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
+/// A string-array member of a JSON object, in order. Non-string items are
+/// skipped rather than guessed at; a missing member is an empty list.
+fn strings(tree: &Json, name: &str) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    match tree.get(name) {
+        Some(value) => match value {
+            Json::Array(items) => {
+                let mut i: usize = 0;
+                while i < items.len() {
+                    match &items[i] {
+                        Json::String(text) => out.push(owned(text.as_str().as_bytes())),
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+            _ => {}
+        },
+        None => {}
+    }
+    out
+}
+
 #[unconfined]
 fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
     let modules_dir = join(root, "modules");
@@ -182,6 +205,7 @@ fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
         let mut tests: Vec<u8> = Vec::new();
         let mut caveats: Vec<u8> = Vec::new();
         let mut mirror_pin: Vec<u8> = Vec::new();
+        let mut tags: Vec<Vec<u8>> = Vec::new();
         match catalogue {
             Some(ref tree) => match tree.get("modules") {
                 Some(all) => match all.get(name.as_str()) {
@@ -193,6 +217,7 @@ fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
                         tests = member(entry, "tests");
                         caveats = member(entry, "caveats");
                         mirror_pin = member(entry, "mirror_pin");
+                        tags = strings(entry, "tags");
                     }
                     None => {}
                 },
@@ -212,6 +237,7 @@ fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
             mirror_pin: mirror_pin,
             homepage: homepage,
             versions: versions,
+            tags: tags,
         });
         i += 1;
     }
