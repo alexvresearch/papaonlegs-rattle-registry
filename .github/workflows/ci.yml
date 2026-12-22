@@ -34,9 +34,6 @@ permissions:
 # still says who it is (rattle-registry-ci/1), and tools/stats also excludes
 # GitHub Actions' published address ranges, in case a step ever does.
 
-permissions:
-  contents: read
-
 jobs:
   integrity:
     runs-on: ubuntu-latest
