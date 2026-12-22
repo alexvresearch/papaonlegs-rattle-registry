@@ -1,0 +1,18 @@
+"""Boros, a machine learning core written in Rattle.
+
+The `rattle` module is the `rattle/` directory of https://github.com/anthropics/rattle
+(the directory that contains that repository's MODULE.bazel), not the git root.
+`scripts/link-rattle.sh` points `third_party/rattle` at it.
+"""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. boros declares no version upstream, so the
+# registry assigned 0.0.0-20261221 from the committer date (2026-12-21, UTC) of the mirrored commit 09a130a.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "boros", version = "0.0.0-20261221")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "third_party/rattle",
+)
