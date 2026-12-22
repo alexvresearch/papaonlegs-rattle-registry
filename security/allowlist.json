@@ -322,6 +322,18 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "coilroute",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 8, 30, 62). It is not part of the library target @coilroute//coilroute, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilroute",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 8, 30, 62). It is not part of the library target @coilroute//coilroute, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
     }
   ]
 }
