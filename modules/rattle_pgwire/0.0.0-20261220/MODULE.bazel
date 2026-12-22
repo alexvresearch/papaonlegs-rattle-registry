@@ -1,0 +1,14 @@
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. rattle_pgwire declares no version upstream, so the
+# registry assigned 0.0.0-20261220 from the committer date (2026-12-20, UTC) of the mirrored commit e858817.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "rattle_pgwire", version = "0.0.0-20261220")
+
+bazel_dep(name = "rattle")
+
+# The pinned box mounts this workspace at /opt/site and the upstream
+# checkout at /opt/rattle.
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

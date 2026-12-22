@@ -181,6 +181,11 @@
       "io"
     ]
   },
+  "rattle_pgwire": {
+    "0.0.0-20261220": [
+      "io"
+    ]
+  },
   "rattle_process": {
     "0.1.0": [
       "unsafe",
