@@ -18,3 +18,4 @@ The modules this registry serves. Each has a page at
 | [`curdle`](https://github.com/oddurs/curdle) | 0.1.0 | verified HTTP/1.1 + TLS 1.3 client, `#![never_panics]` — **mirrored** |
 | [`exo_http_rt`](https://github.com/bigthonk/exograph/tree/main/rattle/rt/crates/exo_http) | 0.1.0 | verified HTTP/1.1 server transport (RFC 9112 parser, responses, keep-alive) — parse/response/policy `#[total]` — **mirrored**, standalone repack of a monorepo folder |
 | [`coilregex`](https://github.com/iluebbe/coilregex) | 0.1.0 | verified byte regex engine, POSIX leftmost-longest, `#![total]` — **mirrored**, upstream publishes no release asset |
+| [`rattle_dns`](https://github.com/safdafang/rattle-dns) | 0.1.0 | DNS wire format (RFC 1035, AAAA, SRV, EDNS0): zero-allocation names, records and packet validation, loop-free pointers proved, `#![total]` — **mirrored**, upstream publishes no release asset |

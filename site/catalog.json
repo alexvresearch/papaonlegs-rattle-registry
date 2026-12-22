@@ -279,6 +279,25 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_dns": {
+      "description": "DNS wire format (RFC 1035, AAAA, SRV, EDNS0) in plain Rattle (#![total]): zero-allocation name decoding with loop-free compression pointers, header, question and record codecs, and full-packet validation, with bounds and round trips proved in AnTT.",
+      "tags": [
+        "network",
+        "protocol",
+        "dns",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "safdafang/rattle-dns",
+      "tests": "5 #[test] functions; upstream's differential, hostile-packet and fuzz harness vs an independent Python reference (tools/diff_test.py)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "a9a72e0f64651854e1a7357e10a11a995025f038 (main; identical to v0.1.0 except LICENSE, which has the full Apache-2.0 text)",
+      "caveats": "The library target is @rattle_dns//:rattle_dns (the crates are also usable alone as //name:dns_name and //wire:dns_wire). The archive also carries upstream's tools/diff_oracle, a stdin/stdout binary for its differential tests that does IO, and benches/, a benchmark binary that prints timings; neither is part of the library target. The pin is one commit after the v0.1.0 tag, chosen because the tag's LICENSE is abridged; source, MODULE.bazel and version are the same as v0.1.0. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
     }
   }
 }

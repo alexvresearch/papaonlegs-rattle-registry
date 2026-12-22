@@ -322,6 +322,12 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle_dns",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's tools/diff_oracle (src/main.rt: use std::io at line 6, #[unconfined] fns at lines 166 and 296), a line-oriented oracle binary that upstream's tools/diff_test.py drives against a Python reference. It is not part of the library target @rattle_dns//:rattle_dns, whose crates (name, wire, src) are #![total] with no std IO imports. benches/ is also #[unconfined] (it prints timings) but is not counted as shipped code. Disclosed in catalog caveats."
     }
   ]
 }
