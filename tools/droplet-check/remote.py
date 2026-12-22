@@ -12,7 +12,7 @@ Rattle toolchain the droplet already has. It holds no credentials and talks to
 nothing but github.com: the result goes back on stdout, and the local side
 posts it to GitHub.
 
-The bundle is an uncompressed tar of at most four members, each checked by name:
+The bundle is an uncompressed tar of at most five members, each checked by name:
 
   job.json      what to do (see Job below);
   tools.tar.gz  `git archive` of a TRUSTED tree: main, or a pull request from
@@ -22,6 +22,10 @@ The bundle is an uncompressed tar of at most four members, each checked by name:
                 read, never executed;
   main.tar.gz   (owner pull requests whose tools differ from main's) main's
                 tree, so the data is also judged by main's tools for comparison.
+  baseline.tar  (pull requests checked as a merge onto main) main's own data,
+                validated by the same binary, so the local side can tell
+                what the pull request is responsible for from what main
+                already fails. Read like data.tar, never executed.
 
 What runs on untrusted data, and why it is safe to run as root:
 
@@ -356,7 +360,7 @@ def run(bundle_path, want_sha):
     parts = {}
     with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:") as t:
         for m in t.getmembers():
-            if m.isreg() and m.name in ("job.json", "tools.tar.gz", "data.tar", "main.tar.gz"):
+            if m.isreg() and m.name in ("job.json", "tools.tar.gz", "data.tar", "main.tar.gz", "baseline.tar"):
                 parts[m.name] = t.extractfile(m).read()
     job = json.loads(parts["job.json"])
     for name, digest in job["sha256"].items():
@@ -405,6 +409,23 @@ def run(bundle_path, want_sha):
         r = validate(os.path.join(tools["bindir"], "validate"), data, artifacts, upstream)
         r["tools"] = job["tools_label"]
         result["runs"].append(r)
+        if "baseline.tar" in parts:
+            # Main's own data under the same binary: what main already fails.
+            bdata = os.path.join(run_dir, "baseline")
+            try:
+                extract(parts["baseline.tar"], bdata, data_only=True, compressed=False)
+            except (ValueError, tarfile.TarError) as e:
+                result["notes"].append("main's data could not be taken, so nothing is attributed to main: %s" % e)
+                return result
+            bart = fetch_artifacts(bdata, os.path.join(run_dir, "artifacts-baseline"),
+                                   os.path.join(BASE, "cache", "artifacts"))
+            bup = os.path.join(run_dir, "upstream-baseline")
+            bnotes = []
+            bfu = fetch_upstream(tree, bdata, bup, bnotes)
+            b = validate(os.path.join(tools["bindir"], "validate"), bdata, os.path.join(run_dir, "artifacts-baseline"), bup)
+            b["fetch_upstream"] = bfu
+            b["notes"] = bart["notes"] + bnotes
+            result["baseline"] = b
         if main and main["ok"]:
             r = validate(os.path.join(main["bindir"], "validate"), data, artifacts, upstream)
             r["tools"] = "main"
@@ -425,6 +446,12 @@ def run(bundle_path, want_sha):
     finally:
         for r in result["runs"]:
             r["output"] = scrub(r["output"], run_dir + "/data", run_dir)
+        if result.get("baseline"):
+            b = result["baseline"]
+            b["output"] = scrub(b["output"], run_dir + "/baseline", run_dir)
+            if b.get("fetch_upstream"):
+                b["fetch_upstream"]["output"] = scrub(b["fetch_upstream"]["output"], run_dir + "/tree", run_dir)
+            b["notes"] = [scrub(n, run_dir) for n in b.get("notes", [])]
         for k in ("differential", "fetch_upstream"):
             if result.get(k):
                 result[k]["output"] = scrub(result[k]["output"], run_dir + "/tree", run_dir)

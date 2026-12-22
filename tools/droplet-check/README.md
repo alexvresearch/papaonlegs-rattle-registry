@@ -40,8 +40,9 @@ record the SHA in droplet-check.db
 | Revision | Tools built and run | Data checked | Differential |
 |---|---|---|---|
 | push to `main` | that commit's own (main is trusted) | that commit | yes |
-| PR from a fork, or a branch here opened by anyone but the owner | **main's** | the PR head's data paths only | no |
-| PR from a branch of this repository opened by `papaonlegs` | **the PR's own** (so a PR that changes the checker is checked by its own code) | the PR head | yes, and main's tools are also run for comparison when the tools differ |
+| PR from a fork, or a branch here opened by anyone but the owner | **main's** | **a data-level merge onto main** (below) | no |
+| PR from a branch of this repository opened by `papaonlegs`, tools the same as main's | main's (they are the PR's own) | a data-level merge onto main; the owner may also change main's entries | yes |
+| PR from a branch of this repository opened by `papaonlegs`, tools changed | **the PR's own** (so a PR that changes the checker is checked by its own code) | the PR head, as it is | yes, and main's tools are also run for comparison |
 
 The data paths are `modules/`, `bazel_registry.json`, `site/catalog.json` and
 `security/`. They are read from the git object database, not `git archive`d,
@@ -86,15 +87,61 @@ is not running what it claims to.
   retried on the next run.
 * On a failure, or a pass with notes (a conflict with main, tool changes not
   run, refused artifact URLs, a differential mismatch), **one comment per pull
-  request** with the full validator output collapsed. Later revisions edit the
+  request**, grouped as above, with the full validator output collapsed. Later revisions edit the
   same comment; a later clean pass updates it rather than leaving a stale
   failure. Pushes to `main` get a status only.
 * Run-directory paths and anything shaped like an IPv4 address are scrubbed
   from what is posted. Nothing from the stats database is read.
 
-A pull request that **conflicts with main** has no merge result, so its head is
-checked as it is, and the comment says so: entries that main gained since it
-branched are not in it.
+## Data-level merge onto main, and what a pull request is responsible for
+
+A pull request's head can be old: PR #3 branched before
+`security/allowlist.json` existed and before main fixed several catalogue
+entries, so checking its head as it was reported 34 failing lines, about 21
+of them on modules already on main that only failed because the head had none
+of main's fixes. So a pull request checked with main's tools is checked as
+**main's data with its own changes laid over it**:
+
+* The modules it touches are the directories under `modules/` that the diff
+  between its merge base and its head changes. Each changed file there is
+  taken from the head (or removed, if the head removed it); every other file
+  is main's. Files are read from git objects only, plain files only.
+* `site/catalog.json`: main's, with the head's entries for the touched modules
+  laid over it key by key (only entries the head changed since the merge
+  base).
+* `security/allowlist.json` and `security/capabilities.json`: main's, plus the
+  head's new entries for the touched modules. A pull request that is not the
+  owner's **may not** add, change or remove entries of a module it does not
+  touch, nor change or remove main's own entries of a module it does touch,
+  nor remove a `bcr_modules` name, nor change `bazel_registry.json` or any
+  other file under `security/`: each is reported as a problem and not applied.
+  A `bcr_modules` addition is applied, and noted for a maintainer. The owner's
+  pull requests may change any entry; each module whose entries they change
+  counts as touched.
+* This works when a git merge would conflict (`README.md`, or the text of
+  `site/catalog.json`): the comment names the conflicting files and says the
+  conflict has to be resolved, but it does not affect the verdict.
+
+The droplet validates that merged tree with main's tools, and **main's own
+data with the same binary** (`baseline.tar` in the bundle). A failing line is
+the pull request's unless main's own data prints it too, so findings on
+modules it does not touch cannot fail it, and if main itself fails, the
+comment says so separately ("main is failing, not this PR").
+
+The comment groups what is the pull request's by module, as
+
+* **Problems**: integrity and structure, provenance, a mirror pin on no
+  branch or tag, archive and tar tricks, binaries and opaque content, text
+  tricks, build-time execution, claim mismatches, and capabilities or escape
+  hatches gained since the previous version;
+* **Disclosures needed**: `cap-*`, `claim-*-undisclosed`, `hatch-*` and
+  `build-local-path`, each with the exact `security/allowlist.json` entry to
+  paste, its `reason` left for the contributor to write, and a link to
+  SECURITY.md.
+
+and the status says, for example, `3 modules: 0 problems, 12 disclosures
+needed; conflicts with main`. The full validator output stays in the comment,
+collapsed.
 
 ## State
 
@@ -147,10 +194,14 @@ gh api -X POST repos/papaonlegs/rattle-registry/branches/main/protection/require
 python3 -m unittest discover -s tools/droplet-check -v
 ```
 
-Against GitHub responses recorded for pull request #3 (`testdata/`), a fake
-droplet that keeps the bundle it was sent, and a git repository built in the
-test. They show, among other things, that a fork pull request that changes
-`tools/` is shipped main's tools and only plain data files, that each SHA is
+Against GitHub responses recorded for pull request #3 (`testdata/`, with the
+droplet's result for its head checked as it was, `result-pull-3.json`, and
+merged onto main, `result-pull-3-merged.json`), a fake droplet that keeps the
+bundle it was sent, and git repositories built in the tests. They show, among
+other things, that a stale fork that conflicts with main is checked with
+main's allowlist and catalogue and judged on its own three modules only, that
+a fork editing main's allowlist entries is refused, that a fork pull request
+that changes `tools/` is shipped main's tools and only plain data files, that each SHA is
 checked once, that the PR comment is edited rather than reposted, and that an
 unreachable droplet is reported once and retried. `remote.py`'s guards
 (extraction, URL allow-list, homepages, hooks) are tested without a droplet.

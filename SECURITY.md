@@ -27,7 +27,14 @@ The scan covers what that guarantee does not reach:
 
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 `build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan
-unless it is allowlisted.
+unless it is allowlisted. The scan prints each one as `allowed` or
+`unacknowledged`, not as `FAIL`: a finding is something a reviewer has to look
+at, not a verdict that the module is malicious. Many are disclosures (a
+capability, a proof escape hatch, a `local_path_override`) that only need an
+allowlist entry with an honest reason; others (provenance, tar tricks,
+binaries, text tricks, build-time execution, claim mismatches) are problems to
+fix. The `rattle-validate (droplet)` comment on a pull request sorts them that
+way, per module.
 
 ## How it runs
 
@@ -69,7 +76,10 @@ unless it is allowlisted.
   there: `main`'s tools, or a pull request's own tools when it comes from the
   owner's branch. A fork's pull request contributes data only (plain files
   under `modules/`, `bazel_registry.json`, `site/catalog.json` and
-  `security/`), and its changes to `tools/` are not run.
+  `security/`), and its changes to `tools/` are not run. Its data is checked as a merge
+  onto main's: it may change only the modules whose directories it changes,
+  and may only add allowlist entries for those, never change main's; findings
+  that main's own data also has are not counted against it.
 
 ## What it does not check
 
