@@ -322,6 +322,42 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261219\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 24dbc05 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "cap-env",
+      "reason": "cli/src/main.rt: the hangul_cli comparison driver reads its first argument with env::args to pick text or number mode. Not part of the library target @rattle_hangul//hangul, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "cap-io",
+      "reason": "cli/src/main.rt: the hangul_cli comparison driver reads stdin to the end and writes stdout with std::io read/write_all on fds 0 and 1, under the system-call contract in cli/specs/Io.antt. Not part of the library target @rattle_hangul//hangul, which does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_hangul",
+      "version": "0.0.0-20261219",
+      "finding": "minified:hangul/proofs/Standard.antt",
+      "reason": "Six lines of 1033 bytes (vowels-0-0 to vowels-1-2), each one proof term nesting add_one (consonant_slice i j) k for k = 20 down to 0 over the vowel table. Read: only identifiers, digits and parentheses, no hidden content."
     }
   ]
 }

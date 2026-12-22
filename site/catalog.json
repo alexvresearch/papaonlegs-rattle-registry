@@ -287,6 +287,27 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_hangul": {
+      "description": "Korean Hangul text, ported from es-hangul 2.4.0: initial-consonant search, particles (josa), jamo split and compose, Dubeolsik keyboard conversion, reading numbers, standard pronunciation and romanisation, each function proved against a specification. Works on slices of code points (u32).",
+      "tags": [
+        "text",
+        "unicode",
+        "korean"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT; NOTICE carries es-hangul's MIT notice (Viva Republica)",
+      "repo": "kmsk99/rattle-hangul",
+      "tests": "differential vs es-hangul through the cli/ driver; pronunciation proved against a second spec from the Korean Standard Pronunciation rules",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "24dbc054dd801e9e4db41586dd2112556be24c23 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261219, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261219": "MODULE.bazel declares version 0.0.0-20261219, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261219 is a version this registry assigned from the pinned commit's committer date (2026-12-19, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_hangul//hangul is plain #![total] Rattle with no IO. The archive also carries cli/, the comparison driver upstream's scripts feed, which reads its arguments (std::env) and does stdin/stdout IO through std::io, with its system calls under a proved contract; it is not part of the library. Most documentation and comments are in Korean (README-en_us.md is the English README). Its pronunciation follows the official rules where they differ from es-hangul (STANDARDS.md)."
     }
   }
 }
