@@ -274,6 +274,11 @@
       "io"
     ]
   },
+  "rattle_service": {
+    "0.0.0-20261221": [
+      "unsafe"
+    ]
+  },
   "rattle_sha2": {
     "0.0.0-20261221": [
       "dialect",
