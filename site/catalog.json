@@ -720,6 +720,24 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_anvil_suite": {
+      "description": "Five engineering-check crates: tolerance stack-ups in integer SI units (anvil_tolstack), load and layout invariants for one porch solar mount (porch_mount_invariants), binary STL measurement and a manifold audit (datumlock_rt), a digest-bound review and approval gate (rattle_coldgate), and a G-code and .3mf validator for two 3D-printer envelopes (rattle_gcode_guard).",
+      "tags": [
+        "engineering",
+        "geometry",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "davesanvil/rattle-anvil-suite",
+      "tests": "cargo test suites for one-to-one Rust mirrors of each crate (rust/); black-box and web checks (scripts/)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "428e996cde224eb173111eaa6978284094dac53a (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
+      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. There is no single library target: the five crates are @rattle_anvil_suite//crates/anvil-tolstack:anvil_tolstack, @rattle_anvil_suite//crates/porch_mount_invariants, @rattle_anvil_suite//crates/datumlock-rt:datumlock_rt, @rattle_anvil_suite//crates/rattle-coldgate:rattle_coldgate, @rattle_anvil_suite//crates/rattle-gcode-guard:rattle_gcode_guard, each plain #![total] Rattle with no IO. The load figures and site assumptions are upstream's for one specific panel and mount, and upstream says a qualified site check is still needed before permanent installation. The archive also carries rust/, Cargo-built Rust mirrors of each crate with their tests (Rust dialect and not total: their crate roots rust/*/src/lib.rs declare no mark; never compiled by Bazel, not part of the Rattle crates), Python and Node scripts (scripts/) and web pages (web/)."
     }
   }
 }

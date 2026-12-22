@@ -1534,6 +1534,12 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_anvil_suite",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "Only rust/*/src/lib.rs (and rust/*/tests/*.rs), Cargo crates (Cargo.toml and Cargo.lock at the root) that mirror the five Rattle crates one to one for upstream's cargo test parity checks; no BUILD file references them and the Bazel build never compiles them. Read: plain computation, no std IO imports, no unsafe. The Rattle crates under crates/ are #![total]. Disclosed in catalog caveats."
     }
   ]
 }

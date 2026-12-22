@@ -85,6 +85,11 @@
       "io"
     ]
   },
+  "rattle_anvil_suite": {
+    "0.1.0": [
+      "dialect"
+    ]
+  },
   "rattle_args": {
     "0.1.0": [
       "pure"
