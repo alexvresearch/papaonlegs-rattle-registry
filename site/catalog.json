@@ -720,6 +720,22 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_cli": {
+      "description": "Coachwhip: command-line arguments from one small schema: short flags, bundled short options, long options with = or a separate value, -- and positional operands, with errors that say which word or schema entry failed.",
+      "tags": [
+        "cli",
+        "parsing"
+      ],
+      "licence": "MIT",
+      "repo": "MacHatter1/rattle-cli",
+      "tests": "the token grammar in src/lib.rt proved; traversal covered by tests/portable.py, tests/label.py and browser tests",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "5ae3c446ad318c09bda658a854c50c3a27439d66 (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
+      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. Part of the library is Rust dialect: src/parser.rt (#![dialect(Rust)]) does schema validation, traversal and result assembly, and is tested, not proved; only the token grammar in src/lib.rt (three #[total] functions) is proved. The crate declares no crate-level mark. The library does no IO: it parses a slice of words that the caller supplies. The archive also carries upstream's browser demo (index.html, web/, test/*.cjs, package.json), docs/ images, scripts/*.py and examples/; none is part of the library. examples/consumer/MODULE.bazel has a local_path_override to a sibling checkout, which matters only when that example is built as its own root module."
     }
   }
 }

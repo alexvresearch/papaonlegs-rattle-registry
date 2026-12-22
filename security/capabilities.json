@@ -90,6 +90,11 @@
       "pure"
     ]
   },
+  "rattle_cli": {
+    "0.1.0": [
+      "dialect"
+    ]
+  },
   "rattle_crypto": {
     "0.1.0": [
       "dialect"

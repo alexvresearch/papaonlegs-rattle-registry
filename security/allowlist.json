@@ -1534,6 +1534,18 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_cli",
+      "version": "0.1.0",
+      "finding": "build-local-path:examples/consumer/MODULE.bazel",
+      "reason": "local_path_override(rattle_cli, ../rattle-cli) in the example consumer's own MODULE.bazel, used only when examples/consumer is built as a root module from a sibling checkout. Not read when rattle_cli is a dependency."
+    },
+    {
+      "module": "rattle_cli",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/parser.rt (#![dialect(Rust)]) is part of the library @rattle_cli//:rattle_cli: schema validation, word traversal and result assembly over caller-supplied &[&str]/&[String]; read in full, it has no unsafe, no extern and no std IO import. tests/src/main.rt and examples/*/src/main.rt are Rust-dialect binaries outside the library. Disclosed in catalog caveats."
     }
   ]
 }
