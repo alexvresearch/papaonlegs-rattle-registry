@@ -1,6 +1,7 @@
 //! Cases for the stats half of `site_render`: counting, ordering, and every
 //! page with no, partial and odd stats, read from real SQLite files through
-//! the same `site_render::db::load` the site generator uses.
+//! the same `site_render::db::load` the site generator uses; and the mirror
+//! wording, for an unmodified and a patched mirror.
 //!
 //!     python3 tools/stats/testdata/make_render_fixtures.py /tmp/fx
 //!     bazel run //tools/render/tests:cases -- /tmp/fx
@@ -23,7 +24,10 @@ use site_render::stats::{
     no_facts, order, row_downloads, sort_nav, sparkline, stats_block, stats_for,
     stats_note, version_downloads,
 };
-use site_render::{Mod, Version, index_rows, index_rows_by, version_rows};
+use site_render::{
+    Mod, Version, badges, facts, index_rows, index_rows_by, mirror_note, release_notes_url,
+    version_rows,
+};
 
 // ---- helpers -------------------------------------------------------------------
 
@@ -114,6 +118,7 @@ fn module(name: &str, vs: &[&str], mirror: bool, f: &Facts) -> Mod {
         tests: Vec::new(),
         caveats: Vec::new(),
         mirror_pin: if mirror { bytes("v1") } else { Vec::new() },
+        mirror_patch: Vec::new(),
         homepage: Vec::new(),
         versions: versions,
         tags: Vec::new(),
@@ -334,12 +339,85 @@ fn pure_cases(r: &mut Run) {
     let xs = stats_for(&e, "x".as_bytes(), &versions(&["1"]));
     let xm = Mod {
         name: bytes("x"), description: Vec::new(), proof: Vec::new(), licence: Vec::new(), repo: Vec::new(),
-        tests: Vec::new(), caveats: Vec::new(), mirror_pin: Vec::new(), homepage: Vec::new(),
+        tests: Vec::new(), caveats: Vec::new(), mirror_pin: Vec::new(), mirror_patch: Vec::new(), homepage: Vec::new(),
         versions: versions(&["1"]), tags: Vec::new(), stats: xs,
     };
     let block = stats_block(&xm);
     r.check(!has(block.as_slice(), "<b>"), "a hostile country code is escaped");
     r.check(has(block.as_slice(), "&lt;b&gt;"), "and shown escaped");
+
+    mirror_cases(r);
+}
+
+/// A mirror at `pin`, whose one version is the release asset `url`, with the
+/// catalogue's `mirror_patch` text `patch` (empty: unmodified).
+fn mirror(name: &str, pin: &str, url: &str, patch: &str) -> Mod {
+    let mut vs: Vec<Version> = Vec::new();
+    let mut prefix = bytes(name);
+    prefix.extend_from_slice(b"-0.1.0");
+    vs.push(Version { version: bytes("0.1.0"), url: bytes(url), integrity: bytes("sha256-x"), strip_prefix: prefix, caps: Vec::new() });
+    let f = no_facts();
+    let stats = stats_for(&f, name.as_bytes(), &vs);
+    Mod {
+        name: bytes(name), description: bytes("A module."), proof: bytes("#![total]"), licence: bytes("Apache-2.0"),
+        repo: bytes("example/upstream"), tests: Vec::new(), caveats: Vec::new(), mirror_pin: bytes(pin),
+        mirror_patch: bytes(patch), homepage: Vec::new(), versions: vs, tags: Vec::new(), stats: stats,
+    }
+}
+
+fn mirror_cases(r: &mut Run) {
+    let asset = "https://github.com/papaonlegs/rattle-registry/releases/download/mirror-2026.12.22/fx_patched-0.1.0.tar.gz";
+
+    r.section("pure: an unmodified mirror");
+    let plain = mirror("fx_plain", "5699f986b129d503f6bdb610dc2fe2850ac99053", asset, "");
+    let note = mirror_note(&plain);
+    let page = facts(&plain);
+    r.check(has(note.as_slice(), "It is an unmodified repack of <code>5699f986b129d503f6bdb610dc2fe2850ac99053</code>, licence and notices intact."), "says unmodified, with the pin");
+    r.check(!has(note.as_slice(), "modified repack"), "does not say modified");
+    r.check(!has(note.as_slice(), "MIRROR.patch"), "no MIRROR.patch");
+    r.check(!has(note.as_slice(), "<a "), "no link");
+    r.check(!has(note.as_slice(), "<p"), "one plain sentence run, as before");
+    r.check(has(page.as_slice(), "<dt>Mirrored</dt>"), "the facts list has the Mirrored entry");
+    r.check(has(badges(&plain).as_slice(), ">mirrored<"), "still badged mirrored");
+    let blank = mirror("fx_blank", "v1", asset, " \n\t");
+    r.check(has(mirror_note(&blank).as_slice(), "unmodified repack"), "a blank mirror_patch is no patch");
+
+    r.section("pure: a patched mirror");
+    let patched = mirror("fx_patched", "814532774a27b2a352b0b5467f7a15168a7f0cc6 (a <monorepo> folder)", asset,
+                         "Upstream's differential tests are removed & a MODULE.bazel is added.");
+    let note = mirror_note(&patched);
+    let page = facts(&patched);
+    r.check(has(note.as_slice(), "It is a <strong>modified repack</strong> of <code>814532774a27b2a352b0b5467f7a15168a7f0cc6 (a &lt;monorepo&gt; folder)</code>"), "says modified repack, with the pin escaped");
+    r.check(!has(note.as_slice(), "unmodified"), "never says unmodified");
+    r.check(has(note.as_slice(), "<strong>What changed:</strong> Upstream&#39;s differential tests are removed &amp; a MODULE.bazel is added."), "shows what changed, escaped");
+    r.check(has(note.as_slice(), "<code>fx_patched-0.1.0/MIRROR.patch</code>"), "names MIRROR.patch at its path inside the archive");
+    let mut archive = bytes("inside <a href=\"");
+    archive.extend_from_slice(asset.as_bytes());
+    archive.extend_from_slice(b"\">the archive</a>");
+    r.check(matches_anywhere(note.as_slice(), archive.as_slice()), "links the archive that carries MIRROR.patch");
+    r.check(has(note.as_slice(), "<a href=\"https://github.com/papaonlegs/rattle-registry/releases/tag/mirror-2026.12.22\">mirror release notes</a>"), "links the mirror release notes");
+    r.eq(count(note.as_slice(), "<p"), count(note.as_slice(), "</p>"), "paragraphs balanced");
+    r.check(earlier(page.as_slice(), "<dt>Mirrored</dt>", "MIRROR.patch"), "inside the Mirrored entry of the facts");
+    let elsewhere = mirror("fx_elsewhere", "v1", "https://example.invalid/fx.tar.gz", "One line changed.");
+    let en = mirror_note(&elsewhere);
+    r.check(has(en.as_slice(), "MIRROR.patch</code>, inside <a href=\"https://example.invalid/fx.tar.gz\">the archive</a>. A mirror"), "not a GitHub release: archive link only");
+    r.check(!has(en.as_slice(), "release notes"), "and no release-notes link");
+
+    r.section("pure: release notes URL");
+    r.check(same(release_notes_url(asset.as_bytes()).as_slice(), "https://github.com/papaonlegs/rattle-registry/releases/tag/mirror-2026.12.22"), "a release asset maps to its tag page");
+    r.check(release_notes_url("https://github.com/o/r/archive/refs/tags/v1.tar.gz".as_bytes()).len() == 0, "an archive URL is not a release");
+    r.check(release_notes_url("https://github.com/o/r/releases/download//f.tar.gz".as_bytes()).len() == 0, "an empty tag is refused");
+    r.check(release_notes_url("http://github.com/o/r/releases/download/t/f".as_bytes()).len() == 0, "plain http is refused");
+    r.check(release_notes_url("https://github.com/o/r/releases/download/t/f/g".as_bytes()).len() == 0, "an extra segment is refused");
+}
+
+fn matches_anywhere(hay: &[u8], needle: &[u8]) -> bool {
+    for i in 0..hay.len() {
+        if matches_at(hay, i, needle) {
+            return true;
+        }
+    }
+    false
 }
 
 // ---- database cases ----------------------------------------------------------------

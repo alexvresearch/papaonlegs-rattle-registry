@@ -49,6 +49,11 @@ pub struct Mod {
     /// Non-empty when this registry hosts the artifact because upstream
     /// publishes none; the value is the upstream commit or tag it was cut from.
     pub mirror_pin: Vec<u8>,
+    /// For a mirror, what it changed from its pin, from the catalogue's
+    /// `mirror_patch`; the archive carries the full diff as `MIRROR.patch`.
+    /// Empty (or blank) for a mirror that is an unmodified repack, which the
+    /// scan checks against the archive and its pin.
+    pub mirror_patch: Vec<u8>,
     pub homepage: Vec<u8>,
     pub versions: Vec<Version>,
     /// What kind of library it is (`crypto`, `parsing`, `storage`, ...), from
@@ -455,13 +460,113 @@ pub fn facts(m: &Mod) -> Vec<u8> {
     fact(&mut out, "Tested by".as_bytes(), escape(m.tests.as_slice()).as_slice());
 
     if m.mirror_pin.len() > 0 {
-        let mut mirror: Vec<u8> = Vec::new();
-        put(&mut mirror, "This registry hosts the artifact, because upstream publishes no release asset. It is an unmodified repack of <code>".as_bytes());
-        put(&mut mirror, escape(m.mirror_pin.as_slice()).as_slice());
-        put(&mut mirror, "</code>, licence and notices intact. A mirror is not an endorsement by the author.".as_bytes());
-        fact(&mut out, "Mirrored".as_bytes(), mirror.as_slice());
+        fact(&mut out, "Mirrored".as_bytes(), mirror_note(m).as_slice());
     }
 
+    out
+}
+
+/// Whether the catalogue says this mirror changed anything. Blank text does
+/// not count, as in the scan's `declares_patch`.
+pub fn is_patched(m: &Mod) -> bool {
+    let mut seen: bool = false;
+    for &c in m.mirror_patch.iter() {
+        if c != b' ' && c != b'\t' && c != b'\n' && c != b'\r' {
+            seen = true;
+        }
+    }
+    seen
+}
+
+/// The release page for a GitHub release asset URL,
+/// `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` to
+/// `https://github.com/<owner>/<repo>/releases/tag/<tag>`; empty for any other
+/// shape. A mirror's release notes say what each overlay changed and why.
+pub fn release_notes_url(asset: &[u8]) -> Vec<u8> {
+    let mut segs: Vec<Vec<u8>> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    for &c in asset.iter() {
+        if c == b'/' {
+            segs.push(cur);
+            cur = Vec::new();
+        } else {
+            cur.push(c);
+        }
+    }
+    segs.push(cur);
+    let mut out: Vec<u8> = Vec::new();
+    if segs.len() != 9 {
+        return out;
+    }
+    let shape = seg_is(&segs, 0, "https:")
+        && seg_is(&segs, 1, "")
+        && seg_is(&segs, 2, "github.com")
+        && seg_is(&segs, 5, "releases")
+        && seg_is(&segs, 6, "download");
+    let (owner, repo, tag) = match (segs.get(3), segs.get(4), segs.get(7)) {
+        (Some(o), Some(r), Some(t)) => (o, r, t),
+        _ => return out,
+    };
+    if !shape || owner.len() == 0 || repo.len() == 0 || tag.len() == 0 {
+        return out;
+    }
+    put(&mut out, "https://github.com/".as_bytes());
+    put(&mut out, owner.as_slice());
+    out.push(b'/');
+    put(&mut out, repo.as_slice());
+    put(&mut out, "/releases/tag/".as_bytes());
+    put(&mut out, tag.as_slice());
+    out
+}
+
+fn seg_is(segs: &Vec<Vec<u8>>, k: usize, want: &str) -> bool {
+    match segs.get(k) {
+        Some(seg) => same(seg.as_slice(), want.as_bytes()),
+        None => false,
+    }
+}
+
+/// The "Mirrored" fact. An unmodified mirror says so. A modified one says it
+/// is modified, says briefly what changed (the catalogue's `mirror_patch`),
+/// and points to the full diff: `MIRROR.patch` at the root of the newest
+/// version's archive, which is a release asset and so cannot be linked file by
+/// file, and the mirror release's notes, which describe each change.
+pub fn mirror_note(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let hosts = "This registry hosts the artifact, because upstream publishes no release asset. ";
+    if !is_patched(m) {
+        put(&mut out, hosts.as_bytes());
+        put(&mut out, "It is an unmodified repack of <code>".as_bytes());
+        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, "</code>, licence and notices intact. A mirror is not an endorsement by the author.".as_bytes());
+        return out;
+    }
+    put(&mut out, "<p>".as_bytes());
+    put(&mut out, hosts.as_bytes());
+    put(&mut out, "It is a <strong>modified repack</strong> of <code>".as_bytes());
+    put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+    put(&mut out, "</code>, licence and notices intact.</p>\n    <p class=\"mirror-changes\"><strong>What changed:</strong> ".as_bytes());
+    put(&mut out, escape(m.mirror_patch.as_slice()).as_slice());
+    put(&mut out, "</p>\n    <p>The full diff is <code>".as_bytes());
+    match m.versions.last() {
+        Some(v) => {
+            if v.strip_prefix.len() > 0 {
+                put(&mut out, escape(v.strip_prefix.as_slice()).as_slice());
+                out.push(b'/');
+            }
+            put(&mut out, "MIRROR.patch</code>, inside <a href=\"".as_bytes());
+            put(&mut out, escape(v.url.as_slice()).as_slice());
+            put(&mut out, "\">the archive</a>".as_bytes());
+            let notes = release_notes_url(v.url.as_slice());
+            if notes.len() > 0 {
+                put(&mut out, "; the <a href=\"".as_bytes());
+                put(&mut out, escape(notes.as_slice()).as_slice());
+                put(&mut out, "\">mirror release notes</a> describe each change".as_bytes());
+            }
+        }
+        None => put(&mut out, "MIRROR.patch</code>, inside the archive".as_bytes()),
+    }
+    put(&mut out, ". A mirror is not an endorsement by the author.</p>".as_bytes());
     out
 }
 
