@@ -55,6 +55,9 @@ git_override(
 | [`rattle_journal`](https://github.com/papaonlegs/rattle-journal) | 0.1.0 | durable append-only journal: framing, CRC-32C, torn-tail recovery, atomic snapshots — pure half `#![total]` |
 | [`coilson`](https://github.com/iluebbe/coilson) | 0.1.2 | verified JSON (RFC 8259), `#![total]` — **mirrored**, upstream publishes no release asset |
 | [`curdle`](https://github.com/oddurs/curdle) | 0.1.0 | verified HTTP/1.1 + TLS 1.3 client, `#![never_panics]` — **mirrored** |
+| [`rattle_dataframe`](https://github.com/alexvresearch/rattle-dataframe) | 0.1.1 | DataFrames with CSV, JSONL, Arrow IPC, Parquet, lazy queries, joins and time windows — selected ops proved, codecs/lazy `--unproved` |
+| [`rattle_parallel`](https://github.com/alexvresearch/rattle-parallel) | 0.1.0 | Rayon-style parallel collections, reductions, search and stable sorting — `layout` and `gather` proved, `parallel` target `proved = False` |
+| [`rattle_machine_learning`](https://github.com/alexvresearch/rattle-machine-learning) | 0.1.0 | Classical ML (linear, ridge, k-NN, trees, forests, k-means, pipelines, persistence) — `holdout` `#![total]`, `learning` target `proved = False` |
 
 ## Publish a version
 

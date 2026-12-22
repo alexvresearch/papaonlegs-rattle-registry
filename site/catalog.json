@@ -105,6 +105,55 @@
         "std"
       ],
       "caveats": "The IO half cannot be #[total] — Rattle excludes IO from that mark — so it rests on the kernel honouring fsync. Nothing here is a crash-consistency theorem."
+    },
+    "rattle_dataframe": {
+      "description": "Typed DataFrame<T> and nullable columnar RecordBatch library with CSV, JSON Lines, Arrow IPC and Parquet I/O, lazy queries, joins, time windows and grouped statistics.",
+      "tags": [
+        "dataframe",
+        "csv",
+        "parquet",
+        "arrow"
+      ],
+      "proof": "partial",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-dataframe",
+      "tests": "81 native test programs, 83 API/guide examples, PyArrow interop",
+      "deps": [
+        "std"
+      ],
+      "caveats": "AnTT proves row access, select/filter_map/try_select, filter, left_join, partition_by_key, generic group_sum, rolling window positioning and Arrow/Parquet/LZ4 cursor reads. Codecs, lazy execution, specialized group_sum_i64 and examples run with --unproved."
+    },
+    "rattle_parallel": {
+      "description": "Rayon-style data-parallel collections on a reusable CPU worker pool with ordered filter/map pipelines, reductions, scans, search, nested joins and stable sorting.",
+      "tags": [
+        "parallel",
+        "collections",
+        "sorting"
+      ],
+      "proof": "partial",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-parallel",
+      "tests": "runtime suites vs sequential references + Rayon benchmarks",
+      "deps": [
+        "std"
+      ],
+      "caveats": "AnTT proves layout (bounds, search_stop, reverse_index) and gather (flatten, flatten_into). The public parallel target uses proved = False."
+    },
+    "rattle_machine_learning": {
+      "description": "Classical machine learning with scikit-learn-style workflows: preprocessing, mixed columns, linear and ridge regression, k-NN, trees, random forests, k-means, cross-validation and model persistence.",
+      "tags": [
+        "ml",
+        "statistics",
+        "data"
+      ],
+      "proof": "partial",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-machine-learning",
+      "tests": "runtime suites + numerical comparisons against scikit-learn 1.8.0",
+      "deps": [
+        "std"
+      ],
+      "caveats": "AnTT checks 23 postconditions in the #![total] holdout sub-crate (train_index, fold_bounds, fold_for_row). The public learning target uses proved = False."
     }
   }
 }

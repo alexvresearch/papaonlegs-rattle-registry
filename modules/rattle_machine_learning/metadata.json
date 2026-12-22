@@ -1,0 +1,16 @@
+{
+    "homepage": "https://github.com/alexvresearch/rattle-machine-learning",
+    "maintainers": [
+        {
+            "name": "alexvresearch",
+            "github": "alexvresearch"
+        }
+    ],
+    "repository": [
+        "github:alexvresearch/rattle-machine-learning"
+    ],
+    "versions": [
+        "0.1.0"
+    ],
+    "yanked_versions": {}
+}

@@ -1,0 +1,16 @@
+{
+    "homepage": "https://github.com/alexvresearch/rattle-parallel",
+    "maintainers": [
+        {
+            "name": "alexvresearch",
+            "github": "alexvresearch"
+        }
+    ],
+    "repository": [
+        "github:alexvresearch/rattle-parallel"
+    ],
+    "versions": [
+        "0.1.0"
+    ],
+    "yanked_versions": {}
+}

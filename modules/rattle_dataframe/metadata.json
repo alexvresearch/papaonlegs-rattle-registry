@@ -1,0 +1,16 @@
+{
+    "homepage": "https://github.com/alexvresearch/rattle-dataframe",
+    "maintainers": [
+        {
+            "name": "alexvresearch",
+            "github": "alexvresearch"
+        }
+    ],
+    "repository": [
+        "github:alexvresearch/rattle-dataframe"
+    ],
+    "versions": [
+        "0.1.1"
+    ],
+    "yanked_versions": {}
+}
