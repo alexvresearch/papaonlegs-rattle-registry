@@ -17,6 +17,12 @@
       "io"
     ]
   },
+  "coilcsv": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
   "coilmend": {
     "0.1.2": [
       "dialect",
