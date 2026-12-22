@@ -179,6 +179,18 @@
       "rattle_message": "site/catalog.json is missing, not valid JSON, or has no modules object"
     },
     {
+      "id": "mirror-patch-form",
+      "checks": "a module's mirror_patch in site/catalog.json is an object from version to text (the old single string is refused)",
+      "fixture": "tools/check/testdata:mirror-patch-form",
+      "rattle_message": "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version"
+    },
+    {
+      "id": "mirror-patch-version",
+      "checks": "every mirror_patch key is a version metadata.json lists",
+      "fixture": "tools/check/testdata:mirror-patch-version",
+      "rattle_message": ": mirror_patch in site/catalog.json names a version metadata.json does not list\n"
+    },
+    {
       "id": "scan-rules",
       "checks": "every artifact passes every scan rule below, or the finding is allowlisted",
       "fixture": "tools/check/testdata:scan-rules"
@@ -231,6 +243,9 @@
     "cap-unsafe",
     "claim-dialect-undisclosed",
     "claim-io-undisclosed",
+    "claim-mirror-differs-undeclared",
+    "claim-mirror-patch-missing",
+    "claim-mirror-patch-undeclared:",
     "claim-root-mark",
     "claim-unsafe-undisclosed",
     "file-large",

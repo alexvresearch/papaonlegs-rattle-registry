@@ -845,6 +845,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     if not readers_agree(tar, members):
         v.findings.add("tar-reader-disagree")
     lib_roots = []
+    patch_file = False  # a regular file <prefix>/MIRROR.patch
     pre = prefix.encode()
     for m in members:
         name = m["name"]
@@ -874,6 +875,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             v.findings.add("tar-setuid:" + rs)
         if kind not in (0, ord("0"), ord("7")):
             continue
+        if name.startswith(pre + b"/") and rel == b"MIRROR.patch":
+            patch_file = True
         data = m["data"]
         if m["mode"] & 0o111 and not data.startswith(b"#!"):
             v.findings.add("tar-exec-nonscript:" + rs)
@@ -938,6 +941,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         v.findings.add("cap-" + c)
     if catalog_entry is not None:
         claim_checks(v, catalog_entry, lib_roots)
+        mirror_checks(v, catalog_entry, patch_file)
 
 
 def says_io(caveats):
@@ -972,6 +976,31 @@ def claim_checks(v, entry, lib_roots):
         v.findings.add("claim-unsafe-undisclosed")
     if "dialect" in v.caps and "dialect" not in caveats:
         v.findings.add("claim-dialect-undisclosed")
+
+
+def declares_patch(entry):
+    """A non-blank `mirror_patch` (lib.rt `declares_patch`)."""
+    return len(entry.get("mirror_patch", "").encode().strip(b" \t\n\r")) > 0
+
+
+def mirror_checks(v, entry, patch_file):
+    """`mirror_patch` against the archive (lib.rt `mirror_checks`)."""
+    if not entry.get("mirror"):
+        return
+    declared = declares_patch(entry)
+    if not declared and patch_file:
+        v.findings.add("claim-mirror-patch-undeclared:MIRROR.patch")
+    if declared and not patch_file:
+        v.findings.add("claim-mirror-patch-missing")
+
+
+def mirror_provenance(entry, found):
+    """lib.rt `mirror_provenance`: an unmodified mirror that differs from its pin."""
+    if entry is None or not entry.get("mirror") or declares_patch(entry):
+        return set()
+    if any(f.startswith("provenance-") and f != "provenance-unavailable" for f in found):
+        return {"claim-mirror-differs-undeclared"}
+    return set()
 
 
 def diff_versions(versions):
@@ -1018,7 +1047,7 @@ def provenance(ours_tar, prefix, upstream_tar, upstream_prefix):
     return found
 
 
-def add_provenance(v, raw, prefix, upstream):
+def add_provenance(v, raw, prefix, upstream, entry=None):
     base = "%s/%s@%s" % (upstream, v.module, v.version)
     up = compat_read(base + ".tar")
     up_prefix = compat_read(base + ".prefix")
@@ -1028,7 +1057,10 @@ def add_provenance(v, raw, prefix, upstream):
     ours = compat.gunzip(raw)
     if ours is None:
         return
-    v.findings.update(provenance(ours, prefix.encode(), up, up_prefix.rstrip(b"\n\r ")))
+    found = provenance(ours, prefix.encode(), up, up_prefix.rstrip(b"\n\r "))
+    v.findings.update(found)
+    # A mirror the catalogue calls unmodified must match its pin.
+    v.findings.update(mirror_provenance(entry, found))
 
 
 # ---------------------------------------------------------------------------
@@ -1071,15 +1103,22 @@ def parse_allowlist(data):
     return keys, bcr, malformed, True
 
 
-def catalog_claim(catalog, module):
-    """The catalogue entry as catalog_claim reads it, or None."""
+def catalog_claim(catalog, module, version):
+    """The catalogue entry as catalog_claim reads it for `version`, or None."""
     mods = catalog.get("modules") if isinstance(catalog, dict) else None
     if not isinstance(mods, dict) or module not in mods:
         return None
     entry = mods[module]
     if not isinstance(entry, dict):
         entry = {}
-    return {k: entry[k] if isinstance(entry.get(k), str) else "" for k in ("proof", "caveats")}
+    claim = {k: entry[k] if isinstance(entry.get(k), str) else "" for k in ("proof", "caveats")}
+    claim["mirror"] = entry.get("mirror") is True
+    # Keyed by version; any other shape reads as no patch (tools/validate
+    # fails it structurally).
+    patches = entry.get("mirror_patch")
+    patch = patches.get(version) if isinstance(patches, dict) else None
+    claim["mirror_patch"] = patch if isinstance(patch, str) else ""
+    return claim
 
 
 def jobs_for(root, artifacts):
@@ -1107,6 +1146,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     for module, version, prefix, path in jobs:
         v = Version(module, version)
         raw = compat_read(path)
+        claim = catalog_claim(catalog, module, version)
         if raw is None:
             v.findings.add("artifact-missing")
         else:
@@ -1114,9 +1154,9 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
             if tar is None:
                 v.findings.add("artifact-not-gzip")
             else:
-                scan_archive(v, tar, prefix, catalog_claim(catalog, module), set(known), bcr)
+                scan_archive(v, tar, prefix, claim, set(known), bcr)
             if upstream is not None:
-                add_provenance(v, raw, prefix, upstream)
+                add_provenance(v, raw, prefix, upstream, claim)
         by_module.setdefault(module, []).append(v)
         order.append(v)
 

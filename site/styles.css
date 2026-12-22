@@ -336,6 +336,8 @@ dl.facts dd {
   font-size: 0.95rem;
   overflow-wrap: anywhere;
 }
+dl.facts dd p { margin: 0 0 0.4rem; }
+dl.facts dd p:last-child { margin-bottom: 0; }
 
 .integrity {
   font-family: "SF Mono", Menlo, Consolas, monospace;

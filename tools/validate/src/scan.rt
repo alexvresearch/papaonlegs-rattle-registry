@@ -20,7 +20,8 @@ use std::vec::Vec;
 
 use registry_scan::{
     Claim, Scan, allow_key, as_text, cap_labels, catalog_claim, contains, diff_findings, failed,
-    merged, order, parse_allowlist, predecessor, provenance, scan_artifact, verdict,
+    merged, mirror_provenance, order, parse_allowlist, predecessor, provenance,
+    scan_artifact, verdict,
 };
 
 /// What the shell was asked to scan.
@@ -138,7 +139,7 @@ pub fn run(
     let mut mods: Vec<Vec<u8>> = Vec::new();
     let mut vers: Vec<Vec<u8>> = Vec::new();
     for job in jobs.iter() {
-        let claim: Option<Claim> = catalog_claim(catalog.as_slice(), job.module.as_str());
+        let claim: Option<Claim> = catalog_claim(catalog.as_slice(), job.module.as_str(), job.version.as_str());
         let scan = match read_or_empty(job.path.as_str()) {
             Some(bytes) => {
                 let mut s = scan_artifact(
@@ -149,7 +150,7 @@ pub fn run(
                     &allow.bcr,
                 );
                 match upstream {
-                    Some(dir) => add_provenance(&mut s, bytes.as_slice(), job, dir.as_str()),
+                    Some(dir) => add_provenance(&mut s, bytes.as_slice(), job, dir.as_str(), &claim),
                     None => {}
                 }
                 s
@@ -287,7 +288,7 @@ pub fn run(
 /// asking for provenance and silently not checking it would be a PASS that
 /// vouches for something nobody looked at.
 #[unconfined]
-fn add_provenance(scan: &mut Scan, archive_gz: &[u8], job: &Job, dir: &str) {
+fn add_provenance(scan: &mut Scan, archive_gz: &[u8], job: &Job, dir: &str, claim: &Option<Claim>) {
     let mut base = String::from(dir);
     base.push_str("/");
     base.push_str(job.module.as_str());
@@ -312,6 +313,10 @@ fn add_provenance(scan: &mut Scan, archive_gz: &[u8], job: &Job, dir: &str) {
                 trimmed(pre.as_slice()).as_bytes(),
             );
             for f in found.iter() {
+                registry_scan::insert(&mut scan.findings, f.as_slice());
+            }
+            // A mirror the catalogue calls unmodified must match its pin.
+            for f in mirror_provenance(claim, &found).iter() {
                 registry_scan::insert(&mut scan.findings, f.as_slice());
             }
         }

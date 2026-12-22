@@ -8,7 +8,12 @@
     "'proof' is the crate-level claim the module makes about itself, as stated in",
     "its own source. It is not a claim this registry makes on its behalf.",
     "'mirror' means this registry hosts the artifact because upstream publishes no",
-    "release asset; see the mirror release notes for provenance.",
+    "release asset; see the mirror release notes for provenance. 'mirror_patch' is",
+    "an object from version to a sentence or two saying what that version's mirror",
+    "changed from its 'mirror_pin' (the full diff ships in its archive as",
+    "MIRROR.patch); the page calls such a version a modified repack. A version with",
+    "no entry, or a blank one, is unmodified, and the scan checks that: no",
+    "MIRROR.patch in its archive, and no difference from the pin.",
     "",
     "'tags' say what kind of library it is, and are what the front page filters",
     "on. Lowercase letters, digits and hyphens, no spaces; two to four, broadest",
@@ -130,6 +135,9 @@
       ],
       "mirror": true,
       "mirror_pin": "814532774a27b2a352b0b5467f7a15168a7f0cc6 (rattle/rt/crates/exo_http, standalone repack)",
+      "mirror_patch": {
+        "0.1.0": "The differential tests (src/differential.rt) are removed, with their mod declaration in src/lib.rt and their test_deps on the monorepo's Rust twin in BUILD.bazel, because that twin does not exist outside the monorepo. A MODULE.bazel declaring exo_http_rt 0.1.0 and upstream's repository-root Apache-2.0 LICENSE are added, since the folder has neither. Every other file is upstream's, unchanged."
+      },
       "caveats": "Only the pure half is total: crate mark #![total(derives)], with parse, response and policy #[total] function by function; the server, which does IO, is not. The mirror drops upstream's differential tests, which need a Rust twin outside this folder."
     },
     "rattle_http": {

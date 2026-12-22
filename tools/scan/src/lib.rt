@@ -1566,6 +1566,12 @@ pub fn antt_axiom(stripped: &[u8]) -> bool {
 pub struct Claim {
     pub proof: Vec<u8>,
     pub caveats: Vec<u8>,
+    /// `"mirror": true`: this registry hosts a repack of a pinned commit.
+    pub mirror: bool,
+    /// This version's entry in `mirror_patch`: what its mirror changed from
+    /// the pin, in a sentence or two. Empty (or blank, or no entry for this
+    /// version) means the catalogue says this version is unmodified.
+    pub patch: Vec<u8>,
 }
 
 /// The scan of one version.
@@ -1629,6 +1635,9 @@ pub fn scan_tar(
     let mut unconfined: usize = 0;
     let mut partial: usize = 0;
     let mut roots: Vec<Root> = Vec::new();
+    // A regular file `<prefix>/MIRROR.patch`: the overlay a modified mirror
+    // carries as a unified diff.
+    let mut patch_file: bool = false;
 
     for m in w.members.iter() {
         let name = m.name.as_slice();
@@ -1666,6 +1675,9 @@ pub fn scan_tar(
         }
         if kind != 0 && kind != 48 && kind != 55 {
             continue;
+        }
+        if under(prefix, name) && same(rel, "MIRROR.patch".as_bytes()) {
+            patch_file = true;
         }
         let data = sub(tar, m.start, m.start.saturating_add(m.size));
         if ((m.mode % 512) & 73) != 0 && !data.starts_with("#!".as_bytes()) {
@@ -1749,7 +1761,10 @@ pub fn scan_tar(
         add_id(&mut findings, cat("cap-".as_bytes(), label.as_slice()).as_slice(), &[]);
     }
     match claim {
-        Some(c) => claim_checks(&mut findings, c, &roots, caps),
+        Some(c) => {
+            claim_checks(&mut findings, c, &roots, caps);
+            mirror_checks(&mut findings, c, patch_file);
+        }
         None => {}
     }
     Scan {
@@ -1807,6 +1822,57 @@ fn claim_checks(findings: &mut Vec<Vec<u8>>, c: &Claim, roots: &Vec<Root>, caps:
     if caps.dialect && !contains(caveats, "dialect".as_bytes()) {
         add(findings, "claim-dialect-undisclosed", &[]);
     }
+}
+
+/// Does the catalogue declare a patch for this mirror? Blank text does not
+/// count: it would render as a modified mirror that names no change.
+pub fn declares_patch(c: &Claim) -> bool {
+    trimmed_len(c.patch.as_slice()) > 0
+}
+
+/// A mirror's `mirror_patch` against its archive. A mirror the catalogue calls
+/// unmodified must not carry the `MIRROR.patch` a modified one ships; one that
+/// declares a patch must ship it, since that file is where the page sends a
+/// reader for the full diff.
+fn mirror_checks(findings: &mut Vec<Vec<u8>>, c: &Claim, patch_file: bool) {
+    if !c.mirror {
+        return;
+    }
+    let declared = declares_patch(c);
+    if !declared && patch_file {
+        add(findings, "claim-mirror-patch-undeclared", "MIRROR.patch".as_bytes());
+    }
+    if declared && !patch_file {
+        add(findings, "claim-mirror-patch-missing", &[]);
+    }
+}
+
+/// With provenance: the finding for a mirror the catalogue calls unmodified
+/// that differs from its pin, given the provenance findings `found`. Any of
+/// them but `provenance-unavailable` (which says nothing was compared) is a
+/// difference.
+pub fn mirror_provenance(claim: &Option<Claim>, found: &Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let unmodified = match claim {
+        Some(c) => c.mirror && !declares_patch(c),
+        None => false,
+    };
+    if !unmodified {
+        return out;
+    }
+    let mut differs: bool = false;
+    for f in found.iter() {
+        let id = f.as_slice();
+        if id.starts_with("provenance-".as_bytes())
+            && !same(id, "provenance-unavailable".as_bytes())
+        {
+            differs = true;
+        }
+    }
+    if differs {
+        add(&mut out, "claim-mirror-differs-undeclared", &[]);
+    }
+    out
 }
 
 /// Add the supply-chain diff to `cur`: each capability and each escape-hatch
@@ -2197,8 +2263,8 @@ pub fn as_text(bytes: &[u8]) -> String {
     }
 }
 
-/// Parse the catalogue entry for `module`.
-pub fn catalog_claim(catalog: &[u8], module: &str) -> Option<Claim> {
+/// Parse the catalogue entry for `module`, as it applies to `version`.
+pub fn catalog_claim(catalog: &[u8], module: &str, version: &str) -> Option<Claim> {
     let tree = read(catalog)?;
     let modules = tree.get("modules")?;
     let entry = modules.get(module)?;
@@ -2210,9 +2276,24 @@ pub fn catalog_claim(catalog: &[u8], module: &str) -> Option<Claim> {
         Some(c) => c,
         None => Vec::new(),
     };
+    let mirror = match entry.get("mirror") {
+        Some(Json::Bool(b)) => *b,
+        _ => false,
+    };
+    // Keyed by version. Any other shape (the old single string included) is
+    // a structural failure in tools/validate, and reads here as no patch.
+    let patch = match entry.get("mirror_patch") {
+        Some(by_version) => match text_member(by_version, version) {
+            Some(p) => p,
+            None => Vec::new(),
+        },
+        None => Vec::new(),
+    };
     Some(Claim {
         proof: proof,
         caveats: caveats,
+        mirror: mirror,
+        patch: patch,
     })
 }
 

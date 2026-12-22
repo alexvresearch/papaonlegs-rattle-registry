@@ -189,6 +189,23 @@ def cases():
     yield "probe-catalog-missing", drop("site/catalog.json"), \
         "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object", std
 
+    # mirror_patch is an object from published version to text. The old
+    # one-string form is refused, and so is a key no version has.
+    def catalog_entry(**extra):
+        e = {"proof": "#![total]"}
+        e.update(extra)
+        return json.dumps({"modules": {M: e}}).encode()
+
+    yield "mirror-patch-form", put("site/catalog.json", catalog_entry(mirror_patch="A string for the whole module.")), \
+        "  FAIL fx_a: mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version", std
+    yield "mirror-patch-version", put("site/catalog.json", catalog_entry(mirror_patch={"1.0.0": "", "9.9.9": "x", "8.0": "y"})), \
+        ["  FAIL fx_a@9.9.9: mirror_patch in site/catalog.json names a version metadata.json does not list",
+         "  FAIL fx_a@8.0: mirror_patch in site/catalog.json names a version metadata.json does not list"], std
+    yield "probe-mirror-patch-value", put("site/catalog.json", b'{"modules": {"fx_a": {"mirror_patch": {"1.0.0": 7, "1.0.0": "ok"}}}}'), \
+        None, std
+    yield "probe-mirror-patch-not-text", put("site/catalog.json", catalog_entry(mirror_patch={"1.0.0": ["x"]})), \
+        "  FAIL fx_a: mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version", std
+
     # Probes for the differential (tools/ci/differential.py): inputs where
     # Python's own json, gzip or os.walk would answer differently from
     # coilson, rattle_gzip or read_dir. They pin down the Rattle behaviour.
