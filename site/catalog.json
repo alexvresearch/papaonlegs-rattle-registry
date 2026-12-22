@@ -287,6 +287,28 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "ml_with_rattle": {
+      "description": "A small machine-learning stack: tensors on CPU or a CUDA GPU (cuBLAS through a C shim), autograd, layers, optimisers, checkpoints, data loading (IDX/MNIST) and PNG plots. Rattle proves it free of undefined behaviour, and its float kernels carry error-bound contracts proved in AnTT.",
+      "tags": [
+        "machine-learning",
+        "math",
+        "gpu"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "ZW471/ml-with-rattle",
+      "tests": "four test suites (rt_tensor, rt_nn, rt_data, rt_plot); examples compared with PyTorch (scripts/torch)",
+      "deps": [
+        "std",
+        "rules_cc",
+        "rules_rust"
+      ],
+      "mirror": true,
+      "mirror_pin": "1a5abb042afaebf0bb3996f31bef2174509c0153 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Needs CUDA to be used: rt_tensor links the C/CUDA shim //cuda:rtcuda through cc_deps, so any program that uses it builds librtcuda.a with a genrule that runs /usr/local/cuda/bin/nvcc (sm_90) outside Bazel's sandbox and links cuBLAS and the CUDA runtime from /usr/local/cuda; such a program must also list axioms = [\"rt_tensor\"], because the shim's foreign functions (unsafe extern \"C\" in crates/rt_tensor/src/cuda.rt) are trusted, not proved. Only the library targets were built for this entry (no GPU): no program using them was linked or run. All four crates are Rust dialect at their roots, so it declares no proof mark: what is proved is freedom from undefined behaviour, plus contracts on the plain-Rattle kernels. It does IO: rt_data and rt_nn read and write files (std::fs, std::io), rt_data's cli reads arguments (std::env), and rt_plot writes PNGs. Its MODULE.bazel depends on rules_cc 0.2.18, rules_rust 0.74.0, bazel_skylib 1.9.0, platforms 1.1.0 and rules_shell 0.8.0 (the versions Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings with register_toolchains(\"@rust_toolchains//:all\"); checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, adding it changed no resolved version, neither Rust toolchain selection (for Rattle's antt or the consumer's own Rust), nor what was fetched. x86-64 Linux; research code."
     }
   }
 }

@@ -26,6 +26,15 @@
       "io"
     ]
   },
+  "ml_with_rattle": {
+    "0.0.0-20261221": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "rattle_args": {
     "0.1.0": [
       "pure"

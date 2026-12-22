@@ -322,6 +322,414 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 1a5abb0 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0): a BCR module at the version Rattle's own MODULE.bazel depends on; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, bazel mod graph shows no version change, the only new node being ml_with_rattle."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0): a BCR module at the version Rattle's own MODULE.bazel depends on, so it resolves to the version already in a consumer's graph (bazel mod graph checked on 2026-12-22)."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings (sha256-pinned static.rust-lang.org URLs, x86-64 and aarch64). rules_rust reads toolchain tags only from the root module; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, the same toolchain repositories were generated and nothing new was fetched."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust already registers; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, --toolchain_resolution_debug selected the same Rust toolchain for Rattle's antt and for the consumer's rust_binary."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, as Rattle's own .bazelrc does, for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-genrule:cuda/BUILD.bazel",
+      "reason": "genrule rtcuda_archive_build: /usr/local/cuda/bin/nvcc -O3 -arch=sm_90 on cuda/rtcuda.cu (the repository's own CUDA/cuBLAS shim, read) then ar into librtcuda.a, tagged no-sandbox so nvcc can see the CUDA install. Runs only when a program links rt_tensor; it fetches nothing. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-cc-deps:crates/rt_tensor/BUILD.bazel",
+      "reason": "cc_deps = [\"//cuda:rtcuda\"]: links the CUDA shim (librtcuda.a from the genrule, plus -lcublas -lcudart -lstdc++ from /usr/local/cuda/lib64) into programs that use rt_tensor. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-cc-deps:crates/rt_nn/BUILD.bazel",
+      "reason": "cc_deps = [] on rt_nn_test: it adds no C dependency of its own (rt_tensor's shim comes through rt_tensor)."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-cc-deps:examples/examples.bzl",
+      "reason": "cc_deps = [] on the example binaries the rt_example macro declares; no C dependency of their own."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-cc-deps:examples/mnist_flow/BUILD.bazel",
+      "reason": "cc_deps = [] on the mnist_flow example binaries; no C dependency of their own."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:crates/rt_tensor/BUILD.bazel",
+      "reason": "axioms = [\"rt_tensor\"] on rt_tensor_test: the contracts of the CUDA shim's foreign functions (crates/rt_tensor/src/cuda.rt) are assumed, not proved, which any program using rt_tensor must also accept. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:crates/rt_nn/BUILD.bazel",
+      "reason": "axioms = [\"rt_tensor\"] on rt_nn_test: assumes the CUDA shim's foreign-function contracts, as any program using rt_tensor must. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:examples/examples.bzl",
+      "reason": "axioms = [\"rt_tensor\"] on the example binaries: assumes the CUDA shim's foreign-function contracts, as any program using rt_tensor must. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:crates/rt_tensor/src/cuda.rt",
+      "reason": "unsafe extern \"C\" { safe fn rtc_* } bindings to cuda/rtcuda.cu (device init, malloc/free, upload/download, elementwise ops, cuBLAS gemm): the GPU path of rt_tensor. Their contracts are axioms (see the hatch-axioms entries). Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-proved-false:examples/mnist_flow/BUILD.bazel",
+      "reason": "proved = False on the mnist_flow example binaries only; not part of any library target, which all build with proved = True."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "All four library crate roots are Rust dialect (crates/rt_tensor/src/lib.rt with #![dialect(Rust)], and rt_data, rt_nn, rt_plot with src/lib.rs), as are tools/*_to_rtd. Rattle proves them free of undefined behaviour; the kernels in cpu.rt, ops.rt, shape.rt and rt_nn's graph.rt are plain Rattle with contracts. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-unsafe",
+      "reason": "crates/rt_tensor/src/cuda.rt only: the unsafe extern \"C\" block declaring the CUDA shim's functions. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-fs",
+      "reason": "std::fs::read/write in crates/rt_data (dataset save/load, IDX reader), crates/rt_nn/src/checkpoint.rs (checkpoints), crates/rt_plot/src/canvas.rs (PNG save) and tools/*_to_rtd (converters): an ML library's file IO, on paths its caller gives. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "std::env::args in crates/rt_data/src/cli.rs (an argument helper for the examples) and tools/mnist_to_rtd, tools/text_to_rtd. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "std::io::Result returned by the save/load functions in crates/rt_data/src/lib.rs and crates/rt_plot/src/canvas.rs. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_nn/specs/FloatBwdLinear.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (patch_π, patch_σ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_nn/specs/FloatFwdFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_G, ε_O), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttentionErr.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e, Σ_j, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttentionRowMath.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdExp.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ρe), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdOut.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Nα, Nβ, Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdReal.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Pθφ, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdRow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e, Σ_j, Σ_k, ε_G, θq, φEq), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdScore.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/AttnFwdSoftmax.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/CrossEntropyFwdMath.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hΓ, Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/DerivCompound.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (aσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/ForwardCompound.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (aσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/GemmErr.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_p, βc), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/LayerNormFwdErr.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (sqδ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/LayerNormFwdReal.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ρW), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/LayerNormFwdValues.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_le, ε_r, ε_y, ρW), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/SoftmaxFwdMath.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (IΓ, IΔ, Γpos, Δpos, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/SoftmaxFwdReal.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Eη, IΓ, IΔ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/proofs/SoftmaxMath.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/Attention.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e, Σ_i, Σ_j, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/AttentionBwd.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_i, Σ_j, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/AttentionFwd.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_e, Σ_j, ε_G, ε_O, ε_W), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/Gemm.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_p), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hπ, hσ, patch_π, patch_σ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow/Glue.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (patch_π, patch_σ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow/Perturb.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hπ, hσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow/ResidualFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_G, ε_O), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesFlow/ResidualMove.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (patch_π, patch_σ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesPermute.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hπ, hσ, pπ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesPermute/Glue.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesPermute/Perturb.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/NodesPermute/ResidualPermute.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/PerturbFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (eρ, hπ, hσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdCausalAttn.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_G, ε_W), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdLinearMove.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (hσ, patch_π, patch_σ, pσ), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdRows.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdRowsAttn.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_i, Σ_j, Σ_m), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualBwdRowsLn.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j, δm, δr), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualFlow.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (ε_G, ε_O, ε_W), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/ResidualRows.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/SoftmaxFwd.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j, Σ_k), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/specs/Calculus/SoftmaxGrad.antt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_j), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:crates/rt_tensor/src/cpu.rt",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (Σ_p), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "text-mixed-script:docs/PROVING.md",
+      "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ, pσ, Σ_a, Σ_c, Σ_e, Σ_i, Σ_j, Σ_k, ...), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
     }
   ]
 }
