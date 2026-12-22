@@ -245,6 +245,11 @@
       "env"
     ]
   },
+  "rattle_rendezvous": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
   "rattle_roaringbitmap": {
     "0.3.0": [
       "dialect",
