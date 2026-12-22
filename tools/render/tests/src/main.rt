@@ -373,7 +373,8 @@ fn mirror_cases(r: &mut Run) {
     let note = mirror_note(&plain);
     let page = facts(&plain);
     r.check(has(note.as_slice(), "It is an unmodified repack of <code>5699f986b129d503f6bdb610dc2fe2850ac99053</code>, licence and notices intact."), "says unmodified, with the pin");
-    r.check(!has(note.as_slice(), "modified repack"), "does not say modified");
+    r.check(!has(note.as_slice(), "<strong>modified"), "does not say modified");
+    r.check(!has(note.as_slice(), "a modified"), "not even unemphasised");
     r.check(!has(note.as_slice(), "MIRROR.patch"), "no MIRROR.patch");
     r.check(!has(note.as_slice(), "<a "), "no link");
     r.check(!has(note.as_slice(), "<p"), "one plain sentence run, as before");
