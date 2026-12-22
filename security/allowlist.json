@@ -322,6 +322,36 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 95132d5 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "cap-dialect",
+      "reason": "src/document.rs, src/dump.rs and src/tokens.rs are Rust-dialect modules of the library crate (root src/lib.rt), which Rattle checks for memory safety only; src/lib.rs, build.rs and fuzz/fuzz_targets/*.rs are for Cargo builds only. Disclosed in catalog caveats."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "cap-env",
+      "reason": "build.rs only: Cargo's build script reads OUT_DIR with std::env::var. Bazel never runs it, and the library imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "html5_parser",
+      "version": "0.0.0-20261220",
+      "finding": "cap-fs",
+      "reason": "build.rs only: Cargo's build script reads src/{html_tables,tokenizer,tree,tree_tables}.rt with std::fs::read_to_string and writes the same text without contract lines to OUT_DIR. Bazel never runs it; the library does no IO. Disclosed in catalog caveats."
     }
   ]
 }

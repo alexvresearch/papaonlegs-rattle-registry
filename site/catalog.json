@@ -287,6 +287,26 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "html5_parser": {
+      "description": "An HTML5 parser after the WHATWG HTML Standard (13.2 to 13.5): tokenizer and tree construction, fragments as innerHTML parses them, into an arena of nodes, and a dump in html5lib's tree-test format. The tokenizer and tree builder are plain Rattle proved never to abort and to end; scripting is off.",
+      "tags": [
+        "parsing",
+        "html",
+        "web"
+      ],
+      "licence": "MIT; WHATWG material under CC BY 4.0 and BSD-3-Clause, see LICENSE-WHATWG and NOTICE.md",
+      "repo": "olivetty/html5-parser",
+      "tests": "html5lib-tests tokenizer suite and web-platform-tests tree-construction files (downloaded by the reader, not in the archive); fuzzing; differential vs lexbor",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "95132d547c65e15f054602df9ff3bff5fd49ba8d (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @html5_parser//:html5_parser (root src/lib.rt) declares no crate-level mark: its plain-Rattle modules (tokenizer, tree, tables) carry #[total] function by function, and three modules (document.rs, dump.rs, tokens.rs) are Rust dialect, which Rattle proves memory safe only. The library does no IO. The archive also carries Cargo files for building with stock Rust: build.rs (a Cargo build script that reads src/*.rt and writes OUT_DIR, using std::fs and std::env), which Bazel never runs, plus Rust-dialect tests, examples and fuzz targets."
     }
   }
 }
