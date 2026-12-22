@@ -213,6 +213,22 @@
         "rattle_journal"
       ],
       "caveats": "Only the pure core is total (crate mark #![total(derives)], every pure function #[total]); the IO shell Store is #[partial] and #[unconfined], and rests on the kernel honouring fsync. Totality is proved, functional correctness is tested. Nothing here is a crash-consistency theorem."
+    },
+    "rattle_toml": {
+      "description": "TOML 1.0 into a value tree with typed getters: every string form and escape, integers in four bases with 64-bit overflow refused, floats, the four date-time kinds, arrays, inline tables, tables, arrays of tables and dotted keys. Errors carry a byte offset, line and column.",
+      "tags": [
+        "config",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-toml",
+      "tests": "toml-test 1.0.0: 208/208 valid, 509/509 invalid; 100,000 generated documents vs CPython tomllib",
+      "deps": [
+        "std",
+        "coilson"
+      ],
+      "caveats": "Also #![never_panics]. Proved: totality, error positions inside the text, and that no table holds a key twice (a type invariant). That the tree matches the TOML grammar is tested, not proved. No serializer; TOML 1.0, not 1.1."
     }
   }
 }
