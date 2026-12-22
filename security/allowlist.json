@@ -1534,6 +1534,18 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vial",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "src/server.rt: use std::io::{self, Read, Write} (line 1); handle_connection (line 31) reads a request from a TcpStream and writes the response, both #[unconfined]. Serving HTTP is the library's purpose. Disclosed in catalog caveats (IO)."
+    },
+    {
+      "module": "vial",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "src/server.rt: use std::net::{TcpListener, TcpStream} (line 2); serve (line 54, #[unconfined]) binds the address it is given and accepts connections. Serving HTTP is the library's purpose; nothing else imports std::net. Disclosed in catalog caveats."
     }
   ]
 }

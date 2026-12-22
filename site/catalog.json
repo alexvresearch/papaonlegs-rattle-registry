@@ -720,6 +720,23 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "vial": {
+      "description": "A small web framework in the style of Flask: routes with path parameters, requests and responses, HTML escaping, read-only request hooks and a blocking HTTP/1.1 server over std::net, with contracts on status codes, header safety and escaping.",
+      "tags": [
+        "web",
+        "http",
+        "network"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "edmer664/vial",
+      "tests": "contracts proved on every build; Python tests of the escaping, HTTP and router invariants, hooks, CLI and MCP server (tests/)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "5a00f20d9499445aa5b6ec69a4a938abb03c2281 (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
+      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. Licence: upstream's README says Apache-2.0 and LICENSE ends \"Licensed under the Apache License, Version 2.0.\", but LICENSE itself is an abridged, partly reworded text of the Apache License (the definitions and short versions of sections 2 to 4), not the full licence; the registry records Apache-2.0 on the strength of those statements. The library @vial//:vial declares no crate-level mark and does network IO: src/server.rt binds a TcpListener and serves connections (#[unconfined] serve and handle_connection). The archive also carries upstream's tooling, none of it part of the library: bin/vial and tools/vial-boost (a Python CLI and an MCP server for AI agents), install.sh and install.ps1 (installers that clone upstream's repository into the home directory), hooks/, skills/, AGENTS.md and CLAUDE.md (instructions for AI coding agents), and Python tests. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
     }
   }
 }
