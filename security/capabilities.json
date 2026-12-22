@@ -90,6 +90,11 @@
       "pure"
     ]
   },
+  "rattle_bytes": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_crypto": {
     "0.1.0": [
       "dialect"
