@@ -1,0 +1,16 @@
+"""pbwire: a verified protobuf wire-format reader in Rattle. Modeled on rattle/tests/outside."""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. pbwire_rattle declares no version upstream, so the
+# registry assigned 0.0.0-20261221 from the committer date (2026-12-21) of the mirrored commit a6d46f8.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "pbwire_rattle", version = "0.0.0-20261221")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    # The `rattle/` folder of a Rattle checkout (the one that holds MODULE.bazel, bazel/, library/).
+    # This assumes the checkout is a sibling of this folder: ../rattle/rattle.
+    # Edit this line, and the one in .bazelrc, if yours is elsewhere.
+    path = "../rattle/rattle",
+)
