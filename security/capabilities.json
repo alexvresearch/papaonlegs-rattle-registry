@@ -85,6 +85,11 @@
       "io"
     ]
   },
+  "rattle-semver": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
   "rattle_args": {
     "0.1.0": [
       "pure"
