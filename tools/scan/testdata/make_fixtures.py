@@ -376,6 +376,32 @@ def main(out):
                   "absent": ["fx_group_fang@1.0.0 cap-net", "fx_group_deep@1.0.0 cap-fs",
                              "fx_group_self@1.0.0 cap-os"], "ci": True})
 
+    # 8g'. An odd item earlier in a group must not hide a plain one after it:
+    #      a raw identifier, a macro variable, and a raw identifier in the
+    #      capability path itself.
+    raw = base("fx_group_raw", "1.0.0", CLEAN_LIB + "\nuse std::{r#vec::Vec, fs::File};\n")
+    mac = base("fx_group_macro", "1.0.0", CLEAN_LIB + (
+        "\nmacro_rules! bring {\n    ($a:ident) => {\n        use std::{$a, net::TcpStream};\n    };\n}\n"))
+    rawpath = base("fx_group_rawpath", "1.0.0", CLEAN_LIB + "\nuse std::os::r#linux;\n")
+    cases.append({"name": "odd items in a use-group hide nothing",
+                  "fixtures": [write("fx_group_raw", "1.0.0", tar_bytes("fx_group_raw-1.0.0", raw)),
+                               write("fx_group_macro", "1.0.0", tar_bytes("fx_group_macro-1.0.0", mac)),
+                               write("fx_group_rawpath", "1.0.0", tar_bytes("fx_group_rawpath-1.0.0", rawpath))],
+                  "expect": ["fx_group_raw@1.0.0 cap-fs", "fx_group_macro@1.0.0 cap-net",
+                             "fx_group_rawpath@1.0.0 cap-os"],
+                  "absent": ["fx_group_raw@1.0.0 cap-net", "fx_group_macro@1.0.0 cap-fs"], "ci": True})
+
+    # 8g''. One long prefix over many short items: written out in full, the
+    #       paths would be far larger than the file, so the expansion stops at
+    #       its limit and the file is reported instead.
+    prefix = "".join("    seg%d::\n" % k for k in range(300))
+    items = "".join("    i%d,\n" % k for k in range(1500))
+    bomb = base("fx_group_large", "1.0.0", CLEAN_LIB + "\nuse std::\n" + prefix + "{\n" + items + "};\n")
+    cases.append({"name": "a use-group that expands past the limit",
+                  "fixtures": [write("fx_group_large", "1.0.0", tar_bytes("fx_group_large-1.0.0", bomb))],
+                  "expect": ["fx_group_large@1.0.0 use-groups-large:src/lib.rt"],
+                  "absent": ["minified:src/lib.rt", "blob:src/lib.rt", "file-large:src/lib.rt"], "ci": True})
+
     # 8h. The same shapes over pure paths, with IO names only in comments, a
     #     struct literal on a std path and a trailing comma: nothing to report.
     pure = base("fx_group_pure", "1.0.0", CLEAN_LIB + (

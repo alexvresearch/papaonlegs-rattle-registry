@@ -38,6 +38,11 @@ pub const LARGE_FILE: usize = 1048576;
 pub const BLOB_RUN: usize = 256;
 /// A line of a code file longer than this is reported as minified.
 pub const MINIFIED_LINE: usize = 1000;
+/// What `expand_std_groups` may add to a file's squeezed text: this many times
+/// its length, plus this many bytes. Past that the file is reported
+/// (`use-groups-large`).
+pub const EXPANSION_FACTOR: usize = 4;
+pub const EXPANSION_SLACK: usize = 65536;
 /// The largest number an octal header field may hold before it is refused.
 const OCTAL_CAP: usize = 1099511627776;
 
@@ -1430,41 +1435,55 @@ fn use_path_byte(c: u8) -> bool {
     is_ident(c) || c == 58 || c == 42
 }
 
-/// The last entry of `stack`, or 0 when it is empty.
-fn top_of(stack: &[usize]) -> usize {
-    let mut last: usize = 0;
-    for &n in stack.iter() {
-        last = n;
-    }
-    last
-}
-
-/// `stack` without its last entry.
-fn drop_last(stack: &[usize]) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::new();
-    let mut seen: usize = 0;
-    for &n in stack.iter() {
-        seen = seen.saturating_add(1);
-        if seen < stack.len() {
-            out.push(n);
-        }
-    }
-    out
-}
-
-/// The path one item of a use-group names: `cur`, whose group's prefix is its
-/// first `top` bytes. `self` (or `self as x`, which squeezes to `selfasx`)
-/// names the prefix itself, without its `::`.
-fn use_leaf(cur: &[u8], top: usize) -> Vec<u8> {
+/// How much of `cur` the item that ends it names; `top` is where the item
+/// starts. `self` (or `self as x`, which squeezes to `selfasx`) names the
+/// group's own prefix, without its `::`; any other item names all of `cur`.
+fn use_leaf_end(cur: &[u8], top: usize) -> usize {
     let item = rest_of(cur, top);
     if same(item, "self".as_bytes()) || (item.starts_with("selfas".as_bytes()) && item.len() > 6) {
-        let p = sub(cur, 0, top);
-        if p.len() >= 2 && p.ends_with("::".as_bytes()) {
-            return owned(sub(p, 0, p.len() - 2));
+        if top >= 2 && same(sub(cur, top - 2, top), "::".as_bytes()) {
+            return top - 2;
         }
-        return owned(p);
+        return top;
     }
-    owned(cur)
+    cur.len()
+}
+
+/// The most bytes `expand_std_groups` may add to `n` bytes of text.
+pub fn expansion_limit(n: usize) -> usize {
+    EXPANSION_FACTOR.saturating_mul(n).saturating_add(EXPANSION_SLACK)
+}
+
+/// Squeezed source with the paths its `std::` use-trees name written out, and
+/// whether writing them out would have passed `expansion_limit`.
+#[derive(Drop)]
+pub struct Expansion {
+    pub text: Vec<u8>,
+    pub added: usize,
+    pub limit: usize,
+    pub over: bool,
+}
+
+/// Write out the first `end` bytes of `cur` as one more path, unless that
+/// would pass the limit: then nothing more is written, and `over` is set.
+fn emit(e: &mut Expansion, cur: &[u8], end: usize) {
+    if !e.over {
+        if e.added.saturating_add(1).saturating_add(end) > e.limit {
+            e.over = true;
+        } else {
+            e.text.push(10);
+            push_all(&mut e.text, sub(cur, 0, end));
+            e.added = e.added.saturating_add(1).saturating_add(end);
+        }
+    }
+}
+
+/// The last entry of `stack`, or 0 when it is empty.
+fn top_of(stack: &[usize]) -> usize {
+    match stack.get(stack.len().saturating_sub(1)) {
+        Some(t) => *t,
+        None => 0,
+    }
 }
 
 /// Squeezed source with every path a `std::` use-tree names also written out
@@ -1472,13 +1491,22 @@ fn use_leaf(cur: &[u8], top: usize) -> Vec<u8> {
 /// `std::os::fd::AsRawFd` and `std::os::linux`. Groups nest to any depth;
 /// `self`, `as` renames, `*` globs and trailing commas are understood.
 ///
-/// One pass. A tree starts at any `std::` met outside a tree, and runs over
-/// path bytes and the `{`, `,`, `}` of its groups; any other byte, or a `,` or
-/// `}` outside every group, ends it. Only items inside a group are written
-/// out: a path with no group is already in the text as it is.
-pub fn expand_std_groups(sq: &[u8]) -> Vec<u8> {
+/// One pass. A tree starts at any `std::` met outside a tree. Outside its
+/// groups it runs over path bytes, and any other byte ends it. Inside a group
+/// every byte but `{`, `,` and `}` belongs to the current item (a `$x` in a
+/// macro, say), and the tree ends only when its outermost group closes. Each
+/// item inside a group is written out when it ends, and so is the path before
+/// a nested group, so that an empty `{}` still names it. A path with no group
+/// is already in the text as it is. What is added stops at `expansion_limit`,
+/// and `over` says so; the file is then reported (`use-groups-large`).
+pub fn expand_std_groups(sq: &[u8]) -> Expansion {
     let needle = "std::".as_bytes();
-    let mut out = owned(sq);
+    let mut e = Expansion {
+        text: owned(sq),
+        added: 0,
+        limit: expansion_limit(sq.len()),
+        over: false,
+    };
     let mut active: bool = false;
     let mut cur: Vec<u8> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
@@ -1493,39 +1521,48 @@ pub fn expand_std_groups(sq: &[u8]) -> Vec<u8> {
             pending = false;
         }
         if active {
-            if use_path_byte(c) {
-                cur.push(c);
-                pending = true;
-            } else if c == 123 {
+            if c == 123 {
+                if stack.len() > 0 && pending {
+                    let end = cur.len();
+                    emit(&mut e, cur.as_slice(), end);
+                }
                 stack.push(cur.len());
                 pending = false;
             } else if c == 44 && stack.len() > 0 {
                 let top = top_of(stack.as_slice());
                 if pending {
-                    out.push(10);
-                    push_all(&mut out, use_leaf(cur.as_slice(), top).as_slice());
+                    emit(&mut e, cur.as_slice(), use_leaf_end(cur.as_slice(), top));
                 }
-                cur = owned(sub(cur.as_slice(), 0, top));
+                cur.truncate(top);
                 pending = false;
             } else if c == 125 && stack.len() > 0 {
                 let top = top_of(stack.as_slice());
                 if pending {
-                    out.push(10);
-                    push_all(&mut out, use_leaf(cur.as_slice(), top).as_slice());
+                    emit(&mut e, cur.as_slice(), use_leaf_end(cur.as_slice(), top));
                 }
-                cur = owned(sub(cur.as_slice(), 0, top));
-                stack = drop_last(stack.as_slice());
+                cur.truncate(top);
+                match stack.pop() {
+                    Some(_) => {}
+                    None => {}
+                }
                 pending = false;
                 if stack.len() == 0 {
                     active = false;
                 }
+            } else if stack.len() > 0 || use_path_byte(c) {
+                cur.push(c);
+                pending = true;
             } else {
                 active = false;
             }
         }
         i += 1;
     }
-    out
+    if active && stack.len() > 0 && pending {
+        let top = top_of(stack.as_slice());
+        emit(&mut e, cur.as_slice(), use_leaf_end(cur.as_slice(), top));
+    }
+    e
 }
 
 /// What one source file can do, how many `#[unconfined]` and `#[partial]`
@@ -1538,6 +1575,8 @@ pub struct SourceFacts {
     pub ffi: bool,
     /// `total`, `derives`, `never_panics` or `none`: the crate-level mark.
     pub mark: u8,
+    /// Writing out its use-groups passed `expansion_limit`.
+    pub groups_large: bool,
 }
 
 pub const MARK_NONE: u8 = 0;
@@ -1548,8 +1587,8 @@ pub const MARK_NEVER_PANICS: u8 = 3;
 pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
     let stripped = strip_rust(data);
     let st = stripped.as_slice();
-    let code = expand_std_groups(squeeze(st).as_slice());
-    let c = code.as_slice();
+    let expanded = expand_std_groups(squeeze(st).as_slice());
+    let c = expanded.text.as_slice();
     let rs = ends(rel, ".rs");
     let ffi = contains(c, "extern\"".as_bytes()) || contains(c, "externfn".as_bytes())
         || contains(c, "asmfn".as_bytes());
@@ -1592,6 +1631,7 @@ pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
         partial: count(c, "#[partial]".as_bytes()),
         ffi: ffi,
         mark: mark,
+        groups_large: expanded.over,
     }
 }
 
@@ -1796,6 +1836,9 @@ pub fn scan_tar(
         }
         if ends(rel, ".rt") || ends(rel, ".rs") {
             let f = source_facts(rel, data);
+            if f.groups_large {
+                add(&mut findings, "use-groups-large", rs);
+            }
             if f.ffi {
                 add(&mut findings, "hatch-ffi", rs);
                 insert(&mut hatches, "hatch-ffi".as_bytes());

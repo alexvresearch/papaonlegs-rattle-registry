@@ -274,7 +274,8 @@
     "tar-unsafe-path",
     "text-bidi",
     "text-mixed-script",
-    "text-zero-width"
+    "text-zero-width",
+    "use-groups-large"
   ],
   "ci_only": [
     {
