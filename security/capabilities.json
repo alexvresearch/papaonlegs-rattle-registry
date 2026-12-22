@@ -92,6 +92,12 @@
       "io"
     ]
   },
+  "rattle_sha2": {
+    "0.0.0-20261221": [
+      "dialect",
+      "io"
+    ]
+  },
   "rattle_sqlite": {
     "0.1.0": [
       "pure"
