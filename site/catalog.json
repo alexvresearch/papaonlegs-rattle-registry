@@ -245,6 +245,22 @@
         "std"
       ],
       "caveats": "Totality and panic-freedom are proved; reading correctly is tested, not proved. Every walk marks pages so cycles are errors, a bound by construction rather than a stated theorem. No WAL replay, no UTF-16, no expression defaults."
+    },
+    "rattle_args": {
+      "description": "Command-line parsing that behaves like Python's argparse (CPython 3.12): positionals, options, abbreviations, every nargs, store/append/count/version actions, nested subcommands, and argparse's exact help, usage and error text with its exit codes (0 for help, 2 for errors). Pure: parse() returns the values or what to print.",
+      "tags": [
+        "parsing",
+        "cli",
+        "text"
+      ],
+      "proof": "#![total] #![never_panics]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-args",
+      "tests": "54,800 generated argument lists over three parser trees, at eight terminal widths, vs CPython 3.12.3's argparse: exit status, stdout, stderr and namespace identical",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Totality and panic-freedom are proved; matching argparse is tested, not proved. No mutually exclusive or argument groups, parents, fromfile, subparser aliases, REMAINDER or custom types. textwrap's \\w is approximate outside ASCII."
     }
   }
 }
