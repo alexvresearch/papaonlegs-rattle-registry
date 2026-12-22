@@ -720,6 +720,26 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "boros": {
+      "description": "A machine learning core in binary64 for x86-64 CPUs: checked owned tensors, dense layers, attention, autodiff tapes, backward passes, optimisers with momentum, classification objectives and checkpoints whose training updates can be replayed byte for byte, with a Python runtime that drives the Rattle binaries.",
+      "tags": [
+        "machine-learning",
+        "math"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0; NOTICE",
+      "repo": "RattleSolana/boros",
+      "tests": "Python checks against PyTorch and reference implementations (check/); proved verify/ packet checker; 8 #[test] functions",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "09a130a8bb7bd44781cc690d7bc270a6489f7969 (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). CPU alpha by its author's account (x86-64 Linux with AVX2). The library target is @boros//boros (an alias of //rattle/boros), #![total], which depends on //rattle/checkpoint and //rattle/linalg; those two and //rattle/kernel declare no crate mark, so they are not total by declaration. Most other crates under rattle/ are #![total]; rattle/nn is Rust dialect (#![dialect(Rust)]) and saves and loads tensors with std::fs (fs and IO); it is not a dependency of @boros//boros. The archive also carries Python (boros_run/, check/, scripts/), benchmarks (Rust and Rattle programs reading arguments and files) and examples that print. Its MODULE.bazel keeps a local_path_override for rattle (third_party/rattle) that Bazel ignores in a dependency."
     }
   }
 }
