@@ -3598,6 +3598,138 @@
       "version": "0.1.0",
       "finding": "text-mixed-script:verifier/redteam/run_redteam.py",
       "reason": "Lines 1025 and 1027: the word rеsult with a Cyrillic U+0435 is in a comment and a test description of red-team exploit 23, which checks that upstream's verifier rejects homoglyphs; the code itself writes the character as the escape \\u0435 (line 1030). Python test tooling, not built or run by Bazel."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-dep-external:gazelle",
+      "reason": "bazel_dep(gazelle, 0.47.0, dev_dependency = True): the BCR module whose go_deps extension pins Roaring for Go and its two dependencies by go.sum hash for the Go benchmark harness. dev_dependency = True in MODULE.bazel, so Bazel leaves it out of every project that depends on roarproof: checked on 2026-12-22 in a clean consumer (bazel mod graph and bazel mod dump_repo_mapping roarproof+), where roarproof's only edges are rattle, rules_cc and rules_shell. Allowlisted for this version only rather than added to bcr_modules."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_go",
+      "reason": "bazel_dep(rules_go, 0.59.0, dev_dependency = True): builds the Go benchmark harness experiments/bench/go. dev_dependency = True in MODULE.bazel, so Bazel leaves it out of every project that depends on roarproof: checked on 2026-12-22 in a clean consumer (bazel mod graph and bazel mod dump_repo_mapping roarproof+), where roarproof's only edges are rattle, rules_cc and rules_shell. Allowlisted for this version only rather than added to bcr_modules."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0, dev_dependency = True): builds the roaring-rs benchmark harness experiments/bench/rust. dev_dependency = True in MODULE.bazel, so Bazel leaves it out of every project that depends on roarproof: checked on 2026-12-22 in a clean consumer (bazel mod graph and bazel mod dump_repo_mapping roarproof+), where roarproof's only edges are rattle, rules_cc and rules_shell. rules_rust 0.74.0 still appears in a consumer's graph, but only as Rattle's own dependency, at the same version. Allowlisted for this version only rather than added to bcr_modules."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0), not a dev dependency: loaded only by experiments/bench/BUILD.bazel and experiments/kernels/BUILD.bazel for manual sh_binary targets. Rattle's own MODULE.bazel depends on rules_shell 0.8.0, so a consumer resolves the version already in its graph (checked with bazel mod graph on 2026-12-22). Allowlisted for this version only rather than added to bcr_modules."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-download:MODULE.bazel",
+      "reason": "go_sdk.download(version = \"1.24.4\") on the rules_go go_sdk extension, which is used with dev_dependency = True: it fetches a Go SDK only to build the Go benchmark harness, and never in a project that depends on roarproof (no Go repository was fetched in the 2026-12-22 consumer build)."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-download:experiments/bench/deps.bzl",
+      "reason": "Read: two repository rules. croaring_amalgamation calls ctx.download for CRoaring v5.7.1's roaring.c and roaring.h release assets, and real_datasets calls ctx.download_and_extract for RoaringBitmap/real-roaring-datasets at commit 929d808; every URL and SHA-256 is pinned in MODULE.bazel, and both are instantiated there with dev_dependency = True, so a consumer never fetches them. Benchmark inputs only."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension for rules_rust's rust and crate (roaring 0.12.0 from experiments/bench/rust/Cargo.lock), rules_go's go_sdk and gazelle's go_deps, and use_repo_rule for croaring_amalgamation and real_datasets from experiments/bench/deps.bzl: all for the benchmark harnesses, and every extension use and repository-rule call is dev_dependency = True. In the 2026-12-22 consumer build roarproof's repository mapping held only rattle, rules_cc and rules_shell, and the only Rust toolchain repository fetched was Rattle's own."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-genrule:experiments/bench/BUILD.bazel",
+      "reason": "Read, all tagged manual: croaring_sources copies CRoaring's roaring.c/roaring.h beside the harness; synthetic and scripts run the repository's own seeded generator c/gen.c; real_* run tools/zip_to_set.py (read: zipfile to a packed u32 set file, no network or exec) under python3 -I on the pinned data sets; hash_inputs_script copies tools/hash_inputs.sh (sha256sum of each input). Upstream's benchmark harness, tagged manual and not part of the library target @roarproof//:roarproof; its dev-only repositories are not even visible from a consumer."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-genrule:experiments/kernels/BUILD.bazel",
+      "reason": "Read, tagged manual: show_asm_exe copies show_asm.sh (grep/awk over a disassembly) and profile_kernels_asm runs objdump -d on the profile_kernels binary. Profiling aids for upstream's own reports, not part of the library target."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-genrule:experiments/mixed/BUILD.bazel",
+      "reason": "Read, tagged manual: profile_mixed_asm runs objdump -d on the profile_mixed binary. A profiling aid for upstream's own reports, not part of the library target."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle, upstream's checkout beside the repository). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): registers the Rust 1.92.0 toolchain for the roaring-rs benchmark harness only when roarproof is the root module. dev_dependency = True in MODULE.bazel, so Bazel leaves it out of every project that depends on roarproof: checked on 2026-12-22 in a clean consumer (bazel mod graph and bazel mod dump_repo_mapping roarproof+), where roarproof's only edges are rattle, rules_cc and rules_shell."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-repository-rule:experiments/bench/deps.bzl",
+      "reason": "Read: croaring_amalgamation and real_datasets, the two repository rules described under build-download for this file; they download only the SHA-256-pinned URLs MODULE.bazel passes them, write a one-line BUILD.bazel, and run nothing. Instantiated with dev_dependency = True, so never in a consumer."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-sh:experiments/bench/BUILD.bazel",
+      "reason": "sh_binary hash_inputs (tagged manual) runs tools/hash_inputs.sh, read: set -euo pipefail, then sha256sum of each benchmark input with the directory stripped. Upstream's benchmark harness, tagged manual and not part of the library target @roarproof//:roarproof; its dev-only repositories are not even visible from a consumer."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-sh:experiments/kernels/BUILD.bazel",
+      "reason": "sh_binary show_asm (tagged manual) runs show_asm.sh, read: grep and awk print the functions of a disassembly whose names match a pattern. A profiling aid, not part of the library target."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "Not from the library: src/*.rt (the crate root src/lib.rt and its modules) is plain Rattle. The Rust-dialect files are the benchmark and profiling programs experiments/bench/roarproof/src/main.rs, experiments/kernels/src/main.rs and experiments/mixed/src/main.rs (Rattle binaries in the Rust dialect that time roarproof's verified code), experiments/bench/rust/main.rs (a rules_rust harness for roaring-rs), and experiments/roaring-rs/, roaring-rs 0.12.0 vendored unchanged from crates.io for a Rattle dialect spike (rattle_library tagged manual, MIT OR Apache-2.0 with its own licence files). Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Not from the library: std::env::args in the benchmark and profiling binaries experiments/bench/roarproof/src/main.rs, experiments/kernels/src/main.rs and experiments/mixed/src/main.rs, and std::env::var(\"BENCH_CPU\") and args in experiments/bench/rust/main.rs. All tagged manual or outside the library target; src/*.rt imports no std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Not from the library: std::fs read/write of benchmark inputs and outputs (and /proc/self/status for RSS) in experiments/bench/roarproof/src/main.rs, experiments/mixed/src/main.rs and experiments/bench/rust/main.rs. src/*.rt imports no std::fs. Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "Not from the library: the #[unconfined] mains of the example programs experiments/readme, experiments/interop and experiments/examples (println!, and interop reads a file from stdin), the benchmark harnesses, and std::io in the vendored roaring-rs serialization modules. The library src/*.rt does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "In the library: src/serial.rt's block writers use Simd::from_slice_unchecked and copy_to_slice_unchecked inside functions with requires/ensures contracts in the proved crate, and src/kernels.rt has the asm fn and_count_v4 (see hatch-ffi:src/kernels.rt). Elsewhere: the vendored roaring-rs (bitmap_store.rs, array_store, inherent.rs) and experiments/bench/rust/main.rs (a counting GlobalAlloc over System and an extern sched_setaffinity), neither part of the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:experiments/bench/rust/main.rs",
+      "reason": "Lines 41-43: unsafe extern \"C\" { fn sched_setaffinity(...) }, called once to pin the roaring-rs benchmark to the CPU named by BENCH_CPU. A rules_rust harness tagged manual whose rules_rust is a dev dependency; not part of the library."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:src/kernels.rt",
+      "reason": "Line 332: #[total] pub(crate) asm fn and_count_v4, AVX-512 machine code (vpandq/vpopcntq over two 1,024-word slices) written with RattleAssembly mnemonics and carrying requires/ensures contracts. It runs only in a build for processor x86-64-v4+vbmi2+vnni+vpopcntdq (the manual target //:roarproof.avx512); in //:roarproof its Rattle reference body, and_count, runs instead. No foreign call. Disclosed in catalog caveats."
     }
   ]
 }

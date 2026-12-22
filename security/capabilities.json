@@ -591,6 +591,15 @@
       "pure"
     ]
   },
+  "roarproof": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "sidewinder": {
     "0.0.0-20261221": [
       "unsafe",
