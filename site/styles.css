@@ -215,6 +215,10 @@ ul.rows li:last-child { border-bottom: 1px solid var(--rule); }
 }
 .pill.proved { color: var(--ok); border-color: var(--ok); }
 .pill.mirror { color: var(--warn); border-color: var(--warn); }
+/* A link, but drawn as a pill: the author said yes, the link shows where. */
+.pill.approved { color: var(--ok); border-color: var(--ok); }
+a.pill.approved { text-decoration: none; }
+a.pill.approved:hover, a.pill.approved:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 
 .versions {
   font-family: "SF Mono", Menlo, Consolas, monospace;

@@ -191,6 +191,24 @@
       "rattle_message": ": mirror_patch in site/catalog.json names a version metadata.json does not list\n"
     },
     {
+      "id": "mirror-approval-mirror",
+      "checks": "a module's mirror_approval in site/catalog.json is on a mirror (\"mirror\": true); a module that points at the author's release has nothing to approve",
+      "fixture": "tools/check/testdata:mirror-approval-mirror",
+      "rattle_message": "mirror_approval in site/catalog.json is only for a mirror, and this module is not one"
+    },
+    {
+      "id": "mirror-approval-link",
+      "checks": "mirror_approval is exactly a link to one GitHub comment: https://github.com/<owner>/<repo>/(issues|pull)/<n>#issuecomment-<id>",
+      "fixture": "tools/check/testdata:mirror-approval-link",
+      "rattle_message": "mirror_approval in site/catalog.json must be the https link to one GitHub comment, github.com/<owner>/<repo>/issues/<n>#issuecomment-<id> (or pull/<n>)"
+    },
+    {
+      "id": "mirror-approval-owner",
+      "checks": "the comment mirror_approval links is in a repository of the module's upstream owner (the owner in the catalogue's repo)",
+      "fixture": "tools/check/testdata:mirror-approval-owner",
+      "rattle_message": "mirror_approval in site/catalog.json links a comment outside the upstream owner's repositories (the owner in repo)"
+    },
+    {
       "id": "scan-rules",
       "checks": "every artifact passes every scan rule below, or the finding is allowlisted",
       "fixture": "tools/check/testdata:scan-rules"

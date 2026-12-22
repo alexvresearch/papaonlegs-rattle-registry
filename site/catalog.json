@@ -14,6 +14,11 @@
     "MIRROR.patch); the page calls such a version a modified repack. A version with",
     "no entry, or a blank one, is unmodified, and the scan checks that: no",
     "MIRROR.patch in its archive, and no difference from the pin.",
+    "'mirror_approval' is, for a mirror whose upstream author explicitly agreed",
+    "to the listing, the link to the GitHub comment where they said so",
+    "(https://github.com/<owner>/<repo>/(issues|pull)/<n>#issuecomment-<id>, in a",
+    "repository of the owner in 'repo'); the site shows it as 'author approved'.",
+    "It is not maintenance and not an upstream release (TRUST.md).",
     "",
     "'tags' say what kind of library it is, and are what the front page filters",
     "on. Lowercase letters, digits and hyphens, no spaces; two to four, broadest",
@@ -676,6 +681,7 @@
       ],
       "mirror": true,
       "mirror_pin": "545c350be5562384cc9f0aafa4405402994d2eb9 (tag v0.5.0; upstream main is about 99 commits ahead with code changes still declaring 0.5.0, so this mirror is the tag, not main)",
+      "mirror_approval": "https://github.com/jrusso1020/rattle-pack/issues/41#issuecomment-7963452553",
       "caveats": "Rust dialect: every library crate root is a .rs file (crates/*/src/lib.rs, adapters/postgres/src/lib.rs), so the crates are Rust dialect, where a function with no clause about IO is unconfined by default; each has a plain-Rattle verified.rt module with #[total] functions, and no crate declares a crate-level proof mark. pack_repo does network IO: TCP to PostgreSQL on 127.0.0.1 only, non-password authentication only. By the author's account a research preview: use disposable environments and synthetic data; the HTTP subset and the trust-only PostgreSQL client are unsuitable for production. There is no umbrella target: depend on @rattle_pack//crates/http:pack_http, //crates/model:pack_model, //crates/repo:pack_repo, //crates/check:pack_check, //crates/iotest:pack_iotest, //crates/frame:pack_frame or //adapters/postgres:pack_postgres. Upstream marks its releases as pre-releases. The archive also carries Cargo files, scripts and examples/ (a notes service and an issue tracker that listen on TCP)."
     },
     "ml_with_rattle": {
@@ -737,6 +743,7 @@
       ],
       "mirror": true,
       "mirror_pin": "cc2cacbe970b2fd7f23746f91650c5fc22661171 (master HEAD, the commit that declares module(name = \"jomodb\", version = \"0.1.0\"); upstream has no tags or releases)",
+      "mirror_approval": "https://github.com/ryogrid/JomoDB_rattle/issues/1#issuecomment-7959782250",
       "caveats": "Use the library target @jomodb//crates/jomodb (crate jomodb). Its crate root declares no crate-level proof mark, only #![targets(\"x86_64-linux\")], so it builds for x86-64 Linux only and is not #![total]: it locks, waits and does IO. What is proved, by the author's account and with every goal discharged in this registry's build with proofs on: no integer overflow or out-of-bounds index on any path the contracts cover, corrupt files included; every system call has one of a listed set of shapes, with proved bounds on what WAL writes and syncs cover; the page, meta and WAL codecs, CRC-32C, key order, log analysis and page invariants; and no dirty reads and pinned-key stability in the form the author calls Tier A. The author reports no axioms and no #[unconfined] function in the library or CLI. What is not proved: crash recovery, rollback, scan completeness and the whole-tree invariant are proved over an abstract model whose link to the code is informal; write ordering, WAL byte contents and the literal durability statement are not proved; the literal interleaving-level repeatable-read statement (Tier B) is still being built; the public commit/rollback phase ensures and the error-liveness table are tested, not proved. Phantoms are possible (scans lock only the keys they return). It does file IO: the library opens, reads, writes and fsyncs <dbfile> and <dbfile>.wal, writes <dbfile>.rebuild and renames it over the database, removes it, and fsyncs the parent directory; it spawns no threads, but a transaction abort reads the clock and parks the calling thread for backoff (std::time, std::thread::park_timeout). The files are not locked against other processes, and the WAL is never truncated. The only unsafe is unsafe impl Algebra for DbAlgebra in src/brand.rt, a proof-only resource algebra whose IsAlgebra law is proved in proofs/Algebra.antt; there is no unsafe block. The archive also carries crates/jomodb-cli, the proved REPL binary (arguments, stdin/stdout/stderr and the database files), the jomodb_test_helper binary in the same package, an unproved (proved = False) test driver that reads arguments, writes temporary files and prints, and shell scripts (build.sh, tests/*.sh) that the Bazel build never runs; none of them is part of the library target. Upstream's MODULE.bazel points rattle at an absolute path in the author's home with local_path_override, which Bazel ignores in a dependency. Built against Rattle 3237c14, the commit the author develops with. The proofs are large (proofs/Algebra.antt alone is 2.3 MB), so a first build with proofs on takes a while."
     },
     "rattle_amm": {
@@ -1153,6 +1160,7 @@
       ],
       "mirror": true,
       "mirror_pin": "a48bad1f2f4dbd1fd7051336c69991837f35dcee (upstream main HEAD; upstream has no tags or releases, and MODULE.bazel declares 0.1.0)",
+      "mirror_approval": "https://github.com/ry8h/discord.rt/issues/1#issuecomment-7969625388",
       "caveats": "Early development by its author's account: the API is not stable. Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. The library @discord_rt//:discord exports everything from src/all.rt, which is Rust dialect (#![dialect(Rust)]), so it is proved memory safe only and declares no proof mark. Collection's random, random_n, random_key and random_keys are #[unconfined]: they draw OS entropy through std's RandomState, the only IO in the library. It makes no network calls. Its MODULE.bazel keeps a local_path_override for rattle that Bazel ignores in a dependency."
     },
     "rattle_toposort": {
