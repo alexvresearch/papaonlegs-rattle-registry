@@ -37,12 +37,14 @@ database there is read.
 """
 
 import argparse
+import calendar
 import fcntl
 import hashlib
 import io
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -53,7 +55,11 @@ REPO = "papaonlegs/rattle-registry"
 OWNER = "papaonlegs"
 CONTEXT = "rattle-validate (droplet)"
 MARKER = "<!-- rattle-validate (droplet) -->"
+# An ssh target, or "burst" for a throwaway box that exists only while there is something to check.
 HOST = os.environ.get("DROPLET_CHECK_HOST", "root@ubuntu-c-16-nyc1")
+BURST_SIZE = os.environ.get("DROPLET_CHECK_BURST_SIZE", "m")
+BURST_TRIES = 3         # an error is retried every run, but each try on a burst box costs money, so after
+BURST_WAIT = 6 * 3600   # this many wait this long. --recheck clears it.
 REMOTE_BASE = "/root/registry-check"
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.path.expanduser("~/.local/share/rattle-registry")
@@ -957,7 +963,57 @@ def q(s):
     return "'" + s.replace("'", "'\\''") + "'"
 
 
+def read_result(stdout, returncode, stderr):
+    for line in stdout.decode("utf-8", "replace").splitlines():
+        if line.startswith("DROPLET-CHECK-RESULT "):
+            return json.loads(line[len("DROPLET-CHECK-RESULT "):])
+    return {"error": "no result (exit %d): %s" % (returncode, stderr.decode(errors="replace")[-300:].strip())}
+
+
+class Burst:
+    """A box from `burst`. It copies the job folder there, queues, and destroys idle boxes itself.
+
+    The box has the Rattle toolchain at ~/work/rattle and a warm disk cache at ~/bazel-disk; the job
+    runs as an ordinary user, and the box holds no credentials."""
+    metered = True
+
+    def __init__(self, size=BURST_SIZE, job=None):
+        self.size = size
+        self.job = job or os.path.join(STATE_DIR, "burst-job")
+
+    def reachable(self):
+        try:
+            return subprocess.run(["burst", "ls"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  timeout=60).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def run(self, script, bundle):
+        shutil.rmtree(self.job, ignore_errors=True)
+        os.makedirs(self.job, mode=0o700)
+        name = "remote-%s.py" % hashlib.sha256(script).hexdigest()
+        for path, data in ((name, script), ("bundle.tar", bundle)):
+            with open(os.path.join(self.job, path), "wb") as f:
+                f.write(data)
+        cmd = ("umask 077 && export DROPLET_CHECK_BASE=$HOME/registry-check "
+               "DROPLET_CHECK_OUTPUT_BASES=$HOME/registry-check/output "
+               "DROPLET_CHECK_DISK_CACHE=$HOME/bazel-disk DROPLET_CHECK_TOOLCHAIN=$HOME/work/rattle/rattle && "
+               "mkdir -p $DROPLET_CHECK_BASE/bin $DROPLET_CHECK_BASE/runs $DROPLET_CHECK_BASE/cache "
+               "$DROPLET_CHECK_OUTPUT_BASES && echo '%s  %s' | sha256sum -c --quiet && "
+               "timeout 3000 python3 -I %s run bundle.tar %s") % (
+            hashlib.sha256(script).hexdigest(), name, name, hashlib.sha256(bundle).hexdigest())
+        try:
+            # Long, because it may have to wait its turn. Killing burst stops the job on the box too.
+            p = subprocess.run(["burst", "run", "--size", self.size, "--", cmd], cwd=self.job,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=9000)
+        finally:
+            shutil.rmtree(self.job, ignore_errors=True)
+        return read_result(p.stdout, p.returncode, p.stderr)
+
+
 class Droplet:
+    metered = False
+
     def __init__(self, host=HOST):
         self.host = host
 
@@ -991,10 +1047,7 @@ class Droplet:
                "flock -w 3600 {b}/lock timeout 3000 python3 -I {sp} run {bp} {bs}").format(
             b=REMOTE_BASE, ss=hashlib.sha256(script).hexdigest(), sp=q(sp), bp=q(bp), bs=bsha)
         p = self.ssh(cmd, timeout=7200)
-        for line in p.stdout.decode("utf-8", "replace").splitlines():
-            if line.startswith("DROPLET-CHECK-RESULT "):
-                return json.loads(line[len("DROPLET-CHECK-RESULT "):])
-        return {"error": "no result (exit %d): %s" % (p.returncode, p.stderr.decode(errors="replace")[-300:].strip())}
+        return read_result(p.stdout, p.returncode, p.stderr)
 
 
 def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None, baseline=None):
@@ -1047,6 +1100,15 @@ def done(db, target, sha):
 def previous(db, target, sha):
     return db.execute("SELECT state, description, attempts FROM checks WHERE target=? AND sha=?",
                       (target, sha)).fetchone()
+
+
+def cooling(db, target, sha, now=None):
+    """Has this failed to run often enough, recently enough, to stop paying for another try yet?"""
+    r = db.execute("SELECT state, attempts, updated FROM checks WHERE target=? AND sha=?", (target, sha)).fetchone()
+    if r is None or r[0] != "error" or r[1] < BURST_TRIES:
+        return False
+    last = calendar.timegm(time.strptime(r[2], "%Y-%m-%dT%H:%M:%SZ"))
+    return (time.time() if now is None else now) - last < BURST_WAIT
 
 
 def record(db, target, sha, state, desc):
@@ -1171,6 +1233,9 @@ class Checker:
         self.log("check %s %s (%s tools, %s)" % (target, sha[:7], plan["tools_label"], plan["trust"]))
 
         prev = previous(self.db, target, sha)
+        if self.droplet.metered and cooling(self.db, target, sha):
+            self.log("%s %s failed to run %d times; waiting before the next try" % (target, sha[:7], prev[2]))
+            return "waiting"
         if not self.droplet.reachable():
             if not (prev and prev[1] == "droplet unreachable"):
                 self.status(sha, "error", "droplet unreachable")
@@ -1273,7 +1338,7 @@ def main(argv):
     except BlockingIOError:
         print("another droplet check is running; leaving it to finish")
         return 0
-    results = Checker(GitHub(), Droplet(), Mirror(), db, dry_run=a.dry_run).run(a.only, a.recheck)
+    results = Checker(GitHub(), Burst() if HOST == "burst" else Droplet(), Mirror(), db, dry_run=a.dry_run).run(a.only, a.recheck)
     print(json.dumps(results, sort_keys=True))
     return 0
 

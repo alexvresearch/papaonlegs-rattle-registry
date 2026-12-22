@@ -17,7 +17,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -89,6 +91,8 @@ class FakeGitHub:
 
 
 class FakeDroplet:
+    metered = False
+
     def __init__(self, result, up=True):
         self.result, self.up = result, up
         self.bundles = []
@@ -589,6 +593,17 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len([s for s in self.gh.statuses() if s[1] == "error"]), 2)  # not posted again
         self.assertEqual(self.checker(FakeDroplet(self.result)).run(), {"main": "failure", "pr/3": "failure"})
 
+    def test_a_metered_box_is_not_paid_for_again_and_again(self):
+        broken = FakeDroplet({"error": "no result"})
+        broken.metered = True
+        for _ in range(dc.BURST_TRIES):
+            self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})
+        self.assertEqual(self.checker(broken).run(only="main"), {"main": "waiting"})
+        self.assertEqual(len(broken.bundles), dc.BURST_TRIES)
+        self.assertFalse(dc.cooling(self.db, "main", self.main, now=time.time() + dc.BURST_WAIT + 5))
+        broken.metered = False  # an always-on droplet costs nothing extra: keep trying, as before
+        self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})
+
     def test_state_file_is_private(self):
         path = os.path.join(self.t, "state", "droplet-check.db")
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
@@ -686,6 +701,54 @@ class StaleForkEndToEnd(unittest.TestCase):
         self.assertIn("conflicts with main (`README.md`, `site/catalog.json`)", text)
         self.assertNotIn("#### `coilson`", text)
         self.assertEqual(text.count('"reason": ""'), 12)
+
+
+class BurstBox(unittest.TestCase):
+    """The `burst` route, with a stand-in for the burst command that runs the job here."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="burst-box-test-")
+        stub = os.path.join(self.t, "bin", "burst")
+        write(self.t, "bin/burst", """#!/bin/bash
+echo "$@" | head -1 | cut -c1-20 >> "$HOME/calls"
+[ "$1" = ls ] && exit "${BURST_LS:-0}"
+exec bash -c "${@: -1}"
+""")
+        os.chmod(stub, 0o755)
+        env = {"PATH": os.path.join(self.t, "bin") + ":" + os.environ["PATH"], "HOME": self.t}
+        patch = unittest.mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.job = os.path.join(self.t, "job")
+
+    def box(self):
+        return dc.Burst(job=self.job)
+
+    def test_the_job_runs_and_its_result_comes_back(self):
+        script = (b"#!/usr/bin/env python3\nimport hashlib, json, os, sys\n"
+                  b"assert hashlib.sha256(open(sys.argv[2], 'rb').read()).hexdigest() == sys.argv[3]\n"
+                  b"print('DROPLET-CHECK-RESULT ' + json.dumps({'base': os.environ['DROPLET_CHECK_BASE'],"
+                  b" 'toolchain': os.environ['DROPLET_CHECK_TOOLCHAIN']}))\n")
+        r = self.box().run(script, b"bundle")
+        self.assertEqual(r, {"base": self.t + "/registry-check", "toolchain": self.t + "/work/rattle/rattle"})
+        self.assertFalse(os.path.exists(self.job))
+
+    def test_a_job_that_dies_is_an_error_not_a_verdict(self):
+        r = self.box().run(b"import sys; sys.exit('boom')\n", b"bundle")
+        self.assertIn("boom", r["error"])
+        self.assertFalse(os.path.exists(self.job))
+
+    def test_reachable(self):
+        self.assertTrue(self.box().reachable())
+        with unittest.mock.patch.dict(os.environ, {"BURST_LS": "1"}):
+            self.assertFalse(self.box().reachable())
+        with unittest.mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
+            self.assertFalse(self.box().reachable())
+
+    def test_the_remote_half_takes_its_paths_from_the_environment(self):
+        out = subprocess.run([sys.executable, "-c", "import remote; print(remote.DISK_CACHE, remote.TOOLCHAIN)"], cwd=HERE,
+                             env={"DROPLET_CHECK_DISK_CACHE": "/c", "DROPLET_CHECK_TOOLCHAIN": "/t"}, stdout=subprocess.PIPE)
+        self.assertEqual(out.stdout.decode().split(), ["/c", "/t"])
 
 
 class Remote(unittest.TestCase):

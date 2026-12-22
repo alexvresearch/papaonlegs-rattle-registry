@@ -23,7 +23,7 @@
 # rattle-registry-261221.web.app and the rattle-registry-deploy/1 user agent.
 #
 # Environment: STATS_DB, OUT (where the rendered site lands), DROPLET (default
-# root@ubuntu-c-16-nyc1), DROPLET_DIR (default /root/site-refresh, removed
+# root@ubuntu-c-16-nyc1, or "burst" for a throwaway box), DROPLET_DIR (default /root/site-refresh, removed
 # afterwards), OUTPUT_BASE (default /root/.cache/bazel/site-refresh, kept so
 # the next run is quick), RATTLE_SRC (default /root/rattle-src/rattle).
 
@@ -83,6 +83,21 @@ tar -C "$WORK" -cf "$WORK/bundle.tar" src.tar site.db
 want=$(sha256sum "$WORK/bundle.tar" | cut -d' ' -f1)
 
 echo "== 6. render on the droplet"
+if [ "$DROPLET" = burst ]; then
+  # A throwaway box: burst copies this folder there, runs the job and brings public.tgz back.
+  JOB="$WORK/site-refresh"
+  mkdir "$JOB" && mv "$WORK/bundle.tar" "$JOB/"
+  (cd "$JOB" && timeout 9000 burst run --size "${BURST_SIZE:-m}" --pull public.tgz --pull public.sum -- "set -e
+    echo '$want  bundle.tar' | sha256sum -c --quiet
+    rm -rf work && mkdir -p work/src && tar xf bundle.tar -C work && tar xf work/src.tar -C work/src && cd work/src
+    timeout 1700 bazel --output_base=\$HOME/site-refresh-output build --disk_cache=\$HOME/bazel-disk \\
+      --override_module=rattle=\$HOME/work/rattle/rattle //tools/site:site 2>&1 | tail -3
+    ./bazel-bin/tools/site/site . ../public ../site.db | tail -4
+    cd .. && tar -czf ../public.tgz public && sha256sum ../public.tgz | cut -d' ' -f1 > ../public.sum")
+  mv "$JOB/public.tgz" "$WORK/public.tgz"
+  [ "$(sha256sum "$WORK/public.tgz" | cut -d' ' -f1)" = "$(cat "$JOB/public.sum")" ] \
+    || { echo "error: public.tgz checksum mismatch" >&2; exit 1; }
+else
 remote "rm -rf $DROPLET_DIR && mkdir -p $DROPLET_DIR" 
 remote "cat > $DROPLET_DIR/bundle.tar" < "$WORK/bundle.tar"
 got=$(remote "sha256sum $DROPLET_DIR/bundle.tar | cut -d' ' -f1")
@@ -97,6 +112,7 @@ remote "cat $DROPLET_DIR/public.tgz" > "$WORK/public.tgz"
 [ "$(sha256sum "$WORK/public.tgz" | cut -d' ' -f1)" = "$(remote "cat $DROPLET_DIR/public.sum")" ] \
   || { echo "error: public.tgz checksum mismatch" >&2; exit 1; }
 remote "rm -rf $DROPLET_DIR"
+fi
 OUT="${OUT:-$HOME/.local/share/rattle-registry/public}"
 rm -rf "$OUT" && mkdir -p "$OUT"
 tar -xzf "$WORK/public.tgz" -C "$OUT" --strip-components=1

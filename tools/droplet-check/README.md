@@ -35,6 +35,16 @@ record the SHA in droplet-check.db
   Bazel runs only on the droplet, one check at a time (a `flock` on each side),
   with `--jobs=4` so other work on the droplet is not starved.
 
+### On a throwaway box instead
+
+With `DROPLET_CHECK_HOST=burst` in `~/.config/rattle-registry/droplet-check.env`, there is no always-on
+droplet. The orchestrator still polls every ten minutes, but only when a revision needs checking does it
+run `burst run`, which starts a box (or reuses one that is up), copies the bundle there and streams the
+result back. The job runs as an ordinary user, and the box deletes itself when idle. The bundle, its
+checksums and the rules below are the same. Because a try costs money, a revision whose check fails to
+*run* three times is left alone for six hours; `--recheck` tries it at once.
+`tools/stats/refresh-site.sh` takes `DROPLET=burst` in the same way.
+
 ## What gets built and run, by who opened the pull request
 
 | Revision | Tools built and run | Data checked | Differential |
