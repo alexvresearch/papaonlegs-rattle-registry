@@ -1,6 +1,11 @@
 {
     "homepage": "https://github.com/davesanvil/rattle-anvil-suite",
-    "maintainers": [],
+    "maintainers": [
+        {
+            "github": "davesanvil",
+            "github_user_id": 13382375
+        }
+    ],
     "repository": [],
     "yanked_versions": {},
     "versions": [
