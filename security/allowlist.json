@@ -1534,6 +1534,72 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt is #![dialect(Rust)], so the fang library crate (//:fang) is Rust dialect except five #![dialect(Rattle)] submodules (chunk_size, content_length, buffered_body, cors/allow_origin, protocol/chunk_data), each #[total] with an ensures contract. Also Rust dialect, outside //:fang: benchmarks/fang_server.rt and benchmarks/keratine/main.rt (benchmark servers in their own Bazel modules) and benchmarks/axum/src/main.rs (a Cargo Axum comparison server Bazel never builds). Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "Fang is an HTTP server framework: std::net TcpListener and TcpStream in src/lib.rt, app.rt, server.rt, pool.rt, body_reader.rt, stream.rt and websocket.rt bind, accept, read and write connections (App::run binds 127.0.0.1:8080; run_on and Server::bind bind the caller's address); protocol.rt and trusted_proxies.rt use IpAddr and SocketAddr only as values. benchmarks/axum/src/main.rs is a tokio server outside the library. No outbound connections from the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "std::io Read and Write on the server's TCP streams and io::Result throughout src/ (lib.rt, app.rt, server.rt, pool.rt, body_reader.rt, readiness.rt, stream.rt, websocket.rt). The library prints nothing and does not touch stdin, stdout or stderr; the benchmark servers under benchmarks/ read their own request bodies the same way. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "No filesystem access: the finding comes from std::os::fd (AsRawFd, and in src/readiness.rt OwnedFd, FromRawFd and RawFd) in readiness.rt, pool.rt and stream.rt, used to pass socket, epoll and eventfd descriptors to std::os::linux calls. There is no std::fs, File or OpenOptions anywhere in src/; upstream's docs/STATUS.md records file serving as blocked. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-os",
+      "reason": "std::os::linux in src/readiness.rt (epoll_create1, epoll_ctl add and modify, epoll_wait, eventfd2 and a write to it as a wake bell, recvfrom with MSG_DONTWAIT or MSG_PEEK, sendto with MSG_DONTWAIT|MSG_NOSIGNAL) and in src/server.rt (listen to set the backlog, poll on the listener), with x86-64 struct layouts encoded by hand. The scan credits only readiness.rt, because server.rt imports it as std::os::{fd::AsRawFd, linux}. Disclosed in catalog caveats (x86-64 Linux only)."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "One unsafe block, in src/readiness.rt fn owned (line 105): OwnedFd::from_raw_fd on the descriptor that linux::epoll_create1 or linux::eventfd2 has just returned, after checked() has rejected a negative answer, so nothing else owns it. No extern, asm fn or intrinsics anywhere in the archive. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "std::env::args only, in benchmark binaries outside the library: benchmarks/fang_server.rt and benchmarks/keratine/main.rt (separate Bazel modules) parse fixed flags such as --workers=64 and --backlog=128, and benchmarks/axum/src/main.rs (Cargo) reads its port. The fang crate in src/ reads no environment or arguments."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-local-path:benchmarks/MODULE.bazel",
+      "reason": "benchmarks/ is a separate module (fang_benchmarks) that points fang at .. with local_path_override, to build the benchmarks/fang_server.rt comparison server. Bazel reads only the root MODULE.bazel of a dependency, so a consumer of fang never reads it; checked by building @fang//:fang from a clean consumer."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-local-path:tests/consumer/MODULE.bazel",
+      "reason": "tests/consumer/ is a separate module (fang_consumer) that points fang at ../.. with local_path_override, for upstream's downstream example and loopback programs. Bazel reads only the root MODULE.bazel of a dependency, so a consumer of fang never reads it; checked by building @fang//:fang from a clean consumer."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-remote-source:benchmarks/keratine/MODULE.bazel",
+      "reason": "benchmarks/keratine/ is a separate module (fang_keratine_benchmark) whose git_override fetches benelog/keratine at commit 5d84eab947e4fee822792d3d63e0abb3be192a91 and applies keratine-backlog.patch, to build a Keratine server to benchmark Fang against. Bazel reads only the root MODULE.bazel of a dependency, so a consumer of fang never reads it; checked by building @fang//:fang from a clean consumer."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-dep-external:keratine",
+      "reason": "bazel_dep(name = \"keratine\") in benchmarks/keratine/MODULE.bazel only, the separate benchmark module above, resolved there by its git_override. fang's root MODULE.bazel depends on rattle alone, so a consumer never resolves keratine; checked with a clean consumer build of @fang//:fang."
     }
   ]
 }

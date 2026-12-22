@@ -62,6 +62,17 @@
       "io"
     ]
   },
+  "fang": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "env",
+      "os",
+      "io"
+    ]
+  },
   "html5_parser": {
     "0.0.0-20261220": [
       "dialect",
