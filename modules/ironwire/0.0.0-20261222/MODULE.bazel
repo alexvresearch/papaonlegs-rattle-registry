@@ -1,0 +1,20 @@
+"""Ironwire: formally verified building blocks for backends, written in Rattle."""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. ironwire declares no version upstream, so the
+# registry assigned 0.0.0-20261222 from the committer date (2026-12-22, UTC) of the mirrored commit fffa9ef.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "ironwire", version = "0.0.0-20261222")
+
+# Rattle is not in any registry, and its rules need a checkout with a built
+# compiler at `rattle/build/rattle`. Point Bazel at that checkout's `rattle/`
+# folder in user.bazelrc (see user.bazelrc.example and docs/setup.md):
+#
+#     common --override_module=rattle=/path/to/rattle/rattle
+#
+# Tested with anthropics/rattle at commit
+# 3237c1496bb7566637d2bacf51c67d8c984d4e56 ("Initial release").
+bazel_dep(name = "rattle")
+
+# Links the shared library of ffi/. The version is the one that Rattle uses.
+bazel_dep(name = "rules_cc", version = "0.2.18")

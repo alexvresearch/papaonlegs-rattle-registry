@@ -1,0 +1,19 @@
+"""vow: processes that keep their promises, as a library for Rattle."""
+
+module(
+    name = "vow",
+    version = "0.1.1",
+)
+
+# Rattle isn't in any registry, so this names no version, and the root module, which is yours, says where it is.
+# Overrides count only in the root module, so add these to your MODULE.bazel beside `bazel_dep(name = "vow", ...)`:
+#
+#     bazel_dep(name = "rattle")
+#     local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
+#
+# The path is the rattle/ folder of a checkout of https://github.com/anthropics/rattle at 3237c1496, the commit that
+# tools/setup.sh names: the Bazel module is in that folder, not the repository root. Its compiler goes in
+# rattle/build/rattle, which ./bootstrap.sh makes. A git_override of that commit works as well, with
+# strip_prefix = "rattle", if you also point `--@rattle//bazel:rattle` at a compiler, since git doesn't have build/rattle.
+# To build this repository itself, pass `--override_module=rattle=/path/to/rattle/rattle`, or put it in user.bazelrc.
+bazel_dep(name = "rattle")

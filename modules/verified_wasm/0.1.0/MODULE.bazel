@@ -1,0 +1,13 @@
+module(
+    name = "verified_wasm",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rules_cc", version = "0.2.18")
+bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "rattle", version = "0.1.0")
+
+local_path_override(
+    module_name = "rattle",
+    path = ".rattle-sdk",
+)
