@@ -287,6 +287,23 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_roaringbitmap": {
+      "description": "Roaring bitmaps: an in-memory set of u32 with sparse-array, dense-bitmap and run containers, AVX2 union/intersection/difference, and a portable serialisation format. AnTT checks that converting between arrays and bitmaps preserves every member, and selected SIMD operations.",
+      "tags": [
+        "data-structures",
+        "bitmap",
+        "simd"
+      ],
+      "licence": "MIT OR Apache-2.0",
+      "repo": "OnlyMyRailgun/rattle-roaringbitmap",
+      "tests": "native tests and differential tests against roaring-rs; interop tests with CRoaring and Java",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "873172b6a0aede3353a0f73c7e9e27f533ad8669 (tag v0.3.0, also upstream main HEAD)",
+      "caveats": "Rust dialect: the crate root src/lib.rt declares #![dialect(Rust)], so the whole library is Rust dialect, where a function with no clause about IO is unconfined by default; it imports no std IO. No crate-level proof mark: properties are proved function by function (the container conversions, selected SIMD operations, runs and portable reads), and by the author's account an end-to-end proof of the public API remains open. Research software for x86-64 Linux with AVX2. The archive also carries bench/ (bench/rattle.rt reads a file named on the command line: fs and env IO; bench/baselines has Rust and C comparison programs), tests/ with Rust, C and Java interop programs, and the project site with three OFL-1.1 fonts; none is part of the library target."
     }
   }
 }

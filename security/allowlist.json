@@ -322,6 +322,36 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "The library crate root src/lib.rt declares #![dialect(Rust)] (and src/main.rt, the native test executable, does too); tests/differential.rs, tests/interop/portable.rs and bench/baselines/roaring.rs are Rust comparison programs Bazel does not build. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "cap-fs",
+      "reason": "bench/rattle.rt: the #[unconfined] benchmark main reads its input file with std::fs::read. Not part of the library target @rattle_roaringbitmap//:rattle_roaringbitmap, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "cap-env",
+      "reason": "bench/rattle.rt: the #[unconfined] benchmark main takes the input path and a repeat factor from std::env::args. Not part of the library target. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_roaringbitmap",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "bench/rattle.rt: its main is #[unconfined] (file read, args). Not part of the library target, which imports no std IO. Disclosed in catalog caveats."
     }
   ]
 }

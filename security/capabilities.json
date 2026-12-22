@@ -92,6 +92,14 @@
       "io"
     ]
   },
+  "rattle_roaringbitmap": {
+    "0.3.0": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "rattle_sqlite": {
     "0.1.0": [
       "pure"
