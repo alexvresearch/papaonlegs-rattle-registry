@@ -272,5 +272,15 @@
       "unsafe",
       "io"
     ]
+  },
+  "verified_wasm": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "process",
+      "env",
+      "io"
+    ]
   }
 }

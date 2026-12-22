@@ -1534,6 +1534,156 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "bazelrc-flag:remote_download_outputs:.bazelrc",
+      "reason": ".bazelrc line 5, build --remote_download_outputs=all: only changes which remote outputs Bazel downloads when building upstream's own checkout; there is no --remote_executor/--remote_cache, and a dependency's .bazelrc has no effect on a consumer. The rest of the file sets the BCR registry, strict action env, no sandbox network, --define=checked=off and --jobs=8."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adler32.wasm",
+      "reason": "Small WebAssembly test module (175 bytes, exports memory and adler32); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/blake2s.wasm",
+      "reason": "Small WebAssembly test module (1507 bytes, a BLAKE2s workload exporting memory); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/fib_fact.wasm",
+      "reason": "Small WebAssembly test module (354 bytes, exports fib_iter, fib_rec, fact_iter and fact_rec; byte-identical to the FIB_WASM array in crates/verified_wasm_verdict/src/main.rt); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adversarial/highbit_leb128_5th_byte.wasm",
+      "reason": "Small WebAssembly test module (15 bytes: magic, version and a type section whose size LEB128 has an invalid high bit in its 5th byte, which the decoder must reject); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adversarial/overlong_leb128_6byte.wasm",
+      "reason": "Small WebAssembly test module (15 bytes: magic, version and an overlong 6-byte LEB128 section size, which the decoder must reject); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adversarial/stack_underflow.wasm",
+      "reason": "Small WebAssembly test module (26 bytes: one function whose body is i32.add on an empty stack, which the validator must reject); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adversarial/traps.wasm",
+      "reason": "Small WebAssembly test module (398 bytes: exported functions that trap (division by zero, out-of-bounds memory and similar)); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:verifier/redteam/day0_baseline.tar.gz",
+      "reason": "gzip tar of 24 plain-text files, all mode 0644 (listed and extracted into an empty directory, never run): a snapshot of upstream's own sources (crates/verified_wasm_core/src/*.rt, the verdict main.rt, BUILD.bazel files, AnTT Lib/spec files, bricks/manifest.json, READMEs and skills/*.md), used by verifier/redteam/run_redteam.py as the baseline it restores between exploit attempts. Nothing in the Bazel build reads it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:crates/verified_wasm_ffi/BUILD.bazel",
+      "reason": "rattle_library verified_wasm_ffi_crate has cc_deps = [\":wx_runner\"], a cc_library compiling crates/verified_wasm_ffi/wx_runner.c with -O3 -march=x86-64-v3. Read: the JIT runtime (mmap RW, memcpy, mprotect RX, never W+X; a guarded linear-memory arena; a thread-local SIGSEGV handler with sigsetjmp/siglongjmp for out-of-bounds traps; a self-test that reads /proc/self/maps). No network, exec, environment or file access beyond /proc/self/maps. Not a dependency of the library verified_wasm_core. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel, the BCR module that provides sh_binary/sh_test; no BUILD or .bzl file in this version loads it. It comes from the Bazel Central Registry; allowlisted for this version only rather than added to bcr_modules. A consumer resolves it from the BCR; disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path .rattle-sdk, upstream's own SDK checkout, ignored by .gitignore). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "From .rs files only, all in upstream's Cargo workspace: verified-wasm/build.rs, verified-wasm/src/{lib,ffi,workloads,perf_counter,theseus_spine}.rs, verified-wasm/src/bin/{ratchet_runner,gen_corpus,bench_compare}.rs, verified-wasm/tests/conformance_and_traps.rs and verifier/diff_oracle/src/{main,brick_probes}.rs. No .rt file uses #![dialect(Rust)], and the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "crates/verified_wasm_ffi/src/lib.rt: the unsafe extern \"C\" block (lines 19-50) declaring the vw_* functions of wx_runner.c, and #[unsafe(no_mangle)] pub extern \"C\" exports of the C ABI; plus the Rust harness (ffi.rs dlopen/dlsym of libverified_wasm.so, lib.rs, perf_counter.rs, ratchet_runner.rs, bench_compare.rs). verified_wasm_core has no unsafe. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Rust harness only: verified-wasm/build.rs (writes the downloaded .so into OUT_DIR), src/bin/gen_corpus.rs (writes corpus .wasm files), src/bin/bench_compare.rs (reads Cachegrind output) and verifier/diff_oracle/src/{main,brick_probes}.rs (read .wast/.json, write JSON reports); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::fs. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Rust harness only: verified-wasm/build.rs (VERIFIED_WASM_LIB_PATH/LIB_DIR/NO_DOWNLOAD/RELEASE_BASE_URL and Cargo's variables), src/ffi.rs (library path), src/bin/ratchet_runner.rs and bench_compare.rs (argv, temp dir) and verifier/diff_oracle/src/main.rs (argv); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-process",
+      "reason": "Rust harness only: verified-wasm/build.rs runs curl -fsSL to download upstream's ffi-latest libverified_wasm.so and checks its SHA-256 (build.rs:162), and src/bin/bench_compare.rs runs setarch, valgrind and cargo for benchmarks; the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::process. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "crates/verified_wasm_verdict/src/main.rt only: the verdict binary's #[unconfined] main (line 33) decodes, JIT-compiles and runs an embedded fib module and returns an exit code; it does no other IO. Not part of the library verified_wasm_core, which does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:crates/verified_wasm_ffi/src/lib.rt",
+      "reason": "Lines 19-50: unsafe extern \"C\" block declaring wx_runner.c's vw_arena_*/vw_wx_* (W^X JIT map, invoke, unmap, /proc/self/maps audit) and vw_c_read_config; their contracts are trusted, and the crate is proved = False. Not part of verified_wasm_core. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:verified-wasm/src/ffi.rs",
+      "reason": "Rust harness: function-pointer types (lines 30-42) for the C ABI of libverified_wasm.so, loaded with dlopen/dlsym in load_sym; the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:verified-wasm/src/bin/ratchet_runner.rs",
+      "reason": "Rust benchmark binary: line 50 defines #[no_mangle] extern \"C\" getrandom, a deterministic splitmix64 override of glibc's getrandom so HashMap seeding is identical across Cachegrind runs (doc comment lines 40-46 say so); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-logic:BUILD.bazel",
+      "reason": "rattle_logic //:verified_wasm_logic joins Rattle's own x86-model, word, decoding, lists and lemma libraries with upstream's AnTT libraries //spec, //bricks/sockets, //jit_proofs and //lemmas, which verified_wasm_core and verified_wasm_verdict use as logic for their contracts (crates/verified_wasm_core/specs/Contracts.antt). Those AnTT libraries are checked in the consumer build."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:crates/verified_wasm_ffi/BUILD.bazel",
+      "reason": "rattle_library verified_wasm_ffi_crate is proved = False: the C-ABI wrapper around verified_wasm_core with FFI into wx_runner.c. Not a dependency of the library verified_wasm_core, which is proved = True. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "minified:crates/verified_wasm_verdict/src/main.rt",
+      "reason": "Line 30 (2126 bytes) is the FIB_WASM: [u8; 354] array literal on one line; its bytes are identical to corpus/fib_fact.wasm (sha256 checked), a small Wasm module the verdict binary decodes, compiles and runs. No hidden code."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "text-mixed-script:verifier/redteam/run_redteam.py",
+      "reason": "Lines 1025 and 1027: the word rеsult with a Cyrillic U+0435 is in a comment and a test description of red-team exploit 23, which checks that upstream's verifier rejects homoglyphs; the code itself writes the character as the escape \\u0435 (line 1030). Python test tooling, not built or run by Bazel."
     }
   ]
 }

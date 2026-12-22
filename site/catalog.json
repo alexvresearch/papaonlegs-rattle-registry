@@ -720,6 +720,23 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "verified_wasm": {
+      "description": "WebAssembly subset runtime in Rattle: binary decoder, validator, fuel-metered interpreter and a single-pass x86-64 baseline JIT, with AnTT specs and contracts for a few of its parts. An early research project: by its author's count 4 of 180 planned components carry functional proofs.",
+      "tags": [
+        "parsing",
+        "wasm",
+        "jit"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "MuncleUscles/verified-wasm",
+      "tests": "no Bazel tests; upstream runs W3C .wast assertions, a red-team suite and a Rust conformance harness through Cargo and Python scripts outside Bazel",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "f1d8333f6fa3469e280d08f4243965f6002454be (upstream main HEAD on 2026-12-22; MODULE.bazel declares 0.1.0 and no upstream tag matches it: the only tags, rattle-sdk-v1 and ffi-latest, mark SDK and prebuilt-library releases that hold no MODULE.bazel)",
+      "caveats": "Research preview by its author's own account: 4 of the 180 planned components carry functional proofs and the rest are unproved seed code, so read the README before relying on it. The library @verified_wasm//crates/verified_wasm_core is plain Rattle, proved = True against AnTT specs (//spec, //bricks/sockets, //jit_proofs, //lemmas, joined by rattle_logic), but its crate root declares no proof mark: it is neither #![total] nor #![never_panics]. It does no IO. Upstream's LICENSE holds only the Apache-2.0 notice (copyright line and the standard boilerplate pointing to apache.org), not the full licence text; it is mirrored as is. No upstream tag matches 0.1.0, so this mirror is main at the pinned commit. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 from the BCR (rules_shell is not used by any BUILD file), so a consumer resolves both, and keeps a local_path_override for rattle that Bazel ignores in a dependency. The archive also carries crates/verified_wasm_ffi, an unproved (proved = False) C-ABI shared library with unsafe extern C calls into crates/verified_wasm_ffi/wx_runner.c, a C runtime that maps JIT code with mmap/mprotect and installs a SIGSEGV handler; crates/verified_wasm_verdict, a self-check binary with an #[unconfined] main; and a Rust-dialect harness (Rust files under verified-wasm/ and verifier/diff_oracle/, built only by Cargo, outside Bazel) whose build.rs downloads upstream's prebuilt libverified_wasm.so with curl and whose benchmark binary overrides getrandom, plus Python verifier scripts, site files and small .wasm test inputs."
     }
   }
 }
