@@ -40,7 +40,7 @@
       "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-tar",
-      "tests": "34 cases, incl. a real GitHub release tarball",
+      "tests": "38 cases, incl. a real GitHub release tarball",
       "deps": [
         "std"
       ]
@@ -54,7 +54,7 @@
       "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-gzip",
-      "tests": "16 cases, incl. byte-identical output vs system gzip",
+      "tests": "17 cases, incl. byte-identical output vs system gzip and a corrupted stored CRC-32",
       "deps": [
         "std",
         "rattle//examples/zlib/inflate"

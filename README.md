@@ -52,15 +52,15 @@ git_override(
 
 | Module | Versions | What |
 |---|---|---|
-| [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — plain Rattle, `#![total]` + `#![never_panics]` |
-| [`rattle_tar`](https://github.com/papaonlegs/rattle-tar) | 0.1.0, 0.2.0 | ustar reader: prefix split, pax_global_header, GNU `L` and PAX `x` long names — plain Rattle, `#![total]` + `#![never_panics]` |
-| [`rattle_gzip`](https://github.com/papaonlegs/rattle-gzip) | 0.1.0 | gzip (RFC 1952) framing and CRC-32 around Rattle's verified DEFLATE decoder — plain Rattle, `#![total]` + `#![never_panics]` |
-| [`rattle_journal`](https://github.com/papaonlegs/rattle-journal) | 0.1.0, 0.2.0 | durable append-only journal: framing, CRC-32C, torn-tail recovery, crash-atomic batches (0.2.0), atomic snapshots — pure half `#![total]` |
+| [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0, 0.3.1 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — plain Rattle, `#![total]` + `#![never_panics]` |
+| [`rattle_tar`](https://github.com/papaonlegs/rattle-tar) | 0.1.0, 0.2.0, 0.2.1 | ustar reader: prefix split, pax_global_header, GNU `L` and PAX `x` long names — plain Rattle, `#![total]` + `#![never_panics]` |
+| [`rattle_gzip`](https://github.com/papaonlegs/rattle-gzip) | 0.1.0, 0.1.1 | gzip (RFC 1952) framing and CRC-32 around Rattle's verified DEFLATE decoder — plain Rattle, `#![total]` + `#![never_panics]` |
+| [`rattle_journal`](https://github.com/papaonlegs/rattle-journal) | 0.1.0, 0.2.0, 0.2.1 | durable append-only journal: framing, CRC-32C, torn-tail recovery, crash-atomic batches (0.2.0), atomic snapshots — pure half `#![total]` |
 | [`rattle_http`](https://github.com/papaonlegs/rattle-http) | 0.1.0 | routing table (404/405 with `allow`) and urlencoded form decoding on top of `exo_http_rt` — pure, every function `#[total]` |
-| [`rattle_time`](https://github.com/papaonlegs/rattle-time) | 0.1.0 | UTC civil dates: epoch ↔ Gregorian, strict RFC 3339 format/parse, weekdays, leap years — plain Rattle, `#![total]` + `#![never_panics]` |
-| [`rattle_mcp`](https://github.com/papaonlegs/rattle-mcp) | 0.2.0 | Model Context Protocol server: JSON-RPC 2.0, lifecycle, tools with JSON Schema, stdio and Streamable HTTP — core `#![total]`, IO shell not; JSON from `coilson` |
+| [`rattle_time`](https://github.com/papaonlegs/rattle-time) | 0.1.0, 0.1.1 | UTC civil dates: epoch ↔ Gregorian, strict RFC 3339 format/parse, weekdays, leap years — plain Rattle, `#![total]` + `#![never_panics]` |
+| [`rattle_mcp`](https://github.com/papaonlegs/rattle-mcp) | 0.2.0, 0.2.1 | Model Context Protocol server: JSON-RPC 2.0, lifecycle, tools with JSON Schema, stdio and Streamable HTTP — core `#![total]`, IO shell not; JSON from `coilson` |
 | [`rattle_store`](https://github.com/papaonlegs/rattle-store) | 0.1.0 | durable typed record store on `rattle_journal`: composite keys, unique and secondary indexes, atomic multi-table batches, recovery, checkpoints — pure core `#![total]` |
-| [`rattle_toml`](https://github.com/papaonlegs/rattle-toml) | 0.1.0 | TOML 1.0 parser: value tree, typed getters, line/column errors, proved distinct keys — plain Rattle, `#![total]` + `#![never_panics]`; floats via `coilson` |
+| [`rattle_toml`](https://github.com/papaonlegs/rattle-toml) | 0.1.0, 0.1.1 | TOML 1.0 parser: value tree, typed getters, line/column errors, proved distinct keys — plain Rattle, `#![total]` + `#![never_panics]`; floats via `coilson` |
 | [`coilson`](https://github.com/iluebbe/coilson) | 0.1.2 | verified JSON (RFC 8259), `#![total]` — **mirrored**, upstream publishes no release asset |
 | [`curdle`](https://github.com/oddurs/curdle) | 0.1.0 | verified HTTP/1.1 + TLS 1.3 client, `#![never_panics]` — **mirrored** |
 | [`exo_http_rt`](https://github.com/bigthonk/exograph/tree/main/rattle/rt/crates/exo_http) | 0.1.0 | verified HTTP/1.1 server transport (RFC 9112 parser, responses, keep-alive) — parse/response/policy `#[total]` — **mirrored**, standalone repack of a monorepo folder |
