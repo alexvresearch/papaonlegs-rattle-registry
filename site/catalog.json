@@ -287,6 +287,23 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_x25519": {
+      "description": "X25519 (RFC 7748) Diffie-Hellman, ported from HACL*'s verified Curve25519_51 as libcrux ships it, with scalarmult, secret_to_public and ecdh proved in AnTT against a twin of HACL*'s F* specification and of RFC 7748 §5.",
+      "tags": [
+        "crypto",
+        "key-exchange"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT; third-party material under Apache-2.0 (HACL*, libcrux, Rattle, Wycheproof) and NIST notices, see NOTICE",
+      "repo": "mikekelly/rattle-x25519",
+      "tests": "RFC 7748 vectors (seven proved against the twin), all 518 Wycheproof X25519 tests, NIST ACVP XECDH, and interop with OpenSSL on random keys, run against the proved test driver",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "ea26aec2742b2e7912277d69ffac4de0197cc6a7 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's date, not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Research code by its author's own account: not audited, constant time not claimed (the port keeps HACL*'s branch-free shape, but nothing checks the machine code), secrets not wiped. The library @rattle_x25519//x25519 is #![total]; the helper crate rfc7748, which holds only the specification twin and lemmas and no code, declares no crate mark, so it is not total by declaration. The archive also carries the cli/ test driver, which does stdin/stdout IO (std::io, #[unconfined] #[partial]), and third_party/libcrux/*.rs, Rust-dialect reference copies of the libcrux sources the port started from, which nothing builds. Its MODULE.bazel depends on rules_rust 0.74.0 (the version Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"); rules_rust reads toolchain settings only from the root module, and in a consumer build checked on 2026-12-22 adding this module changed neither the resolved rules_rust version, the Rust toolchain selected for Rattle's own antt or for the consumer's own Rust code, nor what was downloaded."
     }
   }
 }
