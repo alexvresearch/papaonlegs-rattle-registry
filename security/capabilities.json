@@ -1,4 +1,10 @@
 {
+  "base64_rattle": {
+    "0.0.0-20261220": [
+      "dialect",
+      "io"
+    ]
+  },
   "coilregex": {
     "0.1.0": [
       "dialect",

@@ -322,6 +322,36 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-2 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22 (GPL-3.0 section 5(a)). Diff checked against upstream 8fe38d3 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-2 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit, the registry-assigned version and the GPL-3.0 licence."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "cap-dialect",
+      "reason": "bench/src/main.rs and bench/src/times.rs, the Rust-dialect benchmark binary //bench (std::time::Instant, std::hint::black_box, and println! of the timings), and bench/rust/src/main.rs, a Cargo project for comparing with the base64 crate that the Bazel build never builds. Not part of the library target @base64_rattle//base64, which is plain #![total] Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "base64_rattle",
+      "version": "0.0.0-20261220",
+      "finding": "cap-io",
+      "reason": "example/src/main.rt: the #[unconfined] main of the //example binary asserts a few encodings and println!s one line. Not part of the library target @base64_rattle//base64, which does no IO. Disclosed in catalog caveats."
     }
   ]
 }
