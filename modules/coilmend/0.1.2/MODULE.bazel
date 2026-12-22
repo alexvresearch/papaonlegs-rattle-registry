@@ -1,0 +1,9 @@
+"""Reed-Solomon codes in Rattle."""
+
+module(
+    name = "coilmend",
+    version = "0.1.2",
+)
+
+# Rattle is in no registry. user.bazelrc overrides this with a checkout of the pinned commit.
+bazel_dep(name = "rattle")

@@ -279,6 +279,23 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "coilmend": {
+      "description": "Reed-Solomon codes over bytes (GF(256), as QR codes use them) in plain Rattle (#![total]): parity, codeword check, filling missing bytes, mending wrong bytes, and both at once, each proved to give the only nearest codeword whenever there is one, for words of up to 255 bytes.",
+      "tags": [
+        "encoding",
+        "error-correction"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coilmend",
+      "tests": "6 #[test] functions; differential vs a Python Berlekamp-Massey/Chien/Forney decoder over every product and generator; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.1.2 (359ba97071dc0195124dbdb5684c42af012b323c)",
+      "caveats": "Words of more than 255 bytes give None. The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO for upstream's differential tests; it is not part of the library target @coilmend//coilmend, which is plain Rattle. Upstream's QR encoder iluebbe/coiltile vendors its own copy of coilmend v0.1.1 as a crate also named coilmend, and Rattle refuses a crate whose dependencies include two crates of one name (checked on 2026-12-22), so one crate cannot depend on both this module and coiltile. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
     }
   }
 }
