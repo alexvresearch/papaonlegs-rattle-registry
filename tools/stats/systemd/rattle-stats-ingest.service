@@ -1,0 +1,14 @@
+# Pull new Firebase Hosting request-log entries into the stats database.
+# Installed by tools/stats/systemd/install.sh; runs as the user, not root.
+[Unit]
+Description=rattle-registry: ingest hosting request logs into the stats database
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# gcloud is a snap here; systemd's user PATH does not include /snap/bin.
+Environment=PATH=/snap/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/.local/share/rattle-registry/bin/stats.py ingest
+Nice=10
+# No NoNewPrivileges=: gcloud is a snap, and snap-confine is setuid.

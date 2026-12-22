@@ -1,0 +1,683 @@
+//! Download stats: counting, ordering, and what the pages say.
+//!
+//! The numbers come from the stats database (see `db.rt` beside this file and
+//! `tools/stats/`): one `Hit` per counted download, which is a successful GET
+//! of a version's `source.json` from this registry, with the registry's own CI,
+//! builds and tests already excluded. Everything here is pure and, like the
+//! rest of the crate, `#![total]`: counting happens here rather than in SQL so
+//! that the renderer, not a script, decides what the page says, and the
+//! end-to-end test compares the two.
+//!
+//! Arithmetic saturates and indexing goes through `get`, so there are no
+//! overflow or bounds obligations to prove by hand; a count cannot reach
+//! `usize::MAX` from a database that fits in memory.
+
+use std::vec::Vec;
+
+use crate::{Mod, Version, decimal, escape, put, same};
+
+/// Days in the "recent" window and in the sparkline.
+pub const WINDOW: usize = 30;
+
+/// One counted download.
+#[derive(Drop)]
+pub struct Hit {
+    pub module: Vec<u8>,
+    pub version: Vec<u8>,
+    /// Days since 1970-01-01, UTC.
+    pub day: i64,
+    /// ISO 3166-1 alpha-2, upper case, or empty when the log had none.
+    pub country: Vec<u8>,
+}
+
+/// A country code and its name, from the database's `countries` table.
+#[derive(Drop)]
+pub struct Country {
+    pub code: Vec<u8>,
+    pub name: Vec<u8>,
+}
+
+/// GitHub facts about a first-party module, from the `meta` table.
+#[derive(Drop)]
+pub struct Meta {
+    pub module: Vec<u8>,
+    pub stars_known: bool,
+    pub stars: usize,
+    /// RFC 3339, or empty.
+    pub released_at: Vec<u8>,
+}
+
+/// Everything the database says, in the form the pages need.
+#[derive(Drop)]
+pub struct Facts {
+    /// False when no database was given: every module then says "no download
+    /// data yet", which is different from zero downloads.
+    pub known: bool,
+    /// The day of the last ingest; the 30-day window ends on it.
+    pub as_of_day: i64,
+    /// The first day the request log covers. Days before it are drawn as "no
+    /// data", not as zero.
+    pub since_day: i64,
+    pub hits: Vec<Hit>,
+    /// source.json fetches that were ours (CI, builds, tests) and not counted.
+    pub excluded: usize,
+    pub countries: Vec<Country>,
+    pub meta: Vec<Meta>,
+}
+
+pub fn no_facts() -> Facts {
+    Facts {
+        known: false,
+        as_of_day: 0,
+        since_day: 0,
+        hits: Vec::new(),
+        excluded: 0,
+        countries: Vec::new(),
+        meta: Vec::new(),
+    }
+}
+
+/// One day of the sparkline. `known` is false before logging began.
+#[derive(Drop)]
+pub struct Day {
+    pub known: bool,
+    pub n: usize,
+}
+
+/// Downloads of one version.
+#[derive(Drop)]
+pub struct Count {
+    pub key: Vec<u8>,
+    pub n: usize,
+}
+
+/// One module's stats, as the pages show them.
+#[derive(Drop)]
+pub struct Stats {
+    /// Whether there is a database at all.
+    pub known: bool,
+    pub total: usize,
+    pub recent: usize,
+    pub since_day: i64,
+    /// The last `WINDOW` days, oldest first.
+    pub days: Vec<Day>,
+    /// Per published version, in the module's published order.
+    pub versions: Vec<Count>,
+    /// The country with the most downloads, all-time; ties go to the code
+    /// that sorts first. Empty when no download had a country.
+    pub top_country: Vec<u8>,
+    pub top_country_name: Vec<u8>,
+    pub top_country_n: usize,
+    /// How many distinct countries downloaded it.
+    pub countries: usize,
+    pub stars_known: bool,
+    pub stars: usize,
+    pub released_at: Vec<u8>,
+}
+
+pub fn no_stats() -> Stats {
+    Stats {
+        known: false,
+        total: 0,
+        recent: 0,
+        since_day: 0,
+        days: Vec::new(),
+        versions: Vec::new(),
+        top_country: Vec::new(),
+        top_country_name: Vec::new(),
+        top_country_n: 0,
+        countries: 0,
+        stars_known: false,
+        stars: 0,
+        released_at: Vec::new(),
+    }
+}
+
+fn copy(from: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, from);
+    out
+}
+
+/// Byte-wise `a < b`; a proper prefix sorts first.
+pub fn less(a: &[u8], b: &[u8]) -> bool {
+    for i in 0..a.len() {
+        match b.get(i) {
+            Some(y) => match a.get(i) {
+                Some(x) => {
+                    if *x != *y {
+                        return *x < *y;
+                    }
+                }
+                None => return false,
+            },
+            None => return false,
+        }
+    }
+    a.len() < b.len()
+}
+
+fn contains(list: &Vec<Vec<u8>>, key: &[u8]) -> bool {
+    for k in list.iter() {
+        if same(k.as_slice(), key) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The name of a country code, or empty if the table does not have it.
+pub fn country_name(f: &Facts, code: &[u8]) -> Vec<u8> {
+    for c in f.countries.iter() {
+        if same(c.code.as_slice(), code) {
+            return copy(c.name.as_slice());
+        }
+    }
+    Vec::new()
+}
+
+/// Count one module's downloads.
+///
+/// `versions` are the module's published versions, so the table on its page
+/// has a row for each, including those nobody has fetched. A hit for a version
+/// the registry does not list (one removed since, or a typo in a request)
+/// counts towards the module's totals but has no row.
+pub fn stats_for(f: &Facts, name: &[u8], versions: &Vec<Version>) -> Stats {
+    let mut s = no_stats();
+    for m in f.meta.iter() {
+        if same(m.module.as_slice(), name) {
+            s.stars_known = m.stars_known;
+            s.stars = m.stars;
+            s.released_at = copy(m.released_at.as_slice());
+        }
+    }
+    if !f.known {
+        return s;
+    }
+    s.known = true;
+    s.since_day = f.since_day;
+
+    // The positions of this module's hits, so each later pass is over them only.
+    let mut mine: Vec<usize> = Vec::new();
+    for (i, h) in f.hits.iter().enumerate() {
+        if same(h.module.as_slice(), name) {
+            mine.push(i);
+        }
+    }
+    s.total = mine.len();
+
+    let first = f.as_of_day.saturating_sub(29);
+    for at in mine.iter() {
+        match f.hits.get(*at) {
+            Some(h) => {
+                if h.day >= first && h.day <= f.as_of_day {
+                    s.recent = s.recent.saturating_add(1);
+                }
+            }
+            None => {}
+        }
+    }
+
+    let mut day = first;
+    for _ in 0..WINDOW {
+        let mut n: usize = 0;
+        for at in mine.iter() {
+            match f.hits.get(*at) {
+                Some(h) => {
+                    if h.day == day {
+                        n = n.saturating_add(1);
+                    }
+                }
+                None => {}
+            }
+        }
+        s.days.push(Day { known: day >= f.since_day && day <= f.as_of_day, n: n });
+        day = day.saturating_add(1);
+    }
+
+    for v in versions.iter() {
+        let mut n: usize = 0;
+        for at in mine.iter() {
+            match f.hits.get(*at) {
+                Some(h) => {
+                    if same(h.version.as_slice(), v.version.as_slice()) {
+                        n = n.saturating_add(1);
+                    }
+                }
+                None => {}
+            }
+        }
+        s.versions.push(Count { key: copy(v.version.as_slice()), n: n });
+    }
+
+    // Distinct countries, then the one with the most downloads.
+    let mut codes: Vec<Vec<u8>> = Vec::new();
+    for at in mine.iter() {
+        match f.hits.get(*at) {
+            Some(h) => {
+                if h.country.len() > 0 && !contains(&codes, h.country.as_slice()) {
+                    codes.push(copy(h.country.as_slice()));
+                }
+            }
+            None => {}
+        }
+    }
+    s.countries = codes.len();
+    for code in codes.iter() {
+        let mut n: usize = 0;
+        for at in mine.iter() {
+            match f.hits.get(*at) {
+                Some(h) => {
+                    if same(h.country.as_slice(), code.as_slice()) {
+                        n = n.saturating_add(1);
+                    }
+                }
+                None => {}
+            }
+        }
+        let better = n > s.top_country_n
+            || (n == s.top_country_n && n > 0 && less(code.as_slice(), s.top_country.as_slice()));
+        if better {
+            s.top_country = copy(code.as_slice());
+            s.top_country_n = n;
+        }
+    }
+    if s.top_country.len() > 0 {
+        s.top_country_name = country_name(f, s.top_country.as_slice());
+    }
+    s
+}
+
+// ---- ordering ----------------------------------------------------------------------
+
+pub const SORT_DOWNLOADS: usize = 0;
+pub const SORT_UPDATED: usize = 1;
+pub const SORT_NAME: usize = 2;
+
+/// Whether `a` is listed before `b` in the order `key`.
+///
+/// Downloads: modules with any downloads before those with none (and before
+/// all of them when there is no database), then the last 30 days, then
+/// all-time, then name. Updated: newest GitHub release first, modules with no
+/// known release last, then name. Name: name. Every order ends on the name, and
+/// names are directory names and so distinct, which makes each order strict and
+/// total.
+pub fn before(a: &Mod, b: &Mod, key: usize) -> bool {
+    if key == SORT_DOWNLOADS {
+        let ha = a.stats.known && a.stats.total > 0;
+        let hb = b.stats.known && b.stats.total > 0;
+        if ha != hb {
+            return ha;
+        }
+        if ha {
+            if a.stats.recent != b.stats.recent {
+                return a.stats.recent > b.stats.recent;
+            }
+            if a.stats.total != b.stats.total {
+                return a.stats.total > b.stats.total;
+            }
+        }
+    } else if key == SORT_UPDATED {
+        let ka = a.stats.released_at.len() > 0;
+        let kb = b.stats.released_at.len() > 0;
+        if ka != kb {
+            return ka;
+        }
+        if !same(a.stats.released_at.as_slice(), b.stats.released_at.as_slice()) {
+            return less(b.stats.released_at.as_slice(), a.stats.released_at.as_slice());
+        }
+    }
+    less(a.name.as_slice(), b.name.as_slice())
+}
+
+/// How many modules come before `mods[at]`.
+fn rank(mods: &Vec<Mod>, at: usize, key: usize) -> usize {
+    let mut n: usize = 0;
+    match mods.get(at) {
+        Some(m) => {
+            for (j, other) in mods.iter().enumerate() {
+                if j != at && before(other, m, key) {
+                    n = n.saturating_add(1);
+                }
+            }
+        }
+        None => {}
+    }
+    n
+}
+
+/// The indices of `mods` in the order `key`.
+///
+/// By rank rather than by an in-place sort, so there are no swaps to reason
+/// about: each index is emitted at its own rank, and every index is emitted
+/// exactly once whatever the ranks are, because each is emitted at the one rank
+/// `rank` gives it. Cubic, which at the size of this registry is a few
+/// thousand comparisons.
+pub fn order(mods: &Vec<Mod>, key: usize) -> Vec<usize> {
+    let mut ranks: Vec<usize> = Vec::new();
+    for i in 0..mods.len() {
+        ranks.push(rank(mods, i, key));
+    }
+    let mut out: Vec<usize> = Vec::new();
+    for r in 0..mods.len() {
+        for (i, k) in ranks.iter().enumerate() {
+            if *k == r {
+                out.push(i);
+            }
+        }
+    }
+    out
+}
+
+// ---- dates -----------------------------------------------------------------------
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// `22 Dec 2026` for a day number, or empty outside rattle_time's range.
+pub fn day_label(day: i64) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let secs = match day.checked_mul(86400) {
+        Some(s) => s,
+        None => return out,
+    };
+    match rattle_time::from_epoch(secs) {
+        Some(dt) => {
+            put(&mut out, decimal(dt.day as usize).as_slice());
+            out.push(b' ');
+            match MONTHS.get((dt.month as usize).saturating_sub(1)) {
+                Some(m) => put(&mut out, m.as_bytes()),
+                None => {}
+            }
+            out.push(b' ');
+            put(&mut out, decimal(dt.year as usize).as_slice());
+        }
+        None => {}
+    }
+    out
+}
+
+// ---- what the pages show -----------------------------------------------------------
+
+/// The sort control above the list. Plain links to pre-rendered pages, so it
+/// works without JavaScript and each order has its own URL.
+pub fn sort_nav(key: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "<nav class=\"sort\" aria-label=\"Sort modules\"><span class=\"filter-label\">Sort</span> ".as_bytes());
+    sort_link(&mut out, "/#modules".as_bytes(), "Downloads".as_bytes(), key == SORT_DOWNLOADS);
+    sort_link(&mut out, "/sort/updated/#modules".as_bytes(), "Recently released".as_bytes(), key == SORT_UPDATED);
+    sort_link(&mut out, "/sort/name/#modules".as_bytes(), "Name".as_bytes(), key == SORT_NAME);
+    put(&mut out, "</nav>".as_bytes());
+    out
+}
+
+fn sort_link(out: &mut Vec<u8>, href: &[u8], label: &[u8], current: bool) {
+    put(out, "<a class=\"sort-link\" href=\"".as_bytes());
+    put(out, href);
+    put(out, "\"".as_bytes());
+    if current {
+        put(out, " aria-current=\"page\"".as_bytes());
+    }
+    put(out, ">".as_bytes());
+    put(out, label);
+    put(out, "</a> ".as_bytes());
+}
+
+/// "Downloads since 22 Dec 2026, excluding the registry's own CI, builds and
+/// tests", the sentence every count on the site is read against.
+pub fn since_sentence(since_day: i64) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "Downloads since ".as_bytes());
+    put(&mut out, escape(day_label(since_day).as_slice()).as_slice());
+    put(&mut out, ", excluding the registry&rsquo;s own CI, builds and tests".as_bytes());
+    out
+}
+
+/// What a count means, said once above the list.
+pub fn stats_note(f: &Facts) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "<p class=\"note stats-note\">".as_bytes());
+    if !f.known {
+        put(&mut out, "No download data yet.</p>".as_bytes());
+        return out;
+    }
+    put(&mut out, since_sentence(f.since_day).as_slice());
+    put(&mut out, ". A download is Bazel fetching a version&rsquo;s <code>source.json</code> from this registry, counted up to ".as_bytes());
+    put(&mut out, escape(day_label(f.as_of_day).as_slice()).as_slice());
+    put(&mut out, ".".as_bytes());
+    if f.excluded > 0 {
+        put(&mut out, " ".as_bytes());
+        put(&mut out, decimal(f.excluded).as_slice());
+        if f.excluded == 1 {
+            put(&mut out, " fetch of our own is".as_bytes());
+        } else {
+            put(&mut out, " fetches of our own are".as_bytes());
+        }
+        put(&mut out, " left out.".as_bytes());
+    }
+    put(&mut out, "</p>".as_bytes());
+    out
+}
+
+/// The `data-` attributes an index row carries, so a script or a test can
+/// read the counts without parsing prose.
+pub fn row_data(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if m.stats.known {
+        put(&mut out, " data-downloads-30d=\"".as_bytes());
+        put(&mut out, decimal(m.stats.recent).as_slice());
+        put(&mut out, "\" data-downloads=\"".as_bytes());
+        put(&mut out, decimal(m.stats.total).as_slice());
+        put(&mut out, "\"".as_bytes());
+    }
+    out
+}
+
+/// The count on an index row.
+pub fn row_downloads(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "    <span class=\"downloads\">".as_bytes());
+    if !m.stats.known {
+        put(&mut out, "No download data yet".as_bytes());
+    } else if m.stats.total == 0 {
+        put(&mut out, "No downloads yet".as_bytes());
+    } else {
+        put(&mut out, "<strong>".as_bytes());
+        put(&mut out, decimal(m.stats.recent).as_slice());
+        put(&mut out, "</strong> in 30 days &middot; ".as_bytes());
+        put(&mut out, decimal(m.stats.total).as_slice());
+        put(&mut out, " since ".as_bytes());
+        put(&mut out, escape(day_label(m.stats.since_day).as_slice()).as_slice());
+    }
+    if m.mirror_pin.len() > 0 && m.stats.known {
+        put(&mut out, " &middot; via our mirror".as_bytes());
+    }
+    put(&mut out, "</span>\n".as_bytes());
+    out
+}
+
+/// A version's downloads for the versions table, or a dash.
+pub fn version_downloads(s: &Stats, version: &[u8]) -> Vec<u8> {
+    if s.known {
+        for c in s.versions.iter() {
+            if same(c.key.as_slice(), version) {
+                return decimal(c.n);
+            }
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "&ndash;".as_bytes());
+    out
+}
+
+const SPARK_HEIGHT: usize = 20;
+const SPARK_CAP: usize = 1000000000;
+
+/// Bar height for `v` out of `max`, in 0..=SPARK_HEIGHT. A day with any
+/// downloads gets at least one unit, so a quiet day is not drawn as empty.
+pub fn bar_height(v: usize, max: usize) -> usize {
+    if max == 0 || v == 0 {
+        return 0;
+    }
+    if v >= max {
+        return SPARK_HEIGHT;
+    }
+    // Scale both down past a billion, so `v * SPARK_HEIGHT` cannot saturate
+    // and distort the ratio. Real counts never get there; the case is for
+    // totality, and the tests check it.
+    let step = match max.checked_div(SPARK_CAP) {
+        Some(q) => q.saturating_add(1),
+        None => 1,
+    };
+    let vc = match v.checked_div(step) { Some(x) => x, None => v };
+    let mc = match max.checked_div(step) { Some(x) => x, None => max };
+    let scaled = vc.saturating_mul(SPARK_HEIGHT).saturating_add(mc.saturating_sub(1));
+    let h = match scaled.checked_div(mc) {
+        Some(h) => h,
+        None => 0,
+    };
+    if h > SPARK_HEIGHT {
+        return SPARK_HEIGHT;
+    }
+    if h == 0 {
+        return 1;
+    }
+    h
+}
+
+/// Downloads per day as inline SVG bars, drawn server-side: no script, no image
+/// request, and the CSP needs nothing new. A day with no downloads is a
+/// one-unit baseline; a day before logging began is a fainter one, so "no
+/// data" never looks like "no downloads".
+pub fn sparkline(days: &Vec<Day>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut max: usize = 0;
+    let mut sum: usize = 0;
+    let mut known: usize = 0;
+    for d in days.iter() {
+        if d.known {
+            if d.n > max {
+                max = d.n;
+            }
+            sum = sum.saturating_add(d.n);
+            known = known.saturating_add(1);
+        }
+    }
+    put(&mut out, "<svg class=\"spark\" viewBox=\"0 0 ".as_bytes());
+    put(&mut out, decimal(days.len()).as_slice());
+    put(&mut out, " 20\" preserveAspectRatio=\"none\" role=\"img\" aria-label=\"Downloads per day over the last ".as_bytes());
+    put(&mut out, decimal(days.len()).as_slice());
+    put(&mut out, " days: ".as_bytes());
+    put(&mut out, decimal(sum).as_slice());
+    put(&mut out, " on the ".as_bytes());
+    put(&mut out, decimal(known).as_slice());
+    put(&mut out, " days with data, at most ".as_bytes());
+    put(&mut out, decimal(max).as_slice());
+    put(&mut out, " in a day\">".as_bytes());
+    for (x, d) in days.iter().enumerate() {
+        if d.known {
+            let h = bar_height(d.n, max);
+            if h == 0 {
+                put(&mut out, "<rect class=\"zero\" x=\"".as_bytes());
+                put(&mut out, decimal(x).as_slice());
+                put(&mut out, "\" width=\"0.8\" y=\"19\" height=\"1\"></rect>".as_bytes());
+            } else {
+                put(&mut out, "<rect class=\"bar\" x=\"".as_bytes());
+                put(&mut out, decimal(x).as_slice());
+                put(&mut out, "\" width=\"0.8\" y=\"".as_bytes());
+                put(&mut out, decimal(SPARK_HEIGHT.saturating_sub(h)).as_slice());
+                put(&mut out, "\" height=\"".as_bytes());
+                put(&mut out, decimal(h).as_slice());
+                put(&mut out, "\"></rect>".as_bytes());
+            }
+        } else {
+            put(&mut out, "<rect class=\"gap\" x=\"".as_bytes());
+            put(&mut out, decimal(x).as_slice());
+            put(&mut out, "\" width=\"0.8\" y=\"19.5\" height=\"0.5\"></rect>".as_bytes());
+        }
+    }
+    put(&mut out, "</svg>".as_bytes());
+    out
+}
+
+fn tile(out: &mut Vec<u8>, id: &[u8], term: &[u8], value: &[u8], sub: &[u8]) {
+    put(out, "<div id=\"".as_bytes());
+    put(out, id);
+    put(out, "\"><dt>".as_bytes());
+    put(out, term);
+    put(out, "</dt><dd>".as_bytes());
+    put(out, value);
+    if sub.len() > 0 {
+        put(out, "<span class=\"tile-sub\">".as_bytes());
+        put(out, sub);
+        put(out, "</span>".as_bytes());
+    }
+    put(out, "</dd></div>".as_bytes());
+}
+
+/// `United Kingdom (GB)`, or the code alone when the name is unknown. Escaped.
+pub fn country_label(s: &Stats) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if s.top_country_name.len() > 0 {
+        put(&mut out, escape(s.top_country_name.as_slice()).as_slice());
+        put(&mut out, " (".as_bytes());
+        put(&mut out, escape(s.top_country.as_slice()).as_slice());
+        put(&mut out, ")".as_bytes());
+    } else {
+        put(&mut out, escape(s.top_country.as_slice()).as_slice());
+    }
+    out
+}
+
+/// The stats block on a module page.
+pub fn stats_block(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let s = &m.stats;
+    put(&mut out, "<h2 id=\"stats\">Downloads</h2>\n  <div class=\"stats\">\n".as_bytes());
+    if !s.known {
+        put(&mut out, "    <p class=\"note\">No download data yet.</p>\n  </div>".as_bytes());
+        return out;
+    }
+    put(&mut out, "    <dl class=\"tiles\">".as_bytes());
+    tile(&mut out, "stat-30d".as_bytes(), "Last 30 days".as_bytes(), decimal(s.recent).as_slice(), "".as_bytes());
+    let mut since: Vec<u8> = Vec::new();
+    put(&mut since, "Since ".as_bytes());
+    put(&mut since, escape(day_label(s.since_day).as_slice()).as_slice());
+    tile(&mut out, "stat-total".as_bytes(), since.as_slice(), decimal(s.total).as_slice(), "".as_bytes());
+    if s.top_country.len() > 0 {
+        let mut from: Vec<u8> = Vec::new();
+        put(&mut from, "from ".as_bytes());
+        put(&mut from, decimal(s.countries).as_slice());
+        if s.countries == 1 {
+            put(&mut from, " country".as_bytes());
+        } else {
+            put(&mut from, " countries".as_bytes());
+        }
+        tile(&mut out, "stat-country".as_bytes(), "Top country".as_bytes(), country_label(s).as_slice(), from.as_slice());
+    }
+    if s.stars_known {
+        tile(&mut out, "stat-stars".as_bytes(), "Stars".as_bytes(), decimal(s.stars).as_slice(), "".as_bytes());
+    }
+    if s.released_at.len() >= 10 {
+        let mut date: Vec<u8> = Vec::new();
+        for (i, c) in s.released_at.iter().enumerate() {
+            if i < 10 {
+                date.push(*c);
+            }
+        }
+        tile(&mut out, "stat-release".as_bytes(), "Last release".as_bytes(), escape(date.as_slice()).as_slice(), "".as_bytes());
+    }
+    put(&mut out, "</dl>\n".as_bytes());
+    if s.days.len() > 0 {
+        put(&mut out, "    <figure class=\"spark-figure\">".as_bytes());
+        put(&mut out, sparkline(&s.days).as_slice());
+        put(&mut out, "<figcaption class=\"note\">Downloads per day, last 30 days. A short line is a day with none; a faint one, a day before logging began.</figcaption></figure>\n".as_bytes());
+    }
+    put(&mut out, "    <p class=\"note\">".as_bytes());
+    put(&mut out, since_sentence(s.since_day).as_slice());
+    put(&mut out, ". A download is Bazel fetching a version&rsquo;s <code>source.json</code> from this registry; per version in the table below.".as_bytes());
+    if m.mirror_pin.len() > 0 {
+        put(&mut out, " <strong>Mirrored module:</strong> these count resolutions through this registry, whose tarball is our mirror copy, not downloads of the upstream project, which may be fetched far more elsewhere.".as_bytes());
+    }
+    put(&mut out, "</p>\n  </div>".as_bytes());
+    out
+}

@@ -15,6 +15,11 @@
 
 use std::vec::Vec;
 
+pub mod db;
+pub mod stats;
+
+use stats::{SORT_DOWNLOADS, Stats, order, row_data, row_downloads, version_downloads};
+
 /// One published version of a module.
 #[derive(Drop)]
 pub struct Version {
@@ -50,6 +55,8 @@ pub struct Mod {
     /// the catalogue. Lowercase, hyphenated, one word each; the index page
     /// filters on them.
     pub tags: Vec<Vec<u8>>,
+    /// Downloads, from the stats database; `stats::no_stats()` without one.
+    pub stats: Stats,
 }
 
 fn put(out: &mut Vec<u8>, from: &[u8]) {
@@ -291,45 +298,64 @@ pub fn cap_list(m: &Mod) -> Vec<u8> {
 ///
 /// Each carries its name, tags and proof mark as data attributes, which is all
 /// the filter on the index page reads: the filter never retypes a module, so it
-/// cannot disagree with the list it filters.
+/// cannot disagree with the list it filters. Ordered by downloads; see
+/// `stats::before` for the order.
 pub fn index_rows(mods: &Vec<Mod>) -> Vec<u8> {
+    index_rows_by(mods, SORT_DOWNLOADS)
+}
+
+/// The rows in one of the orders in `stats` (downloads, recently released,
+/// name). Every module appears exactly once whatever its stats say: the order
+/// only decides where.
+pub fn index_rows_by(mods: &Vec<Mod>, key: usize) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     put(&mut out, "<ul class=\"rows modules\" id=\"module-list\">\n".as_bytes());
-    let mut i: usize = 0;
-    while i < mods.len() {
-        let m = &mods[i];
-        put(&mut out, "  <li class=\"module\" data-name=\"".as_bytes());
-        put(&mut out, escape(m.name.as_slice()).as_slice());
-        put(&mut out, "\" data-tags=\"".as_bytes());
-        put(&mut out, tag_list(m).as_slice());
-        put(&mut out, "\" data-proof=\"".as_bytes());
-        put(&mut out, escape(m.proof.as_slice()).as_slice());
-        put(&mut out, "\" data-caps=\"".as_bytes());
-        put(&mut out, cap_list(m).as_slice());
-        put(&mut out, "\">\n    <div class=\"row-head\">\n      <a href=\"/m/".as_bytes());
-        put(&mut out, escape(m.name.as_slice()).as_slice());
-        put(&mut out, "/\">".as_bytes());
-        put(&mut out, escape(m.name.as_slice()).as_slice());
-        put(&mut out, "</a>\n      <span class=\"versions\">".as_bytes());
-        put(&mut out, escape(newest(m).as_slice()).as_slice());
-        if m.versions.len() > 1 {
-            put(&mut out, " <span class=\"note\">and ".as_bytes());
-            put(&mut out, decimal(m.versions.len() - 1).as_slice());
-            put(&mut out, " earlier</span>".as_bytes());
+    for at in order(mods, key).iter() {
+        match mods.get(*at) {
+            Some(m) => put(&mut out, index_row(m).as_slice()),
+            None => {}
         }
-        put(&mut out, "</span>\n    </div>\n    <span class=\"desc\">".as_bytes());
-        put(&mut out, escape(m.description.as_slice()).as_slice());
-        put(&mut out, "</span>\n    <div class=\"meta\">".as_bytes());
-        put(&mut out, badges(m).as_slice());
-        if m.tags.len() > 0 {
-            put(&mut out, " <span class=\"tags\">".as_bytes());
-            put(&mut out, tag_links(m).as_slice());
-            put(&mut out, "</span>".as_bytes());
-        }
-        put(&mut out, "</div>\n  </li>\n".as_bytes());
-        i += 1;
     }
     put(&mut out, "</ul>\n".as_bytes());
+    out
+}
+
+/// One module's `<li>`.
+fn index_row(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "  <li class=\"module\" data-name=\"".as_bytes());
+    put(&mut out, escape(m.name.as_slice()).as_slice());
+    put(&mut out, "\" data-tags=\"".as_bytes());
+    put(&mut out, tag_list(m).as_slice());
+    put(&mut out, "\" data-proof=\"".as_bytes());
+    put(&mut out, escape(m.proof.as_slice()).as_slice());
+    put(&mut out, "\" data-caps=\"".as_bytes());
+    put(&mut out, cap_list(m).as_slice());
+    put(&mut out, "\"".as_bytes());
+    put(&mut out, row_data(m).as_slice());
+    put(&mut out, ">\n    <div class=\"row-head\">\n      <a href=\"/m/".as_bytes());
+    put(&mut out, escape(m.name.as_slice()).as_slice());
+    put(&mut out, "/\">".as_bytes());
+    put(&mut out, escape(m.name.as_slice()).as_slice());
+    put(&mut out, "</a>\n      <span class=\"versions\">".as_bytes());
+    put(&mut out, escape(newest(m).as_slice()).as_slice());
+    if m.versions.len() > 1 {
+        put(&mut out, " <span class=\"note\">and ".as_bytes());
+        put(&mut out, decimal(m.versions.len().saturating_sub(1)).as_slice());
+        put(&mut out, " earlier</span>".as_bytes());
+    }
+    put(&mut out, "</span>\n    </div>\n".as_bytes());
+    put(&mut out, row_downloads(m).as_slice());
+    put(&mut out, "    <span class=\"desc\">".as_bytes());
+    put(&mut out, escape(m.description.as_slice()).as_slice());
+    put(&mut out, "</span>\n    <div class=\"meta\">".as_bytes());
+    put(&mut out, badges(m).as_slice());
+    if m.tags.len() > 0 {
+        put(&mut out, " <span class=\"tags\">".as_bytes());
+        put(&mut out, tag_links(m).as_slice());
+        put(&mut out, "</span>".as_bytes());
+    }
+    put(&mut out, "</div>\n  </li>\n".as_bytes());
     out
 }
 
@@ -360,6 +386,8 @@ pub fn version_rows(m: &Mod) -> Vec<u8> {
         put(&mut out, escape(v.url.as_slice()).as_slice());
         put(&mut out, "\">download</a></td><td class=\"caps\">".as_bytes());
         put(&mut out, cap_badges(&v.caps).as_slice());
+        put(&mut out, "</td><td class=\"num\">".as_bytes());
+        put(&mut out, version_downloads(&m.stats, v.version.as_slice()).as_slice());
         put(&mut out, "</td><td><span class=\"integrity\">".as_bytes());
         put(&mut out, escape(v.integrity.as_slice()).as_slice());
         put(&mut out, "</span></td></tr>\n".as_bytes());

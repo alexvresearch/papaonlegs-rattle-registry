@@ -23,6 +23,19 @@ permissions:
 #
 # The checks this cannot make, which tools/validate does, are listed at the end
 # of the job and run on a machine with a bootstrapped toolchain before a release.
+#
+# Each artifact is fetched once, verified, and kept in the Actions cache under
+# its integrity string; later runs re-hash the cached bytes and ask GitHub's
+# API for the asset's sha256 instead of downloading it again. Before this,
+# every run fetched every artifact from GitHub on every push.
+#
+# CI never fetches from https://rattle.onle.gs, so it cannot appear in the
+# download stats (tools/stats), which count requests to that host. Its curl
+# still says who it is (rattle-registry-ci/1), and tools/stats also excludes
+# GitHub Actions' published address ranges, in case a step ever does.
+
+permissions:
+  contents: read
 
 jobs:
   integrity:
@@ -44,10 +57,24 @@ jobs:
           done
           exit $fail
 
+      # One cache entry holds every artifact, named by its integrity string. The
+      # key changes when any source.json does, and restore-keys brings back the
+      # previous set, so a new entry costs one download and the rest cost none.
+      - name: Restore verified artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .artifact-cache
+          key: artifacts-${{ hashFiles('modules/*/*/source.json') }}
+          restore-keys: artifacts-
+
       - name: Recorded integrity matches the artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          mkdir -p .artifact-cache
           fail=0
+          fetched=0
           for src in modules/*/*/source.json; do
             entry="${src#modules/}"; entry="${entry%/source.json}"
             url=$(jq -r '.url' "$src")
@@ -55,17 +82,59 @@ jobs:
 
             # The same construction tools/check uses: sha256 of the bytes, then
             # standard padded base64, prefixed with "sha256-".
-            got="sha256-$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1 | xxd -r -p | base64 -w0)"
+            hash_of() { echo "sha256-$(sha256sum "$1" | cut -d' ' -f1 | xxd -r -p | base64 -w0)"; }
 
-            if [ "$got" = "$want" ]; then
-              echo "  ok   $entry: integrity matches"
-            else
-              echo "  FAIL $entry: integrity mismatch"
+            # Cached under a name derived from the integrity, so a changed
+            # entry can never be satisfied by the old bytes.
+            cached=".artifact-cache/$(printf '%s' "$want" | sha256sum | cut -d' ' -f1)"
+            how="cached"
+            if [ ! -f "$cached" ] || [ "$(hash_of "$cached")" != "$want" ]; then
+              rm -f "$cached"
+              curl -fsSL -A rattle-registry-ci/1 -o "$cached.part" "$url" || true
+              [ -f "$cached.part" ] && mv "$cached.part" "$cached" || : > "$cached"
+              how="fetched"
+              fetched=$((fetched + 1))
+            fi
+            got=$(hash_of "$cached")
+
+            if [ "$got" != "$want" ]; then
+              echo "  FAIL $entry: integrity mismatch ($how)"
               echo "         recorded $want"
               echo "         actual   $got"
+              rm -f "$cached"
               fail=1
+              continue
             fi
+
+            # Cached bytes prove what the URL served once. For a GitHub release
+            # asset, GitHub's own sha256 says what it serves now, without a
+            # download: an asset deleted and re-uploaded under the same name
+            # is caught here.
+            note=""
+            case "$url" in
+              https://github.com/*/releases/download/*)
+                path="${url#https://github.com/}"
+                repo="${path%%/releases/*}"
+                rest="${path#*/releases/download/}"
+                tag="${rest%%/*}"; name="${rest#*/}"
+                if ! release=$(gh api "repos/$repo/releases/tags/$tag" 2>/dev/null); then
+                  echo "  FAIL $entry: GitHub has no release $tag in $repo, or could not be asked"
+                  fail=1; continue
+                fi
+                digest=$(printf '%s' "$release" | jq -r --arg n "$name" \
+                  '.assets[] | select(.name == $n) | (.digest // "none")')
+                want_hex=$(printf '%s' "${want#sha256-}" | base64 -d | xxd -p -c 64)
+                case "$digest" in
+                  "sha256:$want_hex") note=", GitHub digest agrees" ;;
+                  none) note=", GitHub reports no digest" ;;
+                  "") echo "  FAIL $entry: release $tag has no asset named $name"; fail=1; continue ;;
+                  *) echo "  FAIL $entry: GitHub's digest $digest disagrees with the recorded integrity"; fail=1; continue ;;
+                esac
+                ;;
+            esac
+            echo "  ok   $entry: integrity matches ($how$note)"
           done
+          echo "  $fetched artifact(s) downloaded this run"
           exit $fail
 
       - name: Every listed version has a directory, and every directory is listed
@@ -92,6 +161,7 @@ jobs:
           Checked above, without a toolchain:
             * every JSON file parses
             * every recorded integrity matches the artifact it points at
+              (downloaded once and cached; GitHub's digest checked every run)
             * metadata.json and the version directories agree
 
           The scan job below runs the toolchain-free subset of the
@@ -161,3 +231,15 @@ jobs:
             fi
           done
           exit $fail
+
+  # tools/stats ingests the hosting request log into a local SQLite database
+  # (never into git). Its tests run against recorded, address-scrubbed log
+  # entries, so this job makes no network requests.
+  stats-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stats unit tests
+        run: python3 -m unittest discover -s tools/stats -v
+      - name: Render fixtures build
+        run: python3 tools/stats/testdata/make_render_fixtures.py "$RUNNER_TEMP/fx"

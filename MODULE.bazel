@@ -26,6 +26,10 @@ bazel_dep(name = "rattle_crypto", version = "0.3.0")
 bazel_dep(name = "rattle_tar", version = "0.2.0")
 bazel_dep(name = "rattle_gzip", version = "0.1.0")
 
+# The site generator reads the download-stats database (tools/stats) with these.
+bazel_dep(name = "rattle_sqlite", version = "0.1.0")
+bazel_dep(name = "rattle_time", version = "0.1.0")
+
 # Verified JSON, vendored — see third_party/coilson/PROVENANCE.md for why it is
 # not a registry entry (upstream publishes tags but no release assets, and this
 # registry does not point at auto-generated archives).

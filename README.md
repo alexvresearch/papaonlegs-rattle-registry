@@ -213,6 +213,19 @@ immutable; to fix a bad release, publish a new version and add the old one to
 `yanked_versions` in `metadata.json`. Consumers pin integrity hashes, so editing a
 version in place breaks their builds rather than fixing anything.
 
+## Download stats
+
+The site orders modules by downloads and shows each module's counts, top
+country and a sparkline. A download is a successful `GET` of a version's
+`source.json` from `https://rattle.onle.gs` (which Bazel fetches when it
+resolves that version through this registry), from Firebase Hosting's request
+log, with the registry's own CI, builds and tests excluded. The numbers live
+in a SQLite database on the maintainer's machine, not in git, and the site
+generator reads it with [`rattle_sqlite`](https://github.com/papaonlegs/rattle-sqlite).
+Consumers using the raw.githubusercontent.com URL above are not seen. See
+[`tools/stats/README.md`](tools/stats/README.md) for the definition, the
+exclusions, what one real Bazel build produces, and how the IPs are kept.
+
 ## Layout
 
 Standard Bazel registry layout, so any Bazel-compatible tool can read it:

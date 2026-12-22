@@ -3,13 +3,20 @@
 The site and the registry are the same thing: `tools/site` writes the HTML
 *and* copies `bazel_registry.json` and the whole `modules/` tree into the output,
 so one origin serves `--registry=https://rattle.onle.gs` and a page for a human
-at the same address.
+at the same address. It also writes the front page twice more, in the other two
+orders, at `/sort/updated/` and `/sort/name/`.
 
 ## Build
 
 ```sh
-bazel run //tools/site:site -- "$PWD" public
+bazel run //tools/site:site -- "$PWD" public [stats.db]
 ```
+
+The third argument is an IP-free copy of the download-stats database
+(`python3 tools/stats/stats.py export-site stats.db`). Without it every module
+says "no download data yet". `tools/stats/refresh-site.sh` does the ingest,
+export, render (on the build droplet) and deploy in one go; see
+`tools/stats/README.md`.
 
 Every module, version, integrity string and download link on the site is read
 out of `modules/`. Nothing is retyped, so the site cannot drift from the registry

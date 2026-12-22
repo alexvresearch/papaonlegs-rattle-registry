@@ -1,0 +1,524 @@
+//! Cases for the stats half of `site_render`: counting, ordering, and every
+//! page with no, partial and odd stats, read from real SQLite files through
+//! the same `site_render::db::load` the site generator uses.
+//!
+//!     python3 tools/stats/testdata/make_render_fixtures.py /tmp/fx
+//!     bazel run //tools/render/tests:cases -- /tmp/fx
+//!
+//! Prints one line per case and a summary, and exits 1 if anything failed.
+//!
+//! Plain Rattle, not the Rust dialect: the harness is `#[unconfined]` only where
+//! it reads files and prints, and its helpers saturate rather than overflow, so
+//! the compiler checks it the same way as the code it tests. It is checked by
+//! running, not proved: nothing here has a contract.
+
+#![targets("x86_64-linux")]
+
+use std::string::String;
+use std::vec::Vec;
+
+use site_render::db::{day_of, load};
+use site_render::stats::{
+    Day, Facts, Hit, SORT_DOWNLOADS, SORT_NAME, SORT_UPDATED, Stats, bar_height, day_label,
+    no_facts, order, row_downloads, sort_nav, sparkline, stats_block, stats_for,
+    stats_note, version_downloads,
+};
+use site_render::{Mod, Version, index_rows, index_rows_by, version_rows};
+
+// ---- helpers -------------------------------------------------------------------
+
+fn bytes(s: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(s.as_bytes());
+    out
+}
+
+fn matches_at(hay: &[u8], at: usize, needle: &[u8]) -> bool {
+    for (j, c) in needle.iter().enumerate() {
+        match hay.get(at.saturating_add(j)) {
+            Some(h) => {
+                if *h != *c {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Position of the first match, or None.
+fn find(hay: &[u8], needle: &str) -> Option<usize> {
+    let n = needle.as_bytes();
+    if n.len() == 0 {
+        return Some(0);
+    }
+    for i in 0..hay.len() {
+        if matches_at(hay, i, n) {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn count(hay: &[u8], needle: &str) -> usize {
+    let n = needle.as_bytes();
+    let mut found: usize = 0;
+    if n.len() == 0 {
+        return 0;
+    }
+    for i in 0..hay.len() {
+        if matches_at(hay, i, n) {
+            found = found.saturating_add(1);
+        }
+    }
+    found
+}
+
+fn has(hay: &[u8], needle: &str) -> bool {
+    match find(hay, needle) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// Whether `a` appears before `b` (both must appear).
+fn earlier(hay: &[u8], a: &str, b: &str) -> bool {
+    match (find(hay, a), find(hay, b)) {
+        (Some(x), Some(y)) => x < y,
+        _ => false,
+    }
+}
+
+fn version(v: &str) -> Version {
+    Version { version: bytes(v), url: bytes("https://example.invalid/a.tar.gz"), integrity: bytes("sha256-x"), strip_prefix: bytes("a"), caps: Vec::new() }
+}
+
+fn versions(list: &[&str]) -> Vec<Version> {
+    let mut out: Vec<Version> = Vec::new();
+    for v in list.iter() {
+        out.push(version(*v));
+    }
+    out
+}
+
+fn module(name: &str, vs: &[&str], mirror: bool, f: &Facts) -> Mod {
+    let versions = versions(vs);
+    let stats = stats_for(f, name.as_bytes(), &versions);
+    Mod {
+        name: bytes(name),
+        description: bytes("A module."),
+        proof: bytes("#![total]"),
+        licence: bytes("MIT"),
+        repo: bytes("example/repo"),
+        tests: Vec::new(),
+        caveats: Vec::new(),
+        mirror_pin: if mirror { bytes("v1") } else { Vec::new() },
+        homepage: Vec::new(),
+        versions: versions,
+        tags: Vec::new(),
+        stats: stats,
+    }
+}
+
+/// The registry's modules as the fixtures assume them.
+fn registry(f: &Facts) -> Vec<Mod> {
+    let mut out: Vec<Mod> = Vec::new();
+    out.push(module("coilson", &["0.1.2"], true, f));
+    out.push(module("rattle_crypto", &["0.1.0", "0.2.0", "0.3.0"], false, f));
+    out.push(module("rattle_gzip", &["0.1.0"], false, f));
+    out.push(module("rattle_tar", &["0.1.0", "0.2.0"], false, f));
+    out.push(module("rattle_time", &["0.1.0"], false, f));
+    out
+}
+
+fn names_in_order(mods: &Vec<Mod>, key: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for at in order(mods, key).iter() {
+        match mods.get(*at) {
+            Some(m) => {
+                out.extend_from_slice(m.name.as_slice());
+                out.push(b' ');
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+fn same(a: &[u8], b: &str) -> bool {
+    let b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    matches_at(a, 0, b)
+}
+
+fn stats_of<'a>(mods: &'a Vec<Mod>, name: &str) -> Option<&'a Stats> {
+    for m in mods.iter() {
+        if same(m.name.as_slice(), name) {
+            return Some(&m.stats);
+        }
+    }
+    None
+}
+
+fn mod_of<'a>(mods: &'a Vec<Mod>, name: &str) -> Option<&'a Mod> {
+    for m in mods.iter() {
+        if same(m.name.as_slice(), name) {
+            return Some(m);
+        }
+    }
+    None
+}
+
+// ---- the runner ------------------------------------------------------------------
+
+struct Run {
+    passed: usize,
+    failed: usize,
+    log: Vec<u8>,
+}
+
+impl Run {
+    fn check(&mut self, ok: bool, what: &str) {
+        if ok {
+            self.passed = self.passed.saturating_add(1);
+            self.log.extend_from_slice(b"  ok   ");
+        } else {
+            self.failed = self.failed.saturating_add(1);
+            self.log.extend_from_slice(b"  FAIL ");
+        }
+        self.log.extend_from_slice(what.as_bytes());
+        self.log.push(b'\n');
+    }
+
+    fn eq(&mut self, got: usize, want: usize, what: &str) {
+        let ok = got == want;
+        if !ok {
+            self.log.extend_from_slice(b"       got ");
+            self.log.extend_from_slice(site_render::decimal(got).as_slice());
+            self.log.extend_from_slice(b", want ");
+            self.log.extend_from_slice(site_render::decimal(want).as_slice());
+            self.log.push(b'\n');
+        }
+        self.check(ok, what);
+    }
+
+    fn section(&mut self, title: &str) {
+        self.log.extend_from_slice(b"\n");
+        self.log.extend_from_slice(title.as_bytes());
+        self.log.push(b'\n');
+    }
+}
+
+#[unconfined]
+fn open(dir: &str, name: &str) -> Result<Facts, String> {
+    let mut path = String::new();
+    path.push_str(dir);
+    path.push_str("/");
+    path.push_str(name);
+    let data = match std::fs::read(path.as_str()) {
+        Ok(d) => d,
+        Err(_) => {
+            let mut e = String::new();
+            e.push_str("cannot read ");
+            e.push_str(path.as_str());
+            return Err(e);
+        }
+    };
+    let mut wal_path = path.clone();
+    wal_path.push_str("-wal");
+    let wal = match std::fs::read(wal_path.as_str()) {
+        Ok(w) => w,
+        Err(_) => Vec::new(),
+    };
+    load(data, wal.as_slice())
+}
+
+// ---- pure cases --------------------------------------------------------------------
+
+fn hit(m: &str, v: &str, day: i64, c: &str) -> Hit {
+    Hit { module: bytes(m), version: bytes(v), day: day, country: bytes(c) }
+}
+
+fn pure_cases(r: &mut Run) {
+    r.section("pure: dates");
+    r.check(day_of("1970-01-01".as_bytes()) == Some(0), "day_of 1970-01-01 is 0");
+    r.check(day_of("2026-12-22T08:37:23.000000Z".as_bytes()) == Some(20809), "day_of a full timestamp is 20809");
+    r.check(day_of("2026-02-30".as_bytes()) == None, "day_of an invalid date is None");
+    r.check(day_of("2026/12/22".as_bytes()) == None, "day_of with the wrong separators is None");
+    r.check(day_of("2026-1".as_bytes()) == None, "day_of a short string is None");
+    r.check(same(day_label(20809).as_slice(), "22 Dec 2026"), "day_label 20809 is 22 Dec 2026");
+    r.check(same(day_label(0).as_slice(), "1 Jan 1970"), "day_label 0 is 1 Jan 1970");
+    r.check(day_label(i64::MAX).len() == 0, "day_label out of range is empty");
+
+    r.section("pure: no database");
+    let none = no_facts();
+    let mods = registry(&none);
+    let page = index_rows(&mods);
+    r.eq(count(page.as_slice(), "No download data yet"), 5, "every row says no download data yet");
+    r.check(!has(page.as_slice(), "data-downloads"), "no row carries a count attribute");
+    r.check(same(names_in_order(&mods, SORT_DOWNLOADS).as_slice(), "coilson rattle_crypto rattle_gzip rattle_tar rattle_time "), "no data: by-downloads order is by name");
+    r.check(has(stats_note(&none).as_slice(), "No download data yet."), "the note says no data");
+    match mod_of(&mods, "rattle_crypto") {
+        Some(m) => {
+            let block = stats_block(m);
+            r.check(has(block.as_slice(), "No download data yet."), "the module block says no data");
+            r.check(!has(block.as_slice(), "<svg"), "and draws no sparkline");
+            r.check(has(version_rows(m).as_slice(), "<td class=\"num\">&ndash;</td>"), "version rows show a dash");
+        }
+        None => r.check(false, "rattle_crypto present"),
+    }
+
+    r.section("pure: counting");
+    let mut f = no_facts();
+    f.known = true;
+    f.as_of_day = 100;
+    f.since_day = 90;
+    f.hits.push(hit("a", "1.0", 100, "GB"));
+    f.hits.push(hit("a", "1.0", 71, "US")); // first day of the window
+    f.hits.push(hit("a", "0.9", 70, "US")); // a day before it
+    f.hits.push(hit("a", "0.9", 101, "")); // after as_of: in the total, not the window
+    f.hits.push(hit("b", "1.0", 95, "DE"));
+    let s = stats_for(&f, "a".as_bytes(), &versions(&["0.9", "1.0"]));
+    r.eq(s.total, 4, "total counts every hit for the module");
+    r.eq(s.recent, 2, "recent is the 30 days ending on as_of, inclusive");
+    r.eq(s.days.len(), 30, "30 days in the sparkline");
+    let mut known: usize = 0;
+    for d in s.days.iter() {
+        if d.known {
+            known = known.saturating_add(1);
+        }
+    }
+    r.eq(known, 11, "days before logging began are unknown (90..=100 known)");
+    let last = match s.days.get(29) {
+        Some(d) => d.n,
+        None => 0,
+    };
+    r.eq(last, 1, "the last day holds as_of's hit");
+    r.eq(s.countries, 2, "two countries; the empty one is not a country");
+    r.check(same(s.top_country.as_slice(), "US"), "US has two and is top");
+    r.check(same(version_downloads(&s, "0.9".as_bytes()).as_slice(), "2"), "0.9 has 2");
+    r.check(same(version_downloads(&s, "1.0".as_bytes()).as_slice(), "2"), "1.0 has 2");
+    r.check(same(version_downloads(&s, "2.0".as_bytes()).as_slice(), "&ndash;"), "an unknown version is a dash");
+
+    r.section("pure: sparkline");
+    r.eq(bar_height(0, 10), 0, "zero is no bar");
+    r.eq(bar_height(1, 1000), 1, "a small day still gets a unit");
+    r.eq(bar_height(10, 10), 20, "the maximum is full height");
+    r.eq(bar_height(usize::MAX, usize::MAX), 20, "the maximum is full height at usize::MAX too");
+    r.eq(bar_height(usize::MAX / 2, usize::MAX), 10, "half of usize::MAX is half height, not distorted");
+    r.eq(bar_height(1, usize::MAX), 1, "a tiny share still gets a unit");
+    let mut days: Vec<Day> = Vec::new();
+    days.push(Day { known: false, n: 0 });
+    days.push(Day { known: true, n: 0 });
+    days.push(Day { known: true, n: 4 });
+    let svg = sparkline(&days);
+    r.eq(count(svg.as_slice(), "class=\"gap\""), 1, "one gap bar for the unknown day");
+    r.eq(count(svg.as_slice(), "class=\"zero\""), 1, "one baseline for the zero day");
+    r.eq(count(svg.as_slice(), "class=\"bar\""), 1, "one bar");
+    r.check(has(svg.as_slice(), "4 on the 2 days with data"), "the label sums known days only");
+
+    r.section("pure: sort control");
+    r.eq(count(sort_nav(SORT_DOWNLOADS).as_slice(), "aria-current"), 1, "one current order");
+    r.check(earlier(sort_nav(SORT_NAME).as_slice(), "/sort/name/#modules\" aria-current", "</nav>"), "name order marks name");
+    r.check(has(sort_nav(SORT_UPDATED).as_slice(), "href=\"/sort/updated/#modules\" aria-current"), "updated order marks updated");
+
+    r.section("pure: escaping");
+    let mut e = no_facts();
+    e.known = true;
+    e.as_of_day = 20809;
+    e.since_day = 20809;
+    e.hits.push(hit("x", "1", 20809, "<b>"));
+    let xs = stats_for(&e, "x".as_bytes(), &versions(&["1"]));
+    let xm = Mod {
+        name: bytes("x"), description: Vec::new(), proof: Vec::new(), licence: Vec::new(), repo: Vec::new(),
+        tests: Vec::new(), caveats: Vec::new(), mirror_pin: Vec::new(), homepage: Vec::new(),
+        versions: versions(&["1"]), tags: Vec::new(), stats: xs,
+    };
+    let block = stats_block(&xm);
+    r.check(!has(block.as_slice(), "<b>"), "a hostile country code is escaped");
+    r.check(has(block.as_slice(), "&lt;b&gt;"), "and shown escaped");
+}
+
+// ---- database cases ----------------------------------------------------------------
+
+#[unconfined]
+fn db_cases(r: &mut Run, dir: &str) {
+    r.section("db: empty.db (ingested, nothing logged)");
+    match open(dir, "empty.db") {
+        Ok(f) => {
+            r.check(f.known, "loads");
+            r.check(f.hits.len() == 0, "no hits");
+            r.check(same(day_label(f.since_day).as_slice(), "22 Dec 2026"), "since 22 Dec 2026");
+            r.check(f.countries.len() > 200, "the countries table came with it");
+            let mods = registry(&f);
+            let page = index_rows(&mods);
+            r.eq(count(page.as_slice(), "No downloads yet"), 5, "every row says no downloads yet, not no data");
+            r.eq(count(page.as_slice(), "data-downloads=\"0\""), 5, "and carries a zero");
+            r.check(same(names_in_order(&mods, SORT_DOWNLOADS).as_slice(), "coilson rattle_crypto rattle_gzip rattle_tar rattle_time "), "all zero: by name");
+            let note = stats_note(&f);
+            r.check(has(note.as_slice(), "Downloads since 22 Dec 2026, excluding the registry&rsquo;s own CI, builds and tests"), "the note has the since sentence");
+            r.check(!has(note.as_slice(), "left out"), "nothing excluded, nothing said about it");
+        }
+        Err(e) => r.check(false, e.as_str()),
+    }
+
+    r.section("db: partial.db (three days, some modules)");
+    match open(dir, "partial.db") {
+        Ok(f) => {
+            r.eq(f.hits.len(), 4, "four counted downloads");
+            r.eq(f.excluded, 2, "two source.json fetches excluded (GitHub Actions, our UA)");
+            let mods = registry(&f);
+            r.check(same(names_in_order(&mods, SORT_DOWNLOADS).as_slice(), "rattle_crypto coilson rattle_gzip rattle_tar rattle_time "), "by downloads, zeros by name after");
+            r.check(same(names_in_order(&mods, SORT_NAME).as_slice(), "coilson rattle_crypto rattle_gzip rattle_tar rattle_time "), "by name");
+            match stats_of(&mods, "rattle_crypto") {
+                Some(s) => {
+                    r.eq(s.total, 3, "rattle_crypto: 3 (both hostnames, no HEAD, no 404, no MODULE.bazel)");
+                    r.eq(s.recent, 3, "rattle_crypto: 3 in 30 days");
+                    r.check(same(s.top_country.as_slice(), "GB"), "rattle_crypto: top GB");
+                    r.check(same(s.top_country_name.as_slice(), "United Kingdom"), "named United Kingdom");
+                    r.eq(s.countries, 2, "from 2 countries");
+                    r.check(same(version_downloads(s, "0.3.0".as_bytes()).as_slice(), "2"), "0.3.0: 2");
+                    r.check(same(version_downloads(s, "0.2.0".as_bytes()).as_slice(), "0"), "0.2.0: 0, not a dash");
+                    r.check(same(version_downloads(s, "0.1.0".as_bytes()).as_slice(), "1"), "0.1.0: 1");
+                    let mut known: usize = 0;
+                    for d in s.days.iter() {
+                        if d.known {
+                            known = known.saturating_add(1);
+                        }
+                    }
+                    r.eq(known, 3, "three known days in the sparkline (22-24 Dec)");
+                }
+                None => r.check(false, "rattle_crypto present"),
+            }
+            match mod_of(&mods, "rattle_crypto") {
+                Some(m) => {
+                    let b = stats_block(m);
+                    r.check(has(b.as_slice(), "United Kingdom (GB)"), "block: top country with code");
+                    r.check(has(b.as_slice(), "from 2 countries"), "block: from 2 countries");
+                    r.check(has(b.as_slice(), "Since 22 Dec 2026"), "block: all-time tile says since when");
+                    r.eq(count(b.as_slice(), "class=\"gap\""), 27, "block: 27 days before logging drawn as gaps");
+                    r.check(has(row_downloads(m).as_slice(), "<strong>3</strong> in 30 days &middot; 3 since 22 Dec 2026"), "row: counts");
+                }
+                None => r.check(false, "rattle_crypto present"),
+            }
+            match mod_of(&mods, "coilson") {
+                Some(m) => {
+                    r.check(has(row_downloads(m).as_slice(), "via our mirror"), "mirrored row still says so");
+                    r.check(has(stats_block(m).as_slice(), "Mirrored module:"), "mirrored block still says so");
+                    r.check(has(stats_block(m).as_slice(), "from 1 country<"), "singular country");
+                }
+                None => r.check(false, "coilson present"),
+            }
+            r.check(has(stats_note(&f).as_slice(), " 2 fetches of our own are left out."), "the note counts what was left out");
+            let page = index_rows_by(&mods, SORT_UPDATED);
+            r.eq(count(page.as_slice(), "<li class=\"module\""), 5, "updated order: every module exactly once");
+        }
+        Err(e) => r.check(false, e.as_str()),
+    }
+
+    r.section("db: many.db (forty countries, the window edge)");
+    match open(dir, "many.db") {
+        Ok(f) => {
+            let mods = registry(&f);
+            match stats_of(&mods, "rattle_time") {
+                Some(s) => {
+                    r.eq(s.total, 49, "rattle_time: 49 all-time");
+                    r.eq(s.recent, 47, "rattle_time: 47 in 30 days (two on 26 Dec fall outside)");
+                    r.eq(s.countries, 40, "from 40 countries (one row had none)");
+                    r.check(same(s.top_country.as_slice(), "GB"), "GB and US tie at 5; GB sorts first");
+                    r.eq(s.top_country_n, 5, "with 5");
+                }
+                None => r.check(false, "rattle_time present"),
+            }
+            match mod_of(&mods, "rattle_tar") {
+                Some(m) => {
+                    let b = stats_block(m);
+                    r.check(has(b.as_slice(), "<dd>QZ<span"), "a code with no name is shown as the code");
+                    r.check(same(names_in_order(&mods, SORT_DOWNLOADS).as_slice(), "rattle_time rattle_tar coilson rattle_crypto rattle_gzip "), "by downloads");
+                }
+                None => r.check(false, "rattle_tar present"),
+            }
+        }
+        Err(e) => r.check(false, e.as_str()),
+    }
+
+    r.section("db: newmodule.db (a module the registry lacks, a version it lacks)");
+    match open(dir, "newmodule.db") {
+        Ok(f) => {
+            let mods = registry(&f);
+            let page = index_rows(&mods);
+            r.check(!has(page.as_slice(), "brand_new"), "a module only the log knows is not listed");
+            r.eq(count(page.as_slice(), "<li class=\"module\""), 5, "every registry module listed once");
+            match stats_of(&mods, "rattle_gzip") {
+                Some(s) => {
+                    r.eq(s.total, 2, "rattle_gzip: an unpublished version still counts toward the total");
+                    r.check(same(version_downloads(s, "0.1.0".as_bytes()).as_slice(), "1"), "0.1.0: 1");
+                    r.eq(s.versions.len(), 1, "but has no row of its own");
+                }
+                None => r.check(false, "rattle_gzip present"),
+            }
+            // A module in the registry that the database has never seen.
+            let fresh = module("zz_new", &["0.1.0"], false, &f);
+            r.check(fresh.stats.known && fresh.stats.total == 0, "a module newer than the database: known, zero");
+            r.check(has(row_downloads(&fresh).as_slice(), "No downloads yet"), "and says so");
+        }
+        Err(e) => r.check(false, e.as_str()),
+    }
+
+    r.section("db: ipv6.db (raw, with addresses; IPv6 and mapped exclusions)");
+    match open(dir, "ipv6.db") {
+        Ok(f) => {
+            r.eq(f.hits.len(), 2, "two counted");
+            r.eq(f.excluded, 2, "two excluded: an IPv6 /48 and an IPv4-mapped address");
+            let mods = registry(&f);
+            match stats_of(&mods, "rattle_crypto") {
+                Some(s) => {
+                    r.eq(s.total, 2, "rattle_crypto: 2");
+                    r.check(same(s.top_country.as_slice(), "FR"), "FR and JP tie at 1; FR first");
+                }
+                None => r.check(false, "rattle_crypto present"),
+            }
+        }
+        Err(e) => r.check(false, e.as_str()),
+    }
+
+    r.section("db: files that must be refused");
+    match open(dir, "wal-frames.db") {
+        Ok(_) => r.check(false, "a WAL with frames is refused"),
+        Err(e) => r.check(has(e.as_bytes(), "wal"), "a WAL with frames is refused, and says why"),
+    }
+    match open(dir, "garbage.db") {
+        Ok(_) => r.check(false, "a file that is not SQLite is refused"),
+        Err(_) => r.check(true, "a file that is not SQLite is refused"),
+    }
+    match open(dir, "no-such.db") {
+        Ok(_) => r.check(false, "a missing file is an error"),
+        Err(_) => r.check(true, "a missing file is an error"),
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let args: Vec<String> = std::env::args().collect();
+    let dir = match args.get(1) {
+        Some(d) => d.clone(),
+        None => {
+            let _ = std::io::write_all(2, b"usage: cases FIXTURE_DIR  (make it with tools/stats/testdata/make_render_fixtures.py)\n");
+            return 2;
+        }
+    };
+    let mut r = Run { passed: 0, failed: 0, log: Vec::new() };
+    pure_cases(&mut r);
+    db_cases(&mut r, dir.as_str());
+    let mut out = r.log;
+    out.extend_from_slice(b"\n");
+    out.extend_from_slice(site_render::decimal(r.passed).as_slice());
+    out.extend_from_slice(b" passed, ");
+    out.extend_from_slice(site_render::decimal(r.failed).as_slice());
+    out.extend_from_slice(b" failed\n");
+    let _ = std::io::write_all(1, out.as_slice());
+    if r.failed == 0 { 0 } else { 1 }
+}
