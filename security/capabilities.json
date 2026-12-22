@@ -57,6 +57,11 @@
       "pure"
     ]
   },
+  "rattle_dns": {
+    "0.1.0": [
+      "io"
+    ]
+  },
   "rattle_gzip": {
     "0.1.0": [
       "pure"
