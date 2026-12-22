@@ -322,6 +322,48 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): upstream's MODULE.bazel declares 0.1.0, which upstream has never tagged or released; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream ae24b5f and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-3 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit, the registry-assigned version and why upstream's 0.1.0 was not used."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path .rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:avx2/src/lib.rt",
+      "reason": "asm fn chacha20_xor_avx2_8x, _6x and _blocks (lines 12, 26, 40): AVX2 kernels whose bodies are the RattleAssembly programs in avx2/specs/Kernel8x.antt, Kernel6x.antt and Kernel.antt, each discharged by a proof (avx2/proofs/Lib.antt: implements8x, implements6x, implements from the *Proof.antt files), not assumed; no axiom in any .antt file. The x86-64 instruction model is trusted. Disclosed in catalog caveats."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:aead/src/lib.rt",
+      "reason": "asm fn chacha20_poly1305_seal_avx2_8x and _open_avx2_8x (lines 69, 147): the stitched AVX2 ChaCha20 + Poly1305 kernels in avx2/specs/Stitched8x.antt and StitchedOpen8x.antt, discharged by proofs in aead/proofs/Lib.antt (lines 231, 870) against the RattleAssembly model, not assumed; no axiom in any .antt file. Disclosed in catalog caveats."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "cap-unsafe",
+      "reason": "Only the five asm fn kernels in avx2/src/lib.rt and aead/src/lib.rt (see the hatch-ffi entries): no unsafe block, extern or intrinsic anywhere in the Rattle sources. Their machine code is proved against RattleAssembly, which is trusted. Disclosed in catalog caveats."
+    },
+    {
+      "module": "sidewinder",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
     }
   ]
 }
