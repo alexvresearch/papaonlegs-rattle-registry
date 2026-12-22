@@ -720,6 +720,25 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_vpvr": {
+      "description": "Volume profile (VPVR) of OHLCV bars in 8-decimal fixed point: equal-width price bins, the point of control, and the value area (VAL to VAH) holding a share of volume given in basis points. Rust dialect, except src/bins.rt, whose #[total] functions carry a contract the build proves.",
+      "tags": [
+        "finance",
+        "market-data"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-vpvr",
+      "tests": "2 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "69c6960fb0738f07877921afc4dddb36fce5c545 (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_vpvr//:rattle_vpvr is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/profile.rt is Rust dialect, and only src/bins.rt is plain Rattle (#![dialect(Rattle)]), with 2 #[total] functions under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_vpvr//:rattle_vpvr with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:vpvr) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./vpvr, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
     }
   }
 }
