@@ -11,4 +11,6 @@ Type=oneshot
 Environment=PATH=/snap/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 %h/.local/share/rattle-registry/bin/stats.py ingest
 Nice=10
+# The database holds raw client IPs: nothing it writes is readable by others.
+UMask=0077
 # No NoNewPrivileges=: gcloud is a snap, and snap-confine is setuid.

@@ -276,6 +276,50 @@ class Export(Base):
         self.assertEqual(stats.summarise(site)["modules"], stats.summarise(self.db)["modules"])
 
 
+class Modes(unittest.TestCase):
+    """The database holds raw IPs: it and its directory are owner-only, even
+    under a permissive umask, and so is the export."""
+
+    def test_new_database_and_directory_are_private(self):
+        import os
+        import stat
+        old = os.umask(0o022)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "fresh" / "stats.db"
+                db = stats.connect(path)
+                stats.ingest(db, RECORDED, now=NOW, retain_ip_days=365, github_meta=None,
+                             own_ips=[], own_label="", cursor_to=None)
+                self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                out = Path(tmp) / "site.db"
+                stats.export_site(db, out)
+                self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
+                db.close()
+        finally:
+            os.umask(old)
+
+    def test_existing_loose_database_is_tightened(self):
+        import os
+        import stat
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stats.db"
+            path.touch()
+            os.chmod(path, 0o644)
+            stats.connect(path).close()
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+
+    def test_cli_sets_umask(self):
+        import os
+        old = os.umask(0o022)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                stats.main(["--db", str(Path(tmp) / "s.db"), "reclassify"])
+                self.assertEqual(os.umask(0o022), 0o077)
+        finally:
+            os.umask(old)
+
+
 class Summary(Base):
     def test_window_and_top_country(self):
         es = []

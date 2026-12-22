@@ -20,6 +20,8 @@ BIN="$HOME/.local/share/rattle-registry/bin"
 UNITS="$HOME/.config/systemd/user"
 
 mkdir -p "$BIN" "$UNITS"
+# The data directory holds the stats database, which has raw client IPs.
+chmod 700 "$HOME/.local/share/rattle-registry"
 install -m 0644 "$STATS/stats.py" "$STATS/countries.py" "$BIN/"
 install -m 0755 "$STATS/refresh-site.sh" "$BIN/"
 for u in rattle-stats-ingest.service rattle-stats-ingest.timer \

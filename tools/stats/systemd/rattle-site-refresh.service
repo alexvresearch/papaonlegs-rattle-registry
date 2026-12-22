@@ -12,3 +12,5 @@ Environment=PATH=/snap/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.local/share/rattle-registry/bin/refresh-site.sh %h/.local/share/rattle-registry/checkout
 TimeoutStartSec=3600
 Nice=10
+# The database holds raw client IPs: nothing it writes is readable by others.
+UMask=0077

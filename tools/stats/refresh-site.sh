@@ -22,6 +22,8 @@
 # the next run is quick), RATTLE_SRC (default /root/rattle-src/rattle).
 
 set -euo pipefail
+# Temporary files include the stats export; keep everything private.
+umask 077
 
 CHECKOUT=""
 DEPLOY=1

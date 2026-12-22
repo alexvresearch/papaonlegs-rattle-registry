@@ -163,8 +163,23 @@ def format_ts(t: dt.datetime) -> str:
 
 # ---- the database ----------------------------------------------------------------
 
+def private_file(path: Path) -> None:
+    """Create `path` (if missing) readable by its owner only, and make it so
+    if it already exists. The database holds raw client IPs. The directory is
+    made 0700 when this creates it, and always when it is the default one."""
+    parent = path.parent
+    if not parent.exists():
+        parent.mkdir(parents=True, mode=0o700)
+        os.chmod(parent, 0o700)
+    if parent.resolve() == DEFAULT_DB.parent.resolve():
+        os.chmod(parent, 0o700)
+    fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+    os.close(fd)
+    os.chmod(path, 0o600)
+
+
 def connect(path: Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    private_file(path)
     db = sqlite3.connect(str(path))
     # DELETE, not WAL: rattle_sqlite reads the main file only and refuses a WAL
     # with frames. secure_delete so that a nulled IP is overwritten on disk,
@@ -642,6 +657,7 @@ def export_site(db: sqlite3.Connection, out: Path) -> None:
     it ever held an IP."""
     if out.exists():
         out.unlink()
+    private_file(out)
     dst = sqlite3.connect(str(out))
     dst.execute("PRAGMA journal_mode=DELETE")
     dst.executescript(SCHEMA)
@@ -705,6 +721,9 @@ def github_api(path: str) -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Everything this writes (the database, its journal, the export) is
+    # private; the files hold raw IPs or are derived from ones that do.
+    os.umask(0o077)
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--db", type=Path, default=DEFAULT_DB)
     sub = p.add_subparsers(dest="cmd", required=True)
