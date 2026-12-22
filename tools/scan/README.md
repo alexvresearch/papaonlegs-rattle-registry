@@ -39,8 +39,8 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
   `.bazelrc`, AnTT and source matchers, the binary, blob, minified-line, size,
   mode and text-trick checks, the header walk and the claim checks. Their
   totality is proved; that they find what they should is tested:
-  * by the fixture corpus in `testdata/` — ten cases, at least one per rule
-    (a genrule that curls, a repository rule that downloads and executes,
+  * by the fixture corpus in `testdata/` — fourteen cases, at least one per
+    finding id in `tools/ci/checks.json` (a genrule that curls, a repository rule that downloads and executes,
     `--action_env`/`--remote_cache`/foreign `--registry`, a Trojan Source
     branch, a zero-width identifier, a Cyrillic homoglyph, a symlink and a hard
     link escaping the prefix, `..` and absolute paths, setuid, a device node, an
@@ -48,13 +48,16 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     header, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
     line, a new `net` capability in a patch version, an undisclosed
     `#[unconfined]` under a `#![total]` claim, an axiom, unproved modules,
-    `proved = False`, foreign code, a tarball that differs from its tag, and a
-    clean and an allowlisted module that must pass). `run_fixtures.py` checks
+    `proved = False`, foreign code, a tarball that differs from its tag, one
+    missing a file of its tag, an empty one, the two tar readers disagreeing,
+    every remaining build, flag, capability and claim rule, a missing and a
+    non-gzip artifact, and a clean and an allowlisted module that must pass). `run_fixtures.py` checks
     each expected finding is reported, some near-misses are not (a link inside
     the prefix; `axiom` in a comment), and the clean cases pass;
-  * differentially against `tools/ci/scan.py`: on all 21 registry artifacts and
-    the nine fixture cases the CI subset covers, the two print byte-identical
-    output.
+  * differentially against `tools/ci/scan.py`, the copy CI runs: on every
+    registry artifact (with provenance) and every fixture case, the two print
+    byte-identical output (`tools/ci/differential.py`, which also covers
+    `tools/check/testdata`).
 * **The shell** (`tools/validate/src/scan.rt`) is not total and has no
   contracts beyond memory safety: it reads files, orders jobs, and prints.
 * **`seg_kind`**, which classifies one path segment as nothing, up or down, is
@@ -68,7 +71,8 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
 * `proofs/` — loop invariants (`Invariants.antt`) and the `all-allowed` lemma
   (`VerdictLaws.antt`).
 * `fetch_upstream.py` — writes `<module>@<version>.tar` (git archive of the tag
-  or mirror pin) for `--upstream`. Runs only `git clone --no-checkout` and
-  `git archive`.
+  or mirror pin) for `--upstream`. Runs only `git ls-remote`, `git clone
+  --no-checkout`, `git fetch` and `git archive`; `--cache <dir>` keeps the
+  clones (CI caches them between runs).
 * `testdata/make_fixtures.py`, `testdata/run_fixtures.py` — the malicious corpus
   (generated, so no binaries are committed) and its checker.

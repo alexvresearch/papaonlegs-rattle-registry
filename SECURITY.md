@@ -46,11 +46,17 @@ unless it is allowlisted.
   What is proved, and what is only tested, is in
   [`tools/scan/README.md`](tools/scan/README.md).
 
-* **`tools/ci/scan.py`** runs on every pull request. A hosted runner cannot
-  build Rattle, and this public repository will not use a self-hosted runner, so
-  CI runs a dependency-free Python copy of every rule except provenance. The two
-  print identical output on the registry and on the fixture corpus; when they
-  disagree, the Rattle tool is right. CI also checks that
+* **`tools/ci/scan.py`** runs on every pull request and every push to `main`,
+  through `tools/ci/validate.py`, over every artifact. A hosted runner cannot
+  build Rattle from source, and this public repository will not use a
+  self-hosted runner, so CI runs a dependency-free Python copy of **every** rule,
+  provenance included: CI resolves each tag with `git ls-remote`, archives that
+  commit with `tools/scan/fetch_upstream.py` (clones are cached between runs,
+  and only a missing commit is fetched), and compares file by file. The two
+  print byte-identical output on the registry and on every fixture
+  (`tools/ci/differential.py`, run where Rattle is built); when they disagree,
+  the Rattle tool is right. CI also fails if `tools/scan` can report a finding
+  `tools/ci/scan.py` cannot (`tools/ci/check_manifest.py`), checks that
   `security/capabilities.json` (which the site's badges are built from) matches
   the artifacts, and that every malicious fixture in `tools/scan/testdata` is
   caught.
@@ -71,7 +77,9 @@ This is a heuristic, and a determined author can get past it. In particular:
 * A `bazel_dep` is judged by name only: this registry's modules, `rattle`
   itself (which is in no registry), and the BCR modules listed in
   `security/allowlist.json` (CI checks that each exists in the BCR).
-* Provenance needs network access and runs on a maintainer's machine, not in CI.
+* Provenance trusts GitHub to serve the repository a module's `metadata.json`
+  names: it shows the artifact is that tag's source, not that the tag's source
+  is benign.
 * Nothing here reviews a module's proofs or specifications. A `#![total]` crate
   with a weak spec is still weak.
 

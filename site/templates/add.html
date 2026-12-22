@@ -107,8 +107,8 @@ bazel run //tools/publish:publish -- \
     <p class="note">
       Bootstrapping Rattle takes four to six hours, which is a lot to ask for one
       entry. The files are small and plain, so you can write them by hand
-      instead &mdash; three files, shown below &mdash; and CI will check the
-      integrity for you on the pull request.
+      instead &mdash; three files, shown below &mdash; and CI will run every
+      check below on the pull request.
     </p>
   </div>
 
@@ -200,12 +200,15 @@ local_path_override(
 
   <h2>What gets checked</h2>
   <ul class="rows">
-    <li><div class="row-head"><span>The hash</span></div><span class="desc">The recorded integrity is recomputed from the actual bytes at the URL, on every push and pull request.</span></li>
+    <li><div class="row-head"><span>The hash</span></div><span class="desc">The recorded integrity is recomputed from the actual bytes at the URL.</span></li>
     <li><div class="row-head"><span>The declaration</span></div><span class="desc">The archive&rsquo;s own <code>MODULE.bazel</code> must declare exactly the name and version of the entry &mdash; read from the <code>module(&hellip;)</code> call, not from a <code>bazel_dep</code> further down the file.</span></li>
     <li><div class="row-head"><span>The prefix</span></div><span class="desc">The archive must really contain <code>MODULE.bazel</code> at <code>strip_prefix</code>.</span></li>
     <li><div class="row-head"><span>No drift</span></div><span class="desc">The <code>MODULE.bazel</code> stored beside the entry must be byte-for-byte the one inside the archive.</span></li>
     <li><div class="row-head"><span>The listing</span></div><span class="desc">Every version on disk is listed in <code>metadata.json</code>, and every version listed has a directory.</span></li>
+    <li><div class="row-head"><span>The scan</span></div><span class="desc">Build-time code execution, capabilities against the proof mark you claim, proof escape hatches, tarball tricks and hidden text &mdash; see <a href="https://github.com/papaonlegs/rattle-registry/blob/main/SECURITY.md">SECURITY.md</a>.</span></li>
+    <li><div class="row-head"><span>Provenance</span></div><span class="desc">The archive must be exactly <code>git archive</code> of your <code>v&lt;version&gt;</code> tag.</span></li>
   </ul>
+  <p class="note">All of these run on every entry, on every push and pull request.</p>
 
   <h2>Yanking, and fixing a bad release</h2>
   <p>

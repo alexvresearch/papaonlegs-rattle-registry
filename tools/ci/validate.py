@@ -24,7 +24,6 @@ if the Rattle sources gain a check this copy does not make.
 import base64
 import hashlib
 import importlib.util
-import io
 import os
 import sys
 
