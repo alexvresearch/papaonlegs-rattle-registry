@@ -322,6 +322,12 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle_lz4",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's tools/diff_oracle (src/main.rt: use std::io at line 6, #[unconfined] fn main at line 169), a line-oriented oracle binary that upstream's tools/diff_test.py drives against liblz4. It is not part of the library target @rattle_lz4//:rattle_lz4, whose crates (xxh32, block, frame, src) are #![total] with no std IO imports. Disclosed in catalog caveats."
     }
   ]
 }

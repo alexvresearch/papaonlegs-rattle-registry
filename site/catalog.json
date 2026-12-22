@@ -279,6 +279,24 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_lz4": {
+      "description": "LZ4 in plain Rattle (#![total]): the block format, the frame format (v1.6.4) and xxHash32, each a separate crate, with hostile-input rejection and output-bounded decompression proved in AnTT. Compress, decompress and checksum into caller-supplied buffers, without allocation.",
+      "tags": [
+        "compression",
+        "lz4",
+        "checksum"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "safdafang/rattle-lz4",
+      "tests": "7 #[test] functions; upstream's differential and fuzz harness vs liblz4/libxxhash (tools/diff_test.py)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "a1ae4d6bf7ed982849d0b1cdf9467bd8c9e59427 (main; identical to v0.1.0 except LICENSE, which has the full Apache-2.0 text)",
+      "caveats": "The library target is @rattle_lz4//:rattle_lz4 (the crates are also usable alone as //xxh32:lz4_xxh32, //block:lz4_block and //frame:lz4_frame). The archive also carries upstream's tools/diff_oracle, a stdin/stdout binary for its differential tests that does IO; it is not part of the library target. The pin is one commit after the v0.1.0 tag, chosen because the tag's LICENSE is abridged; source, MODULE.bazel and version are the same as v0.1.0."
     }
   }
 }
