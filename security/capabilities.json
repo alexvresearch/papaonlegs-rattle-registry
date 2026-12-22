@@ -17,6 +17,12 @@
       "io"
     ]
   },
+  "coildiff": {
+    "0.1.1": [
+      "dialect",
+      "io"
+    ]
+  },
   "coilmend": {
     "0.1.2": [
       "dialect",
