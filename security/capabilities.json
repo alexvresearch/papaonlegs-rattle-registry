@@ -114,6 +114,12 @@
       "pure"
     ]
   },
+  "rattle_finance": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
   "rattle_gzip": {
     "0.1.0": [
       "pure"
