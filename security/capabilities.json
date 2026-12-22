@@ -114,6 +114,16 @@
       "pure"
     ]
   },
+  "rattle_gtpu": {
+    "0.0.0-20261221": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "env",
+      "io"
+    ]
+  },
   "rattle_gzip": {
     "0.1.0": [
       "pure"

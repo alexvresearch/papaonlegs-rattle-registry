@@ -1534,6 +1534,78 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 5b13548 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rattle_gtpu",
+      "reason": "From research/speed/rattle/MODULE.bazel, a separate benchmark module (gtpu_bench) that depends on rattle_gtpu itself via local_path_override /gtpu inside upstream's container; not this module's MODULE.bazel, and Bazel never reads it for a consumer."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:research/speed/rattle/MODULE.bazel",
+      "reason": "The benchmark module's local_path_overrides (/opt/rattle/rattle and /gtpu, paths inside upstream's Containerfile). Not part of this module's build; Bazel never reads it for a consumer."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-proved-false:research/speed/rattle/BUILD.bazel",
+      "reason": "proved = False on the gtpu_bench speed binary in the separate research module only; the library @rattle_gtpu//gtpu is proved (its BUILD comment: nothing there may be unproved)."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:research/bugs/head.rs",
+      "reason": "Bug experiment: a Rust staticlib exporting run_decoder as unsafe extern \"C\" for the C harness in research/bugs; generated mutants are appended to it by research/bugs/mutants.py. Research code, never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "research/bugs/head.rs and research/speed/rust/src/main.rs, Rust comparison code. The library is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "encode/src/main.rt reads the TEID and options from its arguments with std::env::args; the research speed programs read arguments. The library imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-fs",
+      "reason": "research/speed (rattle/src/main.rt and rust/src/main.rs) read packet files. Not part of the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "encode/src/main.rt and decode/src/main.rt (#[unconfined] stdin/stdout of the gtpuencode and gtpudecode binaries) and the research speed programs. The library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-net",
+      "reason": "research/speed/rattle/src/main.rt and research/speed/rust/src/main.rs send and receive over std::net::UdpSocket for the throughput benchmark. Not part of the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-unsafe",
+      "reason": "research/bugs/head.rs only (see hatch-ffi). The library has no unsafe. Disclosed in catalog caveats."
     }
   ]
 }
