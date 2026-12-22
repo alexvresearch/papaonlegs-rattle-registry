@@ -5,7 +5,8 @@ GitHub serves commits from forks and pull requests through the parent
 repository (as refs/pull/<n>/head, and by hash). This builds a local upstream
 that does the same, and checks fetch_upstream.py archives a pin on a branch but
 refuses one that only a pull-request ref reaches, even when an earlier run left
-that commit in the cached clone. No network.
+that commit in the cached clone, and that a homepage naming ".." cannot reach
+outside the clone cache. No network.
 
     python3 -I tools/scan/testdata/test_fetch_upstream.py <repo-root>
 """
@@ -86,6 +87,21 @@ def main(argv):
 
     rc, out, made = run(script, r, os.path.join(t, "out-fork2"), os.path.join(t, "cache2"), url)
     check("... also from a fresh clone", rc != 0 and not made and "is on no branch or tag" in out, out)
+
+    # Owner and repository name directories in the cache: ".." must not reach
+    # outside it. Before this was checked, the cache's grandparent was rmtree'd.
+    outer = os.path.join(t, "outer")
+    deep = os.path.join(outer, "cache3")
+    os.makedirs(deep)
+    with open(os.path.join(outer, "keep"), "w") as f:
+        f.write("must survive\n")
+    r = os.path.join(t, "reg-dots")
+    registry(r, good)
+    with open(os.path.join(r, "modules", "fx_m", "metadata.json"), "w") as f:
+        json.dump({"homepage": "https://github.com/../..", "versions": ["1.0.0"]}, f)
+    rc, out, made = run(script, r, os.path.join(t, "out-dots"), deep, url)
+    check("a homepage of https://github.com/../.. touches nothing outside the cache",
+          os.path.exists(os.path.join(outer, "keep")) and not made and "is not a GitHub repository" in out, out)
     print("%d case(s) failed" % bad if bad else "every pin case behaves")
     return 1 if bad else 0
 

@@ -92,7 +92,11 @@ def main(root, out, cache=None, github="https://github.com"):
             continue
         with open(os.path.join(mods, module, "metadata.json"), "rb") as f:
             homepage = json.load(f).get("homepage", "")
-        m = re.match(r"https://github\.com/([^/]+)/([^/]+)(?:/tree/[^/]+/(.+))?$", homepage)
+        # Owner and repository become directories under the clone cache, so
+        # neither may be "." or "..": a homepage of https://github.com/../..
+        # would otherwise name (and rmtree) a directory outside it.
+        m = re.match(r"https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)"
+                     r"(?:/tree/[^/]+/(.+))?$", homepage)
         if not m:
             print("skip %s: homepage %r is not a GitHub repository" % (module, homepage))
             continue
