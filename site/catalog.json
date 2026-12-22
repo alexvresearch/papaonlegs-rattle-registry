@@ -261,6 +261,22 @@
         "std"
       ],
       "caveats": "Totality and panic-freedom are proved; matching argparse is tested, not proved. No mutually exclusive or argument groups, parents, fromfile, subparser aliases, REMAINDER or custom types. textwrap's \\w is approximate outside ASCII."
+    },
+    "rattle_process": {
+      "description": "Starting programs from plain Rattle: posix_spawn with argv, env and working directory, pipes for stdin/stdout/stderr, new sessions and process groups, signals to a child or its whole group, and waiting with deadlines. PATH search and error choice match CPython's subprocess; output capture keeps a bounded head or tail.",
+      "tags": [
+        "process",
+        "system"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-process",
+      "tests": "84,981 differential cases vs CPython (os.get_exec_path, os.W*, subprocess env and returncode) and 11 live scenarios beside subprocess.Popen",
+      "deps": [
+        "std",
+        "libc"
+      ],
+      "caveats": "x86-64 Linux with glibc 2.34+. The core is #![total]; the shell is proved partial code over glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
     }
   }
 }
