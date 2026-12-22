@@ -60,17 +60,22 @@ a { color: var(--fg); }
 
 .identity {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  column-gap: 1rem;
+  row-gap: 0.5rem;
   margin: 0 0 0.15rem;
 }
 
 .identity-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.75rem;
+  column-gap: 0.75rem;
+  row-gap: 0.35rem;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 h1 {
@@ -331,6 +336,8 @@ dl.facts dd {
   font-size: 0.95rem;
   overflow-wrap: anywhere;
 }
+dl.facts dd p { margin: 0 0 0.4rem; }
+dl.facts dd p:last-child { margin-bottom: 0; }
 
 .integrity {
   font-family: "SF Mono", Menlo, Consolas, monospace;
@@ -357,12 +364,293 @@ footer {
 footer a { color: var(--muted); }
 footer a:hover { color: var(--fg); }
 
-/* Nothing on this site needs JavaScript to be readable; the toggle and the
-   copy buttons are the only scripted things, so they are hidden when it is
-   unavailable rather than sitting there inert. */
-.no-js .theme-toggle, .no-js .copy { display: none; }
+/* Nothing on this site needs JavaScript to be readable; the toggle, the copy
+   buttons and the filter are the scripted things, so they are hidden when it is
+   unavailable rather than sitting there inert. app.js adds .js to the root.
+   (The inline head script sets class="no-js" — keyed on that, the rule hid the
+   toggle exactly when script *was* running. Keying on .js fixes that without
+   touching the inline script, whose hash the CSP pins.) The copy buttons and
+   the filter's controls are created or unhidden by app.js, so they need no rule. */
+html:not(.js) .theme-toggle { display: none; }
+
+/* The hidden attribute must win over the display values set below. */
+[hidden] { display: none !important; }
+
+/* ---- filtering the module list ---------------------------------------- */
+
+.filters {
+  margin: 0 0 1rem;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.filter-label {
+  display: block;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+.filter-label a.note {
+  font-size: 0.72rem;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 400;
+  margin-left: 0.35rem;
+  color: var(--muted);
+}
+label.filter-label { margin-bottom: -0.4rem; }
+
+.search {
+  font: inherit;
+  font-size: 0.95rem;
+  width: 100%;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 0.35rem;
+  padding: 0.5rem 0.65rem;
+}
+.search::placeholder { color: var(--muted); }
+.search:focus-visible,
+.chip:focus-visible,
+.clear:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* Same shape as the pills, but buttons: chosen ones are filled in. */
+.chip {
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.2;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 1rem;
+  padding: 0.22rem 0.6rem;
+  cursor: pointer;
+}
+.chip:hover { border-color: var(--fg); }
+.chip .n {
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin-left: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.chip[aria-pressed="true"] {
+  background: var(--fg);
+  border-color: var(--fg);
+  color: var(--bg);
+}
+.chip[aria-pressed="true"] .n { color: var(--bg); opacity: 0.75; }
+.chip.zero { color: var(--muted); }
+.chip.more { color: var(--muted); border-style: dashed; }
+
+.filter-status {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: 0.2rem 0 0;
+}
+
+/* Clearing is a text action, not another chip, so it does not read as a filter. */
+.clear {
+  font: inherit;
+  font-size: inherit;
+  color: var(--fg);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+.clear:hover { text-decoration-color: var(--fg); }
+
+.filter-empty {
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  padding: 1rem 0;
+  margin: 0 0 2.25rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+/* ---- per-module badges and tags ---------------------------------------- */
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.6rem;
+  margin-top: 0.4rem;
+  color: var(--muted);
+}
+
+.tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.55rem;
+}
+/* Tags are lowercase words with a quiet underline: links, and visibly not the
+   bordered badges, which are claims rather than categories. */
+.tag {
+  font-size: 0.82rem;
+  color: var(--muted);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+a.tag:hover { color: var(--fg); text-decoration-color: var(--fg); }
 
 @media (max-width: 34rem) {
   main { padding-top: 3rem; }
   .row-head { flex-direction: column; gap: 0.15rem; }
 }
+
+/* The registry is a community project; say so plainly on every page. */
+.unofficial-badge {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+  color: var(--warn);
+  border: 1px solid var(--warn);
+  border-radius: 3px;
+  padding: 0.1rem 0.4rem;
+  white-space: nowrap;
+}
+.unofficial-note {
+  font-size: 0.9rem;
+  border-left: 3px solid var(--warn);
+  padding: 0.5rem 0.75rem;
+  margin: -1.25rem 0 2rem;
+  color: var(--fg);
+}
+
+/* Capability badges: what a version's shipped code can reach, from the scan.
+   Small and quiet; "pure" is the only one that reads as good news. */
+.cap {
+  display: inline-block;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.72em;
+  line-height: 1.5;
+  padding: 0 0.45em;
+  border-radius: 0.3em;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+.cap-pure { color: #2f7d4f; }
+.cap-io, .cap-fs, .cap-env, .cap-os { color: #8a6a1f; }
+.cap-net, .cap-process { color: #a8471f; }
+.cap-unsafe, .cap-dialect { color: #9b2c4a; }
+:root[data-theme="dark"] .cap-pure { color: #7fd1a0; }
+:root[data-theme="dark"] .cap-io, :root[data-theme="dark"] .cap-fs,
+:root[data-theme="dark"] .cap-env, :root[data-theme="dark"] .cap-os { color: #e0c070; }
+:root[data-theme="dark"] .cap-net, :root[data-theme="dark"] .cap-process { color: #f0956a; }
+:root[data-theme="dark"] .cap-unsafe, :root[data-theme="dark"] .cap-dialect { color: #f08aa8; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cap-pure { color: #7fd1a0; }
+  :root:not([data-theme="light"]) .cap-io, :root:not([data-theme="light"]) .cap-fs,
+  :root:not([data-theme="light"]) .cap-env, :root:not([data-theme="light"]) .cap-os { color: #e0c070; }
+  :root:not([data-theme="light"]) .cap-net, :root:not([data-theme="light"]) .cap-process { color: #f0956a; }
+  :root:not([data-theme="light"]) .cap-unsafe, :root:not([data-theme="light"]) .cap-dialect { color: #f08aa8; }
+}
+td.caps { line-height: 1.9; }
+
+/* ---- download stats ------------------------------------------------------ */
+
+/* The sort control: plain links to pre-rendered orders, so it works without
+   script. The current order is marked with aria-current, not just colour. */
+.sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.9rem;
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+}
+.sort .filter-label { margin: 0; }
+.sort-link {
+  color: var(--muted);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+.sort-link:hover { color: var(--fg); text-decoration-color: var(--fg); }
+.sort-link[aria-current="page"] {
+  color: var(--fg);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 2px solid var(--fg);
+}
+.stats-note { margin: 0 0 0.75rem; }
+
+.downloads {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-top: 0.1rem;
+  font-variant-numeric: tabular-nums;
+}
+.downloads strong { color: var(--fg); font-weight: 600; }
+
+.stats { margin: 0 0 1.5rem; }
+dl.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+}
+dl.tiles > div {
+  border: 1px solid var(--rule);
+  border-radius: 0.4rem;
+  padding: 0.5rem 0.7rem;
+}
+dl.tiles dt {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
+dl.tiles dd {
+  margin: 0.15rem 0 0;
+  font-size: 1.2rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.spark-figure { margin: 0 0 0.75rem; }
+svg.spark {
+  display: block;
+  width: 100%;
+  max-width: 24rem;
+  height: 2.5rem;
+}
+svg.spark .bar { fill: var(--fg); }
+svg.spark .zero { fill: var(--muted); }
+svg.spark .gap { fill: var(--rule); }
+.spark-figure figcaption { margin-top: 0.3rem; }
+
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td .note { white-space: nowrap; }
+.tile-sub {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+#stat-country dd { font-size: 1rem; line-height: 1.3; }

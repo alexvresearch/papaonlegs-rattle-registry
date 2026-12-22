@@ -1,0 +1,376 @@
+{
+  "_comment": [
+    "Every check tools/validate makes (tools/check, tools/scan and the shell in tools/validate), by id.",
+    "tools/ci/check_manifest.py fails CI if the Rattle sources print a message or a finding id that is",
+    "not here, or that the Python copy in tools/ci cannot print, or if a check has no negative fixture.",
+    "validate: each check, the fixture case in tools/check/testdata that breaks exactly it, and the",
+    "Rattle message that reports it. scan_findings: every finding id (or id prefix) tools/scan can",
+    "report; each must be expected by a case in tools/scan/testdata. ci_only: checks only the Python",
+    "side makes, because the Rattle tools have no counterpart. not_checks: Rattle string literals that",
+    "are not failure messages."
+  ],
+  "validate": [
+    {
+      "id": "registry-file",
+      "checks": "bazel_registry.json is present",
+      "fixture": "tools/check/testdata:registry-file",
+      "rattle_message": "bazel_registry.json is missing"
+    },
+    {
+      "id": "allowlist-present",
+      "checks": "security/allowlist.json exists",
+      "fixture": "tools/check/testdata:allowlist-present",
+      "rattle_message": "security/allowlist.json is missing"
+    },
+    {
+      "id": "allowlist-shape",
+      "checks": "the allowlist is an object with an entries array",
+      "fixture": "tools/check/testdata:allowlist-shape",
+      "rattle_message": "security/allowlist.json is not an object with an entries array"
+    },
+    {
+      "id": "allowlist-entry",
+      "checks": "every allowlist entry has a module, version, finding and a reason of ten or more bytes",
+      "fixture": "tools/check/testdata:allowlist-entry",
+      "rattle_message": " entr(y/ies) lack module, version, finding or a reason of ten or more bytes"
+    },
+    {
+      "id": "allowlist-bcr",
+      "checks": "bcr_modules, if present, is a list of strings",
+      "fixture": "tools/check/testdata:allowlist-bcr",
+      "rattle_message": "; bcr_modules is not a list of strings"
+    },
+    {
+      "id": "modules-present",
+      "checks": "modules/ has at least one module",
+      "fixture": "tools/check/testdata:modules-present",
+      "rattle_message": "modules/ has no module directories"
+    },
+    {
+      "id": "metadata-present",
+      "checks": "every module has a metadata.json",
+      "fixture": "tools/check/testdata:metadata-present",
+      "rattle_message": "missing metadata.json"
+    },
+    {
+      "id": "metadata-versions",
+      "checks": "metadata.json is JSON (as coilson reads it) with a versions array",
+      "fixture": "tools/check/testdata:metadata-versions",
+      "rattle_message": "metadata.json is not valid JSON, or has no versions array"
+    },
+    {
+      "id": "listed-has-directory",
+      "checks": "every version metadata.json lists has a directory",
+      "fixture": "tools/check/testdata:listed-has-directory",
+      "rattle_message": ": listed in metadata.json but has no directory\n"
+    },
+    {
+      "id": "source-present",
+      "checks": "every version has a source.json",
+      "fixture": "tools/check/testdata:source-present",
+      "rattle_message": "no source.json"
+    },
+    {
+      "id": "module-present",
+      "checks": "every version has a MODULE.bazel",
+      "fixture": "tools/check/testdata:module-present",
+      "rattle_message": "no MODULE.bazel"
+    },
+    {
+      "id": "source-fields",
+      "checks": "source.json is JSON with string url and integrity",
+      "fixture": "tools/check/testdata:source-fields",
+      "rattle_message": "source.json is not valid JSON, or lacks url or integrity"
+    },
+    {
+      "id": "integrity-format",
+      "checks": "the integrity is a well-formed sha256-<base64> string",
+      "fixture": "tools/check/testdata:integrity-format",
+      "rattle_message": "integrity is not a well-formed sha256-<base64> string"
+    },
+    {
+      "id": "declares-name",
+      "checks": "the module(...) call declares a name (a bazel_dep's does not count)",
+      "fixture": "tools/check/testdata:declares-name",
+      "rattle_message": "MODULE.bazel declares no name"
+    },
+    {
+      "id": "name-matches",
+      "checks": "the declared name is the module directory's",
+      "fixture": "tools/check/testdata:name-matches",
+      "rattle_message": ": MODULE.bazel declares name \""
+    },
+    {
+      "id": "declares-version",
+      "checks": "the module(...) call declares a version",
+      "fixture": "tools/check/testdata:declares-version",
+      "rattle_message": "MODULE.bazel declares no version"
+    },
+    {
+      "id": "version-matches",
+      "checks": "the declared version is the version directory's",
+      "fixture": "tools/check/testdata:version-matches",
+      "rattle_message": ": MODULE.bazel declares version \""
+    },
+    {
+      "id": "version-listed",
+      "checks": "every version directory is listed in metadata.json",
+      "fixture": "tools/check/testdata:version-listed",
+      "rattle_message": "not listed in metadata.json versions"
+    },
+    {
+      "id": "artifact-present",
+      "checks": "with --artifacts, the artifact is in the cache (missing is a failure, not a skip)",
+      "fixture": "tools/check/testdata:artifact-present",
+      "rattle_message": "artifact is not in the cache, so its integrity could not be checked"
+    },
+    {
+      "id": "integrity-matches",
+      "checks": "the artifact's bytes hash to the recorded integrity",
+      "fixture": "tools/check/testdata:integrity-matches",
+      "rattle_message": ": integrity mismatch\n           recorded "
+    },
+    {
+      "id": "gzip",
+      "checks": "the artifact is a gzip member",
+      "fixture": "tools/check/testdata:gzip",
+      "rattle_message": "the artifact is not a gzip member"
+    },
+    {
+      "id": "gunzip",
+      "checks": "it decompresses as exactly one member, with matching CRC-32 and ISIZE, under 256 MiB",
+      "fixture": "tools/check/testdata:gunzip",
+      "rattle_message": "the artifact would not decompress"
+    },
+    {
+      "id": "prefix",
+      "checks": "the archive has MODULE.bazel at strip_prefix",
+      "fixture": "tools/check/testdata:prefix",
+      "rattle_message": "the archive has no MODULE.bazel at strip_prefix — strip_prefix is likely wrong"
+    },
+    {
+      "id": "no-drift",
+      "checks": "that MODULE.bazel is byte-for-byte the one recorded beside the entry",
+      "fixture": "tools/check/testdata:no-drift",
+      "rattle_message": "the archive's MODULE.bazel differs from the one recorded here — the entry has drifted from its source"
+    },
+    {
+      "id": "scan-needs-artifacts",
+      "checks": "--scan is refused without --artifacts",
+      "fixture": "tools/check/testdata:scan-needs-artifacts",
+      "rattle_message": "--scan needs --artifacts: the scan reads every artifact"
+    },
+    {
+      "id": "scan-allowlist",
+      "checks": "the scan's own allowlist parse: every entry well formed",
+      "fixture": "tools/check/testdata:scan-allowlist",
+      "rattle_message": " lacks module, version, finding or a reason"
+    },
+    {
+      "id": "scan-allowlist-parsed",
+      "checks": "the scan's own allowlist parse: it parses, with an entries array",
+      "fixture": "tools/check/testdata:allowlist-present",
+      "rattle_message": "security/allowlist.json is missing, not valid JSON, or has no entries array"
+    },
+    {
+      "id": "catalog-parses",
+      "checks": "site/catalog.json parses (as coilson reads it) with a modules object; otherwise every claim check would be skipped",
+      "fixture": "tools/check/testdata:catalog-parses",
+      "rattle_message": "site/catalog.json is missing, not valid JSON, or has no modules object"
+    },
+    {
+      "id": "mirror-patch-form",
+      "checks": "a module's mirror_patch in site/catalog.json is an object from version to text (the old single string is refused)",
+      "fixture": "tools/check/testdata:mirror-patch-form",
+      "rattle_message": "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version"
+    },
+    {
+      "id": "mirror-patch-version",
+      "checks": "every mirror_patch key is a version metadata.json lists",
+      "fixture": "tools/check/testdata:mirror-patch-version",
+      "rattle_message": ": mirror_patch in site/catalog.json names a version metadata.json does not list\n"
+    },
+    {
+      "id": "scan-rules",
+      "checks": "every artifact passes every scan rule below, or the finding is allowlisted",
+      "fixture": "tools/check/testdata:scan-rules"
+    },
+    {
+      "id": "scan-readers-agree",
+      "checks": "rattle_tar and the scan's own header walk see the same members",
+      "fixture": "tools/check/testdata:scan-readers-agree"
+    },
+    {
+      "id": "provenance",
+      "checks": "each artifact is exactly git archive of its tag or mirror pin",
+      "fixture": "tools/check/testdata:provenance"
+    },
+    {
+      "id": "provenance-available",
+      "checks": "with --upstream, an entry with no upstream archive is a failure",
+      "fixture": "tools/check/testdata:provenance-available",
+      "rattle_message": "provenance-unavailable"
+    }
+  ],
+  "scan_findings": [
+    "artifact-missing",
+    "artifact-not-gzip",
+    "bazelrc-flag:",
+    "bazelrc-registry",
+    "binary",
+    "blob",
+    "build-actions-run",
+    "build-cc-deps",
+    "build-dep-external",
+    "build-download",
+    "build-execute",
+    "build-extension-use",
+    "build-genrule",
+    "build-local-path",
+    "build-module-extension",
+    "build-register-toolchains",
+    "build-remote-source",
+    "build-repository-rule",
+    "build-run-shell",
+    "build-sh",
+    "cap-dialect",
+    "cap-env",
+    "cap-fs",
+    "cap-io",
+    "cap-net",
+    "cap-os",
+    "cap-process",
+    "cap-unsafe",
+    "claim-dialect-undisclosed",
+    "claim-io-undisclosed",
+    "claim-mirror-differs-undeclared",
+    "claim-mirror-patch-missing",
+    "claim-mirror-patch-undeclared:",
+    "claim-root-mark",
+    "claim-unsafe-undisclosed",
+    "file-large",
+    "hatch-axiom",
+    "hatch-axioms",
+    "hatch-ffi",
+    "hatch-logic",
+    "hatch-proved-false",
+    "hatch-unproved",
+    "minified",
+    "new-cap-",
+    "new-hatch-",
+    "provenance-differs",
+    "provenance-empty",
+    "provenance-extra",
+    "provenance-missing",
+    "provenance-unavailable",
+    "tar-bad-header",
+    "tar-exec-nonscript",
+    "tar-link-escape",
+    "tar-outside-prefix",
+    "tar-reader-disagree",
+    "tar-setuid",
+    "tar-special",
+    "tar-trailing",
+    "tar-unsafe-path",
+    "text-bidi",
+    "text-mixed-script",
+    "text-zero-width"
+  ],
+  "ci_only": [
+    {
+      "id": "json-parses",
+      "checks": "every JSON file, bazel_registry.json included, parses (jq); tools/validate only checks bazel_registry.json is present",
+      "where": ".github/workflows/ci.yml"
+    },
+    {
+      "id": "pin-on-a-ref",
+      "checks": "a tag or mirror pin is reachable from one of upstream's branches or tags, not only fetchable by hash (GitHub serves fork and pull-request commits through the parent); enforced by tools/scan/fetch_upstream.py, which feeds both tools",
+      "where": "tools/scan/testdata/test_fetch_upstream.py"
+    },
+    {
+      "id": "capabilities-current",
+      "checks": "security/capabilities.json (the site's badges) matches the scan",
+      "where": "tools/ci/scan.py --check-capabilities"
+    },
+    {
+      "id": "bcr-modules-exist",
+      "checks": "every bcr_modules entry exists in the BCR",
+      "where": ".github/workflows/ci.yml"
+    },
+    {
+      "id": "manifest",
+      "checks": "this file covers the Rattle sources, and the Python copy prints every Rattle message and finding id",
+      "where": "tools/ci/check_manifest.py"
+    }
+  ],
+  "unreachable": [
+    {
+      "rattle_message": "  FAIL internal: per-finding and overall verdicts disagree\n",
+      "why": "the scan's verdict is proved (tools/scan/README.md) to agree with the per-finding check; the Python copy makes the same comparison"
+    }
+  ],
+  "not_checks": [
+    "  FAIL ",
+    "  FAIL allowlist: ",
+    "  ok   ",
+    "  ok   allowlist: ",
+    " check(s), every module entry checks out\n",
+    " entr(y/ies), each with a module, version, finding and reason\n",
+    " problem(s)\n",
+    " version(s)\n",
+    "--allowlist",
+    "--artifacts",
+    "--catalog",
+    "--fixture",
+    "--scan",
+    "--upstream",
+    ".",
+    "/",
+    ": ",
+    ": integrity matches, and the archive's MODULE.bazel is the recorded one\n",
+    ": metadata lists ",
+    "<not utf-8>",
+    "@",
+    "FAILED — ",
+    "MODULE.bazel",
+    "PASS — ",
+    "\", expected \"",
+    "\"\n",
+    "\n",
+    "\n           actual   ",
+    "\nmalicious-code scan (see SECURITY.md)\n",
+    "allowlist",
+    "allowlist.json",
+    "bazel_registry.json",
+    "bazel_registry.json is present",
+    "catalog.json",
+    "metadata.json",
+    "modules",
+    "registry",
+    "scan",
+    "security",
+    "site",
+    "source.json",
+    "structure fine (integrity unchecked: no --artifacts)",
+    " ",
+    "  FAIL allowlist: ",
+    "  allowed ",
+    "  unacknowledged ",
+    "  note stale allowlist entry ",
+    " allowlisted finding(s), no unallowlisted finding\n",
+    " partial=",
+    " provenance-",
+    " unallowlisted finding(s)\n",
+    " unconfined=",
+    ",",
+    ".prefix",
+    ".tar",
+    ": caps=",
+    "FAILED - ",
+    "PASS - ",
+    "allowlist entry ",
+    "artifact-missing",
+    "pure",
+    "scan "
+  ]
+}

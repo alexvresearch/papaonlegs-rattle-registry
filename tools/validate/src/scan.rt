@@ -1,0 +1,325 @@
+//! The IO shell of the malicious-code scan: `validate --scan`.
+//!
+//! It reads files and prints lines. Every rule, every finding, the capability
+//! diff and the verdict come from `registry_scan` (//tools/scan), which is
+//! `#![total]` and carries the contracts. Artifacts are gunzipped and read in
+//! memory there; nothing is extracted to disk.
+//!
+//!     validate [root] --artifacts <dir> --scan
+//!         [--upstream <dir>]                  provenance: <dir>/<module>@<version>.tar
+//!                                             and .prefix, from tools/scan/fetch-upstream.sh
+//!         [--allowlist <file>] [--catalog <file>]
+//!         [--fixture <module> <version> <prefix> <file.tar.gz>]...
+//!
+//! The printed lines are the same, byte for byte, as `tools/ci/scan.py`
+//! prints, apart from provenance, which only this tool checks.
+
+use std::fs;
+use std::string::String;
+use std::vec::Vec;
+
+use registry_scan::{
+    Claim, Scan, allow_key, as_text, cap_labels, catalog_claim, contains, diff_findings, failed,
+    merged, mirror_provenance, order, parse_allowlist, predecessor, provenance,
+    scan_artifact, verdict,
+};
+
+/// What the shell was asked to scan.
+#[derive(Drop)]
+pub struct Job {
+    pub module: String,
+    pub version: String,
+    pub prefix: String,
+    pub path: String,
+}
+
+fn put(out: &mut Vec<u8>, s: &str) {
+    for &b in s.as_bytes().iter() {
+        out.push(b);
+    }
+}
+
+fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
+    for &c in b.iter() {
+        out.push(c);
+    }
+}
+
+fn decimal(n: usize) -> String {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut v = n;
+    if v == 0 {
+        digits.push(b'0');
+    }
+    while v > 0 {
+        digits.push(b'0' + ((v % 10) as u8));
+        v /= 10;
+    }
+    digits.reverse();
+    match String::from_utf8(digits) {
+        Ok(s) => s,
+        Err(_) => String::new(),
+    }
+}
+
+/// Does the catalogue parse, with a `modules` object?
+fn catalog_parses(bytes: &[u8]) -> bool {
+    match coilson::read(bytes) {
+        Some(tree) => match tree.get("modules") {
+            Some(coilson::Json::Object(_)) => true,
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+#[unconfined]
+fn read_or_empty(path: &str) -> Option<Vec<u8>> {
+    match fs::read(path) {
+        Ok(b) => Some(b),
+        Err(_) => None,
+    }
+}
+
+/// Text with trailing line ends and spaces removed.
+fn trimmed(bytes: &[u8]) -> String {
+    let mut keep: Vec<u8> = Vec::new();
+    let mut pending: Vec<u8> = Vec::new();
+    for &c in bytes.iter() {
+        if c == b'\n' || c == b'\r' || c == b' ' {
+            pending.push(c);
+        } else {
+            keep.append(&mut pending);
+            keep.push(c);
+        }
+    }
+    as_text(keep.as_slice())
+}
+
+fn count_one(n: &mut usize) {
+    *n = (*n).saturating_add(1);
+}
+
+/// Run the scan and append its report to `out`. Returns the number of
+/// unallowlisted findings (0 is PASS).
+#[unconfined]
+pub fn run(
+    out: &mut Vec<u8>,
+    jobs: &Vec<Job>,
+    known: &Vec<Vec<u8>>,
+    catalog_path: &str,
+    allowlist_path: &str,
+    upstream: &Option<String>,
+    fixtures: bool,
+) -> usize {
+    let catalog = match read_or_empty(catalog_path) {
+        Some(b) => b,
+        None => Vec::new(),
+    };
+    // A catalogue that does not parse would make every module look
+    // uncatalogued and silently skip the claim checks, so it is a failure.
+    let catalog_ok = catalog_parses(catalog.as_slice());
+    let mut problems: Vec<String> = Vec::new();
+    let allow = match read_or_empty(allowlist_path) {
+        Some(b) => parse_allowlist(b.as_slice()),
+        None => parse_allowlist(&[]),
+    };
+    if !allow.parsed {
+        problems.push(String::from("security/allowlist.json is missing, not valid JSON, or has no entries array"));
+    }
+    for &bad in allow.malformed.iter() {
+        let mut p = String::from("allowlist entry ");
+        p.push_str(decimal(bad).as_str());
+        p.push_str(" lacks module, version, finding or a reason");
+        problems.push(p);
+    }
+
+    // Scan every job.
+    let mut scans: Vec<Scan> = Vec::new();
+    let mut mods: Vec<Vec<u8>> = Vec::new();
+    let mut vers: Vec<Vec<u8>> = Vec::new();
+    for job in jobs.iter() {
+        let claim: Option<Claim> = catalog_claim(catalog.as_slice(), job.module.as_str(), job.version.as_str());
+        let scan = match read_or_empty(job.path.as_str()) {
+            Some(bytes) => {
+                let mut s = scan_artifact(
+                    bytes.as_slice(),
+                    job.prefix.as_bytes(),
+                    &claim,
+                    known,
+                    &allow.bcr,
+                );
+                match upstream {
+                    Some(dir) => add_provenance(&mut s, bytes.as_slice(), job, dir.as_str(), &claim),
+                    None => {}
+                }
+                s
+            }
+            None => failed("artifact-missing"),
+        };
+        scans.push(scan);
+        mods.push(job.module.as_bytes().to_vec());
+        vers.push(job.version.as_bytes().to_vec());
+    }
+
+    // The supply-chain diff: each version against the one before it.
+    let mut findings: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut i: usize = 0;
+    for cur in scans.iter() {
+        let extra = match predecessor(&mods, &vers, i) {
+            Some(p) => match scans.get(p) {
+                Some(prev) => diff_findings(prev, cur),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        findings.push(merged(&cur.findings, &extra));
+        i = i.saturating_add(1);
+    }
+
+    // Report in module, then version, order, applying the allowlist through
+    // the proved verdict.
+    let mut fail: usize = 0;
+    let mut allowed_n: usize = 0;
+    let mut used: Vec<String> = Vec::new();
+    let mut all_keys: Vec<String> = Vec::new();
+    for &k in order(&mods, &vers).iter() {
+        let (scan, ids, job) = match (scans.get(k), findings.get(k), jobs.get(k)) {
+            (Some(s), Some(f), Some(j)) => (s, f, j),
+            _ => continue,
+        };
+        put(out, "scan ");
+        put(out, job.module.as_str());
+        put(out, "@");
+        put(out, job.version.as_str());
+        put(out, ": caps=");
+        let labels = cap_labels(scan.caps);
+        if labels.len() == 0 {
+            put(out, "pure");
+        }
+        let mut first = true;
+        for l in labels.iter() {
+            if !first {
+                put(out, ",");
+            }
+            first = false;
+            put_bytes(out, l.as_slice());
+        }
+        put(out, " unconfined=");
+        put(out, decimal(scan.unconfined).as_str());
+        put(out, " partial=");
+        put(out, decimal(scan.partial).as_str());
+        put(out, "\n");
+
+        for id in ids.iter() {
+            let key = as_text(allow_key(job.module.as_bytes(), job.version.as_bytes(), id.as_slice()).as_slice());
+            all_keys.push(key.clone());
+            let mut one: Vec<String> = Vec::new();
+            one.push(key.clone());
+            if verdict(&one, &allow.keys) {
+                count_one(&mut allowed_n);
+                used.push(key);
+                put(out, "  allowed ");
+            } else {
+                // Unacknowledged, not "FAIL": a finding is something to
+                // explain or allowlist, not a verdict that the module is
+                // malicious. It still fails the scan.
+                count_one(&mut fail);
+                put(out, "  unacknowledged ");
+            }
+            put(out, job.module.as_str());
+            put(out, "@");
+            put(out, job.version.as_str());
+            put(out, " ");
+            put(out, as_text(id.as_slice()).as_str());
+            put(out, "\n");
+        }
+    }
+
+    // The whole-registry verdict, from the proved function, over every key.
+    let pass = verdict(&all_keys, &allow.keys);
+    if pass != (fail == 0) {
+        put(out, "  FAIL internal: per-finding and overall verdicts disagree\n");
+        count_one(&mut fail);
+    }
+
+    for p in problems.iter() {
+        put(out, "  FAIL allowlist: ");
+        put(out, p.as_str());
+        put(out, "\n");
+        count_one(&mut fail);
+    }
+    if !catalog_ok {
+        put(out, "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n");
+        count_one(&mut fail);
+    }
+    if !fixtures {
+        for key in allow.keys.iter() {
+            let mut seen = false;
+            for u in used.iter() {
+                if u == key {
+                    seen = true;
+                }
+            }
+            let prov = contains(key.as_bytes(), " provenance-".as_bytes());
+            if !seen && !(prov && upstream.is_none()) {
+                put(out, "  note stale allowlist entry ");
+                put(out, key.as_str());
+                put(out, "\n");
+            }
+        }
+    }
+
+    put(out, "\n");
+    if fail == 0 {
+        put(out, "PASS - ");
+        put(out, decimal(allowed_n).as_str());
+        put(out, " allowlisted finding(s), no unallowlisted finding\n");
+    } else {
+        put(out, "FAILED - ");
+        put(out, decimal(fail).as_str());
+        put(out, " unallowlisted finding(s)\n");
+    }
+    fail
+}
+
+/// Compare with upstream's `git archive` of the pinned commit, if the fetch
+/// script left one for this version. A missing one is itself a finding:
+/// asking for provenance and silently not checking it would be a PASS that
+/// vouches for something nobody looked at.
+#[unconfined]
+fn add_provenance(scan: &mut Scan, archive_gz: &[u8], job: &Job, dir: &str, claim: &Option<Claim>) {
+    let mut base = String::from(dir);
+    base.push_str("/");
+    base.push_str(job.module.as_str());
+    base.push_str("@");
+    base.push_str(job.version.as_str());
+    let mut tar_path = base.clone();
+    tar_path.push_str(".tar");
+    let mut prefix_path = base.clone();
+    prefix_path.push_str(".prefix");
+    let upstream = read_or_empty(tar_path.as_str());
+    let up_prefix = read_or_empty(prefix_path.as_str());
+    match (upstream, up_prefix) {
+        (Some(up), Some(pre)) => {
+            let ours = match rattle_gzip::gunzip(archive_gz) {
+                Ok(t) => t,
+                Err(_) => return,
+            };
+            let found = provenance(
+                ours.as_slice(),
+                job.prefix.as_bytes(),
+                up.as_slice(),
+                trimmed(pre.as_slice()).as_bytes(),
+            );
+            for f in found.iter() {
+                registry_scan::insert(&mut scan.findings, f.as_slice());
+            }
+            // A mirror the catalogue calls unmodified must match its pin.
+            for f in mirror_provenance(claim, &found).iter() {
+                registry_scan::insert(&mut scan.findings, f.as_slice());
+            }
+        }
+        _ => registry_scan::insert(&mut scan.findings, "provenance-unavailable".as_bytes()),
+    }
+}

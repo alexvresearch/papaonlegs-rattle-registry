@@ -3,8 +3,9 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from native.List use length
 from Rattle.site_render.crate.given {𝓁} use
-    decimal-given, escape-given, facts-given, index_rows-given, matches_at-given,
-    meta_description-given, put-given, replace-given, same-given, version_rows-given
+    decimal-given, escape-given, facts-given, matches_at-given,
+    meta_description-given, put-given, replace-given, same-given, tag_links-given,
+    tag_list-given, version_rows-given
 
 abbrev pub put : put-given
 put = record {
@@ -36,10 +37,16 @@ replace = record {
   loop-i-measure = λ now. length now.args.text - now.i;
 }
 
-abbrev pub index_rows : index_rows-given
-index_rows = record {
-  loop-i = λ now. now.i ≤ length now.args.mods.now;
-  loop-i-measure = λ now. length now.args.mods - now.i;
+abbrev pub tag_list : tag_list-given
+tag_list = record {
+  loop-i = λ now. now.i ≤ length now.args.m.now.tags;
+  loop-i-measure = λ now. length now.args.m.tags - now.i;
+}
+
+abbrev pub tag_links : tag_links-given
+tag_links = record {
+  loop-i = λ now. now.i ≤ length now.args.m.now.tags;
+  loop-i-measure = λ now. length now.args.m.tags - now.i;
 }
 
 abbrev pub version_rows : version_rows-given

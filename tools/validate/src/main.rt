@@ -20,8 +20,13 @@
 //! bytes against the recorded integrity, the archive against `strip_prefix`,
 //! and the archive's own `MODULE.bazel` against the one the registry stored.
 //! Without it, only the structure is checked — the offline mode.
+//!
+//! With `--scan` as well, every artifact then goes through the malicious-code
+//! scan (`scan.rt` here, rules in //tools/scan); see SECURITY.md.
 
 #![targets("x86_64-linux")]
+
+mod scan;
 
 use std::env;
 use std::fs;
@@ -325,11 +330,37 @@ fn main() -> io::Result<ExitCode> {
     let args: Vec<String> = env::args().collect();
     let mut root = String::from(".");
     let mut artifacts: Option<String> = None;
+    let mut do_scan = false;
+    let mut upstream: Option<String> = None;
+    let mut allowlist: Option<String> = None;
+    let mut catalog: Option<String> = None;
+    let mut fixtures: Vec<scan::Job> = Vec::new();
     let mut i: usize = 1;
     while i < args.len() {
         if args[i].as_str() == "--artifacts" && i + 1 < args.len() {
             artifacts = Some(args[i + 1].clone());
             i += 2;
+        } else if args[i].as_str() == "--scan" {
+            do_scan = true;
+            i += 1;
+        } else if args[i].as_str() == "--upstream" && i + 1 < args.len() {
+            upstream = Some(args[i + 1].clone());
+            i += 2;
+        } else if args[i].as_str() == "--allowlist" && i + 1 < args.len() {
+            allowlist = Some(args[i + 1].clone());
+            i += 2;
+        } else if args[i].as_str() == "--catalog" && i + 1 < args.len() {
+            catalog = Some(args[i + 1].clone());
+            i += 2;
+        } else if args[i].as_str() == "--fixture" && i + 4 < args.len() {
+            fixtures.push(scan::Job {
+                module: args[i + 1].clone(),
+                version: args[i + 2].clone(),
+                prefix: args[i + 3].clone(),
+                path: args[i + 4].clone(),
+            });
+            do_scan = true;
+            i += 5;
         } else {
             root = args[i].clone();
             i += 1;
@@ -342,11 +373,77 @@ fn main() -> io::Result<ExitCode> {
         checked: 0,
     };
 
+    let allowlist_path = match allowlist {
+        Some(p) => p,
+        None => join(&join(root.as_str(), "security"), "allowlist.json"),
+    };
+    let catalog_path = match catalog {
+        Some(p) => p,
+        None => join(&join(root.as_str(), "site"), "catalog.json"),
+    };
+    let mut known: Vec<Vec<u8>> = Vec::new();
+    {
+        let names = subdirs(join(root.as_str(), "modules").as_str());
+        let mut k: usize = 0;
+        while k < names.len() {
+            known.push(names[k].as_bytes().to_vec());
+            k += 1;
+        }
+    }
+
+    // Fixture mode: scan only the given archives, for tools/scan/testdata.
+    if fixtures.len() > 0 {
+        let failures = scan::run(
+            &mut report.out,
+            &fixtures,
+            &known,
+            catalog_path.as_str(),
+            allowlist_path.as_str(),
+            &upstream,
+            true,
+        );
+        io::stdout().write_all(report.out.as_slice())?;
+        return Ok(if failures == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+    }
+
     let registry_json = join(root.as_str(), "bazel_registry.json");
     match fs::read(registry_json.as_str()) {
         Ok(_) => report.ok("registry", "bazel_registry.json is present"),
         Err(_) => report.fail("registry", "bazel_registry.json is missing"),
     }
+
+    // The scan allowlist's shape is part of the registry's structure, so it is
+    // checked on every run, not only with --scan.
+    match fs::read(allowlist_path.as_str()) {
+        Ok(bytes) => {
+            let shape = registry_check::allowlist_shape(bytes.as_slice());
+            if !shape.parsed {
+                report.fail("allowlist", "security/allowlist.json is not an object with an entries array");
+            } else if shape.bad.len() > 0 || shape.bad_bcr {
+                report.say("  FAIL allowlist: ");
+                report.bytes(decimal(shape.bad.len()).as_slice());
+                report.say(" entr(y/ies) lack module, version, finding or a reason of ten or more bytes");
+                if shape.bad_bcr {
+                    report.say("; bcr_modules is not a list of strings");
+                }
+                report.say("\n");
+                report.problems = report.problems.saturating_add(1);
+            } else {
+                report.say("  ok   allowlist: ");
+                report.bytes(decimal(shape.entries).as_slice());
+                report.say(" entr(y/ies), each with a module, version, finding and reason\n");
+                report.checked = report.checked.saturating_add(1);
+            }
+        }
+        Err(_) => report.fail("allowlist", "security/allowlist.json is missing"),
+    }
+
+    // Read once for the per-module mirror_patch check; a missing catalogue
+    // reads as empty, which the scan reports.
+    let catalog_bytes = match fs::read(catalog_path.as_str()) {
+        Ok(b) => b,
+        Err(_) => Vec::new(),
+    };
 
     let modules_dir = join(root.as_str(), "modules");
     let modules = subdirs(modules_dir.as_str());
@@ -406,6 +503,23 @@ fn main() -> io::Result<ExitCode> {
             l += 1;
         }
 
+        // mirror_patch is keyed by published version.
+        let shape = registry_check::mirror_patch_shape(catalog_bytes.as_slice(), module.as_str(), &versions);
+        if shape.wrong_form {
+            report.fail(
+                module.as_str(),
+                "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version",
+            );
+        }
+        for k in shape.unknown.iter() {
+            report.say("  FAIL ");
+            report.say(module.as_str());
+            report.say("@");
+            report.bytes(k.as_slice());
+            report.say(": mirror_patch in site/catalog.json names a version metadata.json does not list\n");
+            report.problems = report.problems.saturating_add(1);
+        }
+
         let mut v: usize = 0;
         while v < on_disk.len() {
             check_version(
@@ -419,6 +533,30 @@ fn main() -> io::Result<ExitCode> {
             v += 1;
         }
         m += 1;
+    }
+
+    if do_scan {
+        match artifacts {
+            Some(ref dir) => {
+                report.say("\nmalicious-code scan (see SECURITY.md)\n");
+                let jobs = scan_jobs(root.as_str(), dir.as_str());
+                let mut scan_out: Vec<u8> = Vec::new();
+                let failures = scan::run(
+                    &mut scan_out,
+                    &jobs,
+                    &known,
+                    catalog_path.as_str(),
+                    allowlist_path.as_str(),
+                    &upstream,
+                    false,
+                );
+                report.bytes(scan_out.as_slice());
+                if failures > 0 {
+                    report.problems = report.problems.saturating_add(1);
+                }
+            }
+            None => report.fail("scan", "--scan needs --artifacts: the scan reads every artifact"),
+        }
     }
 
     report.say("\n");
@@ -454,4 +592,40 @@ fn decimal(n: usize) -> Vec<u8> {
     // and `reverse` has no such obligation to discharge.
     digits.reverse();
     digits
+}
+
+/// One scan job per version on disk: its artifact in `dir`, named after the
+/// last segment of its URL, and its `strip_prefix`.
+#[unconfined]
+fn scan_jobs(root: &str, dir: &str) -> Vec<scan::Job> {
+    let mut jobs: Vec<scan::Job> = Vec::new();
+    let modules_dir = join(root, "modules");
+    let modules = subdirs(modules_dir.as_str());
+    let mut m: usize = 0;
+    while m < modules.len() {
+        let mdir = join(modules_dir.as_str(), modules[m].as_str());
+        let versions = subdirs(mdir.as_str());
+        let mut v: usize = 0;
+        while v < versions.len() {
+            let src = join(&join(mdir.as_str(), versions[v].as_str()), "source.json");
+            match fs::read(src.as_str()) {
+                Ok(bytes) => match parse_source(bytes.as_slice()) {
+                    Some(s) => {
+                        let name = basename(s.url.as_slice());
+                        jobs.push(scan::Job {
+                            module: modules[m].clone(),
+                            version: versions[v].clone(),
+                            prefix: text_of(s.strip_prefix.as_slice()),
+                            path: join(dir, text_of(name.as_slice()).as_str()),
+                        });
+                    }
+                    None => {}
+                },
+                Err(_) => {}
+            }
+            v += 1;
+        }
+        m += 1;
+    }
+    jobs
 }

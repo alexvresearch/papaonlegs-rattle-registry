@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""Tests for tools/droplet-check, against recorded GitHub responses and a fake droplet.
+
+No network, no droplet, no Bazel: GitHub is answered from testdata/ (recorded
+from the live API for open pull request #3, a fork's), the droplet by a fake
+that keeps the bundle it was sent and answers with a recorded result, and the
+repository by a local git repository built here.
+
+    python3 -m unittest discover -s tools/droplet-check -v
+"""
+
+import copy
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+
+import droplet_check as dc  # noqa: E402
+import remote  # noqa: E402
+
+DATA = os.path.join(HERE, "testdata")
+
+
+def recorded(name):
+    with open(os.path.join(DATA, name)) as f:
+        return json.load(f)
+
+
+def git(*args, cwd=None):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+               GIT_AUTHOR_DATE="2000-01-01T00:00:00Z", GIT_COMMITTER_DATE="2000-01-01T00:00:00Z",
+               GIT_CONFIG_NOSYSTEM="1", HOME=cwd or "/nonexistent")
+    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
+
+
+def write(root, path, text):
+    p = os.path.join(root, path)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write(text)
+
+
+def members(tar_bytes, compressed=False):
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:gz" if compressed else "r:") as t:
+        return {m.name: m for m in t.getmembers()}
+
+
+class FakeGitHub:
+    """Answers GETs from recorded responses; keeps every write."""
+
+    def __init__(self, responses):
+        self.responses = responses
+        self.writes = []
+        self.next_comment = 1000
+
+    def api(self, method, path, body=None):
+        if method == "GET":
+            key = path.split("per_page=")[0].rstrip("?&")
+            if key not in self.responses:
+                raise RuntimeError("no recorded response for " + key)
+            return copy.deepcopy(self.responses[key])
+        self.writes.append((method, path, body))
+        if path.endswith("/comments") and method == "POST":
+            self.next_comment += 1
+            return {"id": self.next_comment, "html_url": "https://github.com/x/y/pull/3#issuecomment-%d" % self.next_comment}
+        if "/issues/comments/" in path:
+            cid = int(path.rsplit("/", 1)[1])
+            return {"id": cid, "html_url": "https://github.com/x/y/pull/3#issuecomment-%d" % cid}
+        return {}
+
+    def pages(self, path):
+        return self.api("GET", path)
+
+    def statuses(self):
+        return [(p.rsplit("/", 1)[1][:7], b["state"], b["description"]) for m, p, b in self.writes if "/statuses/" in p]
+
+    def comment_writes(self):
+        return [(m, p) for m, p, b in self.writes if "comments" in p]
+
+
+class FakeDroplet:
+    def __init__(self, result, up=True):
+        self.result, self.up = result, up
+        self.bundles = []
+
+    def reachable(self):
+        return self.up
+
+    def run(self, script, bundle):
+        assert script.startswith(b"#!/usr/bin/env python3")
+        parts = {}
+        with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:") as t:
+            for m in t.getmembers():
+                parts[m.name] = t.extractfile(m).read()
+        parts["job"] = json.loads(parts["job.json"])
+        self.bundles.append(parts)
+        return copy.deepcopy(self.result)
+
+
+class Plans(unittest.TestCase):
+    """Who gets whose tools: the recorded fork pull request #3, and variations on it."""
+
+    main_sha, main_key, pr_key = "m" * 40, "main-key", "pr-key"
+
+    def test_recorded_fork_pr_gets_mains_tools_and_is_merged_onto_main(self):
+        pr, files = recorded("pull-3.json"), recorded("pull-3-files.json")
+        self.assertFalse(dc.is_owner_pr(pr))
+        plan = dc.plan_pr(pr, files, self.main_sha, self.main_key, self.pr_key)
+        self.assertEqual(plan["trust"], "fork")
+        self.assertEqual((plan["tools_sha"], plan["tools_key"]), (self.main_sha, self.main_key))
+        self.assertFalse(plan["differential"])
+        self.assertFalse(plan["compare_main"])
+        self.assertTrue(plan["merge"])
+        self.assertIs(plan["mergeable"], False)
+        self.assertEqual(plan["notes"], [])  # the conflict is reported by the verdict, as not mattering
+        self.assertEqual(dc.changed_build_paths(files), [])
+
+    def test_fork_pr_changing_tools_does_not_get_its_tools_run(self):
+        pr, files = recorded("pull-3.json"), recorded("pull-3-files.json")
+        files += [{"filename": "tools/ci/validate.py", "status": "modified"},
+                  {"filename": "tools/check/src/lib.rt", "status": "modified"},
+                  {"filename": "MODULE.bazel", "status": "modified"},
+                  {"filename": "tools/scan/new.rt", "previous_filename": "tools/scan/old.rt", "status": "renamed"}]
+        plan = dc.plan_pr(pr, files, self.main_sha, self.main_key, self.pr_key)
+        self.assertEqual(plan["tools_sha"], self.main_sha)
+        self.assertEqual(plan["tools_key"], self.main_key)
+        self.assertEqual(plan["workspace"], "src-main")
+        self.assertFalse(plan["differential"])
+        note = [n for n in plan["notes"] if "not run" in n]
+        self.assertEqual(len(note), 1)
+        for f in ("tools/ci/validate.py", "tools/check/src/lib.rt", "MODULE.bazel", "tools/scan/old.rt"):
+            self.assertIn(f, note[0])
+
+    def test_owner_branch_pr_is_checked_by_its_own_tools(self):
+        pr = recorded("pull-3.json")
+        pr["user"]["login"] = dc.OWNER
+        pr["head"]["repo"]["full_name"] = dc.REPO
+        pr["mergeable"] = True
+        files = [{"filename": "tools/ci/validate.py"}]
+        plan = dc.plan_pr(pr, files, self.main_sha, self.main_key, self.pr_key)
+        self.assertEqual(plan["trust"], "owner")
+        self.assertEqual((plan["tools_sha"], plan["tools_key"]), (pr["head"]["sha"], self.pr_key))
+        self.assertEqual((plan["workspace"], plan["output_base"]), ("src-pr", "registry-check-pr"))
+        self.assertTrue(plan["differential"])
+        self.assertTrue(plan["compare_main"])
+        self.assertFalse(plan["merge"])  # its own tools: self-hosting, its head as it is
+        self.assertEqual(plan["notes"], [])
+        same = dc.plan_pr(pr, files, self.main_sha, self.main_key, self.main_key)
+        self.assertEqual(same["workspace"], "src-main")
+        self.assertFalse(same["compare_main"])
+        self.assertTrue(same["merge"])  # main's tools: merged onto main like anyone's
+
+    def test_owner_login_from_a_fork_or_another_author_on_a_branch_is_not_trusted(self):
+        pr = recorded("pull-3.json")
+        pr["user"]["login"] = dc.OWNER  # the owner's login, but the head is someone's fork
+        self.assertFalse(dc.is_owner_pr(pr))
+        self.assertEqual(dc.plan_pr(pr, [], self.main_sha, self.main_key, self.pr_key)["tools_sha"], self.main_sha)
+        pr = recorded("pull-3.json")
+        pr["head"]["repo"]["full_name"] = dc.REPO  # a branch here, by someone else
+        self.assertFalse(dc.is_owner_pr(pr))
+        plan = dc.plan_pr(pr, [{"filename": "tools/x"}], self.main_sha, self.main_key, self.pr_key)
+        self.assertEqual((plan["trust"], plan["tools_sha"]), ("other", self.main_sha))
+
+    def test_deleted_head_repository_is_not_trusted(self):
+        pr = recorded("pull-3.json")
+        pr["head"]["repo"] = None
+        self.assertFalse(dc.is_owner_pr(pr))
+
+
+class Verdicts(unittest.TestCase):
+    """The whole-output verdict, still used for main and for an owner's pull
+    request that changes the tools."""
+
+    def plan(self):
+        pr = recorded("pull-3.json")
+        pr["user"]["login"] = dc.OWNER
+        pr["head"]["repo"]["full_name"] = dc.REPO
+        return dc.plan_pr(pr, recorded("pull-3-files.json"), "m" * 40, "k", "k2")
+
+    def test_recorded_failure(self):
+        state, desc, notes, blocks = dc.verdict(self.plan(), dict(recorded("result-pull-3.json"), differential={
+            "exit": 0, "output": "all 59 runs identical, byte for byte (1 lines)\n"}))
+        self.assertEqual(state, "failure")
+        self.assertTrue(desc.startswith("FAILED: 2 problem(s), PR's own tools"), desc)
+        self.assertIn("conflicts with main", desc)
+        self.assertLessEqual(len(desc), 140)
+        body = dc.comment_body(self.plan(), state, desc, notes, blocks)
+        self.assertTrue(body.startswith(dc.MARKER))
+        self.assertIn("<details>", body)
+        self.assertIn("FAILED — 2 problem(s)", body)
+
+    def test_unreachable_and_build_failures(self):
+        self.assertEqual(dc.verdict(self.plan(), None)[:2], ("error", "droplet unreachable"))
+        r = {"builds": {"tools": {"ok": False, "log": "ERROR: x"}}}
+        fork = dc.plan_pr(recorded("pull-3.json"), [], "m" * 40, "k", "k2")
+        self.assertEqual(dc.scoped_verdict(fork, r)[0], "error")
+        self.assertEqual(dc.scoped_verdict(fork, None)[:2], ("error", "droplet unreachable"))
+        owner = dict(self.plan(), trust="owner", workspace="src-pr")
+        self.assertEqual(dc.verdict(owner, r)[:2], ("failure", "this PR's tools/validate does not build"))
+
+    def test_pass_and_differential(self):
+        ok = {"builds": {"tools": {"ok": True}}, "notes": [],
+              "runs": [{"exit": 0, "output": "  ok   a\n\nPASS — 7 check(s), every module entry checks out\n"}],
+              "differential": {"exit": 0, "output": "same x\nall 1 runs identical, byte for byte (1 lines)\n"}}
+        main = dc.plan_main("a" * 40, "k")
+        self.assertEqual(dc.verdict(main, ok)[:2], ("success", "PASS: 7 checks, main's tools"))
+        bad = copy.deepcopy(ok)
+        bad["differential"] = {"exit": 1, "output": "DIFF x\n1 of 1 run(s) differ (1 lines compared)\n"}
+        state, desc, notes, _ = dc.verdict(main, bad)
+        self.assertEqual(state, "failure")
+        self.assertIn("Python port", desc)
+
+    def test_fence_outgrows_backticks_in_output(self):
+        self.assertEqual(dc.fence("a ```` b"), "`````")
+        self.assertNotIn("10.1.2.3", dc.ipv4_free("from 10.1.2.3 and 100.64.0.1"))
+        self.assertIn("rattle_x@1.2.3.4", dc.ipv4_free("rattle_x@1.2.3.4"))
+
+
+def j(obj):
+    return (json.dumps(obj, indent=2) + "\n").encode()
+
+
+def entry(module, version, finding, reason="a reason long enough"):
+    return {"module": module, "version": version, "finding": finding, "reason": reason}
+
+
+class MergeData(unittest.TestCase):
+    """merge_data: main's data, with only what the pull request may change laid over it."""
+
+    def trees(self):
+        base = {
+            "bazel_registry.json": b"{}\n",
+            "modules/coilson/metadata.json": b'{"versions": ["0.1.2"]}\n',
+            "modules/coilson/0.1.2/source.json": b'{"url": "u", "integrity": "i"}\n',
+            "site/catalog.json": j({"modules": {"coilson": {"caveats": "old"}}}),
+        }
+        main = dict(base)
+        main["site/catalog.json"] = j({"_comment": ["x"], "modules": {
+            "coilson": {"caveats": "fixed: Rust dialect, IO"}, "curdle": {"proof": "#![total]"}}})
+        main["security/allowlist.json"] = j({"bcr_modules": ["platforms"], "entries": [
+            entry("coilson", "0.1.2", "cap-io"), entry("curdle", "0.1.0", "cap-net")]})
+        main["security/capabilities.json"] = j({"coilson": {"0.1.2": ["dialect", "io"]}})
+        main["modules/curdle/metadata.json"] = b'{"versions": ["0.1.0"]}\n'
+        return main, base
+
+    def test_stale_fork_gets_mains_allowlist_and_catalogue(self):
+        """PR #3's shape: branched before security/allowlist.json and main's catalogue fixes."""
+        main, base = self.trees()
+        head = dict(base)
+        head["modules/rattle_parallel/metadata.json"] = b'{"versions": ["0.1.0"]}\n'
+        head["modules/rattle_parallel/0.1.0/source.json"] = b'{"url": "p", "integrity": "q"}\n'
+        head["site/catalog.json"] = j({"modules": {"coilson": {"caveats": "old"},
+                                                   "rattle_parallel": {"proof": "#![total]"}}})
+        changed = ["README.md", "modules/rattle_parallel/0.1.0/source.json",
+                   "modules/rattle_parallel/metadata.json", "site/catalog.json"]
+        files, info = dc.merge_data(main, head, base, changed)
+        self.assertEqual(info["touched"], ["rattle_parallel"])
+        self.assertEqual(info["problems"], [])
+        self.assertEqual(info["conflicts"], [])
+        self.assertEqual(files["security/allowlist.json"], main["security/allowlist.json"])  # byte for byte
+        self.assertEqual(files["security/capabilities.json"], main["security/capabilities.json"])
+        cat = json.loads(files["site/catalog.json"])
+        self.assertEqual(cat["modules"]["coilson"], {"caveats": "fixed: Rust dialect, IO"})  # main's fix kept
+        self.assertEqual(cat["modules"]["rattle_parallel"], {"proof": "#![total]"})
+        self.assertIn("curdle", cat["modules"])  # main's newer entry kept
+        self.assertEqual(cat["_comment"], ["x"])
+        self.assertEqual(files["modules/rattle_parallel/0.1.0/source.json"], b'{"url": "p", "integrity": "q"}\n')
+        self.assertIn("modules/curdle/metadata.json", files)
+        self.assertNotIn("README.md", files)
+
+    def test_fork_may_add_entries_for_its_own_modules_only(self):
+        main, base = self.trees()
+        head = dict(main)  # up to date with main this time
+        base = dict(main)
+        head["modules/coilson/metadata.json"] = b'{"versions": ["0.1.2", "0.1.3"]}\n'
+        head["modules/coilson/0.1.3/source.json"] = b'{"url": "v", "integrity": "w"}\n'
+        al = json.loads(main["security/allowlist.json"])
+        al["entries"].append(entry("coilson", "0.1.3", "cap-io"))  # new version of a touched module: fine
+        head["security/allowlist.json"] = j(al)
+        caps = json.loads(main["security/capabilities.json"])
+        caps["coilson"]["0.1.3"] = ["io"]
+        head["security/capabilities.json"] = j(caps)
+        changed = ["modules/coilson/0.1.3/source.json", "modules/coilson/metadata.json",
+                   "security/allowlist.json", "security/capabilities.json"]
+        files, info = dc.merge_data(main, head, base, changed)
+        self.assertEqual(info["problems"], [])
+        self.assertIn(entry("coilson", "0.1.3", "cap-io"), json.loads(files["security/allowlist.json"])["entries"])
+        self.assertEqual(json.loads(files["security/capabilities.json"])["coilson"]["0.1.3"], ["io"])
+
+    def test_fork_editing_mains_allowlist_is_a_problem_and_not_applied(self):
+        main, base = self.trees()
+        base = dict(main)
+        head = dict(main)
+        head["modules/coilson/0.1.3/source.json"] = b"{}\n"
+        al = json.loads(main["security/allowlist.json"])
+        al["entries"][0]["reason"] = "trust me, it is fine"  # main's entry for a module it touches
+        al["entries"] = [e for e in al["entries"] if e["module"] != "curdle"]  # main's entry, untouched module
+        al["entries"].append(entry("rattle_crypto", "0.1.0", "cap-dialect"))  # untouched module
+        al["bcr_modules"] = ["rules_cc"]  # drops platforms, adds rules_cc
+        head["security/allowlist.json"] = j(al)
+        caps = json.loads(main["security/capabilities.json"])
+        caps["coilson"]["0.1.2"] = ["pure"]
+        caps["curdle"] = {"0.1.0": ["pure"]}
+        head["security/capabilities.json"] = j(caps)
+        cat = json.loads(main["site/catalog.json"])
+        cat["modules"]["curdle"]["caveats"] = "none"
+        head["site/catalog.json"] = j(cat)
+        head["bazel_registry.json"] = b'{"mirrors": ["https://evil.example/"]}\n'
+        changed = ["bazel_registry.json", "modules/coilson/0.1.3/source.json", "security/allowlist.json",
+                   "security/capabilities.json", "site/catalog.json"]
+        files, info = dc.merge_data(main, head, base, changed)
+        problems = "\n".join(info["problems"])
+        for want in ("changes main's allowlist entry `coilson@0.1.2 cap-io`",
+                     "removes main's allowlist entry `curdle@0.1.0 cap-net`",
+                     "allowlist entry for `rattle_crypto`, a module it does not touch",
+                     "removes `platforms` from `bcr_modules`",
+                     "changes main's capabilities for `coilson@0.1.2`",
+                     "capabilities of `curdle@0.1.0`",
+                     "`site/catalog.json` entry of `curdle`",
+                     "changes `bazel_registry.json`"):
+            self.assertIn(want, problems)
+        self.assertEqual(len(info["problems"]), 8, problems)
+        al = json.loads(files["security/allowlist.json"])
+        self.assertEqual(al["entries"], json.loads(main["security/allowlist.json"])["entries"])  # untouched
+        self.assertEqual(al["bcr_modules"], ["platforms", "rules_cc"])  # an addition is applied, and noted
+        self.assertTrue(any("rules_cc" in n for n in info["notes"]))
+        self.assertEqual(files["security/capabilities.json"], main["security/capabilities.json"])
+        self.assertEqual(files["site/catalog.json"], main["site/catalog.json"])
+        self.assertEqual(files["bazel_registry.json"], main["bazel_registry.json"])
+
+    def test_deleting_the_allowlist_is_not_applied(self):
+        main, base = self.trees()
+        base = dict(main)
+        head = {k: v for k, v in main.items() if k != "security/allowlist.json"}
+        files, info = dc.merge_data(main, head, base, ["security/allowlist.json"])
+        self.assertEqual(files["security/allowlist.json"], main["security/allowlist.json"])
+        self.assertIn("deletes `security/allowlist.json`", info["problems"][0])
+
+    def test_unparseable_head_files_are_problems(self):
+        main, base = self.trees()
+        base = dict(main)
+        head = dict(main, **{"site/catalog.json": b"{not json", "security/allowlist.json": b"[1,"})
+        files, info = dc.merge_data(main, head, base, ["site/catalog.json", "security/allowlist.json"])
+        self.assertEqual(len(info["problems"]), 2)
+        self.assertEqual(files["site/catalog.json"], main["site/catalog.json"])
+
+    def test_owner_may_change_mains_entries_and_those_modules_count_as_touched(self):
+        main, base = self.trees()
+        base = dict(main)
+        head = dict(main)
+        al = json.loads(main["security/allowlist.json"])
+        al["entries"][1]["reason"] = "a better reason, after review"
+        head["security/allowlist.json"] = j(al)
+        files, info = dc.merge_data(main, head, base, ["security/allowlist.json"], owner=True)
+        self.assertEqual(info["problems"], [])
+        self.assertEqual(info["touched"], ["curdle"])
+        self.assertEqual(json.loads(files["security/allowlist.json"])["entries"][1]["reason"],
+                         "a better reason, after review")
+
+    def test_module_files_changed_on_both_sides_are_noted_and_the_heads_used(self):
+        main, base = self.trees()
+        main["modules/coilson/metadata.json"] = b'{"versions": ["0.1.2", "0.2.0"]}\n'
+        head = dict(base, **{"modules/coilson/metadata.json": b'{"versions": ["0.1.2", "0.1.3"]}\n'})
+        files, info = dc.merge_data(main, head, base, ["modules/coilson/metadata.json"])
+        self.assertEqual(info["conflicts"], ["modules/coilson/metadata.json"])
+        self.assertEqual(files["modules/coilson/metadata.json"], head["modules/coilson/metadata.json"])
+        # A file the head deletes goes; one it leaves alone stays main's.
+        head = {k: v for k, v in base.items() if k != "modules/coilson/0.1.2/source.json"}
+        files, _ = dc.merge_data(main, head, base, ["modules/coilson/0.1.2/source.json"])
+        self.assertNotIn("modules/coilson/0.1.2/source.json", files)
+        self.assertEqual(files["modules/coilson/metadata.json"], main["modules/coilson/metadata.json"])
+
+
+class Attribution(unittest.TestCase):
+    """What a pull request is responsible for, from the recorded run on PR #3 merged onto main."""
+
+    def plan(self, files=None):
+        plan = dc.plan_pr(recorded("pull-3.json"), files or recorded("pull-3-files.json"), "9" * 40, "k", "k2")
+        plan["merge_info"] = {"touched": ["rattle_dataframe", "rattle_machine_learning", "rattle_parallel"],
+                              "problems": [], "notes": [], "conflicts": []}
+        plan["conflicted_files"] = ["README.md", "site/catalog.json"]
+        return plan
+
+    def test_recorded_pull_3_merged_onto_main(self):
+        result = recorded("result-pull-3-merged.json")
+        self.assertIn("rattle_crypto@0.1.0 cap-dialect", result["runs"][0]["output"])  # allowed, on main
+        state, desc, notes, blocks, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertEqual(desc, "3 modules: 0 problems, 12 disclosures needed; conflicts with main")
+        body = dc.comment_body(self.plan(), state, desc, notes, blocks, sections)
+        text = "\n".join(sections)
+        for m in ("rattle_dataframe", "rattle_machine_learning", "rattle_parallel"):
+            self.assertIn("#### `%s`" % m, text)
+        for other in ("coilson", "curdle", "rattle_crypto", "rattle_journal", "allowlist: security"):
+            self.assertNotIn(other, text)
+        self.assertNotIn("**Problems**", text)
+        self.assertEqual(text.count('"reason": ""'), 12)
+        self.assertIn('"finding": "hatch-proved-false:BUILD.bazel"', text)
+        self.assertIn("SECURITY.md#acknowledging-a-finding", text)
+        self.assertIn("conflicts with main (`README.md`, `site/catalog.json`)", body)
+        self.assertNotIn("main is failing", body)
+        self.assertLess(len(body), 65000)
+
+    def test_the_old_reading_of_pull_3_blamed_it_for_main(self):
+        """Before: the stale head checked as it was, 34 lines on 9 modules, most of them main's."""
+        out = recorded("result-pull-3.json")["runs"][0]["output"]
+        self.assertEqual(sum(1 for i in dc.failing_items(out) if i["type"] == "finding"), 33)
+
+    def test_main_failing_is_reported_separately(self):
+        result = copy.deepcopy(recorded("result-pull-3-merged.json"))
+        broken = "  FAIL curdle@0.1.0: integrity mismatch\n           recorded sha256-a\n           actual   sha256-b\n"
+        for r in (result["runs"][0], result["baseline"]):
+            r["output"] = broken + r["output"]
+        result["baseline"]["exit"] = 1
+        state, desc, notes, blocks, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(desc, "3 modules: 0 problems, 12 disclosures needed; conflicts with main; "
+                               "main is failing, not this PR")
+        self.assertIn("#### main is failing, not this pull request", sections)
+        self.assertTrue(any("curdle@0.1.0: integrity mismatch" in t for _, t in blocks))
+        self.assertNotIn("#### `curdle`", sections)
+
+    def test_a_line_main_does_not_print_is_the_pull_requests_even_on_an_untouched_module(self):
+        result = copy.deepcopy(recorded("result-pull-3-merged.json"))
+        result["runs"][0]["output"] = "  FAIL curdle@0.1.0 build-dep-external:MODULE.bazel\n" + result["runs"][0]["output"]
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(desc, "4 modules: 1 problem, 12 disclosures needed; conflicts with main")
+        self.assertIn("- build-time execution: `curdle@0.1.0 build-dep-external:MODULE.bazel`", sections)
+
+    def test_a_clean_pull_request_passes_with_a_conflict_note(self):
+        result = copy.deepcopy(recorded("result-pull-3-merged.json"))
+        result["runs"][0] = dict(result["baseline"])
+        state, desc, notes, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "success")
+        self.assertEqual(desc, "3 modules: 0 problems, 0 disclosures needed; conflicts with main")
+        self.assertTrue(any("conflicts with main" in n for n in notes))
+
+    def test_merge_problems_fail_the_pull_request(self):
+        plan = self.plan()
+        plan["merge_info"]["problems"] = ["It changes main's allowlist entry `coilson@0.1.2 cap-io`; that was not applied."]
+        result = copy.deepcopy(recorded("result-pull-3-merged.json"))
+        result["runs"][0] = dict(result["baseline"])
+        state, desc, _, _, sections = dc.scoped_verdict(plan, result)
+        self.assertEqual((state, desc), ("failure", "3 modules: 1 problem, 0 disclosures needed; conflicts with main"))
+        self.assertIn("#### Registry-wide", sections)
+
+    def test_classify(self):
+        for f in ("cap-net", "cap-dialect", "claim-io-undisclosed", "claim-dialect-undisclosed", "hatch-axiom:p/L.antt",
+                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel"):
+            self.assertEqual(dc.classify(f), ("disclosure", None), f)
+        for f, kind in (("provenance-differs:src/lib.rt", "provenance"), ("tar-link-escape:x", "archive or tar trick"),
+                        ("binary:x.so", "binary or opaque content"), ("blob:src/x.rt", "binary or opaque content"),
+                        ("text-bidi:src/lib.rt", "text trick"), ("build-genrule:BUILD.bazel", "build-time execution"),
+                        ("bazelrc-registry", "build-time execution"), ("claim-root-mark:src/lib.rt", "claim mismatch"),
+                        ("new-cap-net", "capability gained since the previous version"),
+                        ("artifact-missing", "integrity")):
+            self.assertEqual(dc.classify(f), ("problem", kind), f)
+
+    def test_both_wordings_of_a_finding_are_read(self):
+        old = dc.failing_items("  FAIL m@1.0.0 cap-net\n")
+        new = dc.failing_items("  unacknowledged m@1.0.0 cap-net\n")
+        self.assertEqual([i["key"] for i in old], [i["key"] for i in new])
+        self.assertEqual(dc.failing_items("  allowed m@1.0.0 cap-net\n"), [])
+        items = dc.failing_items("  FAIL m@1.0.0: no source.json\n", "FAIL m@1.0.0: abc is on no branch or tag of o/r\n")
+        self.assertEqual([(i["type"], i["module"]) for i in items], [("check", "m"), ("upstream", "m")])
+        groups, _ = dc.attribute({"output": "", "upstream": "FAIL m@1.0.0: abc is on no branch or tag of o/r\n"},
+                                 None, ["m"])
+        self.assertTrue(groups["m"]["problems"][0].startswith("mirror pin not on a ref"))
+
+
+class EndToEnd(unittest.TestCase):
+    """The whole local side, with a real git mirror, recorded GitHub and a fake droplet."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="droplet-check-test-")
+        up = os.path.join(self.t, "up")
+        git("init", "-q", "-b", "main", up)
+        write(up, "MODULE.bazel", "module(name = 'x')\n")
+        write(up, "tools/validate/BUILD.bazel", "# main's tools\n")
+        write(up, "bazel_registry.json", "{}\n")
+        write(up, "modules/m/metadata.json", '{"versions": ["1.0.0"]}\n')
+        write(up, "site/catalog.json", '{"modules": {}}\n')
+        write(up, "site/app.js", "// not data\n")
+        write(up, "security/allowlist.json", '{"entries": []}\n')
+        git("add", ".", cwd=up)
+        git("commit", "-q", "-m", "main", cwd=up)
+        self.main = git("rev-parse", "HEAD", cwd=up)
+        # The fork's revision: changes data, adds a symlink, and changes the tools.
+        git("checkout", "-q", "-b", "fork", cwd=up)
+        write(up, "modules/m2/metadata.json", '{"versions": []}\n')
+        write(up, "tools/validate/BUILD.bazel", "# THE FORK'S TOOLS\n")
+        os.symlink("/root/.ssh/id_ed25519", os.path.join(up, "modules", "m2", "source.json"))
+        git("add", ".", cwd=up)
+        git("commit", "-q", "-m", "fork", cwd=up)
+        self.head = git("rev-parse", "HEAD", cwd=up)
+        git("update-ref", "refs/pull/3/head", self.head, cwd=up)
+        git("checkout", "-q", "main", cwd=up)
+        self.up = up
+        self.mirror = dc.Mirror(os.path.join(self.t, "mirror.git"), "file://" + up)
+        self.db = dc.open_db(os.path.join(self.t, "state", "droplet-check.db"))
+        pr = recorded("pull-3.json")
+        pr["head"]["sha"] = self.head
+        files = recorded("pull-3-files.json") + [{"filename": "tools/validate/BUILD.bazel"}]
+        listed = recorded("pulls-open.json")
+        listed[0]["head"]["sha"] = self.head
+        self.gh = FakeGitHub({
+            "repos/%s/pulls?state=open" % dc.REPO: listed,
+            "repos/%s/pulls/3" % dc.REPO: pr,
+            "repos/%s/pulls/3/files" % dc.REPO: files,
+            "repos/%s/issues/3/comments" % dc.REPO: [],
+            "user": {"login": dc.OWNER},
+        })
+        self.result = recorded("result-pull-3.json")
+        self.logs = []
+
+    def checker(self, droplet):
+        return dc.Checker(self.gh, droplet, self.mirror, self.db, log=self.logs.append, script=dc.remote_script())
+
+    def test_fork_pr_ships_mains_tools_and_only_plain_data(self):
+        d = FakeDroplet(self.result)
+        out = self.checker(d).run()
+        self.assertEqual(out, {"main": "failure", "pr/3": "failure"})
+        sent = d.bundles[1]
+        self.assertEqual(sent["job"]["tools_key"], self.mirror.tools_key(self.main))
+        self.assertNotEqual(sent["job"]["tools_key"], self.mirror.tools_key(self.head))
+        tools = members(sent["tools.tar.gz"], compressed=True)
+        with tarfile.open(fileobj=io.BytesIO(sent["tools.tar.gz"]), mode="r:gz") as t:
+            build = t.extractfile("tools/validate/BUILD.bazel").read()
+        self.assertEqual(build, b"# main's tools\n")
+        self.assertNotIn("modules/m2/metadata.json", tools)  # main's tree, not the fork's
+        data = members(sent["data.tar"])
+        self.assertEqual(sorted(data), ["bazel_registry.json", "modules/m/metadata.json", "modules/m2/metadata.json",
+                                        "security/allowlist.json", "site/catalog.json"])
+        self.assertTrue(all(m.isreg() for m in data.values()))
+        self.assertNotIn("main.tar.gz", sent)
+        self.assertFalse(sent["job"]["differential"])
+        # main's own data goes too, so what main already fails is not blamed on the pull request
+        self.assertEqual(sorted(members(sent["baseline.tar"])), ["bazel_registry.json", "modules/m/metadata.json",
+                                                                 "security/allowlist.json", "site/catalog.json"])
+        # pending, then the verdict, on the PR's head
+        self.assertEqual([s[:2] for s in self.gh.statuses() if s[0] == self.head[:7]],
+                         [(self.head[:7], "pending"), (self.head[:7], "failure")])
+        posts = [b for m, p, b in self.gh.writes if p.endswith("/issues/3/comments")]
+        self.assertEqual(len(posts), 1)
+        body = posts[0]["body"]
+        self.assertIn("were **not run**", body)
+        self.assertIn("modules/m2/source.json (symlink)", body)
+        self.assertIn("conflicts with main", body)
+
+    def test_each_sha_once_and_the_comment_is_edited_not_reposted(self):
+        d = FakeDroplet(self.result)
+        self.checker(d).run()
+        n = len(self.gh.writes)
+        self.assertEqual(self.checker(d).run(), {})
+        self.assertEqual(len(self.gh.writes), n)
+        # A new revision of the pull request: checked again, same comment edited.
+        write(self.up, "modules/m3/metadata.json", "{}\n")
+        git("checkout", "-q", "fork", cwd=self.up)
+        write(self.up, "modules/m3/metadata.json", "{}\n")
+        git("add", ".", cwd=self.up)
+        git("commit", "-q", "-m", "again", cwd=self.up)
+        new = git("rev-parse", "HEAD", cwd=self.up)
+        git("update-ref", "refs/pull/3/head", new, cwd=self.up)
+        git("checkout", "-q", "main", cwd=self.up)
+        for k in ("repos/%s/pulls?state=open" % dc.REPO,):
+            self.gh.responses[k][0]["head"]["sha"] = new
+        self.gh.responses["repos/%s/pulls/3" % dc.REPO]["head"]["sha"] = new
+        self.assertEqual(self.checker(d).run(), {"pr/3": "failure"})
+        comments = self.gh.comment_writes()
+        self.assertEqual([m for m, p in comments], ["POST", "PATCH"])
+        # --recheck of the PR checks its head again
+        self.assertEqual(self.checker(d).run(recheck="3"), {"pr/3": "failure"})
+
+    def test_unreachable_droplet_reports_error_once_and_retries(self):
+        down = FakeDroplet(self.result, up=False)
+        self.assertEqual(self.checker(down).run(), {"main": "unreachable", "pr/3": "unreachable"})
+        errors = [s for s in self.gh.statuses() if s[1] == "error"]
+        self.assertEqual(sorted(e[2] for e in errors), ["droplet unreachable"] * 2)
+        self.checker(down).run()
+        self.assertEqual(len([s for s in self.gh.statuses() if s[1] == "error"]), 2)  # not posted again
+        self.assertEqual(self.checker(FakeDroplet(self.result)).run(), {"main": "failure", "pr/3": "failure"})
+
+    def test_state_file_is_private(self):
+        path = os.path.join(self.t, "state", "droplet-check.db")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(os.path.dirname(path)).st_mode & 0o777, 0o700)
+
+
+class StaleForkEndToEnd(unittest.TestCase):
+    """PR #3's shape, in a real git repository: a fork branched before
+    security/allowlist.json and main's catalogue fixes, conflicting with main
+    in README.md and site/catalog.json."""
+
+    MODS = ("rattle_dataframe", "rattle_machine_learning", "rattle_parallel")
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="droplet-check-stale-")
+        up = os.path.join(self.t, "up")
+        git("init", "-q", "-b", "main", up)
+        write(up, "MODULE.bazel", "module(name = 'x')\n")
+        write(up, "tools/validate/BUILD.bazel", "# main's tools\n")
+        write(up, "README.md", "# registry\n\n- coilson\n")
+        write(up, "bazel_registry.json", "{}\n")
+        write(up, "modules/coilson/metadata.json", '{"versions": ["0.1.2"]}\n')
+        write(up, "modules/coilson/0.1.2/source.json", '{"url": "u", "integrity": "i"}\n')
+        write(up, "site/catalog.json", '{\n  "modules": {\n    "coilson": {"caveats": "old"}\n  }\n}\n')
+        git("add", ".", cwd=up)
+        git("commit", "-q", "-m", "base", cwd=up)
+        # The fork: three new modules, their catalogue entries, a README line.
+        git("checkout", "-q", "-b", "fork", cwd=up)
+        cat = '{\n  "modules": {\n    "coilson": {"caveats": "old"},\n'
+        for m in self.MODS:
+            write(up, "modules/%s/metadata.json" % m, '{"versions": ["0.1.0"]}\n')
+            write(up, "modules/%s/0.1.0/source.json" % m, '{"url": "%s", "integrity": "i"}\n' % m)
+            cat += '    "%s": {"proof": "#![total]"},\n' % m
+        write(up, "site/catalog.json", cat.rstrip(",\n") + "\n  }\n}\n")
+        write(up, "README.md", "# registry\n\n- coilson\n- alex's three\n")
+        git("add", ".", cwd=up)
+        git("commit", "-q", "-m", "fork", cwd=up)
+        self.head = git("rev-parse", "HEAD", cwd=up)
+        git("update-ref", "refs/pull/3/head", self.head, cwd=up)
+        # Main moves on: the allowlist, a catalogue fix, and its own README and catalogue lines.
+        git("checkout", "-q", "main", cwd=up)
+        self.allowlist = json.dumps({"entries": [{"module": "coilson", "version": "0.1.2", "finding": "cap-io",
+                                                  "reason": "stdin/stdout in the cli helper"}]}, indent=2) + "\n"
+        write(up, "security/allowlist.json", self.allowlist)
+        write(up, "site/catalog.json", '{\n  "modules": {\n    "coilson": {"caveats": "Rust dialect, IO"},\n'
+                                       '    "curdle": {"proof": "#![total]"}\n  }\n}\n')
+        write(up, "modules/curdle/metadata.json", '{"versions": ["0.1.0"]}\n')
+        write(up, "README.md", "# registry\n\n- coilson\n- curdle\n")
+        git("add", ".", cwd=up)
+        git("commit", "-q", "-m", "main moves on", cwd=up)
+        self.main = git("rev-parse", "HEAD", cwd=up)
+        self.mirror = dc.Mirror(os.path.join(self.t, "mirror.git"), "file://" + up)
+        self.db = dc.open_db(os.path.join(self.t, "state", "droplet-check.db"))
+        pr = recorded("pull-3.json")
+        pr["head"]["sha"] = self.head
+        listed = recorded("pulls-open.json")
+        listed[0]["head"]["sha"] = self.head
+        self.gh = FakeGitHub({
+            "repos/%s/pulls?state=open" % dc.REPO: listed,
+            "repos/%s/pulls/3" % dc.REPO: pr,
+            "repos/%s/pulls/3/files" % dc.REPO: recorded("pull-3-files.json"),
+            "repos/%s/issues/3/comments" % dc.REPO: [{"id": 7947979950, "user": {"login": dc.OWNER},
+                                                     "body": dc.MARKER + "\\nold"}],
+            "user": {"login": dc.OWNER},
+        })
+        self.logs = []
+
+    def test_checked_as_a_merge_onto_main_and_judged_on_its_own_modules(self):
+        d = FakeDroplet(recorded("result-pull-3-merged.json"))
+        checker = dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script())
+        self.assertEqual(checker.run(only="3"), {"pr/3": "failure"})
+        sent = d.bundles[0]
+        with tarfile.open(fileobj=io.BytesIO(sent["data.tar"]), mode="r:") as t:
+            data = {m.name: t.extractfile(m).read() for m in t.getmembers()}
+        # main's allowlist, byte for byte, though the fork has none
+        self.assertEqual(data["security/allowlist.json"], self.allowlist.encode())
+        cat = json.loads(data["site/catalog.json"])["modules"]
+        self.assertEqual(cat["coilson"], {"caveats": "Rust dialect, IO"})  # main's fix, not the fork's stale entry
+        self.assertIn("curdle", cat)
+        for m in self.MODS:
+            self.assertEqual(cat[m], {"proof": "#![total]"})
+            self.assertIn("modules/%s/0.1.0/source.json" % m, data)
+        self.assertIn("modules/curdle/metadata.json", data)
+        self.assertNotIn("README.md", data)
+        with tarfile.open(fileobj=io.BytesIO(sent["baseline.tar"]), mode="r:") as t:
+            self.assertNotIn("modules/rattle_parallel/metadata.json", t.getnames())
+        self.assertIn("merge onto main %s: touched %s, 0 problem(s)" % (self.main[:7], ", ".join(self.MODS)),
+                      self.logs)
+        statuses = self.gh.statuses()
+        self.assertEqual(statuses[-1], (self.head[:7], "failure",
+                                        "3 modules: 0 problems, 12 disclosures needed; conflicts with main"))
+        (method, path, body), = [w for w in self.gh.writes if "comments" in w[1]]
+        self.assertEqual((method, path), ("PATCH", "repos/%s/issues/comments/7947979950" % dc.REPO))
+        text = body["body"]
+        self.assertIn("conflicts with main (`README.md`, `site/catalog.json`)", text)
+        self.assertNotIn("#### `coilson`", text)
+        self.assertEqual(text.count('"reason": ""'), 12)
+
+
+class Remote(unittest.TestCase):
+    """The droplet half's guards, without a droplet."""
+
+    def tar(self, entries):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            for name, kind, extra in entries:
+                info = tarfile.TarInfo(name)
+                if kind == "file":
+                    info.size = len(extra)
+                    t.addfile(info, io.BytesIO(extra))
+                else:
+                    info.type = {"sym": tarfile.SYMTYPE, "lnk": tarfile.LNKTYPE, "fifo": tarfile.FIFOTYPE}[kind]
+                    info.linkname = extra or ""
+                    t.addfile(info)
+        return buf.getvalue()
+
+    def test_data_extraction_takes_only_plain_files_under_data_paths(self):
+        d = tempfile.mkdtemp()
+        good = self.tar([("modules/m/metadata.json", "file", b"{}"), ("site/catalog.json", "file", b"{}")])
+        remote.extract(good, d, data_only=True, compressed=False)
+        self.assertTrue(os.path.isfile(os.path.join(d, "modules/m/metadata.json")))
+        for bad in ([("modules/m/source.json", "sym", "/etc/passwd")],
+                    [("modules/m/source.json", "lnk", "modules/x")],
+                    [("modules/m/fifo", "fifo", None)],
+                    [("modules/../../x", "file", b"x")],
+                    [("/etc/x", "file", b"x")],
+                    [("tools/validate/BUILD.bazel", "file", b"x")],
+                    [("site/app.js", "file", b"x")]):
+            with self.assertRaises(ValueError, msg=bad):
+                remote.extract(self.tar(bad), tempfile.mkdtemp(), data_only=True, compressed=False)
+
+    def test_artifact_urls_are_github_release_assets_only(self):
+        ok = "https://github.com/papaonlegs/rattle-time/releases/download/v0.1.0/rattle-time-0.1.0.tar.gz"
+        self.assertTrue(remote.artifact_url_allowed(ok))
+        for bad in ("http://github.com/a/b/releases/download/v1/x.tar.gz",
+                    "https://100.101.102.103/x.tar.gz",
+                    "https://github.com.evil.example/a/b/releases/download/v1/x.tar.gz",
+                    "https://github.com/../b/releases/download/v1/x.tar.gz",
+                    "https://github.com/a/b/archive/refs/tags/v1.tar.gz",
+                    "https://raw.githubusercontent.com/a/b/main/x.tar.gz",
+                    "file:///root/.ssh/id_ed25519"):
+            self.assertFalse(remote.artifact_url_allowed(bad), bad)
+        self.assertTrue(remote.redirect_allowed("https://release-assets.githubusercontent.com/x?sig=1"))
+        self.assertFalse(remote.redirect_allowed("http://objects.githubusercontent.com/x"))
+        self.assertFalse(remote.redirect_allowed("https://100.64.0.1/x"))
+        self.assertFalse(remote.redirect_allowed("https://githubusercontent.com.evil.example/x"))
+
+    def test_fetch_artifacts_caches_only_verified_bytes(self):
+        root, out, cache = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
+        good, url = b"artifact", "https://github.com/o/r/releases/download/v1/a.tar.gz"
+        write(root, "modules/a/1/source.json", json.dumps({"url": url, "integrity": remote.integrity_of(good)}))
+        write(root, "modules/b/1/source.json", json.dumps({"url": "https://example.com/b.tar.gz", "integrity": "x"}))
+        write(root, "modules/c/1/source.json", json.dumps(
+            {"url": "https://github.com/o/r/releases/download/v1/c.tar.gz", "integrity": "sha256-wrong"}))
+        calls = []
+
+        def fetch(u):
+            calls.append(u)
+            return good if u == url else b"other"
+        r = remote.fetch_artifacts(root, out, cache, fetch)
+        self.assertEqual(r["fetched"], 2)
+        self.assertEqual(len(r["notes"]), 1)
+        self.assertIn("b@1: not fetched", r["notes"][0])
+        self.assertEqual(sorted(os.listdir(out)), ["a.tar.gz", "c.tar.gz"])  # c's bytes go to the validator...
+        self.assertEqual(len(os.listdir(cache)), 1)  # ...but only a's are cached
+        r = remote.fetch_artifacts(root, tempfile.mkdtemp(), cache, fetch)
+        self.assertEqual((r["fetched"], r["reused"]), (1, 1))
+        self.assertNotIn("https://example.com/b.tar.gz", calls)
+
+    def test_homepages_that_climb_out_of_the_clone_cache_are_refused(self):
+        root = tempfile.mkdtemp()
+        write(root, "modules/a/metadata.json", json.dumps({"homepage": "https://github.com/../.."}))
+        write(root, "modules/b/metadata.json", json.dumps({"homepage": "https://github.com/o/r"}))
+        write(root, "modules/c/metadata.json", json.dumps({"homepage": "https://github.com/o/./tree/main/x"}))
+        bad = remote.homepage_problems(root)
+        self.assertEqual([b.split(":")[0] for b in bad], ["a", "c"])
+
+    def test_live_hooks_are_found(self):
+        d = tempfile.mkdtemp()
+        write(d, "o/r/.git/hooks/pre-commit.sample", "")
+        self.assertEqual(remote.live_hooks(d), [])
+        write(d, "o/r/.git/hooks/post-checkout", "")
+        self.assertEqual(len(remote.live_hooks(d)), 1)
+
+    def test_scrub(self):
+        self.assertEqual(remote.scrub("/r/run/data/modules/x: from 100.64.1.2", "/r/run/data"), "modules/x: from <address>")
+
+
+if __name__ == "__main__":
+    unittest.main()

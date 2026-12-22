@@ -1,0 +1,29 @@
+{
+ "artifacts": {
+  "fetched": 0,
+  "reused": 12
+ },
+ "builds": {
+  "tools": {
+   "built": false,
+   "key": "910b994c396ccf25f700",
+   "log": "",
+   "ok": true
+  }
+ },
+ "differential": null,
+ "fetch_upstream": {
+  "exit": 0,
+  "output": ""
+ },
+ "id": "pr-3-5c57ecc5adb6",
+ "live_hooks": 0,
+ "notes": [],
+ "runs": [
+  {
+   "exit": 1,
+   "output": "  ok   registry: bazel_registry.json is present\n  FAIL allowlist: security/allowlist.json is missing\n  ok   coilson: metadata lists 1 version(s)\n  ok   coilson@0.1.2: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   curdle: metadata lists 1 version(s)\n  ok   curdle@0.1.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_crypto: metadata lists 3 version(s)\n  ok   rattle_crypto@0.1.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_crypto@0.2.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_crypto@0.3.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_dataframe: metadata lists 1 version(s)\n  ok   rattle_dataframe@0.1.1: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_gzip: metadata lists 1 version(s)\n  ok   rattle_gzip@0.1.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_journal: metadata lists 1 version(s)\n  ok   rattle_journal@0.1.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_machine_learning: metadata lists 1 version(s)\n  ok   rattle_machine_learning@0.1.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_parallel: metadata lists 1 version(s)\n  ok   rattle_parallel@0.1.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_tar: metadata lists 2 version(s)\n  ok   rattle_tar@0.1.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n  ok   rattle_tar@0.2.0: integrity matches, and the archive's MODULE.bazel is the recorded one\n\nmalicious-code scan (see SECURITY.md)\nscan coilson@0.1.2: caps=dialect,io unconfined=0 partial=12\n  FAIL coilson@0.1.2 binary:tests/json_test_suite.zip\n  FAIL coilson@0.1.2 cap-dialect\n  FAIL coilson@0.1.2 cap-io\n  FAIL coilson@0.1.2 claim-dialect-undisclosed\n  FAIL coilson@0.1.2 claim-io-undisclosed\nscan curdle@0.1.0: caps=fs,net,env,os,io unconfined=25 partial=17\n  FAIL curdle@0.1.0 build-local-path:MODULE.bazel\n  FAIL curdle@0.1.0 cap-env\n  FAIL curdle@0.1.0 cap-fs\n  FAIL curdle@0.1.0 cap-io\n  FAIL curdle@0.1.0 cap-net\n  FAIL curdle@0.1.0 cap-os\n  FAIL curdle@0.1.0 claim-io-undisclosed\nscan rattle_crypto@0.1.0: caps=dialect unconfined=0 partial=0\n  FAIL rattle_crypto@0.1.0 cap-dialect\n  FAIL rattle_crypto@0.1.0 claim-dialect-undisclosed\n  FAIL rattle_crypto@0.1.0 claim-root-mark:src/lib.rt\nscan rattle_crypto@0.2.0: caps=dialect unconfined=0 partial=0\n  FAIL rattle_crypto@0.2.0 cap-dialect\n  FAIL rattle_crypto@0.2.0 claim-dialect-undisclosed\n  FAIL rattle_crypto@0.2.0 claim-root-mark:src/lib.rt\nscan rattle_crypto@0.3.0: caps=pure unconfined=0 partial=0\nscan rattle_dataframe@0.1.1: caps=dialect,fs,env,io unconfined=0 partial=0\n  FAIL rattle_dataframe@0.1.1 build-local-path:tests/consumer/MODULE.bazel\n  FAIL rattle_dataframe@0.1.1 cap-dialect\n  FAIL rattle_dataframe@0.1.1 cap-env\n  FAIL rattle_dataframe@0.1.1 cap-fs\n  FAIL rattle_dataframe@0.1.1 cap-io\nscan rattle_gzip@0.1.0: caps=pure unconfined=0 partial=0\nscan rattle_journal@0.1.0: caps=fs,io unconfined=8 partial=8\n  FAIL rattle_journal@0.1.0 cap-fs\n  FAIL rattle_journal@0.1.0 cap-io\n  FAIL rattle_journal@0.1.0 claim-root-mark:src/lib.rt\nscan rattle_machine_learning@0.1.0: caps=dialect,fs,env unconfined=0 partial=0\n  FAIL rattle_machine_learning@0.1.0 cap-dialect\n  FAIL rattle_machine_learning@0.1.0 cap-env\n  FAIL rattle_machine_learning@0.1.0 cap-fs\n  FAIL rattle_machine_learning@0.1.0 hatch-proved-false:BUILD.bazel\nscan rattle_parallel@0.1.0: caps=dialect,env unconfined=0 partial=0\n  FAIL rattle_parallel@0.1.0 cap-dialect\n  FAIL rattle_parallel@0.1.0 cap-env\n  FAIL rattle_parallel@0.1.0 hatch-proved-false:BUILD.bazel\nscan rattle_tar@0.1.0: caps=pure unconfined=0 partial=0\nscan rattle_tar@0.2.0: caps=pure unconfined=0 partial=0\n  FAIL allowlist: security/allowlist.json is missing, not valid JSON, or has no entries array\n\nFAILED - 34 unallowlisted finding(s)\n\nFAILED \u2014 2 problem(s)\n",
+   "tools": "main's"
+  }
+ ]
+}

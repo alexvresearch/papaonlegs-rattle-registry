@@ -3,18 +3,28 @@
 The site and the registry are the same thing: `tools/site` writes the HTML
 *and* copies `bazel_registry.json` and the whole `modules/` tree into the output,
 so one origin serves `--registry=https://rattle.onle.gs` and a page for a human
-at the same address.
+at the same address. It also writes the front page twice more, in the other two
+orders, at `/sort/updated/` and `/sort/name/`.
 
 ## Build
 
 ```sh
-bazel run //tools/site:site -- "$PWD" public
+bazel run //tools/site:site -- "$PWD" public [stats.db]
 ```
+
+The third argument is an IP-free copy of the download-stats database
+(`python3 tools/stats/stats.py export-site stats.db`). Without it every module
+says "no download data yet". `tools/stats/refresh-site.sh` does the ingest,
+export, render (on the build droplet) and deploy in one go; see
+`tools/stats/README.md`.
 
 Every module, version, integrity string and download link on the site is read
 out of `modules/`. Nothing is retyped, so the site cannot drift from the registry
 it describes. Descriptions come from `site/catalog.json`, kept separate so that
-`modules/*/metadata.json` stays within the Bazel registry schema.
+`modules/*/metadata.json` stays within the Bazel registry schema. Each
+version's capability badges come from `security/capabilities.json`, which the
+scan writes and CI checks against the artifacts (see SECURITY.md); a version
+missing from it shows as "not scanned".
 
 ## Deploy
 
@@ -51,6 +61,16 @@ curl -sS -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 `hostState: HOST_ACTIVE` and `ownershipState: OWNERSHIP_ACTIVE` means it is
 serving. `rattle-registry-261221.web.app` keeps working either way, so the
 registry is never unreachable while DNS propagates.
+
+**`rattle-registry-261221.web.app` is reserved for the registry's own work.**
+The download stats exclude every request to it (`tools/stats/README.md`), so
+use it, never `rattle.onle.gs`, for the registry's own test and consumer
+builds (`--registry=https://rattle-registry-261221.web.app`; Bazel's user agent
+cannot be set) and for checks after a deploy (`curl -A rattle-registry-deploy/1
+https://rattle-registry-261221.web.app/...`, or `rattle-registry-ops/1` for a
+manual or agent check). Real consumers are pointed at `https://rattle.onle.gs`
+only. The repository's own `.bazelrc` resolves through raw.githubusercontent.com
+and must stay that way.
 
 **When the domain changes, two things must change with it:** the
 `--registry=` line in `site/templates/index.html` and `REGISTRY=` at the top of

@@ -1,0 +1,164 @@
+# Security
+
+This registry indexes other people's code. A module here can be malicious, or
+can become malicious in a later version. This file says what the registry
+checks before it serves a version, what it does **not** check, how to
+acknowledge a legitimate finding, and how to report a malicious module.
+
+## The real guarantee, and what the scan adds
+
+Rattle's own guarantee is strong but narrow. A crate marked `#![total]` is
+checked by the compiler to terminate, never panic and **do no IO**; a function
+that can touch the outside world has to say `#[unconfined]` in its own
+signature, and a build fails unless every proof obligation is discharged. That,
+plus reading a module's proofs, is the guarantee. Nothing below replaces it.
+
+The scan covers what that guarantee does not reach:
+
+| | What it looks at | Why the compiler cannot |
+|---|---|---|
+| 1 | **Build-time code execution**: `genrule`, `sh_binary`/`sh_test`, `ctx.actions.run`/`run_shell`, `repository_ctx.execute`/`download`, repository rules and module extensions, `local_path_override`/`local_repository`, `git_override`/`http_archive`, `register_toolchains`, a `bazel_dep` on a module in neither this registry nor the BCR, and `.bazelrc` flags such as `--action_env`, `--repo_env`, `--remote_*`, `--bes_*`, `--credential_helper`, `--override_module`, `--@…` and `--registry` pointing anywhere unexpected | Bazel runs these before or around compilation; no proof covers them |
+| 2 | **The capability surface of the code**: `#![dialect(Rust)]` and `.rs` files, `unsafe`, `extern`/`asm fn`/intrinsics, `#[unconfined]` and `#[partial]` items, and which std IO modules are imported (`std::fs`, `net`, `process`, `env`, `os::*`, `io`) — summarised per version as `pure` / `io` / `fs` / `net` / `process` / `env` / `os` / `unsafe` / `dialect`, and checked against the proof mark and caveats in `site/catalog.json` | `#[unconfined]` is allowed; the question is whether the module *says* it does IO |
+| 3 | **Proof escape hatches**: `axiom` and `Prim.Axiom` in AnTT files; `axioms = [...]`, `unproved = [...]`, `unproved_tests = [...]`, `proved = False`, `proves_on_build = False` and `rattle_logic(...)` in Bazel files; foreign functions (`extern "C"`, `asm fn`), whose contracts become axioms | These are legitimate features; a verdict that rests on them trusts more than it appears to |
+| 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the previous version's | A patch release that quietly gains `net` is the classic attack |
+| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link resolving outside the prefix; no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, and the registry's two tar readers agreeing about every member | An extractor, a build or a reviewer can be shown something different from what the scan read |
+| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones | The compiler sees different code from the reviewer |
+| 7 | **Provenance**: a first-party module's tarball must be exactly `git archive` of its `v<version>` tag in the repository its `metadata.json` names; a mirrored module's must be exactly the subtree of the commit in `mirror_pin` (`site/catalog.json`, also recorded in the `mirror-*` release notes), and that commit must be on one of upstream's branches or tags — GitHub serves fork and pull-request commits through the parent repository, so being fetchable proves nothing. A mirrored version that changes anything from its pin must say what in its `mirror_patch` entry (`site/catalog.json`, an object keyed by published version), which its page shows, and ship the diff as `MIRROR.patch`; a version with no entry is checked to carry no `MIRROR.patch` and to match its pin exactly (`claim-mirror-*`) | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
+
+Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
+`build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan
+unless it is allowlisted. The scan prints each one as `allowed` or
+`unacknowledged`, not as `FAIL`: a finding is something a reviewer has to look
+at, not a verdict that the module is malicious. Many are disclosures (a
+capability, a proof escape hatch, a `local_path_override`) that only need an
+allowlist entry with an honest reason; others (provenance, tar tricks,
+binaries, text tricks, build-time execution, claim mismatches) are problems to
+fix. The `rattle-validate (droplet)` comment on a pull request sorts them that
+way, per module.
+
+## How it runs
+
+* **`tools/scan`** (Rattle) is the scanner. Its rules, the capability diff and
+  the verdict are a `#![total]` crate, read archives in memory with
+  `rattle_gzip` and `rattle_tar`, and extract nothing. The IO shell is
+  `tools/validate --scan`:
+
+  ```sh
+  bazel run //tools/validate:validate -- . --artifacts <dir> --scan
+  # with provenance:
+  python3 -I tools/scan/fetch_upstream.py . /tmp/upstream
+  bazel run //tools/validate:validate -- . --artifacts <dir> --scan --upstream /tmp/upstream
+  ```
+
+  What is proved, and what is only tested, is in
+  [`tools/scan/README.md`](tools/scan/README.md).
+
+* **`tools/ci/scan.py`** runs on every pull request and every push to `main`,
+  through `tools/ci/validate.py`, over every artifact. A hosted runner cannot
+  build Rattle from source, and this public repository will not use a
+  self-hosted runner, so CI runs a dependency-free Python copy of **every** rule,
+  provenance included: CI resolves each tag with `git ls-remote`, archives that
+  commit with `tools/scan/fetch_upstream.py` (clones are cached between runs,
+  and only a missing commit is fetched), and compares file by file. The two
+  print byte-identical output on the registry and on every fixture
+  (`tools/ci/differential.py`, run where Rattle is built); when they disagree,
+  the Rattle tool is right. CI also fails if `tools/scan` can report a finding
+  `tools/ci/scan.py` cannot (`tools/ci/check_manifest.py`), checks that
+  `security/capabilities.json` (which the site's badges are built from) matches
+  the artifacts, and that every malicious fixture in `tools/scan/testdata` is
+  caught.
+* **The real Rattle validator also runs on the maintainers' build machine**
+  for every pull request revision and every push to `main`, and reports as the
+  `rattle-validate (droplet)` commit status, while CI runs the Python port
+  ([`tools/droplet-check`](tools/droplet-check)). It is driven from a
+  maintainer's machine, so the build machine holds no GitHub token and the
+  repository still has no self-hosted runner. Only trusted code is built
+  there: `main`'s tools, or a pull request's own tools when it comes from the
+  owner's branch. A fork's pull request contributes data only (plain files
+  under `modules/`, `bazel_registry.json`, `site/catalog.json` and
+  `security/`), and its changes to `tools/` are not run. Its data is checked as a merge
+  onto main's: it may change only the modules whose directories it changes,
+  and may only add allowlist entries for those, never change main's; findings
+  that main's own data also has are not counted against it.
+
+## What it does not check
+
+This is a heuristic, and a determined author can get past it. In particular:
+
+* It reads imports and attributes, not behaviour. `use std as s; s::fs` is
+  caught only through `io`/`#[unconfined]`; code reached through a dependency is
+  attributed to the dependency, not to the module that calls it.
+* Capabilities are summarised for **shipped** code: files under `tests/`,
+  `test/`, `testdata/`, `examples/` and `benches/` are scanned for every other
+  rule but do not count towards a version's capabilities.
+* `.bazelrc` in a dependency has no effect on a consumer's build, and Bazel
+  ignores overrides in a non-root module; both are still reported, because
+  someone will build the module on its own.
+* A `bazel_dep` is judged by name only: this registry's modules, `rattle`
+  itself (which is in no registry), and the BCR modules listed in
+  `security/allowlist.json` (CI checks that each exists in the BCR).
+* Provenance trusts GitHub to serve the repository a module's `metadata.json`
+  names: it shows the artifact is that tag's source, not that the tag's source
+  is benign.
+* Nothing here reviews a module's proofs or specifications. A `#![total]` crate
+  with a weak spec is still weak.
+
+## Rust dialect
+
+Any module may use `#![dialect(Rust)]` (or ship `.rs` files), the registry's
+own included. It is accepted when it is disclosed, in three places:
+
+* the scan's `dialect` capability, which the site shows as a badge on each
+  version;
+* an entry in `security/allowlist.json` for the `cap-dialect` finding, with an
+  honest reason;
+* `caveats` in `site/catalog.json` that say the module uses the Rust dialect
+  (otherwise the scan also reports `claim-dialect-undisclosed`).
+
+Rust-dialect code is unconfined by default, so a reader should weigh it like
+`#[unconfined]` code. `rattle_crypto` 0.1.0 and 0.2.0, for example, are Rust
+dialect and are marked that way.
+
+## Acknowledging a finding
+
+Add an entry to [`security/allowlist.json`](security/allowlist.json):
+
+```json
+{
+  "module": "curdle",
+  "version": "0.1.0",
+  "finding": "cap-net",
+  "reason": "curdle is an HTTP/1.1 + TLS 1.3 client: TcpStream in cli/src/main.rt is its purpose."
+}
+```
+
+* The key is the module, the **exact** version and the exact finding id the
+  scan printed. There are no wildcards: a new version has to be acknowledged
+  again, which is the point of the supply-chain diff.
+* The `reason` is required (ten bytes or more) and should say what the code
+  does and why that is expected, so that a reviewer can check it.
+  `tools/validate` rejects an allowlist with an entry that lacks one.
+* Never allowlist something you have not read. If a finding looks deliberate —
+  a capability the module has no business having, a binary nobody can explain,
+  hidden text — do not allowlist it; report it.
+* An IO capability in a module whose catalogue entry claims `#![total]` or
+  `#![never_panics]` also needs the caveats to say so: the word `IO` for
+  `io`/`fs`/`net`/`process`/`env`/`os`, `unsafe` and `dialect` for those, and
+  `total(derives)` or `not total` for a library crate root that lacks the
+  claimed mark. Fix the caveats rather than allowlisting a `claim-*` finding
+  when the catalogue is simply out of date.
+* After changing artifacts or rules, regenerate the site's capability data:
+  `python3 -I tools/ci/scan.py . --artifacts <dir> --capabilities-out security/capabilities.json`.
+
+## Reporting a malicious module
+
+Please do not open a public issue for a module you believe is malicious.
+Report it privately, with the module, the version, and what you found: through
+GitHub's private vulnerability reporting on this repository
+(**Security → Report a vulnerability**,
+<https://github.com/papaonlegs/rattle-registry/security/advisories/new>).
+For a first-party module, its own repository accepts private reports the same
+way. Published versions are never rewritten; a confirmed malicious version
+is yanked in its module's `metadata.json` and removed from the site, and its
+artifact's URL is reported to the host. If the problem is in Rattle itself,
+report it to the Rattle project instead.

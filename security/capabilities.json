@@ -1,0 +1,154 @@
+{
+  "coilregex": {
+    "0.1.0": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilson": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "curdle": {
+    "0.1.0": [
+      "fs",
+      "net",
+      "env",
+      "os",
+      "io"
+    ]
+  },
+  "exo_http_rt": {
+    "0.1.0": [
+      "net",
+      "io"
+    ]
+  },
+  "rattle_args": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_crypto": {
+    "0.1.0": [
+      "dialect"
+    ],
+    "0.2.0": [
+      "dialect"
+    ],
+    "0.3.0": [
+      "pure"
+    ],
+    "0.3.1": [
+      "pure"
+    ]
+  },
+  "rattle_dataframe": {
+    "0.1.1": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_gzip": {
+    "0.1.0": [
+      "pure"
+    ],
+    "0.1.1": [
+      "pure"
+    ]
+  },
+  "rattle_http": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_journal": {
+    "0.1.0": [
+      "fs",
+      "io"
+    ],
+    "0.2.0": [
+      "fs",
+      "io"
+    ],
+    "0.2.1": [
+      "fs",
+      "io"
+    ]
+  },
+  "rattle_machine_learning": {
+    "0.1.0": [
+      "dialect",
+      "fs",
+      "env"
+    ]
+  },
+  "rattle_mcp": {
+    "0.1.0": [
+      "io"
+    ],
+    "0.2.0": [
+      "io"
+    ],
+    "0.2.1": [
+      "io"
+    ]
+  },
+  "rattle_parallel": {
+    "0.1.0": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_process": {
+    "0.1.0": [
+      "unsafe",
+      "process",
+      "env",
+      "os",
+      "io"
+    ]
+  },
+  "rattle_sqlite": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_store": {
+    "0.1.0": [
+      "fs",
+      "io"
+    ]
+  },
+  "rattle_tar": {
+    "0.1.0": [
+      "pure"
+    ],
+    "0.2.0": [
+      "pure"
+    ],
+    "0.2.1": [
+      "pure"
+    ]
+  },
+  "rattle_time": {
+    "0.1.0": [
+      "pure"
+    ],
+    "0.1.1": [
+      "pure"
+    ]
+  },
+  "rattle_toml": {
+    "0.1.0": [
+      "pure"
+    ],
+    "0.1.1": [
+      "pure"
+    ]
+  }
+}

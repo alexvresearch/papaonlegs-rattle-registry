@@ -5,22 +5,43 @@ on:
     branches: [main]
   pull_request:
 
-# The full validator is written in Rattle (tools/validate), and Rattle ships no
-# prebuilt toolchain — bootstrapping it takes four to six hours, so a hosted
-# runner cannot build it. A self-hosted runner is deliberately not used: this
-# repository is public, and a self-hosted runner executes workflow code from any
-# fork with the credentials of the account it runs as.
+# Read-only: nothing here writes to the repository, and pull_request (never
+# pull_request_target) runs a fork's code without this repository's secrets.
+permissions:
+  contents: read
+
+# Every check tools/validate makes runs here, on every entry, on every pull
+# request and every push to main: structure, integrity, declaration, prefix,
+# drift, the metadata listing both ways, the allowlist's shape, the whole
+# malicious-code scan, and provenance against each tag or mirror pin.
 #
-# So this job does the part that needs no toolchain at all, which is also the
-# part that matters most: it fetches every artifact and recomputes its integrity.
-# A registry with a wrong hash fails at the consumer as an opaque download error,
-# which sends whoever hits it looking at their network.
+# The authoritative validator is written in Rattle (tools/validate, with its
+# judgements in tools/check and tools/scan). Rattle ships no prebuilt toolchain,
+# and a self-hosted runner is not used because this repository is public: it
+# would run workflow code from any fork with the credentials of its account. So
+# CI runs tools/ci/validate.py, a standard-library copy that makes the same
+# checks and prints the same bytes. tools/ci/differential.py compares the two
+# over the registry and every fixture on a machine that builds Rattle; if they
+# ever disagree, the Rattle tool is right. The every-check-rejects job fails if
+# the Rattle sources gain a check the copy lacks, and shows every check
+# rejecting a registry broken in exactly that way.
 #
-# The checks this cannot make, which tools/validate does, are listed at the end
-# of the job and run on a machine with a bootstrapped toolchain before a release.
+# Each artifact is fetched once, verified, and kept in the Actions cache under
+# its integrity string; later runs re-hash the cached bytes and ask GitHub's
+# API for the asset's sha256 instead of downloading it again. Before this,
+# every run fetched every artifact from GitHub on every push.
+#
+# CI never fetches from https://rattle.onle.gs or rattle-registry-261221.web.app
+# (artifacts and their digests come from GitHub, upstream archives from
+# github.com, the allowlist check from BCR), so it cannot appear in the download
+# stats (tools/stats). Every curl here still says who it is
+# (rattle-registry-ci/1): tools/stats excludes that user agent, and since the
+# 2026-12-22 cut-over it no longer excludes GitHub Actions' address ranges,
+# because other people's projects on Actions are real consumers. A step that
+# ever needs our host must use the web.app host and that user agent.
 
 jobs:
-  integrity:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,10 +60,24 @@ jobs:
           done
           exit $fail
 
+      # One cache entry holds every artifact, named by its integrity string. The
+      # key changes when any source.json does, and restore-keys brings back the
+      # previous set, so a new entry costs one download and the rest cost none.
+      - name: Restore verified artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .artifact-cache
+          key: artifacts-${{ hashFiles('modules/*/*/source.json') }}
+          restore-keys: artifacts-
+
       - name: Recorded integrity matches the artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          mkdir -p .artifact-cache "$RUNNER_TEMP/artifacts"
           fail=0
+          fetched=0
           for src in modules/*/*/source.json; do
             entry="${src#modules/}"; entry="${entry%/source.json}"
             url=$(jq -r '.url' "$src")
@@ -50,53 +85,154 @@ jobs:
 
             # The same construction tools/check uses: sha256 of the bytes, then
             # standard padded base64, prefixed with "sha256-".
-            got="sha256-$(curl -fsSL "$url" | sha256sum | cut -d' ' -f1 | xxd -r -p | base64 -w0)"
+            hash_of() { echo "sha256-$(sha256sum "$1" | cut -d' ' -f1 | xxd -r -p | base64 -w0)"; }
 
-            if [ "$got" = "$want" ]; then
-              echo "  ok   $entry: integrity matches"
-            else
-              echo "  FAIL $entry: integrity mismatch"
+            # Cached under a name derived from the integrity and the URL, so a
+            # changed entry can never be satisfied by old bytes: a new URL (or a
+            # new integrity) is downloaded afresh. Keyed on the integrity alone,
+            # a URL changed to one that serves nothing, or an integrity swapped
+            # for another entry's, would be answered from the cache.
+            cached=".artifact-cache/$(printf '%s %s' "$want" "$url" | sha256sum | cut -d' ' -f1)"
+            how="cached"
+            if [ ! -f "$cached" ] || [ "$(hash_of "$cached")" != "$want" ]; then
+              rm -f "$cached"
+              curl -fsSL -A rattle-registry-ci/1 -o "$cached.part" "$url" || true
+              [ -f "$cached.part" ] && mv "$cached.part" "$cached" || : > "$cached"
+              how="fetched"
+              fetched=$((fetched + 1))
+            fi
+            got=$(hash_of "$cached")
+            # validate.py reads artifacts by URL basename, as tools/validate does.
+            [ -s "$cached" ] && cp "$cached" "$RUNNER_TEMP/artifacts/${url##*/}"
+
+            if [ "$got" != "$want" ]; then
+              echo "  FAIL $entry: integrity mismatch ($how)"
               echo "         recorded $want"
               echo "         actual   $got"
+              rm -f "$cached"
               fail=1
+              continue
             fi
+
+            # Cached bytes prove what the URL served once. For a GitHub release
+            # asset, GitHub's own sha256 says what it serves now, without a
+            # download: an asset deleted and re-uploaded under the same name
+            # is caught here.
+            note=""
+            case "$url" in
+              https://github.com/*/releases/download/*)
+                path="${url#https://github.com/}"
+                repo="${path%%/releases/*}"
+                rest="${path#*/releases/download/}"
+                tag="${rest%%/*}"; name="${rest#*/}"
+                if ! release=$(gh api "repos/$repo/releases/tags/$tag" 2>/dev/null); then
+                  echo "  FAIL $entry: GitHub has no release $tag in $repo, or could not be asked"
+                  fail=1; continue
+                fi
+                digest=$(printf '%s' "$release" | jq -r --arg n "$name" \
+                  '.assets[] | select(.name == $n) | (.digest // "none")')
+                want_hex=$(printf '%s' "${want#sha256-}" | base64 -d | xxd -p -c 64)
+                case "$digest" in
+                  "sha256:$want_hex") note=", GitHub digest agrees" ;;
+                  none) note=", GitHub reports no digest" ;;
+                  "") echo "  FAIL $entry: release $tag has no asset named $name"; fail=1; continue ;;
+                  *) echo "  FAIL $entry: GitHub's digest $digest disagrees with the recorded integrity"; fail=1; continue ;;
+                esac
+                ;;
+            esac
+            echo "  ok   $entry: integrity matches ($how$note)"
           done
+          echo "  $fetched artifact(s) downloaded this run"
           exit $fail
 
-      - name: Every listed version has a directory, and every directory is listed
+      # Upstream clones, reused across runs. Every tag is still resolved to its
+      # commit with git ls-remote on every run, so a moved tag is seen; only a
+      # commit missing from the cached clone is fetched.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/clones
+          key: upstream-clones-${{ hashFiles('modules/*/metadata.json', 'modules/*/*/source.json', 'site/catalog.json') }}
+          restore-keys: upstream-clones-
+
+      - name: Fetch what each entry claims to be (git archive of its tag or mirror pin)
+        if: ${{ !cancelled() }}
+        run: python3 -I tools/scan/fetch_upstream.py . "$RUNNER_TEMP/upstream" --cache "$RUNNER_TEMP/clones"
+
+      # Runs even if the integrity step failed, so every problem is reported.
+      - name: Every check on every entry, provenance included (tools/validate, as tools/ci/validate.py)
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I tools/ci/validate.py . --artifacts "$RUNNER_TEMP/artifacts" \
+            --scan --upstream "$RUNNER_TEMP/upstream"
+
+      - name: The capability badges match the scan
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          python3 -I tools/ci/scan.py . --artifacts "$RUNNER_TEMP/artifacts" \
+            --check-capabilities security/capabilities.json | tail -n 2
+
+      - name: Every allowlisted BCR module exists in the BCR
+        if: ${{ !cancelled() }}
         run: |
           set -eu
           fail=0
-          for meta in modules/*/metadata.json; do
-            module=$(dirname "$meta"); module="${module#modules/}"
-            listed=$(jq -r '.versions[]' "$meta" | sort)
-            on_disk=$(find "modules/$module" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort)
-            if [ "$listed" = "$on_disk" ]; then
-              echo "  ok   $module: metadata and directories agree"
+          for m in $(jq -r '.bcr_modules[]' security/allowlist.json); do
+            if curl -fsS -A rattle-registry-ci/1 -o /dev/null "https://bcr.bazel.build/modules/$m/metadata.json"; then
+              echo "  ok   $m is in the BCR"
             else
-              echo "  FAIL $module: metadata and directories disagree"
-              diff <(echo "$listed") <(echo "$on_disk") || true
+              echo "  FAIL $m is not in the BCR"
               fail=1
             fi
           done
           exit $fail
 
-      - name: What this job does not check
+  # Negative tests and coverage. Each check in tools/ci/checks.json has a
+  # registry broken in exactly that way (tools/check/testdata) or a malicious
+  # module (tools/scan/testdata), and must reject it with its own message.
+  every-check-rejects:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the broken registries and the malicious modules
         run: |
-          cat <<'NOTE'
-          Checked above, without a toolchain:
-            * every JSON file parses
-            * every recorded integrity matches the artifact it points at
-            * metadata.json and the version directories agree
+          set -eu
+          python3 -I tools/check/testdata/make_fixtures.py "$RUNNER_TEMP/check-fixtures"
+          python3 -I tools/scan/testdata/make_fixtures.py "$RUNNER_TEMP/scan-fixtures"
 
-          Only tools/validate checks these, and it needs a bootstrapped Rattle:
-            * MODULE.bazel declares exactly the entry's name and version, read
-              from the module(...) call and not from a bazel_dep below it
-            * the archive contains MODULE.bazel at strip_prefix — a wrong prefix
-              passes every hash check and then fails at the consumer as an
-              unhelpful "module not found"
-            * that MODULE.bazel is byte-for-byte the one recorded beside the
-              entry, so an entry cannot drift from the source it points at
+      - name: The Rattle sources have no check that CI lacks
+        run: |
+          python3 -I tools/ci/check_manifest.py . \
+            "$RUNNER_TEMP/check-fixtures" "$RUNNER_TEMP/scan-fixtures"
 
-              bazel run //tools/validate:validate -- . --artifacts <dir>
-          NOTE
+      - name: A mirror pin must be on an upstream branch or tag, not only fetchable
+        run: python3 -I tools/scan/testdata/test_fetch_upstream.py .
+
+      - name: Every check rejects its broken registry
+        run: python3 -I tools/check/testdata/run_fixtures.py "$RUNNER_TEMP/check-fixtures" --python .
+
+      - name: The scan catches every malicious module, and passes the clean ones
+        run: python3 -I tools/scan/testdata/run_fixtures.py "$RUNNER_TEMP/scan-fixtures" . --python
+
+  # tools/stats ingests the hosting request log into a local SQLite database
+  # (never into git). Its tests run against recorded, address-scrubbed log
+  # entries, so this job makes no network requests.
+  stats-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stats unit tests
+        run: python3 -m unittest discover -s tools/stats -v
+      - name: Render fixtures build
+        run: python3 tools/stats/testdata/make_render_fixtures.py "$RUNNER_TEMP/fx"
+
+  # tools/droplet-check runs the real Rattle validator on the maintainers' build
+  # machine and reports the rattle-validate (droplet) status. Its tests use
+  # recorded GitHub responses and a fake build machine: no network, no Bazel.
+  droplet-check-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Droplet check unit tests
+        run: python3 -m unittest discover -s tools/droplet-check -v

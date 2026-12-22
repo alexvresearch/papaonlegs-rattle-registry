@@ -1,0 +1,517 @@
+{
+ "_comment": "Real Firebase Hosting log entries from 2026-12-22 (one Bazel 9.4.0 consumer build of rattle_crypto 0.3.0, Google's verification requests, a page view), with every client address replaced by one from the documentation ranges (RFC 5737, RFC 3849) and cities blanked. 192.0.2.1 stands for the build droplet.",
+ "entries": [
+  {
+   "insertId": "2026-12-22T08:51:4146445",
+   "jsonPayload": {
+    "billable": true,
+    "remoteIpCountry": "US",
+    "contentType": "text/plain; charset=utf-8",
+    "remoteIpCity": "?",
+    "customDomain": true,
+    "hostname": "rattle.onle.gs",
+    "acceptEncoding": "gzip",
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/rattle_crypto/0.3.0/MODULE.bazel",
+    "status": 200,
+    "responseSize": "1007",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000105999s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "site_name": "rattle-registry-261221",
+     "project_id": "rattle-registry-261221",
+     "domain_name": "rattle.onle.gs"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:51Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4758498",
+   "jsonPayload": {
+    "customDomain": true,
+    "remoteIpCity": "?",
+    "remoteIpCountry": "US",
+    "contentType": "text/html; charset=utf-8",
+    "hostname": "rattle.onle.gs",
+    "acceptEncoding": "gzip",
+    "billable": true,
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/rules_shell/0.6.1/MODULE.bazel",
+    "status": 404,
+    "responseSize": "22182",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000041s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "project_id": "rattle-registry-261221",
+     "domain_name": "rattle.onle.gs",
+     "site_name": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:51Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4758557",
+   "jsonPayload": {
+    "customDomain": true,
+    "remoteIpCity": "?",
+    "remoteIpCountry": "US",
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "billable": true,
+    "contentType": "text/html; charset=utf-8",
+    "hostname": "rattle.onle.gs",
+    "acceptEncoding": "gzip"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/platforms/1.1.0/MODULE.bazel",
+    "status": 404,
+    "responseSize": "22183",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000134s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "domain_name": "rattle.onle.gs",
+     "project_id": "rattle-registry-261221",
+     "site_name": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:51Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4758504",
+   "jsonPayload": {
+    "contentType": "text/html; charset=utf-8",
+    "billable": true,
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "hostname": "rattle.onle.gs",
+    "remoteIpCity": "?",
+    "customDomain": true,
+    "remoteIpCountry": "US",
+    "acceptEncoding": "gzip"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/platforms/0.0.9/MODULE.bazel",
+    "status": 404,
+    "responseSize": "22182",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000037999s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "project_id": "rattle-registry-261221",
+     "site_name": "rattle-registry-261221",
+     "domain_name": "rattle.onle.gs"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:52Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4758512",
+   "jsonPayload": {
+    "contentType": "text/html; charset=utf-8",
+    "remoteIpCountry": "US",
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "customDomain": true,
+    "remoteIpCity": "?",
+    "hostname": "rattle.onle.gs",
+    "acceptEncoding": "gzip",
+    "billable": true
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/rules_cc/0.0.13/MODULE.bazel",
+    "status": 404,
+    "responseSize": "22182",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000035999s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "domain_name": "rattle.onle.gs",
+     "project_id": "rattle-registry-261221",
+     "site_name": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:52Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4758538",
+   "jsonPayload": {
+    "remoteIpCountry": "US",
+    "remoteIpCity": "?",
+    "customDomain": true,
+    "acceptEncoding": "gzip",
+    "billable": true,
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "contentType": "text/html; charset=utf-8",
+    "hostname": "rattle.onle.gs"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/platforms/0.0.6/MODULE.bazel",
+    "status": 404,
+    "responseSize": "22182",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000039s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "project_id": "rattle-registry-261221",
+     "site_name": "rattle-registry-261221",
+     "domain_name": "rattle.onle.gs"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:52Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4758568",
+   "jsonPayload": {
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "acceptEncoding": "gzip",
+    "hostname": "rattle.onle.gs",
+    "contentType": "text/html; charset=utf-8",
+    "customDomain": true,
+    "remoteIpCity": "?",
+    "remoteIpCountry": "US",
+    "billable": true
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/platforms/0.0.7/MODULE.bazel",
+    "status": 404,
+    "responseSize": "22182",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000043999s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "site_name": "rattle-registry-261221",
+     "domain_name": "rattle.onle.gs",
+     "project_id": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:52Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4758660",
+   "jsonPayload": {
+    "acceptEncoding": "gzip",
+    "remoteIpCountry": "US",
+    "hostname": "rattle.onle.gs",
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "customDomain": true,
+    "remoteIpCity": "?",
+    "contentType": "text/html; charset=utf-8",
+    "billable": true
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/platforms/0.0.10/MODULE.bazel",
+    "status": 404,
+    "responseSize": "22182",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000039s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "site_name": "rattle-registry-261221",
+     "domain_name": "rattle.onle.gs",
+     "project_id": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:52Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4758578",
+   "jsonPayload": {
+    "customDomain": true,
+    "remoteIpCity": "?",
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "hostname": "rattle.onle.gs",
+    "contentType": "text/html; charset=utf-8",
+    "acceptEncoding": "gzip",
+    "remoteIpCountry": "US",
+    "billable": true
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/platforms/0.0.5/MODULE.bazel",
+    "status": 404,
+    "responseSize": "22182",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000039s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "site_name": "rattle-registry-261221",
+     "domain_name": "rattle.onle.gs",
+     "project_id": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:53Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4146442",
+   "jsonPayload": {
+    "customDomain": true,
+    "acceptEncoding": "gzip",
+    "contentType": "application/json; charset=utf-8",
+    "hostname": "rattle.onle.gs",
+    "remoteIpCountry": "US",
+    "remoteIpCity": "?",
+    "billable": true,
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "contentEncoding": "gzip"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/rattle_crypto/metadata.json",
+    "status": 200,
+    "responseSize": "1140",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000123s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "site_name": "rattle-registry-261221",
+     "domain_name": "rattle.onle.gs",
+     "project_id": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:54Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4146443",
+   "jsonPayload": {
+    "remoteIpCountry": "US",
+    "remoteIpCity": "?",
+    "billable": true,
+    "acceptEncoding": "gzip",
+    "hostname": "rattle.onle.gs",
+    "contentType": "application/json; charset=utf-8",
+    "contentEncoding": "gzip",
+    "customDomain": true,
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/modules/rattle_crypto/0.3.0/source.json",
+    "status": 200,
+    "responseSize": "1142",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000307999s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "domain_name": "rattle.onle.gs",
+     "site_name": "rattle-registry-261221",
+     "project_id": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:54Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:51:4146444",
+   "jsonPayload": {
+    "customDomain": true,
+    "remoteIpCity": "?",
+    "billable": true,
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "acceptEncoding": "gzip",
+    "remoteIpCountry": "US",
+    "hostname": "rattle.onle.gs",
+    "contentType": "application/json; charset=utf-8"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/bazel_registry.json",
+    "status": 200,
+    "responseSize": "946",
+    "userAgent": "Bazel/release 9.4.0",
+    "remoteIp": "192.0.2.1",
+    "latency": "0.000193s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "domain_name": "rattle.onle.gs",
+     "site_name": "rattle-registry-261221",
+     "project_id": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:51:54Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:01:31.521395797Z"
+  },
+  {
+   "insertId": "2026-12-22T08:52:4859507",
+   "jsonPayload": {
+    "contentType": "text/plain",
+    "acceptEncoding": "gzip",
+    "remoteIpCountry": "US",
+    "remoteIpCity": "?",
+    "customDomain": true,
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "hostname": "rattle.onle.gs"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/__/hosting/verification",
+    "status": 200,
+    "responseSize": "507",
+    "userAgent": "Google-Firebase",
+    "remoteIp": "2001:db8::1",
+    "latency": "0.000017s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "domain_name": "rattle.onle.gs",
+     "project_id": "rattle-registry-261221",
+     "site_name": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:52:25Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:00:38.393332502Z"
+  },
+  {
+   "insertId": "2026-12-22T08:54:4175459",
+   "jsonPayload": {
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "billable": true,
+    "remoteIpCity": "?",
+    "acceptEncoding": "gzip",
+    "remoteIpCountry": "US",
+    "customDomain": true,
+    "contentType": "text/html; charset=utf-8",
+    "hostname": "rattle.onle.gs",
+    "contentEncoding": "gzip"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/",
+    "status": 200,
+    "responseSize": "7094",
+    "userAgent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +claude-user@anthropic.com)",
+    "remoteIp": "192.0.2.2",
+    "latency": "0.000141s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "domain_name": "rattle.onle.gs",
+     "site_name": "rattle-registry-261221",
+     "project_id": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:54:48Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:02:49.741299632Z"
+  },
+  {
+   "insertId": "2026-12-22T08:54:4816572",
+   "jsonPayload": {
+    "hostname": "rattle.onle.gs",
+    "@type": "type.googleapis.com/google.firebase.hosting.v1beta1.logging.v1.Payload",
+    "remoteIpCountry": "US",
+    "contentType": "text/html; charset=utf-8",
+    "acceptEncoding": "gzip",
+    "billable": true,
+    "customDomain": true,
+    "remoteIpCity": "?"
+   },
+   "httpRequest": {
+    "requestMethod": "GET",
+    "requestUrl": "https://rattle.onle.gs/robots.txt",
+    "status": 404,
+    "responseSize": "22150",
+    "userAgent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +claude-user@anthropic.com)",
+    "remoteIp": "192.0.2.3",
+    "latency": "0.000037s",
+    "protocol": "https"
+   },
+   "resource": {
+    "type": "firebase_domain",
+    "labels": {
+     "domain_name": "rattle.onle.gs",
+     "site_name": "rattle-registry-261221",
+     "project_id": "rattle-registry-261221"
+    }
+   },
+   "timestamp": "2026-12-22T08:54:48Z",
+   "logName": "projects/rattle-registry-261221/logs/firebasehosting.googleapis.com%2Fwebrequests",
+   "receiveTimestamp": "2026-12-22T09:02:49.741299632Z"
+  }
+ ]
+}

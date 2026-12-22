@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The malicious-code scan's rules, verdicts and capability diff, as pure
+# #![total] functions. No IO: the shell is //tools/validate (`--scan`).
+# tools/ci/scan.py is the toolchain-free subset CI runs; this is authoritative.
+rattle_library(
+    name = "registry_scan",
+    deps = [
+        "@rattle//library/std",
+        "@rattle_gzip//:rattle_gzip",
+        "@rattle_tar//:rattle_tar",
+        "@coilson//:coilson",
+        "//tools/check:registry_check",
+    ],
+    visibility = ["//visibility:public"],
+)

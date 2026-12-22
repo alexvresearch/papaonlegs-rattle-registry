@@ -1,0 +1,399 @@
+{
+  "_comment": [
+    "Acknowledged scan findings. Keyed by module, version and finding id; every entry needs a reason",
+    "a reviewer can check. See SECURITY.md. tools/check validates this shape; tools/validate --scan and",
+    "tools/ci/scan.py apply it. bcr_modules lists Bazel Central Registry modules a bazel_dep may name",
+    "without a build-dep-external finding."
+  ],
+  "bcr_modules": [
+    "bazel_skylib",
+    "platforms",
+    "rules_cc"
+  ],
+  "entries": [
+    {
+      "module": "coilregex",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs) is a Rust-dialect binary that reads stdin and writes stdout; it is not part of the library target, which is plain #![total] Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilregex",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs) is a Rust-dialect binary that reads stdin and writes stdout; it is not part of the library target, which is plain #![total] Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilson",
+      "version": "0.1.2",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs) is a Rust-dialect binary that reads stdin and writes stdout; it is not part of the library target, which is plain #![total] Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilson",
+      "version": "0.1.2",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs) is a Rust-dialect binary that reads stdin and writes stdout; it is not part of the library target, which is plain #![total] Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilson",
+      "version": "0.1.2",
+      "finding": "binary:tests/json_test_suite.zip",
+      "reason": "JSONTestSuite (nst/JSONTestSuite) test corpus, committed upstream at the pinned commit (provenance matches); read by upstream's tests only, never by a build of the library."
+    },
+    {
+      "module": "curdle",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path .rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "curdle",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "curdle is an HTTP/1.1 + TLS 1.3 client: TcpStream in cli/src/main.rt is its purpose. Disclosed in catalog caveats."
+    },
+    {
+      "module": "curdle",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "the cli writes the downloaded body to the -o path and reads the CA bundle (std::fs in cli/src/main.rt). Disclosed in catalog caveats."
+    },
+    {
+      "module": "curdle",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "the cli reads its command-line arguments with std::env::args. Disclosed in catalog caveats."
+    },
+    {
+      "module": "curdle",
+      "version": "0.1.0",
+      "finding": "cap-os",
+      "reason": "the cli seeds TLS key generation from std::os::linux::getrandom. Disclosed in catalog caveats."
+    },
+    {
+      "module": "curdle",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "the cli's #[unconfined] IO shell (sockets, files, stdout); the libraries beneath it are #![total]. Disclosed in catalog caveats."
+    },
+    {
+      "module": "exo_http_rt",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "HTTP/1.1 server transport: src/server.rt binds a TcpListener and serves connections. Only parse, response and policy are #[total]; caveats disclose that the server does IO."
+    },
+    {
+      "module": "exo_http_rt",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "The #[unconfined] accept loop in src/server.rt; disclosed in caveats."
+    },
+    {
+      "module": "exo_http_rt",
+      "version": "0.1.0",
+      "finding": "provenance-differs:BUILD.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22 release notes, MIRROR.patch): test_deps on the monorepo's Rust twin removed, comment added. Diff checked against upstream 8145327 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "exo_http_rt",
+      "version": "0.1.0",
+      "finding": "provenance-differs:src/lib.rt",
+      "reason": "Documented mirror overlay: the two lines declaring #[cfg(test)] mod differential removed. Diff checked against upstream 8145327 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "exo_http_rt",
+      "version": "0.1.0",
+      "finding": "provenance-missing:src/differential.rt",
+      "reason": "Documented mirror overlay: differential tests deleted because they link //rust/crates/exo_http, which exists only in the monorepo."
+    },
+    {
+      "module": "exo_http_rt",
+      "version": "0.1.0",
+      "finding": "provenance-extra:LICENSE",
+      "reason": "Documented mirror overlay: upstream's repository-root Apache-2.0 LICENSE, checked byte-for-byte identical to LICENSE at 8145327."
+    },
+    {
+      "module": "exo_http_rt",
+      "version": "0.1.0",
+      "finding": "provenance-extra:MODULE.bazel",
+      "reason": "Documented mirror overlay: MODULE.bazel declaring exo_http_rt 0.1.0 and bazel_dep(rattle), since the monorepo folder has none. Content matches MIRROR.patch."
+    },
+    {
+      "module": "exo_http_rt",
+      "version": "0.1.0",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay: the overlay itself as a unified diff, as Apache-2.0 section 4(b) asks."
+    },
+    {
+      "module": "rattle_crypto",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "rattle_crypto 0.1.0 is written in the Rust dialect (#![dialect(Rust)]), disclosed in its catalogue caveats and shown by the dialect badge. 0.3.0 onward is plain Rattle."
+    },
+    {
+      "module": "rattle_crypto",
+      "version": "0.2.0",
+      "finding": "cap-dialect",
+      "reason": "rattle_crypto 0.2.0 is written in the Rust dialect (#![dialect(Rust)]), disclosed in its catalogue caveats and shown by the dialect badge. 0.3.0 onward is plain Rattle."
+    },
+    {
+      "module": "rattle_journal",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Durable journal: the IO half opens, appends to, fsyncs and renames files with std::fs. Disclosed in caveats (IO half)."
+    },
+    {
+      "module": "rattle_journal",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "The #[unconfined] #[partial] IO half (Journal); the pure half is #[total]. Disclosed in caveats."
+    },
+    {
+      "module": "rattle_journal",
+      "version": "0.2.0",
+      "finding": "cap-fs",
+      "reason": "Durable journal: the IO half opens, appends to, fsyncs and renames files with std::fs. Disclosed in caveats (IO half)."
+    },
+    {
+      "module": "rattle_journal",
+      "version": "0.2.1",
+      "finding": "cap-fs",
+      "reason": "Durable journal: the IO half opens, appends to, fsyncs and renames files with std::fs. Disclosed in caveats (IO half). Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_journal",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "The #[unconfined] #[partial] IO half (Journal); the pure half is #[total]. Disclosed in caveats."
+    },
+    {
+      "module": "rattle_journal",
+      "version": "0.2.1",
+      "finding": "cap-io",
+      "reason": "The #[unconfined] #[partial] IO half (Journal); the pure half is #[total]. Disclosed in caveats. Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_mcp",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (../rattle/rattle). Ignored by Bazel in non-root modules, so it has no effect on a consumer."
+    },
+    {
+      "module": "rattle_mcp",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "//io:mcp_io is the stdio transport: std::io::read and write_all on stdin/stdout in #[unconfined] functions. No network, file or process access. Disclosed in caveats."
+    },
+    {
+      "module": "rattle_mcp",
+      "version": "0.2.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (../rattle/rattle). Ignored by Bazel in non-root modules, so it has no effect on a consumer."
+    },
+    {
+      "module": "rattle_mcp",
+      "version": "0.2.1",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (../rattle/rattle). Ignored by Bazel in non-root modules, so it has no effect on a consumer. Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_mcp",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "//io:mcp_io is the stdio transport: std::io::read and write_all on stdin/stdout in #[unconfined] functions. No network, file or process access. Disclosed in caveats."
+    },
+    {
+      "module": "rattle_mcp",
+      "version": "0.2.1",
+      "finding": "cap-io",
+      "reason": "//io:mcp_io is the stdio transport: std::io::read and write_all on stdin/stdout in #[unconfined] functions. No network, file or process access. Disclosed in caveats. Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_store",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Durable record store: the Store shell locks and writes its journal and snapshot files with std::fs. Disclosed in caveats (IO shell)."
+    },
+    {
+      "module": "rattle_store",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "The #[partial] #[unconfined] Store IO shell; the core is #[total]. Disclosed in caveats."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.0",
+      "finding": "text-mixed-script:tests/toml-test/valid/multibyte.toml",
+      "reason": "toml-test 1.0.0 fixture that deliberately mixes Latin and Greek letters to test multibyte parsing; test data, not code."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-mixed-script:tests/toml-test/valid/multibyte.toml",
+      "reason": "toml-test 1.0.0 fixture that deliberately mixes Latin and Greek letters to test multibyte parsing; test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.0",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-01.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-01.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.0",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-02.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-02.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.0",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-03.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-03.toml",
+      "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-process",
+      "reason": "Its purpose: starting programs with glibc's posix_spawn, signalling them with kill and reaping them with waitpid (src/ffi.rt, src/command.rt, src/child.rt). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "unsafe extern \"C\" declarations of the glibc posix_spawn family, waitpid and kill in src/ffi.rt, and the unsafe calls to them in the shell. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-os",
+      "reason": "Pipes, pidfd_open, poll, read, write, close and fcntl through std::os::linux in src/fd.rt and src/child.rt."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "The #[partial] #[unconfined] shell in src/ (pipes to and from the child); the core in core/ is #![total]. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only tool/src/main.rt, the test driver binary (process_tool), reads std::env::args; the library itself passes an explicit environment."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:src/ffi.rt",
+      "reason": "glibc's posix_spawn family, waitpid and kill, called through extern \"C\"; their contracts are axioms, as the catalog caveats say. Std has no fork/execve/wait4/kill, so there is no other way to start a program."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:BUILD.bazel",
+      "reason": "cc_deps = [] links glibc for the extern \"C\" calls above; no native source is built."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:tool/BUILD.bazel",
+      "reason": "cc_deps = [] links glibc into the test driver binary; no native source is built."
+    },
+    {
+      "module": "rattle_process",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:tool/BUILD.bazel",
+      "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "build-local-path:tests/consumer/MODULE.bazel",
+      "reason": "tests/consumer is a separate sample application that checks the library can be imported; its local_path_override points at the checkout next to it. The module's own MODULE.bazel has no override."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "The whole public library is Rust dialect: every file under src/ is #![dialect(Rust)], as the catalogue caveats say."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-env",
+      "reason": "Only benchmarks/*.rt read std::env::args, to choose a workload. Nothing under src/ reads arguments or the environment."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-fs",
+      "reason": "src/scan/files.rt opens the CSV, JSON Lines, Arrow or Parquet path the caller passes to a *_path scan, for reading. The other file access is in benchmarks/, examples/ and tests/, on their own data files."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "The CSV, JSON Lines, Arrow IPC and Parquet codecs read and write through Read, Seek and Write values the caller supplies; that is their purpose."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The public library (src/) and the proved gather sub-crate are Rust dialect, as the catalogue caveats say. The proved layout sub-crate is plain Rattle."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only benchmarks/query.rt and benchmarks/search.rt read std::env::args, to choose a workload. The library does not read arguments or the environment."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "The public target //:parallel is not proved: scheduling, callbacks and sorting are tested against sequential references. //layout and //gather are separate targets whose proofs are checked. The catalogue caveats say so."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The public library (src/) is Rust dialect, as the catalogue caveats say. The proved holdout sub-crate it calls is #![total] plain Rattle."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only the benchmark programs in benchmarks/ read std::env::args, to choose a workload. The library does not read arguments or the environment."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Only sample programs touch files: integrations/train.rt reads integrations/parts.csv, then saves and reloads a model file, and examples/forest.rt saves and reloads one. Nothing under src/ or holdout/ opens files."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "The public target //:learning is not proved: the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so."
+    }
+  ]
+}

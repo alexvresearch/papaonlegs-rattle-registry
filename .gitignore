@@ -1,3 +1,10 @@
 # Generated output. `bazel run //tools/site:site -- . public` rebuilds it.
 /public/
 /bazel-*
+
+# Download stats live in a local SQLite database, never in git (tools/stats).
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+__pycache__/

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Rattle Registry — Bazel modules for Rattle</title>
+<title>Rattle Registry (unofficial) — Bazel modules for Rattle</title>
 <meta name="description" content="A package registry for Rattle. Depend on a Rattle library with bazel_dep instead of pinning a commit in every consumer.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://rattle.onle.gs/">
@@ -27,7 +27,7 @@
 
   <div class="identity">
     <div class="identity-left">
-      <h1><a href="/">Rattle Registry</a></h1>
+      <h1><a href="/">Rattle Registry</a></h1> <span class="unofficial-badge">Unofficial</span>
     </div>
     <div class="identity-right">
       <a class="nav-link ext" href="https://github.com/papaonlegs/rattle-registry">Source</a>
@@ -35,6 +35,7 @@
     </div>
   </div>
   <p class="tagline">Bazel modules for <a href="https://github.com/anthropics/rattle">Rattle</a> — depend on a library, don&rsquo;t vendor a commit.</p>
+  <p class="unofficial-note"><strong>Unofficial.</strong> A community registry, not affiliated with or endorsed by Anthropic or the Rattle project. Modules here are published by their own authors; review what you depend on.</p>
 
   <p class="intro">
     Rattle&rsquo;s own README lists this as an open question: it
@@ -52,10 +53,56 @@ common --registry=https://bcr.bazel.build</code></pre>
     <p class="note">Then depend on a module normally, and run <code>bazel build</code>. No submodules, no vendoring, no pinned commits.</p>
   </div>
 
-  <h2>Modules</h2>
+  <h2 id="modules">Modules</h2>
+  <!-- Filtering is progressive enhancement: this block stays hidden until
+       app.js has wired it, so without JavaScript the full list below is all
+       there is. The tag, proof and capability options are built from the
+       list's own data-tags, data-proof and data-caps attributes, never typed
+       here. -->
+  <div class="filters" id="filters" hidden>
+    <label class="filter-label" for="filter-q">Search</label>
+    <input class="search" id="filter-q" type="search" placeholder="Name or description, e.g. sha256" autocomplete="off" spellcheck="false">
+    <div class="filter-group">
+      <span class="filter-label" id="filter-proof-label">Proof mark <a class="note" href="#badges">what&rsquo;s this?</a></span>
+      <div class="chips" id="filter-proof" role="group" aria-labelledby="filter-proof-label"></div>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label" id="filter-caps-label">Capability <a class="note" href="#capabilities">what&rsquo;s this?</a></span>
+      <div class="chips" id="filter-caps" role="group" aria-labelledby="filter-caps-label"></div>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label" id="filter-tags-label">Tag</span>
+      <div class="chips" id="filter-tags" role="group" aria-labelledby="filter-tags-label"></div>
+    </div>
+    <p class="filter-status">
+      <span id="filter-count" role="status"></span>
+      <button class="clear" id="filter-clear" type="button" hidden>Clear filters</button>
+    </p>
+  </div>
+  <!-- Sorting is plain links: / is by downloads, and the other orders are
+       pre-rendered at /sort/updated/ and /sort/name/, so it works without
+       JavaScript and every order has a URL. -->
+  <!--SORT-->
+  <!--STATS_NOTE-->
   <!--MODULES-->
+  <p class="filter-empty" id="filter-empty" hidden>
+    No module matches. Try fewer words, or <button class="clear" type="button">clear the filters</button>.
+  </p>
 
-  <h2>What the badges mean</h2>
+  <h2 id="capabilities">What the capability badges mean</h2>
+  <p class="note">
+    Every version is scanned (<a href="https://github.com/papaonlegs/rattle-registry/blob/main/SECURITY.md">SECURITY.md</a>), and its shipped
+    code &mdash; not its tests or examples &mdash; is summarised by what it can reach. The filter above uses each
+    module&rsquo;s newest version; a module page shows every version. This is a heuristic read of imports and
+    attributes, not a proof: a module&rsquo;s own proofs and Rattle&rsquo;s capability confinement are the guarantee.
+  </p>
+  <ul class="rows">
+    <li><div class="row-head"><span><span class="cap cap-pure">pure</span></span></div><span class="desc">No IO module imported, no <code>#[unconfined]</code> item, no <code>unsafe</code>, no Rust-dialect code.</span></li>
+    <li><div class="row-head"><span><span class="cap cap-io">io</span> <span class="cap cap-fs">fs</span> <span class="cap cap-net">net</span> <span class="cap cap-env">env</span> <span class="cap cap-process">process</span> <span class="cap cap-os">os</span></span></div><span class="desc"><code>#[unconfined]</code> items or <code>std::io</code>; the filesystem; the network; the environment and arguments; spawning processes or signals; OS-specific calls such as <code>getrandom</code>.</span></li>
+    <li><div class="row-head"><span><span class="cap cap-unsafe">unsafe</span> <span class="cap cap-dialect">dialect</span></span></div><span class="desc"><code>unsafe</code>, foreign functions or intrinsics; code in the Rust dialect, which Rattle treats as unconfined by default. Any module may use it when it is disclosed: this badge, an allowlist reason, and catalogue caveats (<a href="https://github.com/papaonlegs/rattle-registry/blob/main/SECURITY.md#rust-dialect">SECURITY.md</a>).</span></li>
+  </ul>
+
+  <h2 id="badges">What the badges mean</h2>
   <ul class="rows">
     <li>
       <div class="row-head"><span><span class="pill proved">#![total]</span></span></div>
@@ -67,7 +114,11 @@ common --registry=https://bcr.bazel.build</code></pre>
     </li>
     <li>
       <div class="row-head"><span><span class="pill mirror">mirrored</span></span></div>
-      <span class="desc">Upstream publishes no release asset, so this registry hosts an immutable repack of a pinned commit and records its integrity. Unmodified, licence and notices intact. A mirror is not an endorsement by the author, and carries no warranty from them.</span>
+      <span class="desc">Upstream publishes no release asset, so this registry hosts an immutable repack of a pinned commit and records its integrity, licence and notices intact. Unmodified unless its page says it is a modified repack; then the page says what changed, and the archive carries the full diff as <code>MIRROR.patch</code>. A mirror is not an endorsement by the author, and carries no warranty from them.</span>
+    </li>
+    <li>
+      <div class="row-head"><span><span class="tags"><span class="tag">compression</span></span></span></div>
+      <span class="desc">A tag says what kind of library it is. Tags are chosen by whoever adds the module, from the catalogue; select one above, or follow one on a module, to list every module that shares it.</span>
     </li>
   </ul>
 
@@ -87,10 +138,12 @@ common --registry=https://bcr.bazel.build</code></pre>
     A registry whose integrity hashes are wrong is worse than no registry: Bazel
     refuses the download and the failure reads as a network problem, which sends
     whoever hits it looking in entirely the wrong place. So nothing here is taken
-    on faith. Every entry is checked on every change &mdash; the recorded hash
-    against the actual bytes, the declared name and version against the archive&rsquo;s
-    own <code>MODULE.bazel</code>, and that file byte-for-byte against the copy
-    stored beside the entry.
+    on faith. Every entry gets every check on every pull request and every push
+    &mdash; the recorded hash against the actual bytes, the declared name and
+    version against the archive&rsquo;s own <code>MODULE.bazel</code>, that file
+    byte-for-byte against the copy stored beside the entry, and the
+    malicious-code scan, including that the archive is exactly the source its tag
+    names.
   </p>
   <p class="note">
     That last check is the one most registries skip. Bazel resolves against the
@@ -110,6 +163,7 @@ common --registry=https://bcr.bazel.build</code></pre>
 
   <footer>
     <p>
+      Unofficial: not affiliated with Anthropic or the Rattle project.
       MIT. The modules it indexes carry their own licences.
       Built by <a href="https://papa.onle.gs/">Farouk Umar</a>.
       <a href="https://github.com/papaonlegs/rattle-registry">Source and issues</a>.

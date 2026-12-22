@@ -1,0 +1,12 @@
+[Unit]
+Description=rattle-registry: Rattle validator on the build droplet, every ten minutes
+
+[Timer]
+OnActiveSec=1min
+# Ten minutes after the last run finished, so runs never overlap (the script
+# also takes a lock, locally and on the droplet).
+OnUnitInactiveSec=10min
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

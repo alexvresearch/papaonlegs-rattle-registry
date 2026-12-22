@@ -1,0 +1,7 @@
+module(
+    name = "rattle_http",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rattle")
+bazel_dep(name = "exo_http_rt", version = "0.1.0")

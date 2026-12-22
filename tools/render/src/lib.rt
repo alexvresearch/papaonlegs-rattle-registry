@@ -15,6 +15,11 @@
 
 use std::vec::Vec;
 
+pub mod db;
+pub mod stats;
+
+use stats::{SORT_DOWNLOADS, Stats, order, row_data, row_downloads, version_downloads};
+
 /// One published version of a module.
 #[derive(Drop)]
 pub struct Version {
@@ -22,6 +27,15 @@ pub struct Version {
     pub url: Vec<u8>,
     pub integrity: Vec<u8>,
     pub strip_prefix: Vec<u8>,
+    /// The scan's capability summary for this version (`pure`, `fs`, `net`,
+    /// ...), from `security/capabilities.json`. Empty when it was not scanned.
+    pub caps: Vec<Vec<u8>>,
+    /// For a mirror, what this version's archive changed from the pin, from
+    /// the catalogue's `mirror_patch` entry for this version; the archive
+    /// carries the full diff as `MIRROR.patch`. Empty (or blank) for a version
+    /// that is an unmodified repack, which the scan checks against the archive
+    /// and the pin.
+    pub patch: Vec<u8>,
 }
 
 /// A module, as the site presents it: the registry's own facts plus the
@@ -43,6 +57,12 @@ pub struct Mod {
     pub mirror_pin: Vec<u8>,
     pub homepage: Vec<u8>,
     pub versions: Vec<Version>,
+    /// What kind of library it is (`crypto`, `parsing`, `storage`, ...), from
+    /// the catalogue. Lowercase, hyphenated, one word each; the index page
+    /// filters on them.
+    pub tags: Vec<Vec<u8>>,
+    /// Downloads, from the stats database; `stats::no_stats()` without one.
+    pub stats: Stats,
 }
 
 fn put(out: &mut Vec<u8>, from: &[u8]) {
@@ -175,32 +195,173 @@ fn newest(m: &Mod) -> Vec<u8> {
     out
 }
 
-/// One `<li>` per module for the front page.
-pub fn index_rows(mods: &Vec<Mod>) -> Vec<u8> {
+/// The tags as a space-separated list, for the `data-tags` attribute the
+/// index page's filter reads. Escaped, like everything else that reaches a page.
+pub fn tag_list(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
-    put(&mut out, "<ul class=\"rows\">\n".as_bytes());
     let mut i: usize = 0;
-    while i < mods.len() {
-        let m = &mods[i];
-        put(&mut out, "  <li>\n    <div class=\"row-head\">\n      <a href=\"/m/".as_bytes());
-        put(&mut out, escape(m.name.as_slice()).as_slice());
-        put(&mut out, "/\">".as_bytes());
-        put(&mut out, escape(m.name.as_slice()).as_slice());
-        put(&mut out, "</a>\n      <span class=\"versions\">".as_bytes());
-        put(&mut out, escape(newest(m).as_slice()).as_slice());
-        if m.versions.len() > 1 {
-            put(&mut out, " <span class=\"note\">and ".as_bytes());
-            put(&mut out, decimal(m.versions.len() - 1).as_slice());
-            put(&mut out, " earlier</span>".as_bytes());
+    while i < m.tags.len() {
+        if i > 0 {
+            out.push(b' ');
         }
-        put(&mut out, "</span>\n    </div>\n    <span class=\"desc\">".as_bytes());
-        put(&mut out, escape(m.description.as_slice()).as_slice());
-        put(&mut out, "</span>\n    <span class=\"desc\">".as_bytes());
-        put(&mut out, badges(m).as_slice());
-        put(&mut out, "</span>\n  </li>\n".as_bytes());
+        put(&mut out, escape(m.tags[i].as_slice()).as_slice());
         i += 1;
     }
+    out
+}
+
+/// The tags as links to the index filtered by each one. Plain links, so a tag
+/// is something a reader can bookmark or share; with JavaScript off they still
+/// lead to the full list.
+pub fn tag_links(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < m.tags.len() {
+        if i > 0 {
+            out.push(b' ');
+        }
+        put(&mut out, "<a class=\"tag\" href=\"/?tag=".as_bytes());
+        put(&mut out, escape(m.tags[i].as_slice()).as_slice());
+        put(&mut out, "\">".as_bytes());
+        put(&mut out, escape(m.tags[i].as_slice()).as_slice());
+        put(&mut out, "</a>".as_bytes());
+        i += 1;
+    }
+    out
+}
+
+/// A version's capability summary as small badges. A version that was not
+/// scanned says so rather than showing nothing, which would read as "pure".
+pub fn cap_badges(caps: &Vec<Vec<u8>>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if caps.len() == 0 {
+        put(&mut out, "<span class=\"note\">not scanned</span>".as_bytes());
+        return out;
+    }
+    let mut first: bool = true;
+    for c in caps.iter() {
+        if !first {
+            out.push(b' ');
+        }
+        first = false;
+        put(&mut out, "<span class=\"cap cap-".as_bytes());
+        put(&mut out, escape(c.as_slice()).as_slice());
+        put(&mut out, "\" title=\"".as_bytes());
+        put(&mut out, cap_meaning(c.as_slice()).as_bytes());
+        put(&mut out, "\">".as_bytes());
+        put(&mut out, escape(c.as_slice()).as_slice());
+        put(&mut out, "</span>".as_bytes());
+    }
+    out
+}
+
+/// What a capability label means, for its badge's tooltip.
+fn cap_meaning(c: &[u8]) -> &'static str {
+    if same(c, "pure".as_bytes()) {
+        "Shipped code imports no IO module and has no #[unconfined] item"
+    } else if same(c, "io".as_bytes()) {
+        "Has #[unconfined] items or uses std::io"
+    } else if same(c, "fs".as_bytes()) {
+        "Uses the filesystem (std::fs)"
+    } else if same(c, "net".as_bytes()) {
+        "Uses the network (std::net)"
+    } else if same(c, "process".as_bytes()) {
+        "Spawns processes or handles signals"
+    } else if same(c, "env".as_bytes()) {
+        "Reads the environment or arguments (std::env)"
+    } else if same(c, "os".as_bytes()) {
+        "Calls OS-specific interfaces (std::os)"
+    } else if same(c, "unsafe".as_bytes()) {
+        "Uses unsafe, foreign functions or intrinsics"
+    } else if same(c, "dialect".as_bytes()) {
+        "Has code in the Rust dialect, which is unconfined by default"
+    } else {
+        "A capability the scan reports"
+    }
+}
+
+/// The newest version's capabilities as a space-separated list, for the
+/// `data-caps` attribute the index page's capability filter reads.
+pub fn cap_list(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    match m.versions.last() {
+        Some(v) => {
+            let mut first: bool = true;
+            for c in v.caps.iter() {
+                if !first {
+                    out.push(b' ');
+                }
+                first = false;
+                put(&mut out, escape(c.as_slice()).as_slice());
+            }
+        }
+        None => {}
+    }
+    out
+}
+
+/// One `<li>` per module for the front page.
+///
+/// Each carries its name, tags and proof mark as data attributes, which is all
+/// the filter on the index page reads: the filter never retypes a module, so it
+/// cannot disagree with the list it filters. Ordered by downloads; see
+/// `stats::before` for the order.
+pub fn index_rows(mods: &Vec<Mod>) -> Vec<u8> {
+    index_rows_by(mods, SORT_DOWNLOADS)
+}
+
+/// The rows in one of the orders in `stats` (downloads, recently released,
+/// name). Every module appears exactly once whatever its stats say: the order
+/// only decides where.
+pub fn index_rows_by(mods: &Vec<Mod>, key: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "<ul class=\"rows modules\" id=\"module-list\">\n".as_bytes());
+    for at in order(mods, key).iter() {
+        match mods.get(*at) {
+            Some(m) => put(&mut out, index_row(m).as_slice()),
+            None => {}
+        }
+    }
     put(&mut out, "</ul>\n".as_bytes());
+    out
+}
+
+/// One module's `<li>`.
+fn index_row(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "  <li class=\"module\" data-name=\"".as_bytes());
+    put(&mut out, escape(m.name.as_slice()).as_slice());
+    put(&mut out, "\" data-tags=\"".as_bytes());
+    put(&mut out, tag_list(m).as_slice());
+    put(&mut out, "\" data-proof=\"".as_bytes());
+    put(&mut out, escape(m.proof.as_slice()).as_slice());
+    put(&mut out, "\" data-caps=\"".as_bytes());
+    put(&mut out, cap_list(m).as_slice());
+    put(&mut out, "\"".as_bytes());
+    put(&mut out, row_data(m).as_slice());
+    put(&mut out, ">\n    <div class=\"row-head\">\n      <a href=\"/m/".as_bytes());
+    put(&mut out, escape(m.name.as_slice()).as_slice());
+    put(&mut out, "/\">".as_bytes());
+    put(&mut out, escape(m.name.as_slice()).as_slice());
+    put(&mut out, "</a>\n      <span class=\"versions\">".as_bytes());
+    put(&mut out, escape(newest(m).as_slice()).as_slice());
+    if m.versions.len() > 1 {
+        put(&mut out, " <span class=\"note\">and ".as_bytes());
+        put(&mut out, decimal(m.versions.len().saturating_sub(1)).as_slice());
+        put(&mut out, " earlier</span>".as_bytes());
+    }
+    put(&mut out, "</span>\n    </div>\n".as_bytes());
+    put(&mut out, row_downloads(m).as_slice());
+    put(&mut out, "    <span class=\"desc\">".as_bytes());
+    put(&mut out, escape(m.description.as_slice()).as_slice());
+    put(&mut out, "</span>\n    <div class=\"meta\">".as_bytes());
+    put(&mut out, badges(m).as_slice());
+    if m.tags.len() > 0 {
+        put(&mut out, " <span class=\"tags\">".as_bytes());
+        put(&mut out, tag_links(m).as_slice());
+        put(&mut out, "</span>".as_bytes());
+    }
+    put(&mut out, "</div>\n  </li>\n".as_bytes());
     out
 }
 
@@ -229,7 +390,11 @@ pub fn version_rows(m: &Mod) -> Vec<u8> {
         put(&mut out, escape(v.version.as_slice()).as_slice());
         put(&mut out, "</code></td><td><a href=\"".as_bytes());
         put(&mut out, escape(v.url.as_slice()).as_slice());
-        put(&mut out, "\">download</a></td><td><span class=\"integrity\">".as_bytes());
+        put(&mut out, "\">download</a></td><td class=\"caps\">".as_bytes());
+        put(&mut out, cap_badges(&v.caps).as_slice());
+        put(&mut out, "</td><td class=\"num\">".as_bytes());
+        put(&mut out, version_downloads(&m.stats, v.version.as_slice()).as_slice());
+        put(&mut out, "</td><td><span class=\"integrity\">".as_bytes());
         put(&mut out, escape(v.integrity.as_slice()).as_slice());
         put(&mut out, "</span></td></tr>\n".as_bytes());
     }
@@ -271,6 +436,14 @@ pub fn facts(m: &Mod) -> Vec<u8> {
 
     fact(&mut out, "Licence".as_bytes(), escape(m.licence.as_slice()).as_slice());
 
+    if m.tags.len() > 0 {
+        let mut tags: Vec<u8> = Vec::new();
+        put(&mut tags, "<span class=\"tags\">".as_bytes());
+        put(&mut tags, tag_links(m).as_slice());
+        put(&mut tags, "</span>".as_bytes());
+        fact(&mut out, "Tags".as_bytes(), tags.as_slice());
+    }
+
     if m.proof.len() > 0 {
         let mut claim: Vec<u8> = Vec::new();
         put(&mut claim, "<code>".as_bytes());
@@ -288,13 +461,144 @@ pub fn facts(m: &Mod) -> Vec<u8> {
     fact(&mut out, "Tested by".as_bytes(), escape(m.tests.as_slice()).as_slice());
 
     if m.mirror_pin.len() > 0 {
-        let mut mirror: Vec<u8> = Vec::new();
-        put(&mut mirror, "This registry hosts the artifact, because upstream publishes no release asset. It is an unmodified repack of <code>".as_bytes());
-        put(&mut mirror, escape(m.mirror_pin.as_slice()).as_slice());
-        put(&mut mirror, "</code>, licence and notices intact. A mirror is not an endorsement by the author.".as_bytes());
-        fact(&mut out, "Mirrored".as_bytes(), mirror.as_slice());
+        fact(&mut out, "Mirrored".as_bytes(), mirror_note(m).as_slice());
     }
 
+    out
+}
+
+/// Whether the catalogue says this version's mirror changed anything. Blank
+/// text does not count, as in the scan's `declares_patch`.
+pub fn is_patched(v: &Version) -> bool {
+    let mut seen: bool = false;
+    for &c in v.patch.iter() {
+        if c != b' ' && c != b'\t' && c != b'\n' && c != b'\r' {
+            seen = true;
+        }
+    }
+    seen
+}
+
+/// The release page for a GitHub release asset URL,
+/// `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>` to
+/// `https://github.com/<owner>/<repo>/releases/tag/<tag>`; empty for any other
+/// shape. A mirror's release notes say what each overlay changed and why.
+pub fn release_notes_url(asset: &[u8]) -> Vec<u8> {
+    let mut segs: Vec<Vec<u8>> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    for &c in asset.iter() {
+        if c == b'/' {
+            segs.push(cur);
+            cur = Vec::new();
+        } else {
+            cur.push(c);
+        }
+    }
+    segs.push(cur);
+    let mut out: Vec<u8> = Vec::new();
+    if segs.len() != 9 {
+        return out;
+    }
+    let shape = seg_is(&segs, 0, "https:")
+        && seg_is(&segs, 1, "")
+        && seg_is(&segs, 2, "github.com")
+        && seg_is(&segs, 5, "releases")
+        && seg_is(&segs, 6, "download");
+    let (owner, repo, tag) = match (segs.get(3), segs.get(4), segs.get(7)) {
+        (Some(o), Some(r), Some(t)) => (o, r, t),
+        _ => return out,
+    };
+    if !shape || owner.len() == 0 || repo.len() == 0 || tag.len() == 0 {
+        return out;
+    }
+    put(&mut out, "https://github.com/".as_bytes());
+    put(&mut out, owner.as_slice());
+    out.push(b'/');
+    put(&mut out, repo.as_slice());
+    put(&mut out, "/releases/tag/".as_bytes());
+    put(&mut out, tag.as_slice());
+    out
+}
+
+fn seg_is(segs: &Vec<Vec<u8>>, k: usize, want: &str) -> bool {
+    match segs.get(k) {
+        Some(seg) => same(seg.as_slice(), want.as_bytes()),
+        None => false,
+    }
+}
+
+/// The "Mirrored" fact. A mirror with no modified version says it is an
+/// unmodified repack, in the one sentence it always had. Otherwise it says
+/// which versions are modified repacks and, for each, newest first, what
+/// changed (the catalogue's `mirror_patch` for that version) and where the
+/// full diff is: `MIRROR.patch` at the root of that version's archive, which
+/// is a release asset and so cannot be linked file by file, and the mirror
+/// release's notes, which describe each change.
+pub fn mirror_note(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let hosts = "This registry hosts the artifact, because upstream publishes no release asset. ";
+    let mut patched: usize = 0;
+    for v in m.versions.iter() {
+        if is_patched(v) {
+            patched = patched.saturating_add(1);
+        }
+    }
+    if patched == 0 {
+        put(&mut out, hosts.as_bytes());
+        put(&mut out, "It is an unmodified repack of <code>".as_bytes());
+        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, "</code>, licence and notices intact. A mirror is not an endorsement by the author.".as_bytes());
+        return out;
+    }
+    put(&mut out, "<p>".as_bytes());
+    put(&mut out, hosts.as_bytes());
+    if patched == m.versions.len() {
+        put(&mut out, "It is a <strong>modified repack</strong> of <code>".as_bytes());
+        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, "</code>, licence and notices intact.</p>\n".as_bytes());
+    } else {
+        put(&mut out, "Each version is a repack of <code>".as_bytes());
+        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, "</code>, licence and notices intact. The versions below are <strong>modified repacks</strong>; the others are unmodified.</p>\n".as_bytes());
+    }
+    // One paragraph per modified version, oldest first, then reversed so the
+    // newest, the one a reader depends on, comes first.
+    let mut paras: Vec<Vec<u8>> = Vec::new();
+    for v in m.versions.iter() {
+        if is_patched(v) {
+            paras.push(version_changes(v));
+        }
+    }
+    paras.reverse();
+    for p in paras.iter() {
+        put(&mut out, p.as_slice());
+    }
+    put(&mut out, "    <p>A mirror is not an endorsement by the author.</p>".as_bytes());
+    out
+}
+
+/// One modified version's paragraph: what changed, and where the diff is.
+fn version_changes(v: &Version) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "    <p class=\"mirror-changes\"><strong>What changed in <code>".as_bytes());
+    put(&mut out, escape(v.version.as_slice()).as_slice());
+    put(&mut out, "</code>:</strong> ".as_bytes());
+    put(&mut out, escape(v.patch.as_slice()).as_slice());
+    put(&mut out, " The full diff is <code>".as_bytes());
+    if v.strip_prefix.len() > 0 {
+        put(&mut out, escape(v.strip_prefix.as_slice()).as_slice());
+        out.push(b'/');
+    }
+    put(&mut out, "MIRROR.patch</code>, inside <a href=\"".as_bytes());
+    put(&mut out, escape(v.url.as_slice()).as_slice());
+    put(&mut out, "\">the archive</a>".as_bytes());
+    let notes = release_notes_url(v.url.as_slice());
+    if notes.len() > 0 {
+        put(&mut out, "; the <a href=\"".as_bytes());
+        put(&mut out, escape(notes.as_slice()).as_slice());
+        put(&mut out, "\">mirror release notes</a> describe each change".as_bytes());
+    }
+    put(&mut out, ".</p>\n".as_bytes());
     out
 }
 

@@ -1,5 +1,8 @@
 # rattle-registry
 
+> **Unofficial.** This is a community registry. It is not affiliated with or
+> endorsed by Anthropic or the Rattle project.
+
 A lightweight [Bazel module registry](https://bazel.build/external/registry) for
 [Rattle](https://github.com/anthropics/rattle) packages.
 
@@ -14,9 +17,10 @@ in every consumer. This registry makes `bazel_dep(name = "…", version = "…")
 resolve instead.
 
 **There is no server.** A Bazel registry is just a directory of JSON and
-`MODULE.bazel` files served over HTTP, so this one is served straight from GitHub.
-Nothing to deploy, nothing to keep up, no attack surface, and it works from any
-fork or mirror.
+`MODULE.bazel` files served over HTTP, so this one is static files on Firebase
+Hosting, generated from this repository. Nothing runs server-side, and the same
+files work from any fork or mirror (the repository's raw files on GitHub are a
+complete copy).
 
 ## Use it
 
@@ -24,7 +28,7 @@ Add the registry to your `.bazelrc` (keep the central registry too, for
 `rules_cc` and friends — the order is the lookup order):
 
 ```
-common --registry=https://raw.githubusercontent.com/papaonlegs/rattle-registry/main
+common --registry=https://rattle.onle.gs
 common --registry=https://bcr.bazel.build
 ```
 
@@ -47,87 +51,27 @@ git_override(
 
 ## What's in it
 
-| Module | Versions | What |
-|---|---|---|
-| [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — plain Rattle, `#![total]` + `#![never_panics]` |
-| [`rattle_tar`](https://github.com/papaonlegs/rattle-tar) | 0.1.0, 0.2.0 | ustar reader: prefix split, pax_global_header, GNU `L` and PAX `x` long names — plain Rattle, `#![total]` + `#![never_panics]` |
-| [`rattle_gzip`](https://github.com/papaonlegs/rattle-gzip) | 0.1.0 | gzip (RFC 1952) framing and CRC-32 around Rattle's verified DEFLATE decoder — plain Rattle, `#![total]` + `#![never_panics]` |
-| [`rattle_journal`](https://github.com/papaonlegs/rattle-journal) | 0.1.0 | durable append-only journal: framing, CRC-32C, torn-tail recovery, atomic snapshots — pure half `#![total]` |
-| [`coilson`](https://github.com/iluebbe/coilson) | 0.1.2 | verified JSON (RFC 8259), `#![total]` — **mirrored**, upstream publishes no release asset |
-| [`curdle`](https://github.com/oddurs/curdle) | 0.1.0 | verified HTTP/1.1 + TLS 1.3 client, `#![never_panics]` — **mirrored** |
-| [`rattle_dataframe`](https://github.com/alexvresearch/rattle-dataframe) | 0.1.1 | DataFrames with CSV, JSONL, Arrow IPC, Parquet, lazy queries, joins and time windows — selected ops proved, codecs/lazy `--unproved` |
-| [`rattle_parallel`](https://github.com/alexvresearch/rattle-parallel) | 0.1.0 | Rayon-style parallel collections, reductions, search and stable sorting — `layout` and `gather` proved, `parallel` target `proved = False` |
-| [`rattle_machine_learning`](https://github.com/alexvresearch/rattle-machine-learning) | 0.1.0 | Classical ML (linear, ridge, k-NN, trees, forests, k-means, pipelines, persistence) — `holdout` `#![total]`, `learning` target `proved = False` |
+See [MODULES.md](MODULES.md), or browse <https://rattle.onle.gs>.
 
 ## Publish a version
 
-Fetch the artifact, then publish it:
-
-```bash
-curdle -L -o /tmp/a/your-module-0.4.0.tar.gz \
-    https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz
-
-bazel run //tools/publish:publish -- \
-    --module your_module --version 0.4.0 \
-    --url https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz \
-    --artifact /tmp/a/your-module-0.4.0.tar.gz \
-    --registry $PWD
-
-bazel run //tools/validate:validate -- . --artifacts /tmp/a
-```
-
-then open a pull request.
-
-`publish` takes the artifact as a **local file** rather than downloading it.
-Fetching is [`curdle`](https://github.com/oddurs/curdle)'s job — a formally
-verified Rattle HTTP/1.1 + TLS 1.3 client that already does redirect following,
-CA loading and chunked decoding, all proved. Writing any of that here would mean
-owning unproved network code in order to replace proved network code.
-
-It takes `MODULE.bazel` **out of the archive itself**, never from a copy supplied
-alongside, so an entry cannot begin life already drifted from the source it
-points at. **It refuses to record a version the module does not itself declare**,
-and refuses to overwrite a `metadata.json` it cannot parse — the difference
-between creating a module and destroying one.
-
-Members of `metadata.json` that `publish` does not know about — `maintainers`,
-`repository`, `yanked_versions`, anything added later — are read and written back
-through the JSON tree, so they survive untouched. Their formatting becomes
-canonical rather than pretty, since the writer is canonical; the structure is
-preserved exactly.
+See [PUBLISHING.md](PUBLISHING.md).
 
 ## How entries are trusted
 
-`tools/validate` runs on every pull request and push, and it does not take the
-recorded values on faith. For each entry it checks that:
+See [TRUST.md](TRUST.md).
 
-* `source.json` parses and carries `url` and `integrity`;
-* the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
-  *worse* failure than a wrong one, because Bazel reports it as a download error
-  and sends whoever hits it looking at their network;
-* `MODULE.bazel` declares exactly that name and version, read from the
-  `module(...)` call alone and not from a `bazel_dep` further down the file;
-* the version appears in the module's `metadata.json`, and every version listed
-  there has a directory;
-* the artifact's bytes hash to the recorded integrity;
-* the archive opens, and contains `MODULE.bazel` at `strip_prefix`;
-* **that `MODULE.bazel` is byte-for-byte the one recorded beside the entry.**
+## Malicious-code scan
 
-The last check is the one most registries do not make. Bazel resolves against
-the registry's copy of a `MODULE.bazel` and then builds the archive, so if the
-two disagree, consumers resolve one file and compile another. Checking only that
-the file is *present* at `strip_prefix` cannot see that; this catches a single
-added space.
-
-```bash
-bazel run //tools/validate:validate -- .                          # structure only
-bazel run //tools/validate:validate -- . --artifacts /tmp/cache   # everything
-```
-
-Without `--artifacts` it reports each entry as "integrity unchecked". With
-`--artifacts`, an artifact that is *missing* from the cache is a **failure**, not
-a skipped check — asking for integrity checking and then silently not doing it is
-how a validator comes to vouch for something it never looked at.
+Integrity says an artifact is the one recorded; it says nothing about what is
+in it. Every version is also scanned for build-time code execution, its
+capability surface (checked against the proof mark it claims), proof escape
+hatches, new capabilities since its previous version, tarball tricks, hidden
+text, and whether it is exactly the source its tag or mirror pin says. Each
+version's capabilities appear as badges on its module page and as a filter on
+the front page. [SECURITY.md](SECURITY.md) has what is
+checked, what is not, how to acknowledge a finding, and how to report a
+malicious module.
 
 ## The tooling is Rattle
 
@@ -137,7 +81,10 @@ and split in two:
 | | What | Marks |
 |---|---|---|
 | [`tools/check`](tools/check) | every judgement the registry makes, as pure functions | `#![total]` — proved to terminate and never panic |
+| [`tools/scan`](tools/scan) | the malicious-code scan's rules, verdict and capability diff, as pure functions | `#![total]`, with the verdict, the capability diff and the path rules proved as contracts |
 | [`tools/validate`](tools/validate) | the IO shell: walks directories, reads files, prints lines | none — it cannot have any |
+| [`tools/ci`](tools/ci) | a standard-library Python copy of all three, which CI runs because a hosted runner cannot build Rattle | none — differentially tested against the Rattle tools, byte for byte |
+| [`tools/droplet-check`](tools/droplet-check) | Python that builds and runs the real `tools/validate` on the maintainers' build machine for every PR revision and push to `main`, and posts the `rattle-validate (droplet)` status | none — tested against recorded GitHub responses and a fake build machine |
 
 That split is forced, not stylistic. Rattle's `#[total]` means "it doesn't panic,
 and it ends", and the reference adds that total code does no IO; `std::fs::read_dir`
@@ -149,24 +96,6 @@ every function that can touch the filesystem says so in its own signature.
 
 It is built from the modules it validates, resolved through this registry. If an
 entry here is wrong, the validator does not build.
-
-### Before the Python validator was deleted
-
-The Rattle one was checked against it on the real registry — same verdicts, and
-then seven deliberately corrupted copies, each of which must be caught with the
-right diagnosis:
-
-| Corruption | Caught as |
-|---|---|
-| one flipped byte in an artifact | integrity mismatch |
-| the recorded `MODULE.bazel` drifts by a single added space | the entry has drifted from its source |
-| `strip_prefix` off by a version suffix (passes every hash check) | no `MODULE.bazel` at `strip_prefix` |
-| `MODULE.bazel` declaring `9.9.9` in a `0.1.0` directory | declares version "9.9.9", expected "0.1.0" |
-| a version on disk that `metadata.json` omits | not listed in metadata.json versions |
-| `sha256:` written for `sha256-` | not a well-formed `sha256-<base64>` string |
-| `metadata.json` listing a version with no directory | listed but has no directory |
-
-All seven fail with exit 1; the untouched registry passes with exit 0.
 
 ## Two deliberate choices
 
@@ -180,6 +109,11 @@ immutable; to fix a bad release, publish a new version and add the old one to
 `yanked_versions` in `metadata.json`. Consumers pin integrity hashes, so editing a
 version in place breaks their builds rather than fixing anything.
 
+## Download stats
+
+Download stats are counted against the site, <https://rattle.onle.gs>, not
+against this repository.
+
 ## Layout
 
 Standard Bazel registry layout, so any Bazel-compatible tool can read it:
@@ -192,7 +126,9 @@ modules/<name>/<version>/source.json       # url + integrity + strip_prefix
 ```
 
 Everything else is tooling and is not part of the registry data: `tools/`,
-`third_party/`, the root `MODULE.bazel` and `.bazelrc`. A consumer fetches only
+`site/` (including `site/catalog.json`, the descriptions and tags the web pages
+are generated from), `security/` (the scan's allowlist and capability
+summary), `third_party/`, the root `MODULE.bazel` and `.bazelrc`. A consumer fetches only
 the paths above.
 
 ## Licence

@@ -8,7 +8,17 @@
     "'proof' is the crate-level claim the module makes about itself, as stated in",
     "its own source. It is not a claim this registry makes on its behalf.",
     "'mirror' means this registry hosts the artifact because upstream publishes no",
-    "release asset; see the mirror release notes for provenance."
+    "release asset; see the mirror release notes for provenance. 'mirror_patch' is",
+    "an object from version to a sentence or two saying what that version's mirror",
+    "changed from its 'mirror_pin' (the full diff ships in its archive as",
+    "MIRROR.patch); the page calls such a version a modified repack. A version with",
+    "no entry, or a blank one, is unmodified, and the scan checks that: no",
+    "MIRROR.patch in its archive, and no difference from the pin.",
+    "",
+    "'tags' say what kind of library it is, and are what the front page filters",
+    "on. Lowercase letters, digits and hyphens, no spaces; two to four, broadest",
+    "first. Reuse a tag another module already has before inventing a new one,",
+    "so that one kind of library is found under one word."
   ],
   "modules": {
     "rattle_crypto": {
@@ -24,7 +34,8 @@
       "tests": "44 published vectors",
       "deps": [
         "std"
-      ]
+      ],
+      "caveats": "Versions 0.1.0 and 0.2.0 are Rust dialect (#![dialect(Rust)]) and not total. From 0.3.0 it is plain Rattle under #![total] and #![never_panics]."
     },
     "rattle_tar": {
       "description": "A ustar reader that handles what real archives actually do: paths over 100 bytes split across prefix and name, the pax_global_header git archive emits, GNU L and PAX x long names, and the signed-checksum variant.",
@@ -35,7 +46,7 @@
       "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-tar",
-      "tests": "34 cases, incl. a real GitHub release tarball",
+      "tests": "38 cases, incl. a real GitHub release tarball",
       "deps": [
         "std"
       ]
@@ -49,7 +60,7 @@
       "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-gzip",
-      "tests": "16 cases, incl. byte-identical output vs system gzip",
+      "tests": "17 cases, incl. byte-identical output vs system gzip and a corrupted stored CRC-32",
       "deps": [
         "std",
         "rattle//examples/zlib/inflate"
@@ -70,14 +81,16 @@
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "v0.1.2 (21ad7073eb4210c91eb3564391a5488dfbb6db36)"
+      "mirror_pin": "v0.1.2 (21ad7073eb4210c91eb3564391a5488dfbb6db36)",
+      "caveats": "The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO; it is not part of the library target @coilson//coilson, which is plain Rattle."
     },
     "curdle": {
       "description": "A verified curl subset: HTTP/1.1 over TLS 1.3, with a proved redirect driver, CA-bundle loader, chunked decoder and RFC 3986 relative-Location resolver. Fetches over the network without you owning any unproved network code.",
       "tags": [
+        "network",
         "http",
         "tls",
-        "network"
+        "protocol"
       ],
       "proof": "#![never_panics]",
       "licence": "MIT",
@@ -88,10 +101,10 @@
       ],
       "mirror": true,
       "mirror_pin": "0bae322137ed03f594b7536656d1c9bf7f74d449",
-      "caveats": "One cipher suite (ChaCha20-Poly1305) and one group (X25519); TLS 1.3 only; no revocation checking."
+      "caveats": "One cipher suite (ChaCha20-Poly1305) and one group (X25519); TLS 1.3 only; no revocation checking. The cli/ binary is the IO shell: it opens TCP connections, writes the output file, reads its arguments and calls getrandom; the libraries beneath it are #![total]."
     },
     "rattle_journal": {
-      "description": "A durable append-only journal: framing, CRC-32C, torn-tail recovery, and the atomic-snapshot dance including the directory fsync that implementations routinely omit. Cross-table transactions fall out of one fsync'd batch.",
+      "description": "A durable append-only journal: framing, CRC-32C, torn-tail recovery, and the atomic-snapshot dance including the directory fsync that implementations routinely omit. A batch is written as one frame, so it survives a crash whole or not at all; cross-table transactions fall out of that.",
       "tags": [
         "storage",
         "durability",
@@ -100,60 +113,223 @@
       "proof": "#![total]",
       "licence": "MIT",
       "repo": "papaonlegs/rattle-journal",
-      "tests": "24 cases, mostly crash simulation",
+      "tests": "33 cases, mostly crash simulation, incl. a cut at every byte of a batch",
       "deps": [
         "std"
       ],
-      "caveats": "The IO half cannot be #[total] — Rattle excludes IO from that mark — so it rests on the kernel honouring fsync. Nothing here is a crash-consistency theorem."
+      "caveats": "Crate mark is #![total(derives)]; the pure half is #[total] function by function. The IO half cannot be #[total] — Rattle excludes IO from that mark — so it rests on the kernel honouring fsync. Nothing here is a crash-consistency theorem."
+    },
+    "exo_http_rt": {
+      "description": "A verified HTTP/1.1 server transport: request parsing proved against RFC 9112 twins (Content-Length/Transfer-Encoding conflicts, bare CR and LF, chunked bodies, every size cap), response serialisation, and a keep-alive accept loop. Transport only: no TLS, no routing.",
+      "tags": [
+        "network",
+        "http",
+        "protocol"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "bigthonk/exograph",
+      "tests": "62 #[test] functions, incl. loopback server tests",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "814532774a27b2a352b0b5467f7a15168a7f0cc6 (rattle/rt/crates/exo_http, standalone repack)",
+      "mirror_patch": {
+        "0.1.0": "The differential tests (src/differential.rt) are removed, with their mod declaration in src/lib.rt and their test_deps on the monorepo's Rust twin in BUILD.bazel, because that twin does not exist outside the monorepo. A MODULE.bazel declaring exo_http_rt 0.1.0 and upstream's repository-root Apache-2.0 LICENSE are added, since the folder has neither. Every other file is upstream's, unchanged."
+      },
+      "caveats": "Only the pure half is total: crate mark #![total(derives)], with parse, response and policy #[total] function by function; the server, which does IO, is not. The mirror drops upstream's differential tests, which need a Rust twin outside this folder."
+    },
+    "rattle_http": {
+      "description": "What a small web app needs on top of exo_http_rt: a (method, pattern) routing table with {name} and {name:int} segments that answers Found, 404 or 405 with an allow header, and application/x-www-form-urlencoded decoding for query strings and form bodies.",
+      "tags": [
+        "network",
+        "http",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-http",
+      "tests": "13 cases",
+      "deps": [
+        "std",
+        "exo_http_rt"
+      ],
+      "caveats": "Crate mark is #![total(derives)]; every function is marked #[total] individually, and the crate does no IO."
+    },
+    "coilregex": {
+      "description": "Verified byte regex engine in plain Rattle (#![total]): proved whole-text match and first-match/longest-end search with * + ?, alternation and classes. No captures, anchors or counted repetition; POSIX leftmost-longest.",
+      "tags": [
+        "text",
+        "regex",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coilregex",
+      "tests": "differential vs a Python reference search and re; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "5699f986b129d503f6bdb610dc2fe2850ac99053 (library identical to v0.1.0)",
+      "caveats": "Leftmost-longest, as in POSIX, not the match Perl, Python or Rust's regex prefer: cat|category finds category in category. Works on bytes, not UTF-8 characters. The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO; it is not part of the library target @coilregex//coilregex, which is plain Rattle."
+    },
+    "rattle_time": {
+      "description": "Civil dates and times in UTC: epoch seconds to and from a proleptic Gregorian date, strict RFC 3339 formatting and parsing, weekdays, leap years and month lengths, for years 0000 to 9999. Out-of-range input is None, never wrapped or clamped.",
+      "tags": [
+        "time",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-time",
+      "tests": "4,740 differential vectors vs CPython datetime and calendar",
+      "deps": [
+        "std"
+      ],
+      "caveats": "UTC only: no timezone database and no leap seconds. Totality is proved; the calendar arithmetic itself is tested, not proved."
+    },
+    "rattle_mcp": {
+      "description": "The Model Context Protocol, server side: JSON-RPC 2.0 framing, the initialize lifecycle, tools with JSON Schema validation, a stdio transport, and the Streamable HTTP rules behind a hook any HTTP server can call. JSON comes from coilson.",
+      "tags": [
+        "network",
+        "protocol",
+        "json"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-mcp",
+      "tests": "109 checks, each refusal paired with a positive control; byte-for-byte differential against the Python SDK (mcp 2.3.0) server in the Council port",
+      "deps": [
+        "std",
+        "coilson"
+      ],
+      "caveats": "Two Bazel packages in one module: //core:mcp_core is #![total] and does no IO; //io:mcp_io moves bytes and is not total. Only the lifecycle gate (stateful and stateless) has a functional contract; the rest of the protocol behaviour is tested, not proved. 0.2.0 writes MCP objects in the Python SDK's member order."
+    },
+    "rattle_store": {
+      "description": "Durable typed record store on rattle-journal: tables with composite primary keys, unique and secondary indexes, atomic multi-table batches, crash recovery and checkpoints. Total, proved core; no query language.",
+      "tags": [
+        "storage",
+        "database",
+        "persistence"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-store",
+      "tests": "63 cases, incl. crash simulation at every byte of a batch",
+      "deps": [
+        "std",
+        "rattle_journal"
+      ],
+      "caveats": "Only the pure core is total (crate mark #![total(derives)], every pure function #[total]); the IO shell Store is #[partial] and #[unconfined], and rests on the kernel honouring fsync. Totality is proved, functional correctness is tested. Nothing here is a crash-consistency theorem."
+    },
+    "rattle_toml": {
+      "description": "TOML 1.0 into a value tree with typed getters: every string form and escape, integers in four bases with 64-bit overflow refused, floats, the four date-time kinds, arrays, inline tables, tables, arrays of tables and dotted keys. Errors carry a byte offset, line and column.",
+      "tags": [
+        "config",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-toml",
+      "tests": "toml-test 1.0.0: 208/208 valid, 509/509 invalid; 100,000 generated documents vs CPython tomllib",
+      "deps": [
+        "std",
+        "coilson"
+      ],
+      "caveats": "Also #![never_panics]. Proved: totality, error positions inside the text, and that no table holds a key twice (a type invariant). That the tree matches the TOML grammar is tested, not proved. No serializer; TOML 1.0, not 1.1."
+    },
+    "rattle_sqlite": {
+      "description": "A read-only reader for the SQLite 3 file format: header, table and index b-trees, overflow chains, records with every serial type, sqlite_schema, CREATE TABLE columns, affinities and defaults, the freelist, and a structural check. Rows come back as SELECT rowid, * returns them. Refuses UTF-16, un-checkpointed WAL frames and WITHOUT ROWID tables.",
+      "tags": [
+        "database",
+        "parsing",
+        "sqlite"
+      ],
+      "proof": "#![total] #![never_panics]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-sqlite",
+      "tests": "300 generated databases (157,117 rows, 138,248 index entries, page sizes 512-65536) vs Python sqlite3; 5,000 fuzzed files, no crash or hang",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Totality and panic-freedom are proved; reading correctly is tested, not proved. Every walk marks pages so cycles are errors, a bound by construction rather than a stated theorem. No WAL replay, no UTF-16, no expression defaults."
+    },
+    "rattle_args": {
+      "description": "Command-line parsing that behaves like Python's argparse (CPython 3.12): positionals, options, abbreviations, every nargs, store/append/count/version actions, nested subcommands, and argparse's exact help, usage and error text with its exit codes (0 for help, 2 for errors). Pure: parse() returns the values or what to print.",
+      "tags": [
+        "parsing",
+        "cli",
+        "text"
+      ],
+      "proof": "#![total] #![never_panics]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-args",
+      "tests": "54,800 generated argument lists over three parser trees, at eight terminal widths, vs CPython 3.12.3's argparse: exit status, stdout, stderr and namespace identical",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Totality and panic-freedom are proved; matching argparse is tested, not proved. No mutually exclusive or argument groups, parents, fromfile, subparser aliases, REMAINDER or custom types. textwrap's \\w is approximate outside ASCII."
+    },
+    "rattle_process": {
+      "description": "Starting programs from plain Rattle: posix_spawn with argv, env and working directory, pipes for stdin/stdout/stderr, new sessions and process groups, signals to a child or its whole group, and waiting with deadlines. PATH search and error choice match CPython's subprocess; output capture keeps a bounded head or tail.",
+      "tags": [
+        "process",
+        "system"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-process",
+      "tests": "84,981 differential cases vs CPython (os.get_exec_path, os.W*, subprocess env and returncode) and 11 live scenarios beside subprocess.Popen",
+      "deps": [
+        "std",
+        "libc"
+      ],
+      "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
     },
     "rattle_dataframe": {
       "description": "Typed DataFrame<T> and nullable columnar RecordBatch library with CSV, JSON Lines, Arrow IPC and Parquet I/O, lazy queries, joins, time windows and grouped statistics.",
       "tags": [
-        "dataframe",
-        "csv",
-        "parquet",
-        "arrow"
+        "parsing",
+        "serialisation",
+        "storage"
       ],
-      "proof": "partial",
       "licence": "Apache-2.0",
       "repo": "alexvresearch/rattle-dataframe",
       "tests": "81 native test programs, 83 API/guide examples, PyArrow interop",
       "deps": [
         "std"
       ],
-      "caveats": "AnTT proves row access, select/filter_map/try_select, filter, left_join, partition_by_key, generic group_sum, rolling window positioning and Arrow/Parquet/LZ4 cursor reads. Codecs, lazy execution, specialized group_sum_i64 and examples run with --unproved."
+      "caveats": "Not total: no crate mark. Every library source file is #![dialect(Rust)]. The library does IO: scans open files by path for reading (src/scan/files.rt), and the codecs read and write through caller-supplied Read, Seek and Write values. AnTT proves functional contracts for row access, select/filter_map/try_select, filter, left_join, partition_by_key, generic group_sum, rolling window positioning and Arrow/Parquet/LZ4 cursor reads. Codecs, lazy execution and the specialized group_sum_i64 are in the same default-proved target but have no functional contracts; they are tested. The examples and test programs are compiled with --unproved."
     },
     "rattle_parallel": {
       "description": "Rayon-style data-parallel collections on a reusable CPU worker pool with ordered filter/map pipelines, reductions, scans, search, nested joins and stable sorting.",
       "tags": [
         "parallel",
-        "collections",
-        "sorting"
+        "collections"
       ],
-      "proof": "partial",
       "licence": "Apache-2.0",
       "repo": "alexvresearch/rattle-parallel",
       "tests": "runtime suites vs sequential references + Rayon benchmarks",
       "deps": [
         "std"
       ],
-      "caveats": "AnTT proves layout (bounds, search_stop, reverse_index) and gather (flatten, flatten_into). The public parallel target uses proved = False."
+      "caveats": "Not total. The public library crate is #![dialect(Rust)] and its target uses proved = False, so its behaviour is tested, not proved. AnTT proves the layout (bounds, search_stop, reverse_index; plain Rattle) and gather (flatten, flatten_into; also Rust dialect) sub-crates it calls. It depends on @rattle//compiler/pool, which is internal to the Rattle compiler, so consumers need a full upstream Rattle checkout, not only the toolchain image. The library does no file or network IO; only the benchmarks read arguments."
     },
     "rattle_machine_learning": {
       "description": "Classical machine learning with scikit-learn-style workflows: preprocessing, mixed columns, linear and ridge regression, k-NN, trees, random forests, k-means, cross-validation and model persistence.",
       "tags": [
-        "ml",
-        "statistics",
-        "data"
+        "machine-learning",
+        "statistics"
       ],
-      "proof": "partial",
       "licence": "Apache-2.0",
       "repo": "alexvresearch/rattle-machine-learning",
       "tests": "runtime suites + numerical comparisons against scikit-learn 1.8.0",
       "deps": [
         "std"
       ],
-      "caveats": "AnTT checks 23 postconditions in the #![total] holdout sub-crate (train_index, fold_bounds, fold_for_row). The public learning target uses proved = False."
+      "caveats": "Not total. The public library crate is #![dialect(Rust)] and its target uses proved = False, so its behaviour is tested, not proved. AnTT checks 23 postconditions in the #![total] holdout sub-crate (train_index, fold_bounds, fold_for_row). The library does no IO: models save to and load from bytes the caller holds. Only sample programs (integrations/train.rt, examples/forest.rt) use files, and only the benchmarks read arguments."
     }
   }
 }
