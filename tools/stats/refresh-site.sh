@@ -4,7 +4,8 @@
 #   tools/stats/refresh-site.sh [registry checkout] [--no-deploy] [--check]
 #
 #   1. ingest new hosting-log entries into ~/.local/share/rattle-registry/stats.db
-#   2. make sure the build droplet's current public addresses are excluded
+#   2. (gone: the droplet's addresses are no longer excluded after the
+#      2026-12-22T12:30Z cut-over; see tools/stats/README.md)
 #   3. refresh GitHub stars and last release (read-only API calls)
 #   4. update the checkout to origin/main (fast-forward only; refuses a dirty tree)
 #   5. write an IP-free copy of the database (stats.py export-site)
@@ -15,6 +16,11 @@
 # --no-deploy stops after 6 and leaves the site in $OUT (printed). --check
 # compares the rendered pages with the database (tools/stats/check_render.py).
 # The raw database, with addresses, never leaves this machine.
+#
+# Everything this does is registry work, so none of it may be counted as a
+# download: the droplet build resolves through .bazelrc (raw GitHub, never
+# rattle.onle.gs), and the one check against the site uses the reserved host
+# rattle-registry-261221.web.app and the rattle-registry-deploy/1 user agent.
 #
 # Environment: STATS_DB, OUT (where the rendered site lands), DROPLET (default
 # root@ubuntu-c-16-nyc1), DROPLET_DIR (default /root/site-refresh, removed
@@ -43,7 +49,8 @@ DROPLET="${DROPLET:-root@ubuntu-c-16-nyc1}"
 DROPLET_DIR="${DROPLET_DIR:-/root/site-refresh}"
 RATTLE_SRC="${RATTLE_SRC:-/root/rattle-src/rattle}"
 OUTPUT_BASE="${OUTPUT_BASE:-/root/.cache/bazel/site-refresh}"
-UA="rattle-registry-stats/1"
+UA="rattle-registry-deploy/1"
+CHECK_HOST="rattle-registry-261221.web.app"
 # Use the stats tool from the checkout when it has one, else the installed copy.
 STATS_PY="$CHECKOUT/tools/stats/stats.py"
 [ -f "$STATS_PY" ] || STATS_PY="$HOME/.local/share/rattle-registry/bin/stats.py"
@@ -52,17 +59,6 @@ remote() { timeout 1800 tailscale ssh "$DROPLET" -- "$@"; }
 
 echo "== 1. ingest"
 stats ingest
-
-echo "== 2. droplet addresses"
-ips=$(remote "curl -s -4 --max-time 10 -A $UA https://ifconfig.me/ip; echo; curl -s -6 --max-time 10 -A $UA https://ifconfig.me/ip; echo" || true)
-ips=$(printf '%s\n' "$ips" | grep -E '^[0-9a-fA-F:.]+$' || true)
-if [ -n "$ips" ]; then
-  # shellcheck disable=SC2086
-  stats exclude own-ip --label "build droplet" --ip $ips >/dev/null
-  echo "  $(printf '%s\n' "$ips" | wc -l) address(es) excluded (not printed)"
-else
-  echo "  warning: could not read the droplet's addresses; keeping the stored ones" >&2
-fi
 
 echo "== 3. GitHub facts"
 stats meta --root "$CHECKOUT" || echo "  warning: meta refresh failed; keeping the stored values" >&2
@@ -118,6 +114,6 @@ fi
 
 echo "== 7. deploy"
 (cd "$CHECKOUT" && tools/deploy.sh "$OUT")
-code=$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" https://rattle.onle.gs/bazel_registry.json)
-echo "  https://rattle.onle.gs/bazel_registry.json: HTTP $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" "https://$CHECK_HOST/bazel_registry.json")
+echo "  https://$CHECK_HOST/bazel_registry.json: HTTP $code"
 [ "$code" = 200 ]

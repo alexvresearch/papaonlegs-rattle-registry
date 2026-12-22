@@ -62,6 +62,16 @@ curl -sS -H "Authorization: Bearer $(gcloud auth print-access-token)" \
 serving. `rattle-registry-261221.web.app` keeps working either way, so the
 registry is never unreachable while DNS propagates.
 
+**`rattle-registry-261221.web.app` is reserved for the registry's own work.**
+The download stats exclude every request to it (`tools/stats/README.md`), so
+use it, never `rattle.onle.gs`, for the registry's own test and consumer
+builds (`--registry=https://rattle-registry-261221.web.app`; Bazel's user agent
+cannot be set) and for checks after a deploy (`curl -A rattle-registry-deploy/1
+https://rattle-registry-261221.web.app/...`, or `rattle-registry-ops/1` for a
+manual or agent check). Real consumers are pointed at `https://rattle.onle.gs`
+only. The repository's own `.bazelrc` resolves through raw.githubusercontent.com
+and must stay that way.
+
 **When the domain changes, two things must change with it:** the
 `--registry=` line in `site/templates/index.html` and `REGISTRY=` at the top of
 `site/install.sh`. Nothing else hardcodes the host.

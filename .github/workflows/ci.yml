@@ -31,10 +31,14 @@ permissions:
 # API for the asset's sha256 instead of downloading it again. Before this,
 # every run fetched every artifact from GitHub on every push.
 #
-# CI never fetches from https://rattle.onle.gs, so it cannot appear in the
-# download stats (tools/stats), which count requests to that host. Its curl
-# still says who it is (rattle-registry-ci/1), and tools/stats also excludes
-# GitHub Actions' published address ranges, in case a step ever does.
+# CI never fetches from https://rattle.onle.gs or rattle-registry-261221.web.app
+# (artifacts and their digests come from GitHub, upstream archives from
+# github.com, the allowlist check from BCR), so it cannot appear in the download
+# stats (tools/stats). Every curl here still says who it is
+# (rattle-registry-ci/1): tools/stats excludes that user agent, and since the
+# 2026-12-22 cut-over it no longer excludes GitHub Actions' address ranges,
+# because other people's projects on Actions are real consumers. A step that
+# ever needs our host must use the web.app host and that user agent.
 
 jobs:
   validate:
@@ -174,7 +178,7 @@ jobs:
           set -eu
           fail=0
           for m in $(jq -r '.bcr_modules[]' security/allowlist.json); do
-            if curl -fsS -o /dev/null "https://bcr.bazel.build/modules/$m/metadata.json"; then
+            if curl -fsS -A rattle-registry-ci/1 -o /dev/null "https://bcr.bazel.build/modules/$m/metadata.json"; then
               echo "  ok   $m is in the BCR"
             else
               echo "  FAIL $m is not in the BCR"

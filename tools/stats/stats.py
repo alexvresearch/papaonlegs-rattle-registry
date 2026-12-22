@@ -6,7 +6,8 @@
     python3 tools/stats/stats.py exclude list
     python3 tools/stats/stats.py exclude add --cidr 192.0.2.0/24 --reason "..."
     python3 tools/stats/stats.py exclude add --ua 'my-bot/*' --reason "..."
-    python3 tools/stats/stats.py exclude own-ip --label "build droplet" [--ip ADDR]
+    python3 tools/stats/stats.py exclude add --host example.web.app --after 2027-01-01T00:00:00Z
+    python3 tools/stats/stats.py exclude own-ip --label "build droplet" [--ip ADDR]   # before the cut-over only
     python3 tools/stats/stats.py reclassify             # re-apply the exclusions
     python3 tools/stats/stats.py export-site OUT.db     # IP-free copy for rendering
     python3 tools/stats/stats.py meta --root .          # GitHub stars, last release
@@ -23,6 +24,15 @@ ingesting twice changes nothing. Rows that are our own traffic are never
 deleted: they get an `excluded_reason`, which is recomputed from the
 `exclusions` table on every ingest (and by `reclassify`), so changing a rule
 changes the counts the next time the site is rendered.
+
+What is excluded is the registry's own work, judged by what a request is, not
+by which machine sent it: a `rattle-registry-*` user agent, Google's
+`Google-Firebase` verification, or any request to the registry's reserved host
+`rattle-registry-261221.web.app`. Rules can be bounded in time
+(`valid_after` <= ts < `valid_before`). Before CUTOVER every request from the
+build droplet, this box or a GitHub Actions runner was registry work, so those
+address rules are bounded to before it; after it those machines count like
+anyone else (the council builds there and resolves through rattle.onle.gs).
 
 Raw client IPs stay in this one file. `export-site` writes a copy without them
 for the renderer, `--retain-ip-days` nulls old ones (keeping the country), and
@@ -57,12 +67,22 @@ from countries import COUNTRIES  # noqa: E402
 PROJECT = "rattle-registry-261221"
 LOG_NAME = f"projects/{PROJECT}/logs/firebasehosting.googleapis.com%2Fwebrequests"
 LOGGING_API = "https://logging.googleapis.com/v2/entries:list"
-GITHUB_META = "https://api.github.com/meta"
 
 # Every request our own tooling makes carries a user agent starting with this,
 # and a built-in exclusion matches it. See README.md for which tool sends which.
 UA_PREFIX = "rattle-registry-"
 USER_AGENT = "rattle-registry-stats/1"
+
+# Reserved for the registry's own test and consumer builds, which use it as
+# their --registry URL (Bazel's user agent cannot be set). Real consumers are
+# told to use https://rattle.onle.gs. Every request to this host is ours.
+REGISTRY_HOST = "rattle-registry-261221.web.app"
+
+# Before this instant every request from the build droplet, this box or a
+# GitHub Actions runner was the registry's own work (agent test builds and
+# probes); the council did not use rattle.onle.gs yet. It switched in council
+# PR #17, merged about now. The address rules are bounded to before it.
+CUTOVER = "2026-12-22T12:30:00.000000Z"
 
 DEFAULT_DB = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "rattle-registry" / "stats.db"
 DEFAULT_RETAIN_IP_DAYS = 365
@@ -109,6 +129,8 @@ CREATE TABLE IF NOT EXISTS exclusions (
     source TEXT NOT NULL,
     added TEXT NOT NULL,
     last_seen TEXT,
+    valid_after TEXT,
+    valid_before TEXT,
     UNIQUE (kind, pattern)
 );
 CREATE TABLE IF NOT EXISTS ingest_state (
@@ -131,12 +153,18 @@ CREATE VIEW IF NOT EXISTS downloads AS
     WHERE kind = 'source' AND method = 'GET' AND status = 200 AND excluded_reason IS NULL;
 """
 
-# The rules that need no lookup. Our own tools' user agents, and Google's own
-# requests to the domain-verification path.
+# The rules that need no lookup, for all time: our own tools' user agents,
+# Google's own requests to the domain-verification path, and the host reserved
+# for the registry's own builds and tests.
 BUILTIN_EXCLUSIONS = [
     ("ua", "Google-Firebase*", "Google's Firebase Hosting verification requests"),
-    ("ua", UA_PREFIX + "*", "the registry's own tooling (CI, stats, deploy checks)"),
+    ("ua", UA_PREFIX + "*", "the registry's own tooling (CI, deploy and refresh checks, ops)"),
+    ("host", REGISTRY_HOST, "the registry's own host (its own builds and tests)"),
 ]
+
+# Address rules (own machines, GitHub Actions ranges) only ever describe the
+# time before the cut-over.
+ADDRESS_SOURCES = ("own-ip", "github-actions")
 
 
 # ---- time ----------------------------------------------------------------------
@@ -187,15 +215,38 @@ def connect(path: Path) -> sqlite3.Connection:
     db.execute("PRAGMA journal_mode=DELETE")
     db.execute("PRAGMA secure_delete=ON")
     db.executescript(SCHEMA)
+    migrate(db)
     today = utcnow().date().isoformat()
     for kind, pattern, reason in BUILTIN_EXCLUSIONS:
         db.execute(
             "INSERT OR IGNORE INTO exclusions (kind, pattern, reason, source, added) VALUES (?, ?, ?, 'builtin', ?)",
             (kind, pattern, reason, today),
         )
+        db.execute("UPDATE exclusions SET reason = ? WHERE kind = ? AND pattern = ? AND source = 'builtin'",
+                   (reason, kind, pattern))
     db.executemany("INSERT OR REPLACE INTO countries (code, name) VALUES (?, ?)", sorted(COUNTRIES.items()))
     db.commit()
     return db
+
+
+def migrate(db: sqlite3.Connection) -> None:
+    """Bring an older database up to the current schema. Idempotent.
+
+    Adds `valid_after`/`valid_before` to `exclusions`. The first time they are
+    added, the address rules already stored (own machines, GitHub Actions
+    ranges) are bounded to before CUTOVER: those were made when every request
+    from those addresses was ours, which stopped being true then."""
+    cols = {r[1] for r in db.execute("PRAGMA table_info(exclusions)")}
+    if "valid_before" in cols and "valid_after" in cols:
+        return
+    for col in ("valid_after", "valid_before"):
+        if col not in cols:
+            db.execute(f"ALTER TABLE exclusions ADD COLUMN {col} TEXT")
+    db.execute(
+        f"UPDATE exclusions SET valid_before = ? WHERE source IN ({', '.join('?' * len(ADDRESS_SOURCES))}) "
+        "AND valid_before IS NULL",
+        (CUTOVER, *ADDRESS_SOURCES),
+    )
 
 
 def state_get(db: sqlite3.Connection, key: str) -> str | None:
@@ -289,23 +340,36 @@ def store(db: sqlite3.Connection, entries: list[dict]) -> int:
 
 # ---- exclusions -----------------------------------------------------------------
 
+def in_window(ts: str | None, after: str | None, before: str | None) -> bool:
+    """valid_after <= ts < valid_before, either bound absent meaning open.
+    Timestamps are format_ts strings, so string order is time order."""
+    if ts is None:
+        return after is None and before is None
+    return (after is None or ts >= after) and (before is None or ts < before)
+
+
 class Rules:
     """The exclusions table, compiled for lookup.
 
-    User-agent globs are tried first, then CIDRs. Among several matching rules
-    the lowest id wins, so a hand-added rule (added early) names the reason
-    before a GitHub range does. CIDRs are looked up by prefix length, one dict
-    per length, so thousands of GitHub ranges cost a few dict probes per IP.
+    User-agent globs are tried first, then hostnames, then CIDRs; a rule
+    applies only to requests inside its time window. Among several matching
+    rules of one kind the lowest id wins, so a hand-added rule (added early)
+    names the reason before a GitHub range does. CIDRs are looked up by prefix
+    length, one dict per length, so thousands of GitHub ranges cost a few dict
+    probes per IP.
     """
 
     def __init__(self, db: sqlite3.Connection):
-        self.ua: list[tuple[int, str, str]] = []
-        self.nets: dict[tuple[int, int], dict[int, tuple[int, str]]] = {}
-        for rid, kind, pattern, reason in db.execute(
-            "SELECT id, kind, pattern, reason FROM exclusions ORDER BY id"
+        self.ua: list[tuple[int, str, str, str | None, str | None]] = []
+        self.host: list[tuple[int, str, str, str | None, str | None]] = []
+        self.nets: dict[tuple[int, int], dict[int, list[tuple[int, str, str | None, str | None]]]] = {}
+        for rid, kind, pattern, reason, after, before in db.execute(
+            "SELECT id, kind, pattern, reason, valid_after, valid_before FROM exclusions ORDER BY id"
         ):
             if kind == "ua":
-                self.ua.append((rid, pattern, reason))
+                self.ua.append((rid, pattern, reason, after, before))
+            elif kind == "host":
+                self.host.append((rid, pattern.lower(), reason, after, before))
             elif kind == "cidr":
                 try:
                     net = ipaddress.ip_network(pattern, strict=False)
@@ -313,17 +377,17 @@ class Rules:
                     continue
                 key = (net.version, net.prefixlen)
                 table = self.nets.setdefault(key, {})
-                at = int(net.network_address)
-                if at not in table or table[at][0] > rid:
-                    table[at] = (rid, reason)
-        self._cache: dict[str, tuple[int, str] | None] = {}
+                table.setdefault(int(net.network_address), []).append((rid, reason, after, before))
+        self._cache: dict[str, list[tuple[int, str, str | None, str | None]]] = {}
 
-    def ip_rule(self, ip: str | None) -> tuple[int, str] | None:
+    def ip_rules(self, ip: str | None) -> list[tuple[int, str, str | None, str | None]]:
+        """Every CIDR rule whose network holds `ip`, lowest id first, whatever
+        its time window."""
         if not ip:
-            return None
+            return []
         if ip in self._cache:
             return self._cache[ip]
-        found: tuple[int, str] | None = None
+        found: list[tuple[int, str, str | None, str | None]] = []
         try:
             addr = ipaddress.ip_address(ip)
         except ValueError:
@@ -340,18 +404,24 @@ class Rules:
                 masked = value >> (bits - plen) << (bits - plen) if plen < bits else value
                 if plen == 0:
                     masked = 0
-                hit = table.get(masked)
-                if hit is not None and (found is None or hit[0] < found[0]):
-                    found = hit
+                found.extend(table.get(masked, ()))
+        found.sort()
         self._cache[ip] = found
         return found
 
-    def reason(self, ua: str | None, ip: str | None) -> str | None:
-        for _rid, pattern, reason in self.ua:
-            if ua is not None and fnmatch.fnmatchcase(ua, pattern):
+    def reason(self, ua: str | None, ip: str | None, ts: str | None = None,
+               host: str | None = None) -> str | None:
+        for _rid, pattern, reason, after, before in self.ua:
+            if ua is not None and fnmatch.fnmatchcase(ua, pattern) and in_window(ts, after, before):
                 return reason
-        hit = self.ip_rule(ip)
-        return hit[1] if hit else None
+        h = host.lower() if host else None
+        for _rid, pattern, reason, after, before in self.host:
+            if h is not None and fnmatch.fnmatchcase(h, pattern) and in_window(ts, after, before):
+                return reason
+        for _rid, reason, after, before in self.ip_rules(ip):
+            if in_window(ts, after, before):
+                return reason
+        return None
 
 
 def reclassify(db: sqlite3.Connection) -> dict[str, int]:
@@ -363,10 +433,10 @@ def reclassify(db: sqlite3.Connection) -> dict[str, int]:
     """
     rules = Rules(db)
     updates = []
-    for insert_id, ua, ip, current in db.execute(
-        "SELECT insert_id, ua, ip, excluded_reason FROM requests"
+    for insert_id, ts, host, ua, ip, current in db.execute(
+        "SELECT insert_id, ts, host, ua, ip, excluded_reason FROM requests"
     ):
-        reason = rules.reason(ua, ip)
+        reason = rules.reason(ua, ip, ts, host)
         if ip is None and reason is None:
             reason = current
         if reason != current:
@@ -380,13 +450,22 @@ def reclassify(db: sqlite3.Connection) -> dict[str, int]:
     return counts
 
 
-def add_exclusion(db: sqlite3.Connection, kind: str, pattern: str, reason: str, source: str) -> bool:
+def add_exclusion(db: sqlite3.Connection, kind: str, pattern: str, reason: str, source: str,
+                  *, valid_after: str | None = None, valid_before: str | None = None) -> bool:
+    """Add a rule. An existing rule for the same (kind, pattern) keeps its
+    reason and window; only its last_seen moves."""
     if kind == "cidr":
         pattern = str(ipaddress.ip_network(pattern, strict=False))
+    elif kind == "host":
+        pattern = pattern.lower()
+    elif kind != "ua":
+        raise ValueError(f"unknown exclusion kind {kind!r}")
+    bounds = [format_ts(parse_ts(b)) if b else None for b in (valid_after, valid_before)]
     today = utcnow().date().isoformat()
     cur = db.execute(
-        "INSERT OR IGNORE INTO exclusions (kind, pattern, reason, source, added, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
-        (kind, pattern, reason, source, today, today),
+        "INSERT OR IGNORE INTO exclusions (kind, pattern, reason, source, added, last_seen, valid_after, valid_before) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (kind, pattern, reason, source, today, today, *bounds),
     )
     if cur.rowcount == 0:
         db.execute("UPDATE exclusions SET last_seen = ? WHERE kind = ? AND pattern = ?", (today, kind, pattern))
@@ -395,18 +474,23 @@ def add_exclusion(db: sqlite3.Connection, kind: str, pattern: str, reason: str, 
 
 
 def own_ip_exclusion(db: sqlite3.Connection, ip: str, label: str) -> bool:
+    """One of our machines' addresses, excluded before CUTOVER only: until
+    then everything it sent was registry work; after it, it counts like anyone
+    (registry work from it is caught by user agent or by REGISTRY_HOST)."""
     addr = ipaddress.ip_address(ip)
     plen = 32 if addr.version == 4 else 128
-    return add_exclusion(db, "cidr", f"{addr}/{plen}", f"own machine: {label}", "own-ip")
+    return add_exclusion(db, "cidr", f"{addr}/{plen}", f"own machine: {label}", "own-ip",
+                         valid_before=CUTOVER)
 
 
 def apply_github_meta(db: sqlite3.Connection, meta: dict) -> int:
-    """Add GitHub Actions' published ranges. Ranges GitHub later drops are kept
-    (with their last_seen date): a request made from one while it was a runner
-    was still a runner."""
+    """Add GitHub Actions' published ranges, before CUTOVER only: after it
+    other people's projects on Actions are real consumers, and our CI is
+    known by its user agent (rattle-registry-ci/1). Ranges GitHub later drops
+    are kept (with their last_seen date)."""
     added = 0
     for cidr in meta.get("actions", []):
-        if add_exclusion(db, "cidr", cidr, "GitHub Actions runner", "github-actions"):
+        if add_exclusion(db, "cidr", cidr, "GitHub Actions runner", "github-actions", valid_before=CUTOVER):
             added += 1
     return added
 
@@ -531,20 +615,10 @@ def cmd_ingest(args) -> int:
             if rt:
                 latest = max(latest, parse_ts(rt))
         cursor_to = latest
-    meta = None
-    if not args.no_github_meta and not args.from_file:
-        try:
-            meta = http_json(GITHUB_META)
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            print(f"warning: could not refresh GitHub Actions ranges ({e}); keeping the stored ones", file=sys.stderr)
-    own: list[str] = []
-    if not args.no_detect_own_ip and not args.from_file:
-        last = state_get(db, "own_ip_checked")
-        if last is None or parse_ts(last) < now - dt.timedelta(hours=23):
-            own = detect_own_ips()
-            state_set(db, "own_ip_checked", format_ts(now))
-    result = ingest(db, entries, now=now, retain_ip_days=args.retain_ip_days, github_meta=meta,
-                    own_ips=own, own_label="stats host (this box)", cursor_to=cursor_to)
+    # No GitHub Actions ranges or own addresses are looked up any more: those
+    # rules end at CUTOVER, and the ones stored cover the time before it.
+    result = ingest(db, entries, now=now, retain_ip_days=args.retain_ip_days, github_meta=None,
+                    own_ips=[], own_label="", cursor_to=cursor_to)
     total = sum(result["by_reason"].values())
     excluded = total - result["by_reason"].get("", 0)
     print(f"read {len(entries)} entries, {result['new']} new; {total} stored, {excluded} excluded as our own"
@@ -564,11 +638,13 @@ def cmd_reclassify(args) -> int:
 def cmd_exclude(args) -> int:
     db = connect(args.db)
     if args.action == "add":
-        if bool(args.cidr) == bool(args.ua):
-            print("error: give exactly one of --cidr or --ua", file=sys.stderr)
+        given = [(k, v) for k, v in (("cidr", args.cidr), ("ua", args.ua), ("host", args.host)) if v]
+        if len(given) != 1:
+            print("error: give exactly one of --cidr, --ua or --host", file=sys.stderr)
             return 2
-        kind, pattern = ("cidr", args.cidr) if args.cidr else ("ua", args.ua)
-        add_exclusion(db, kind, pattern, args.reason, "manual")
+        kind, pattern = given[0]
+        add_exclusion(db, kind, pattern, args.reason, "manual",
+                      valid_after=args.after, valid_before=args.before)
     elif args.action == "own-ip":
         ips = args.ip or detect_own_ips()
         if not ips:
@@ -578,7 +654,7 @@ def cmd_exclude(args) -> int:
             own_ip_exclusion(db, ip, args.label)
         print(f"added {len(ips)} address(es) for {args.label}")
     elif args.action == "list":
-        q = "SELECT id, kind, pattern, reason, source, added, last_seen FROM exclusions"
+        q = "SELECT id, kind, pattern, reason, source, added, last_seen, valid_after, valid_before FROM exclusions"
         if not args.all:
             q += " WHERE source != 'github-actions'"
         for row in db.execute(q + " ORDER BY id"):
@@ -733,17 +809,19 @@ def main(argv: list[str] | None = None) -> int:
                    help="null client IPs older than this many days, keeping the country (default 365)")
     i.add_argument("--since", help="read from this RFC 3339 time instead of the stored cursor")
     i.add_argument("--from-file", nargs="+", help="ingest recorded entries:list responses instead of the API")
-    i.add_argument("--no-github-meta", action="store_true", help="do not refresh GitHub Actions ranges")
-    i.add_argument("--no-detect-own-ip", action="store_true", help="do not look up this box's public IP")
     i.set_defaults(fn=cmd_ingest)
 
     r = sub.add_parser("reclassify", help="re-apply the exclusions to every stored request")
     r.set_defaults(fn=cmd_reclassify)
 
     e = sub.add_parser("exclude", help="list or add exclusion rules")
-    e.add_argument("action", choices=["add", "list", "own-ip"])
+    e.add_argument("action", choices=["add", "list", "own-ip"],
+                   help="own-ip adds a machine's addresses for before the cut-over only")
     e.add_argument("--cidr")
     e.add_argument("--ua", help="a glob matched against the whole user agent, e.g. 'curl/*'")
+    e.add_argument("--host", help="a hostname (glob, case-insensitive) every request to which is ours")
+    e.add_argument("--after", help="the rule applies from this RFC 3339 UTC time (inclusive)")
+    e.add_argument("--before", help="the rule applies until this RFC 3339 UTC time (exclusive)")
     e.add_argument("--reason", default="added by hand")
     e.add_argument("--label", default="this box")
     e.add_argument("--ip", nargs="*")

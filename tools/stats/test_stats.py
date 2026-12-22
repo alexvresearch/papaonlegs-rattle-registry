@@ -337,5 +337,205 @@ class Summary(Base):
         self.assertEqual(a["top_country"], "GB", "GB and US tie at 2; GB sorts first")
 
 
+BEFORE = "2026-12-22T12:29:59Z"
+AFTER = "2026-12-22T12:30:00Z"   # the cut-over itself counts as after
+COUNCIL_UA = "Bazel/release 9.4.0"
+
+
+class RegistryWorkOnly(Base):
+    """Exclusion is by what a request is (our user agents, our reserved host,
+    Google's verification), not by where it came from; the address rules
+    only describe the time before the cut-over."""
+
+    def test_ua_rules_at_any_time(self):
+        es = []
+        for i, ua in enumerate(["rattle-registry-ci/1", "rattle-registry-deploy/1", "rattle-registry-ops/1",
+                                "rattle-registry-stats/1", "Google-Firebase"]):
+            es.append(entry(10 + i, "/modules/a/1/source.json", ua=ua, ts=BEFORE))
+            es.append(entry(20 + i, "/modules/a/1/source.json", ua=ua, ts="2027-03-01T00:00:00Z"))
+        es.append(entry(30, "/modules/a/1/source.json", ua="curl/8.5.0", ts="2027-03-01T00:00:00Z"))
+        self.run_ingest(es)
+        r = self.reasons()
+        for i in range(5):
+            self.assertIsNotNone(r[f"t-{10 + i}"])
+            self.assertIsNotNone(r[f"t-{20 + i}"])
+        self.assertIn("own tooling", r["t-12"], "rattle-registry-ops/1 is ours")
+        self.assertIsNone(r["t-30"])
+        self.assertEqual(stats.summarise(self.db)["modules"]["a"]["total"], 1)
+
+    def test_registry_host_excluded_whoever_asks(self):
+        self.run_ingest([
+            entry(1, "/modules/a/1/source.json", host=stats.REGISTRY_HOST, ip="198.51.100.40", ts=AFTER),
+            entry(2, "/modules/a/1/source.json", host="Rattle-Registry-261221.WEB.APP", ip="198.51.100.41",
+                  ts="2027-02-01T00:00:00Z"),
+            entry(3, "/modules/a/1/source.json", host=stats.REGISTRY_HOST, ts=BEFORE),
+            entry(4, "/modules/a/1/source.json", host="rattle.onle.gs", ip="198.51.100.40", ts=AFTER),
+        ])
+        r = self.reasons()
+        for k in ("t-1", "t-2", "t-3"):
+            self.assertIn("own host", r[k], k)
+        self.assertIsNone(r["t-4"], "the same client on rattle.onle.gs is a consumer")
+
+    def test_host_taken_from_url_when_payload_has_none(self):
+        e = entry(1, "/modules/a/1/source.json", host=stats.REGISTRY_HOST, ts=AFTER)
+        del e["jsonPayload"]["hostname"]
+        self.run_ingest([e])
+        self.assertIn("own host", self.reasons()["t-1"])
+
+    def test_own_ip_rule_is_time_bounded(self):
+        stats.own_ip_exclusion(self.db, DROPLET, "build droplet")
+        self.run_ingest([
+            entry(1, "/modules/a/1/source.json", ip=DROPLET, ts="2026-12-22T08:51:00Z"),
+            entry(2, "/modules/a/1/source.json", ip=DROPLET, ts=BEFORE),
+            entry(3, "/modules/a/1/source.json", ip=DROPLET, ts=AFTER),
+            entry(4, "/modules/a/1/source.json", ip=DROPLET, ts="2026-12-23T09:00:00Z"),
+        ])
+        r = self.reasons()
+        self.assertEqual(r["t-1"], "own machine: build droplet")
+        self.assertEqual(r["t-2"], "own machine: build droplet")
+        self.assertIsNone(r["t-3"], "from the cut-over on, the droplet counts like anyone")
+        self.assertIsNone(r["t-4"])
+        row = self.db.execute("SELECT valid_after, valid_before FROM exclusions WHERE source = 'own-ip'").fetchone()
+        self.assertEqual(row, (None, stats.CUTOVER))
+
+    def test_council_build_after_cut_over_counts(self):
+        """The council's build on the droplet, resolving through rattle.onle.gs
+        after the cut-over, from an address that used to be excluded: its
+        source.json fetch is a download; the same build before it was not."""
+        stats.own_ip_exclusion(self.db, DROPLET, "build droplet")
+        stats.own_ip_exclusion(self.db, "2001:db8:d::1", "stats host (this box)")
+        council = [
+            entry(1, "/bazel_registry.json", ip=DROPLET, ua=COUNCIL_UA, ts="2026-12-22T12:31:00Z", country="US"),
+            entry(2, "/modules/rattle_crypto/metadata.json", ip=DROPLET, ua=COUNCIL_UA, ts="2026-12-22T12:31:01Z"),
+            entry(3, "/modules/rattle_crypto/0.3.1/MODULE.bazel", ip=DROPLET, ua=COUNCIL_UA, ts="2026-12-22T12:31:02Z"),
+            entry(4, "/modules/rattle_crypto/0.3.1/source.json", ip=DROPLET, ua=COUNCIL_UA,
+                  ts="2026-12-22T12:31:03Z", country="US"),
+            entry(5, "/modules/rattle_mcp/0.2.1/source.json", ip="2001:db8:d::1", ua=COUNCIL_UA,
+                  ts="2026-12-22T13:00:00Z", country="GB"),
+            # The same build before the cut-over: an agent test build.
+            entry(6, "/modules/rattle_crypto/0.3.1/source.json", ip=DROPLET, ua=COUNCIL_UA, ts="2026-12-22T11:00:00Z"),
+            # A registry test build from the droplet after it, on the reserved host.
+            entry(7, "/modules/rattle_crypto/0.3.1/source.json", ip=DROPLET, ua=COUNCIL_UA,
+                  ts="2026-12-22T12:40:00Z", host=stats.REGISTRY_HOST),
+        ]
+        self.run_ingest(council, now=dt.datetime(2026, 12, 22, 14, 0, tzinfo=dt.timezone.utc))
+        r = self.reasons()
+        self.assertIsNone(r["t-4"])
+        self.assertIsNone(r["t-5"])
+        self.assertEqual(r["t-6"], "own machine: build droplet")
+        self.assertIn("own host", r["t-7"])
+        m = stats.summarise(self.db)["modules"]
+        self.assertEqual(m["rattle_crypto"]["versions"], {"0.3.1": 1})
+        self.assertEqual(m["rattle_mcp"]["total"], 1)
+
+    def test_github_actions_only_before_cut_over(self):
+        meta = {"actions": ["203.0.113.0/25"]}
+        self.run_ingest([
+            entry(1, "/modules/a/1/source.json", ip="203.0.113.5", ts=BEFORE),
+            entry(2, "/modules/a/1/source.json", ip="203.0.113.5", ts=AFTER),
+            entry(3, "/modules/a/1/source.json", ip="203.0.113.6", ts=AFTER, ua="rattle-registry-ci/1"),
+        ], github=meta)
+        r = self.reasons()
+        self.assertEqual(r["t-1"], "GitHub Actions runner")
+        self.assertIsNone(r["t-2"], "someone else's project on Actions is a consumer")
+        self.assertIn("own tooling", r["t-3"], "our CI is known by its user agent")
+
+    def test_manual_window_rule(self):
+        stats.add_exclusion(self.db, "cidr", "198.51.100.0/24", "a window", "manual",
+                            valid_after="2027-01-01T00:00:00Z", valid_before="2027-01-02T00:00:00Z")
+        self.run_ingest([
+            entry(1, "/modules/a/1/source.json", ts="2026-12-31T23:59:59Z"),
+            entry(2, "/modules/a/1/source.json", ts="2027-01-01T00:00:00Z"),
+            entry(3, "/modules/a/1/source.json", ts="2027-01-01T23:59:59.999Z"),
+            entry(4, "/modules/a/1/source.json", ts="2027-01-02T00:00:00Z"),
+        ])
+        r = self.reasons()
+        self.assertEqual([r[f"t-{i}"] for i in range(1, 5)], [None, "a window", "a window", None])
+
+    def test_overlapping_windows_pick_the_one_in_force(self):
+        stats.add_exclusion(self.db, "cidr", "198.51.100.0/24", "early", "manual", valid_before=AFTER)
+        stats.add_exclusion(self.db, "cidr", "198.51.100.7/32", "late", "manual", valid_after=AFTER)
+        self.run_ingest([
+            entry(1, "/modules/a/1/source.json", ip="198.51.100.7", ts=BEFORE),
+            entry(2, "/modules/a/1/source.json", ip="198.51.100.7", ts=AFTER),
+            entry(3, "/modules/a/1/source.json", ip="198.51.100.8", ts=AFTER),
+        ])
+        r = self.reasons()
+        self.assertEqual((r["t-1"], r["t-2"], r["t-3"]), ("early", "late", None))
+
+    def test_cli_exclude_add_host_and_window(self):
+        self.db.close()
+        rc = stats.main(["--db", str(self.path), "exclude", "add", "--host", "Example.WEB.app",
+                         "--after", "2027-01-01T00:00:00Z", "--reason", "x"])
+        self.assertEqual(rc, 0)
+        self.db = sqlite3.connect(str(self.path))
+        row = self.db.execute("SELECT kind, pattern, valid_after, valid_before FROM exclusions "
+                              "WHERE source = 'manual'").fetchone()
+        self.assertEqual(row, ("host", "example.web.app", "2027-01-01T00:00:00.000000Z", None))
+
+
+class Migration(unittest.TestCase):
+    """A database made by the previous version: no window columns, own-IP and
+    GitHub rules unbounded. Opening it bounds those to before the cut-over,
+    once, and the next ingest counts post-cut-over traffic from them."""
+
+    OLD_EXCLUSIONS = """CREATE TABLE exclusions (
+        id INTEGER PRIMARY KEY, kind TEXT NOT NULL, pattern TEXT NOT NULL, reason TEXT NOT NULL,
+        source TEXT NOT NULL, added TEXT NOT NULL, last_seen TEXT, UNIQUE (kind, pattern));"""
+
+    def test_old_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stats.db"
+            old = sqlite3.connect(str(path))
+            old.executescript(self.OLD_EXCLUSIONS)
+            old.executemany("INSERT INTO exclusions (kind, pattern, reason, source, added) VALUES (?, ?, ?, ?, ?)", [
+                ("ua", "Google-Firebase*", "old text", "builtin", "2026-12-22"),
+                ("ua", "rattle-registry-*", "old text", "builtin", "2026-12-22"),
+                ("cidr", "192.0.2.1/32", "own machine: build droplet", "own-ip", "2026-12-22"),
+                ("cidr", "203.0.113.0/25", "GitHub Actions runner", "github-actions", "2026-12-22"),
+                ("cidr", "198.51.100.99/32", "by hand", "manual", "2026-12-22"),
+            ])
+            old.commit()
+            old.close()
+            for _ in range(2):  # idempotent
+                db = stats.connect(path)
+                rows = {r[0]: r[1:] for r in db.execute(
+                    "SELECT pattern, valid_after, valid_before, reason FROM exclusions")}
+                self.assertEqual(rows["192.0.2.1/32"][:2], (None, stats.CUTOVER))
+                self.assertEqual(rows["203.0.113.0/25"][:2], (None, stats.CUTOVER))
+                self.assertEqual(rows["198.51.100.99/32"][:2], (None, None), "hand-added rules are left alone")
+                self.assertEqual(rows["rattle-registry-*"][:2], (None, None))
+                self.assertIn("ops", rows["rattle-registry-*"][2], "builtin reason text refreshed")
+                self.assertEqual(rows[stats.REGISTRY_HOST][:2], (None, None))
+                db.close()
+            # A hand-set window on an address rule survives later opens.
+            db = stats.connect(path)
+            db.execute("UPDATE exclusions SET valid_before = '2026-12-22T12:00:00.000000Z' WHERE pattern = '192.0.2.1/32'")
+            db.commit()
+            db.close()
+            db = stats.connect(path)
+            self.assertEqual(db.execute("SELECT valid_before FROM exclusions WHERE pattern = '192.0.2.1/32'").fetchone()[0],
+                             "2026-12-22T12:00:00.000000Z")
+            stats.ingest(db, [entry(1, "/modules/a/1/source.json", ip=DROPLET, ts="2026-12-22T11:00:00Z"),
+                              entry(2, "/modules/a/1/source.json", ip=DROPLET, ts=AFTER)],
+                         now=NOW, retain_ip_days=365, github_meta=None, own_ips=[], own_label="", cursor_to=None)
+            r = dict(db.execute("SELECT insert_id, excluded_reason FROM requests"))
+            self.assertEqual(r, {"t-1": "own machine: build droplet", "t-2": None})
+            db.close()
+
+
+class OwnBuildsAvoidTheConsumerHost(unittest.TestCase):
+    """Bazel's user agent cannot be set, so the registry's own Bazel builds
+    must not resolve through rattle.onle.gs (they would count as downloads)."""
+
+    def test_bazelrc(self):
+        rc = (HERE.parent.parent / ".bazelrc").read_text()
+        registries = [line.split("=", 1)[1].strip() for line in rc.splitlines()
+                      if line.strip().startswith("common --registry=") or " --registry=" in line]
+        self.assertTrue(registries)
+        for r in registries:
+            self.assertNotIn("rattle.onle.gs", r)
+
+
 if __name__ == "__main__":
     unittest.main()
