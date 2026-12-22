@@ -1,0 +1,74 @@
+# tools/scan — the malicious-code scan
+
+The rules, verdicts and capability diff of the registry's scan, as a
+`#![total]` Rattle crate (`registry_scan`). No IO: the shell is
+`tools/validate --scan` (`tools/validate/src/scan.rt`). What it checks, and what
+it does not, is in [SECURITY.md](../../SECURITY.md).
+
+```sh
+bazel run //tools/validate:validate -- . --artifacts <dir> --scan [--upstream <dir>]
+bazel run //tools/validate:validate -- . --fixture <module> <version> <prefix> <file.tar.gz> ... \
+    [--catalog <file>] [--allowlist <file>] [--upstream <dir>]
+python3 -I tools/scan/fetch_upstream.py . <dir>     # what --upstream reads
+```
+
+It reads every archive in memory: `rattle_gzip` decompresses, `rattle_tar`
+lists the members, and a second header walk here reads what `rattle_tar` does
+not expose (mode bits, link targets, PAX `linkpath`, GNU `K` records). If the
+two readers disagree about any member, that is itself a finding. Nothing is
+extracted to disk.
+
+## What is proved
+
+Every function in the crate is `#![total]`: it terminates and cannot panic,
+overflow or index out of range, on any input, including hostile archives. In
+addition these contracts are proved (`specs/Lib.antt` says what they mean):
+
+| Function | Contract |
+|---|---|
+| `verdict` | PASS (`true`) implies `specs.unallowed keys allow ≡ []`, and implies `specs.AllAllowed keys allow`: **every finding is allowlisted**. The second follows from the first by the lemma `all-allowed` in `proofs/VerdictLaws.antt`. The shell uses this function for each finding's line and for the overall result, and fails if the two disagree. |
+| `unallowed` | Returns exactly `specs.unallowed keys allow`, the findings no entry covers, in order. |
+| `allowed` | Returns exactly `specs.member key allow`. |
+| `new_caps` | The capability-diff rule: for each capability, the result has it **iff** the current version has it and the previous one did not. Each such capability becomes a `new-cap-*` finding. |
+| `stays_inside` | The rule on link targets: the result is `specs.stays_from 0 true kinds`, i.e. walking the path's segments from the archive root never climbs above it at any point (not only at the end). `resolves_inside` feeds it the segments of the link's directory and target. |
+| `no_up` | The rule on member names: the result is `specs.no_up_from true kinds`, i.e. no `..` segment. `contained` adds "not empty, not absolute". |
+
+## What is tested, not proved
+
+* **Every detection rule** — the byte-level comment strippers, the Starlark,
+  `.bazelrc`, AnTT and source matchers, the binary, blob, minified-line, size,
+  mode and text-trick checks, the header walk and the claim checks. Their
+  totality is proved; that they find what they should is tested:
+  * by the fixture corpus in `testdata/` — ten cases, at least one per rule
+    (a genrule that curls, a repository rule that downloads and executes,
+    `--action_env`/`--remote_cache`/foreign `--registry`, a Trojan Source
+    branch, a zero-width identifier, a Cyrillic homoglyph, a symlink and a hard
+    link escaping the prefix, `..` and absolute paths, setuid, a device node, an
+    executable non-script, content after the end of the archive, a corrupt
+    header, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
+    line, a new `net` capability in a patch version, an undisclosed
+    `#[unconfined]` under a `#![total]` claim, an axiom, unproved modules,
+    `proved = False`, foreign code, a tarball that differs from its tag, and a
+    clean and an allowlisted module that must pass). `run_fixtures.py` checks
+    each expected finding is reported, some near-misses are not (a link inside
+    the prefix; `axiom` in a comment), and the clean cases pass;
+  * differentially against `tools/ci/scan.py`: on all 21 registry artifacts and
+    the nine fixture cases the CI subset covers, the two print byte-identical
+    output.
+* **The shell** (`tools/validate/src/scan.rt`) is not total and has no
+  contracts beyond memory safety: it reads files, orders jobs, and prints.
+* **`seg_kind`**, which classifies one path segment as nothing, up or down, is
+  tested; the walks over its output are proved.
+
+## Files
+
+* `src/lib.rt` — the crate.
+* `specs/Lib.antt` — what the contracts mean: `member`, `unallowed`,
+  `AllAllowed`, `stays_from`, `no_up_from`.
+* `proofs/` — loop invariants (`Invariants.antt`) and the `all-allowed` lemma
+  (`VerdictLaws.antt`).
+* `fetch_upstream.py` — writes `<module>@<version>.tar` (git archive of the tag
+  or mirror pin) for `--upstream`. Runs only `git clone --no-checkout` and
+  `git archive`.
+* `testdata/make_fixtures.py`, `testdata/run_fixtures.py` — the malicious corpus
+  (generated, so no binaries are committed) and its checker.

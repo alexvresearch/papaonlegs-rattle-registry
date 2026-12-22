@@ -1,0 +1,2222 @@
+//! The registry's malicious-code scan, as pure functions.
+//!
+//! Rattle's own guarantee is strong but narrow: a `#![total]` crate is checked
+//! by the compiler to do no IO. This scan covers what that guarantee does not
+//! reach — what runs at *build* time, what a module's unconfined code can touch,
+//! which proof escape hatches it uses, what changed since its last version,
+//! whether its tarball is well-formed and free of hidden text, and whether it is
+//! the source it claims to be.
+//!
+//! It is a heuristic. A clean scan is not a proof of anything; a module's own
+//! proofs and capability confinement are the real guarantee. See SECURITY.md.
+//!
+//! Nothing here does IO, and nothing is extracted: an artifact is gunzipped and
+//! walked in memory. The IO shell is `tools/validate --scan`.
+//!
+//! `tools/ci/scan.py` is a toolchain-free copy of every rule here except
+//! provenance, kept byte-for-byte in step so the two outputs can be diffed. When
+//! they disagree, this crate is the authority.
+
+#![total]
+#![targets("x86_64-linux")]
+
+use std::string::String;
+use std::vec::Vec;
+
+use coilson::{Json, read};
+use rattle_gzip::{gunzip, is_gzip};
+use rattle_tar::entries;
+use registry_check::version_less;
+
+// ---------------------------------------------------------------------------
+// Thresholds. Keep in step with tools/ci/scan.py.
+// ---------------------------------------------------------------------------
+
+/// A file larger than this is reported.
+pub const LARGE_FILE: usize = 1048576;
+/// A run of base64 or hex this long, with no break, is reported as a blob.
+pub const BLOB_RUN: usize = 256;
+/// A line of a code file longer than this is reported as minified.
+pub const MINIFIED_LINE: usize = 1000;
+/// The largest number an octal header field may hold before it is refused.
+const OCTAL_CAP: usize = 1099511627776;
+
+// ---------------------------------------------------------------------------
+// Small total helpers. Each reads through `get`, so an index out of range is a
+// default value rather than a proof obligation.
+// ---------------------------------------------------------------------------
+
+/// The byte at `i`, or 0 past the end.
+pub fn at(s: &[u8], i: usize) -> u8 {
+    match s.get(i) {
+        Some(b) => *b,
+        None => 0,
+    }
+}
+
+/// `s[from..to]`, or empty when that is out of range.
+pub fn sub(s: &[u8], from: usize, to: usize) -> &[u8] {
+    if from > to {
+        return &[];
+    }
+    match s.get(from..to) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+/// `s[from..]`, or empty.
+pub fn rest_of(s: &[u8], from: usize) -> &[u8] {
+    match s.get(from..) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+fn push_all(out: &mut Vec<u8>, from: &[u8]) {
+    for &b in from.iter() {
+        out.push(b);
+    }
+}
+
+fn owned(from: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    push_all(&mut out, from);
+    out
+}
+
+/// Byte-for-byte equality.
+pub fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.starts_with(b)
+}
+
+fn ascii_letter(c: u8) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+fn ascii_digit(c: u8) -> bool {
+    c >= 48 && c <= 57
+}
+
+/// An identifier byte: ASCII letters, digits, `_`, or any non-ASCII byte.
+pub fn is_ident(c: u8) -> bool {
+    ascii_letter(c) || ascii_digit(c) || c == 95 || c >= 128
+}
+
+fn ws(c: u8) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+/// The first offset at or after `from` where `needle` starts, if any.
+pub fn find_from(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let mut i: usize = from;
+    'scan: while i < hay.len() {
+        if rest_of(hay, i).starts_with(needle) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Does `needle` occur in `hay`?
+pub fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    match find_from(hay, needle, 0) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// How often `needle` occurs in `hay`, without overlap.
+pub fn count(hay: &[u8], needle: &[u8]) -> usize {
+    let mut n: usize = 0;
+    let mut i: usize = 0;
+    'scan: while i < hay.len() {
+        if needle.len() > 0 && rest_of(hay, i).starts_with(needle) {
+            n = n.saturating_add(1);
+            i = if needle.len() <= hay.len() - i { i + needle.len() } else { hay.len() };
+        } else {
+            i += 1;
+        }
+    }
+    n
+}
+
+/// Does `needle` occur where the byte before it satisfies `prev_ok`? The rule
+/// is `0` for "not an identifier byte", `1` for "a `.`".
+fn occurs_after(hay: &[u8], needle: &[u8], rule: u8) -> bool {
+    let mut i: usize = 0;
+    let mut found: bool = false;
+    'scan: while i < hay.len() {
+        if !found && rest_of(hay, i).starts_with(needle) {
+            let prev = if i == 0 { 32 } else { at(hay, i - 1) };
+            if rule == 0 && !is_ident(prev) {
+                found = true;
+            }
+            if rule == 1 && prev == 46 {
+                found = true;
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Concatenate two byte runs.
+fn cat(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut out = owned(a);
+    push_all(&mut out, b);
+    out
+}
+
+/// Remove spaces, tabs and line ends.
+pub fn squeeze(text: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for &c in text.iter() {
+        if !ws(c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Does `w` occur in `text` as a whole word (a maximal run of identifier bytes)?
+pub fn has_word(text: &[u8], w: &[u8]) -> bool {
+    let mut cur: Vec<u8> = Vec::new();
+    let mut found: bool = false;
+    for &c in text.iter() {
+        if is_ident(c) {
+            cur.push(c);
+        } else {
+            if same(cur.as_slice(), w) {
+                found = true;
+            }
+            cur = Vec::new();
+        }
+    }
+    found || same(cur.as_slice(), w)
+}
+
+// ---------------------------------------------------------------------------
+// Sorted, de-duplicated sets of byte strings
+// ---------------------------------------------------------------------------
+
+/// Does `a` sort strictly before `b`, byte by byte?
+pub fn bytes_less(a: &[u8], b: &[u8]) -> bool {
+    let mut decided: u8 = 0;
+    let mut i: usize = 0;
+    for &x in a.iter() {
+        if decided == 0 {
+            if i >= b.len() {
+                decided = 2;
+            } else {
+                let y = at(b, i);
+                if x < y {
+                    decided = 1;
+                } else if x > y {
+                    decided = 2;
+                }
+            }
+        }
+        i = i.saturating_add(1);
+    }
+    if decided == 0 {
+        a.len() < b.len()
+    } else {
+        decided == 1
+    }
+}
+
+/// Is `item` in `set`?
+pub fn member(set: &Vec<Vec<u8>>, item: &[u8]) -> bool {
+    let mut found: bool = false;
+    for e in set.iter() {
+        if same(e.as_slice(), item) {
+            found = true;
+        }
+    }
+    found
+}
+
+/// Insert `item` into a sorted set, keeping it sorted and without duplicates.
+pub fn insert(set: &mut Vec<Vec<u8>>, item: &[u8]) {
+    if member(set, item) {
+        return;
+    }
+    let mut merged: Vec<Vec<u8>> = Vec::new();
+    let mut placed: bool = false;
+    for e in set.iter() {
+        if !placed && bytes_less(item, e.as_slice()) {
+            merged.push(owned(item));
+            placed = true;
+        }
+        merged.push(owned(e.as_slice()));
+    }
+    if !placed {
+        merged.push(owned(item));
+    }
+    *set = merged;
+}
+
+// ---------------------------------------------------------------------------
+// The archive walk
+//
+// `rattle_tar::entries` gives names and data; this walk reads the same headers
+// again for what that reader does not expose — mode bits, link targets
+// (including PAX `linkpath` and GNU `K` records) — and notices when the archive
+// does not end cleanly, so content hidden behind a header the reader refuses
+// cannot go unseen.
+// ---------------------------------------------------------------------------
+
+/// One member, as the walk saw it.
+#[derive(Drop)]
+pub struct Member {
+    pub name: Vec<u8>,
+    pub kind: u8,
+    pub mode: usize,
+    pub link: Vec<u8>,
+    pub start: usize,
+    pub size: usize,
+}
+
+/// The whole walk.
+#[derive(Drop)]
+pub struct Walk {
+    pub members: Vec<Member>,
+    /// Problem ids: `tar-trailing`, `tar-bad-header`, `tar-reader-disagree`.
+    pub problems: Vec<Vec<u8>>,
+}
+
+/// An octal header field; `None` for a non-octal byte or an absurd value.
+pub fn octal(field: &[u8]) -> Option<usize> {
+    let mut value: usize = 0;
+    let mut done: bool = false;
+    let mut bad: bool = false;
+    for &c in field.iter() {
+        if !done && !bad {
+            if c == 0 || c == 32 {
+                done = true;
+            } else if c < 48 || c > 55 {
+                bad = true;
+            } else if value >= OCTAL_CAP {
+                bad = true;
+            } else {
+                value = value * 8 + ((c - 48) as usize);
+            }
+        }
+    }
+    if bad {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+/// A NUL-terminated field.
+pub fn cstr(field: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut done: bool = false;
+    for &c in field.iter() {
+        if c == 0 {
+            done = true;
+        }
+        if !done {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The header checksum, read as POSIX's unsigned sum or the historic signed one.
+pub fn checksum_ok(h: &[u8]) -> bool {
+    let want = match octal(sub(h, 148, 156)) {
+        Some(w) => w,
+        None => return false,
+    };
+    let mut unsigned: usize = 0;
+    let mut high: usize = 0;
+    let mut i: usize = 0;
+    for &raw in h.iter() {
+        let c = if i >= 148 && i < 156 { 32 } else { raw };
+        unsigned = unsigned.saturating_add(c as usize);
+        if c >= 128 {
+            high = high.saturating_add(1);
+        }
+        i = i.saturating_add(1);
+    }
+    want == unsigned || want.saturating_add(high.saturating_mul(256)) == unsigned
+}
+
+/// The value of `key` in a block of PAX records, if present.
+pub fn pax_value(data: &[u8], key: &[u8]) -> Option<Vec<u8>> {
+    let mut at_: usize = 0;
+    let mut found: Option<Vec<u8>> = None;
+    'records: while at_ < data.len() {
+        let record = rest_of(data, at_);
+        let space = match find_from(record, " ".as_bytes(), 0) {
+            Some(s) => s,
+            None => return found,
+        };
+        let (n, ok) = decimal_field(sub(record, 0, space));
+        if !ok || n == 0 || n > data.len() - at_ || space.saturating_add(1) >= n {
+            return found;
+        }
+        let body = sub(record, space.saturating_add(1), n - 1);
+        match find_from(body, "=".as_bytes(), 0) {
+            Some(eq) => {
+                if eq > 0 && same(sub(body, 0, eq), key) {
+                    found = Some(owned(rest_of(body, eq.saturating_add(1))));
+                }
+            }
+            None => {}
+        }
+        at_ = at_ + n;
+    }
+    found
+}
+
+/// A decimal length field: its value, and whether it was one.
+fn decimal_field(digits: &[u8]) -> (usize, bool) {
+    let mut n: usize = 0;
+    let mut ok: bool = digits.len() > 0;
+    for &c in digits.iter() {
+        if c >= 48 && c <= 57 && n < 100000000 {
+            n = n * 10 + ((c - 48) as usize);
+        } else {
+            ok = false;
+        }
+    }
+    (n, ok)
+}
+
+fn all_zero(s: &[u8]) -> bool {
+    let mut zero: bool = true;
+    for &c in s.iter() {
+        if c != 0 {
+            zero = false;
+        }
+    }
+    zero
+}
+
+/// Walk every header of an uncompressed tar.
+pub fn walk(tar: &[u8]) -> Walk {
+    let mut members: Vec<Member> = Vec::new();
+    let mut problems: Vec<Vec<u8>> = Vec::new();
+    let mut pos: usize = 0;
+    let mut pname: Option<Vec<u8>> = None;
+    let mut plink: Option<Vec<u8>> = None;
+    let mut ended: bool = false;
+    'headers: while pos < tar.len() {
+        if tar.len() - pos < 512 {
+            insert(&mut problems, "tar-trailing".as_bytes());
+            pos = tar.len();
+        } else {
+            let h = sub(tar, pos, pos + 512);
+            if all_zero(h) {
+                if !all_zero(rest_of(tar, pos)) {
+                    insert(&mut problems, "tar-trailing".as_bytes());
+                }
+                ended = true;
+                pos = tar.len();
+            } else if !checksum_ok(h) {
+                insert(&mut problems, "tar-bad-header".as_bytes());
+                pos = tar.len();
+            } else {
+                let kind = at(h, 156);
+                let size = octal(sub(h, 124, 136));
+                let mode = octal(sub(h, 100, 108));
+                match (size, mode) {
+                    (Some(size), Some(mode64)) => {
+                        let start = pos + 512;
+                        let run = size.saturating_add(511) / 512 * 512;
+                        if run > tar.len() - start {
+                            insert(&mut problems, "tar-bad-header".as_bytes());
+                            pos = tar.len();
+                        } else {
+                            let data = sub(tar, start, start.saturating_add(size));
+                            if kind == 120 {
+                                match pax_value(data, "path".as_bytes()) {
+                                    Some(p) => pname = Some(p),
+                                    None => {}
+                                }
+                                match pax_value(data, "linkpath".as_bytes()) {
+                                    Some(p) => plink = Some(p),
+                                    None => {}
+                                }
+                            } else if kind == 103 {
+                                // A global header names nothing.
+                            } else if kind == 76 {
+                                pname = Some(cstr(data));
+                            } else if kind == 75 {
+                                plink = Some(cstr(data));
+                            } else {
+                                let mut name = cstr(sub(h, 0, 100));
+                                if same(sub(h, 257, 262), "ustar".as_bytes()) {
+                                    let prefix = cstr(sub(h, 345, 500));
+                                    if prefix.len() > 0 {
+                                        let mut joined = prefix;
+                                        joined.push(47);
+                                        push_all(&mut joined, name.as_slice());
+                                        name = joined;
+                                    }
+                                }
+                                match pname {
+                                    Some(ref p) => name = owned(p.as_slice()),
+                                    None => {}
+                                }
+                                let link = match plink {
+                                    Some(ref p) => owned(p.as_slice()),
+                                    None => cstr(sub(h, 157, 257)),
+                                };
+                                members.push(Member {
+                                    name: name,
+                                    kind: kind,
+                                    mode: mode64,
+                                    link: link,
+                                    start: start,
+                                    size: size,
+                                });
+                                pname = None;
+                                plink = None;
+                            }
+                            pos = start + run;
+                        }
+                    }
+                    _ => {
+                        insert(&mut problems, "tar-bad-header".as_bytes());
+                        pos = tar.len();
+                    }
+                }
+            }
+        }
+    }
+    let _ = ended;
+    Walk {
+        members: members,
+        problems: problems,
+    }
+}
+
+/// Does `rattle_tar` see the same members, at the same offsets, under the same
+/// names? Two readers that disagree about an archive are an attack surface: one
+/// of them is what the scan reads and the other may be what a build extracts.
+pub fn readers_agree(tar: &[u8], w: &Walk) -> bool {
+    let theirs = entries(tar);
+    if theirs.len() != w.members.len() {
+        return false;
+    }
+    let mut ok: bool = true;
+    let mut i: usize = 0;
+    for m in w.members.iter() {
+        match theirs.get(i) {
+            Some(e) => {
+                if e.start != m.start || !same(e.name.as_slice(), m.name.as_slice()) {
+                    ok = false;
+                }
+            }
+            None => ok = false,
+        }
+        i = i.saturating_add(1);
+    }
+    ok
+}
+
+// ---------------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------------
+
+/// The part of `path` after its last `/`.
+pub fn basename(path: &[u8]) -> &[u8] {
+    let mut cut: usize = 0;
+    let mut i: usize = 0;
+    for &c in path.iter() {
+        i = i.saturating_add(1);
+        if c == 47 {
+            cut = i;
+        }
+    }
+    rest_of(path, cut)
+}
+
+/// The part of `path` before its last `/`, or empty.
+pub fn dirname(path: &[u8]) -> &[u8] {
+    let mut cut: usize = 0;
+    let mut i: usize = 0;
+    for &c in path.iter() {
+        if c == 47 {
+            cut = i;
+        }
+        i = i.saturating_add(1);
+    }
+    sub(path, 0, cut)
+}
+
+/// `path` without trailing `/`s.
+pub fn trim_slash(path: &[u8]) -> &[u8] {
+    let mut keep: usize = 0;
+    let mut i: usize = 0;
+    for &c in path.iter() {
+        i = i.saturating_add(1);
+        if c != 47 {
+            keep = i;
+        }
+    }
+    sub(path, 0, keep)
+}
+
+/// Read `target` relative to the directory `base` (both inside one root):
+/// does it stay inside that root? An absolute or empty target never does.
+///
+/// The segments of `base` and then of `target` are classified (`seg_kind`) and
+/// walked by `stays_inside`, whose contract is the rule itself.
+pub fn resolves_inside(base: &[u8], target: &[u8]) -> bool {
+    if target.len() == 0 || at(target, 0) == 47 {
+        return false;
+    }
+    let mut kinds: Vec<u8> = Vec::new();
+    push_kinds(&mut kinds, base);
+    push_kinds(&mut kinds, target);
+    stays_inside(&kinds)
+}
+
+/// What a path segment does to the depth: 0 nothing (empty or `.`), 1 up
+/// (`..`), 2 down (a name).
+pub fn seg_kind(seg: &[u8]) -> u8 {
+    if seg.len() == 0 || same(seg, ".".as_bytes()) {
+        0
+    } else if same(seg, "..".as_bytes()) {
+        1
+    } else {
+        2
+    }
+}
+
+fn push_kinds(kinds: &mut Vec<u8>, path: &[u8]) {
+    let mut seg: Vec<u8> = Vec::new();
+    for &c in path.iter() {
+        if c == 47 {
+            kinds.push(seg_kind(seg.as_slice()));
+            seg = Vec::new();
+        } else {
+            seg.push(c);
+        }
+    }
+    kinds.push(seg_kind(seg.as_slice()));
+}
+
+/// The rule on link targets: walking the segment kinds from the archive root,
+/// the depth never has to go below the root. Going above it at any point
+/// fails, even if a later segment comes back down — that is how
+/// `a/../../root/x` escapes an extractor that checks only the final depth.
+///
+/// The contract says this computes `specs.stays_from 0 true`, the rule written
+/// out as a recursive definition.
+pub fn stays_inside(kinds: &Vec<u8>) -> bool
+    ensures { length kinds.now ≤ 4294967296 → result ≡ specs.stays_from 0 true kinds.now }
+{
+    if kinds.len() > 4294967296 {
+        return false;
+    }
+    let mut depth: usize = 0;
+    let mut ok: bool = true;
+    'walk: for &k in kinds.iter() {
+        if k == 1 {
+            if depth == 0 {
+                ok = false;
+            } else {
+                depth = depth - 1;
+            }
+        } else if k == 2 {
+            depth = depth + 1;
+        }
+    }
+    ok
+}
+
+/// Is a member name safe to extract: not empty, not absolute, and with no `..`
+/// segment? The segment test is `no_up`, whose contract is the rule.
+pub fn contained(path: &[u8]) -> bool {
+    if path.len() == 0 || at(path, 0) == 47 {
+        return false;
+    }
+    let mut kinds: Vec<u8> = Vec::new();
+    push_kinds(&mut kinds, path);
+    no_up(&kinds)
+}
+
+/// No segment goes up: `specs.no_up_from true`.
+pub fn no_up(kinds: &Vec<u8>) -> bool
+    ensures { result ≡ specs.no_up_from true kinds.now }
+{
+    let mut ok: bool = true;
+    'segs: for &k in kinds.iter() {
+        if k == 1 {
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// Is `path` inside `<prefix>/`, with no absolute start and no `..` segment?
+///
+/// This is the hygiene rule on member names, stated as one function so that its
+/// contract can be read in one place.
+pub fn path_ok(prefix: &[u8], path: &[u8]) -> bool {
+    under(prefix, path) && contained(path)
+}
+
+/// Does `path` start with `prefix` followed by `/`?
+pub fn under(prefix: &[u8], path: &[u8]) -> bool {
+    prefix.len() > 0
+        && path.len() > prefix.len()
+        && path.starts_with(prefix)
+        && at(path, prefix.len()) == 47
+}
+
+/// Is `rel` shipped code, rather than tests, test data, examples or benchmarks?
+pub fn shipped(rel: &[u8]) -> bool {
+    let dir = dirname(rel);
+    let mut seg: Vec<u8> = Vec::new();
+    let mut ok: bool = true;
+    for &c in dir.iter() {
+        if c == 47 {
+            if skip_dir(seg.as_slice()) {
+                ok = false;
+            }
+            seg = Vec::new();
+        } else {
+            seg.push(c);
+        }
+    }
+    ok && !skip_dir(seg.as_slice())
+}
+
+fn skip_dir(seg: &[u8]) -> bool {
+    same(seg, "tests".as_bytes())
+        || same(seg, "test".as_bytes())
+        || same(seg, "testdata".as_bytes())
+        || same(seg, "examples".as_bytes())
+        || same(seg, "benches".as_bytes())
+}
+
+fn ends(s: &[u8], tail: &str) -> bool {
+    s.ends_with(tail.as_bytes())
+}
+
+// ---------------------------------------------------------------------------
+// Comment stripping. One byte at a time, so each pass is a single loop.
+// ---------------------------------------------------------------------------
+
+const CODE: u8 = 0;
+const LINE: u8 = 1;
+const BLOCK: u8 = 2;
+const STR: u8 = 3;
+const RAWOPEN: u8 = 4;
+const RAW: u8 = 5;
+const RAWCLOSE: u8 = 6;
+const CHARESC: u8 = 7;
+const TRIPLE: u8 = 8;
+
+fn utf8_len(lead: u8) -> usize
+    ensures { result ≤ 4 }
+{
+    if lead >= 240 {
+        4
+    } else if lead >= 224 {
+        3
+    } else if lead >= 192 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Rattle or Rust source with `//` and nested `/* */` comments removed, and the
+/// contents of string and char literals removed. A literal survives as `""` or
+/// `''`, so text inside one cannot look like code.
+pub fn strip_rust(text: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut mode: u8 = CODE;
+    let mut depth: usize = 0;
+    let mut hashes: usize = 0;
+    let mut seen: usize = 0;
+    let mut i: usize = 0;
+    'bytes: while i < text.len() {
+        let c = at(text, i);
+        let d = at(text, i + 1);
+        let mut adv: usize = 1;
+        if mode == CODE {
+            if c == 47 && d == 47 {
+                mode = LINE;
+                adv = 2;
+            } else if c == 47 && d == 42 {
+                mode = BLOCK;
+                depth = 1;
+                adv = 2;
+            } else if c == 34 {
+                push_all(&mut out, "\"\"".as_bytes());
+                mode = STR;
+            } else if c == 114
+                && (d == 34 || d == 35)
+                && (i == 0 || !is_ident(at(text, i - 1)) || at(text, i - 1) == 98)
+            {
+                mode = RAWOPEN;
+                hashes = 0;
+            } else if c == 39 {
+                if d == 92 {
+                    mode = CHARESC;
+                    seen = 0;
+                    adv = 2;
+                } else if i + 1 < text.len() {
+                    let l = utf8_len(d);
+                    if at(text, i + 1 + l) == 39 && i + 1 + l < text.len() {
+                        push_all(&mut out, "''".as_bytes());
+                        adv = 2 + l;
+                    } else {
+                        out.push(c);
+                    }
+                } else {
+                    out.push(c);
+                }
+            } else {
+                out.push(c);
+            }
+        } else if mode == LINE {
+            if c == 10 {
+                out.push(10);
+                mode = CODE;
+            }
+        } else if mode == BLOCK {
+            if c == 47 && d == 42 {
+                depth = depth.saturating_add(1);
+                adv = 2;
+            } else if c == 42 && d == 47 {
+                depth = if depth > 0 { depth - 1 } else { 0 };
+                adv = 2;
+                if depth == 0 {
+                    mode = CODE;
+                }
+            } else if c == 10 {
+                out.push(10);
+            }
+        } else if mode == STR {
+            if c == 92 {
+                adv = 2;
+            } else if c == 34 {
+                mode = CODE;
+            }
+        } else if mode == RAWOPEN {
+            if c == 35 {
+                hashes = hashes.saturating_add(1);
+            } else if c == 34 {
+                push_all(&mut out, "\"\"".as_bytes());
+                mode = RAW;
+            } else {
+                // `r#ident`, a raw identifier: back to code at this byte.
+                out.push(c);
+                mode = CODE;
+            }
+        } else if mode == RAW {
+            if c == 34 {
+                if hashes == 0 {
+                    mode = CODE;
+                } else {
+                    mode = RAWCLOSE;
+                    seen = 0;
+                }
+            }
+        } else if mode == RAWCLOSE {
+            if c == 35 {
+                seen = seen.saturating_add(1);
+                if seen >= hashes {
+                    mode = CODE;
+                }
+            } else if c == 34 {
+                seen = 0;
+            } else {
+                mode = RAW;
+            }
+        } else if mode == CHARESC {
+            if c == 39 {
+                push_all(&mut out, "''".as_bytes());
+                mode = CODE;
+            } else if seen >= 10 {
+                mode = CODE;
+            } else {
+                seen = seen.saturating_add(1);
+            }
+        }
+        i = if adv <= text.len() - i { i + adv } else { text.len() };
+    }
+    out
+}
+
+/// Starlark or `.bazelrc` with `#` comments removed and strings kept whole.
+pub fn strip_hash(text: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut mode: u8 = CODE;
+    let mut quote: u8 = 0;
+    let mut i: usize = 0;
+    'bytes: while i < text.len() {
+        let c = at(text, i);
+        let d = at(text, i + 1);
+        let e = at(text, i + 2);
+        let mut adv: usize = 1;
+        if mode == CODE {
+            if c == 35 {
+                mode = LINE;
+            } else if c == 34 || c == 39 {
+                quote = c;
+                if d == c && e == c {
+                    mode = TRIPLE;
+                    out.push(c);
+                    out.push(c);
+                    out.push(c);
+                    adv = 3;
+                } else {
+                    mode = STR;
+                    out.push(c);
+                }
+            } else {
+                out.push(c);
+            }
+        } else if mode == LINE {
+            if c == 10 {
+                out.push(10);
+                mode = CODE;
+            }
+        } else if mode == STR {
+            out.push(c);
+            if c == 92 {
+                if i + 1 < text.len() {
+                    out.push(d);
+                }
+                adv = 2;
+            } else if c == quote {
+                mode = CODE;
+            }
+        } else {
+            // TRIPLE
+            if c == 92 {
+                out.push(c);
+                if i + 1 < text.len() {
+                    out.push(d);
+                }
+                adv = 2;
+            } else if c == quote && d == quote && e == quote {
+                out.push(c);
+                out.push(c);
+                out.push(c);
+                adv = 3;
+                mode = CODE;
+            } else {
+                out.push(c);
+            }
+        }
+        i = if adv <= text.len() - i { i + adv } else { text.len() };
+    }
+    out
+}
+
+/// AnTT with `--` line comments and nested `{- -}` block comments removed.
+pub fn strip_antt(text: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut mode: u8 = CODE;
+    let mut depth: usize = 0;
+    let mut i: usize = 0;
+    'bytes: while i < text.len() {
+        let c = at(text, i);
+        let d = at(text, i + 1);
+        let mut adv: usize = 1;
+        if mode == CODE {
+            if c == 123 && d == 45 {
+                mode = BLOCK;
+                depth = 1;
+                adv = 2;
+            } else if c == 45 && d == 45 {
+                mode = LINE;
+                adv = 2;
+            } else {
+                out.push(c);
+            }
+        } else if mode == LINE {
+            if c == 10 {
+                out.push(10);
+                mode = CODE;
+            }
+        } else {
+            if c == 123 && d == 45 {
+                depth = depth.saturating_add(1);
+                adv = 2;
+            } else if c == 45 && d == 125 {
+                depth = if depth > 0 { depth - 1 } else { 0 };
+                adv = 2;
+                if depth == 0 {
+                    mode = CODE;
+                }
+            } else if c == 10 {
+                out.push(10);
+            }
+        }
+        i = if adv <= text.len() - i { i + adv } else { text.len() };
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Content rules
+// ---------------------------------------------------------------------------
+
+/// No NUL byte, and valid UTF-8.
+pub fn is_text(data: &[u8]) -> bool {
+    let mut nul: bool = false;
+    for &c in data.iter() {
+        if c == 0 {
+            nul = true;
+        }
+    }
+    if nul {
+        return false;
+    }
+    match String::from_utf8(data.to_vec()) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn magic(data: &[u8], m: &[u8]) -> bool {
+    data.starts_with(m)
+}
+
+/// A committed binary or archive, by magic number or by extension.
+pub fn is_binary(rel: &[u8], data: &[u8]) -> bool {
+    let h = sub(data, 0, 8);
+    if magic(h, &[127, 69, 76, 70])
+        || magic(h, &[254, 237, 250, 206])
+        || magic(h, &[254, 237, 250, 207])
+        || magic(h, &[206, 250, 237, 254])
+        || magic(h, &[207, 250, 237, 254])
+        || magic(h, &[202, 254, 186, 190])
+        || magic(h, "!<arch>\n".as_bytes())
+        || magic(h, &[80, 75, 3, 4])
+        || magic(h, &[80, 75, 5, 6])
+        || magic(h, &[31, 139])
+        || magic(h, &[253, 55, 122, 88, 90, 0])
+        || magic(h, &[55, 122, 188, 175, 39, 28])
+        || magic(h, &[0, 97, 115, 109])
+    {
+        return true;
+    }
+    if (magic(h, "MZ".as_bytes()) || magic(h, "BZh".as_bytes())) && !is_text(data) {
+        return true;
+    }
+    let low = lower(rel);
+    let l = low.as_slice();
+    ends(l, ".so") || ends(l, ".a") || ends(l, ".o") || ends(l, ".dylib") || ends(l, ".dll")
+        || ends(l, ".exe") || ends(l, ".jar") || ends(l, ".whl") || ends(l, ".zip")
+        || ends(l, ".class") || ends(l, ".pyc") || ends(l, ".tar") || ends(l, ".tgz")
+        || ends(l, ".gz") || ends(l, ".xz") || ends(l, ".bz2") || ends(l, ".7z")
+        || ends(l, ".wasm")
+}
+
+fn lower(s: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for &c in s.iter() {
+        out.push(if c >= 65 && c <= 90 { c + 32 } else { c });
+    }
+    out
+}
+
+/// A file whose lines are held to the minified-line rule.
+pub fn is_code(rel: &[u8]) -> bool {
+    let b = basename(rel);
+    is_starlark(rel) || ends(b, "bazelrc") || ends(b, ".rt") || ends(b, ".rs") || ends(b, ".bzl")
+        || ends(b, ".py") || ends(b, ".sh") || ends(b, ".js") || ends(b, ".antt")
+}
+
+pub fn is_starlark(rel: &[u8]) -> bool {
+    let b = basename(rel);
+    same(b, "BUILD".as_bytes()) || same(b, "BUILD.bazel".as_bytes())
+        || same(b, "MODULE.bazel".as_bytes()) || same(b, "WORKSPACE".as_bytes())
+        || same(b, "WORKSPACE.bazel".as_bytes()) || ends(b, ".bzl")
+}
+
+/// Bidi controls, zero-width characters and mixed-script words, as finding
+/// rule names (without the path).
+#[derive(Drop)]
+pub struct Tricks {
+    pub bidi: bool,
+    pub zero_width: bool,
+    pub mixed: bool,
+}
+
+pub fn text_tricks(data: &[u8]) -> Tricks {
+    let mut t = Tricks {
+        bidi: false,
+        zero_width: false,
+        mixed: false,
+    };
+    let mut p2: u8 = 0;
+    let mut p1: u8 = 0;
+    let mut pos: usize = 0;
+    // The word being read: has it an ASCII letter, a Cyrillic or Greek letter?
+    let mut in_word: bool = false;
+    let mut w_ascii: bool = false;
+    let mut w_other: bool = false;
+    let mut w_prev: u8 = 0;
+    for &c in data.iter() {
+        // Three-byte sequences, recognised at their last byte.
+        if p2 == 226 && pos >= 2 {
+            if p1 == 128 && c >= 170 && c <= 174 {
+                t.bidi = true;
+            }
+            if p1 == 129 && c >= 166 && c <= 169 {
+                t.bidi = true;
+            }
+            if p1 == 128 && c >= 139 && c <= 141 {
+                t.zero_width = true;
+            }
+            if p1 == 129 && c == 160 {
+                t.zero_width = true;
+            }
+        }
+        if p2 == 239 && p1 == 187 && c == 191 && pos >= 3 {
+            t.zero_width = true;
+        }
+        if is_ident(c) {
+            if !in_word {
+                in_word = true;
+                w_ascii = false;
+                w_other = false;
+                w_prev = 0;
+            }
+            if ascii_letter(c) {
+                w_ascii = true;
+            }
+            if (c >= 208 && c <= 211) || c == 206 || c == 207 {
+                w_other = true;
+            }
+            if w_prev == 205 && c >= 176 && c <= 191 {
+                w_other = true;
+            }
+            w_prev = c;
+            if w_ascii && w_other {
+                t.mixed = true;
+            }
+        } else {
+            in_word = false;
+        }
+        p2 = p1;
+        p1 = c;
+        pos = pos.saturating_add(1);
+    }
+    t
+}
+
+/// A long run of base64 (with upper, lower and digits) or of hex.
+pub fn has_blob(data: &[u8]) -> bool {
+    let mut b64: usize = 0;
+    let mut hex: usize = 0;
+    let mut up: bool = false;
+    let mut lo: bool = false;
+    let mut dg: bool = false;
+    let mut found: bool = false;
+    for &c in data.iter() {
+        let is_hex = ascii_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+        let is_b64 = ascii_letter(c) || ascii_digit(c) || c == 43 || c == 47 || c == 61;
+        if is_hex {
+            hex = hex.saturating_add(1);
+            if hex >= BLOB_RUN {
+                found = true;
+            }
+        } else {
+            hex = 0;
+        }
+        if is_b64 {
+            b64 = b64.saturating_add(1);
+            up = up || (c >= 65 && c <= 90);
+            lo = lo || (c >= 97 && c <= 122);
+            dg = dg || ascii_digit(c);
+            if b64 >= BLOB_RUN && up && lo && dg {
+                found = true;
+            }
+        } else {
+            b64 = 0;
+            up = false;
+            lo = false;
+            dg = false;
+        }
+    }
+    found
+}
+
+/// A line longer than `MINIFIED_LINE`.
+pub fn has_long_line(data: &[u8]) -> bool {
+    let mut run: usize = 0;
+    let mut found: bool = false;
+    for &c in data.iter() {
+        if c == 10 {
+            run = 0;
+        } else {
+            run = run.saturating_add(1);
+            if run > MINIFIED_LINE {
+                found = true;
+            }
+        }
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// Build-time execution
+// ---------------------------------------------------------------------------
+
+/// The rule names of the build-time calls found in comment-stripped Starlark.
+pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
+    let sq = squeeze(stripped);
+    let s = sq.as_slice();
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    call(&mut out, s, "genrule(", 0, "build-genrule");
+    call(&mut out, s, "sh_binary(", 0, "build-sh");
+    call(&mut out, s, "sh_test(", 0, "build-sh");
+    call(&mut out, s, "sh_library(", 0, "build-sh");
+    call(&mut out, s, "run_shell(", 1, "build-run-shell");
+    call(&mut out, s, "actions.run(", 0, "build-actions-run");
+    call(&mut out, s, "execute(", 1, "build-execute");
+    call(&mut out, s, "repository_rule(", 0, "build-repository-rule");
+    call(&mut out, s, "module_extension(", 0, "build-module-extension");
+    call(&mut out, s, "use_extension(", 0, "build-extension-use");
+    call(&mut out, s, "use_repo_rule(", 0, "build-extension-use");
+    call(&mut out, s, "download(", 1, "build-download");
+    call(&mut out, s, "download_and_extract(", 1, "build-download");
+    call(&mut out, s, "local_path_override(", 0, "build-local-path");
+    call(&mut out, s, "local_repository(", 0, "build-local-path");
+    call(&mut out, s, "new_local_repository(", 0, "build-local-path");
+    call(&mut out, s, "git_override(", 0, "build-remote-source");
+    call(&mut out, s, "archive_override(", 0, "build-remote-source");
+    call(&mut out, s, "http_archive(", 0, "build-remote-source");
+    call(&mut out, s, "http_file(", 0, "build-remote-source");
+    call(&mut out, s, "git_repository(", 0, "build-remote-source");
+    call(&mut out, s, "register_toolchains(", 0, "build-register-toolchains");
+    call(&mut out, s, "register_execution_platforms(", 0, "build-register-toolchains");
+    call(&mut out, s, "rattle_logic(", 0, "hatch-logic");
+    call(&mut out, s, "cc_deps=", 0, "build-cc-deps");
+    if list_value(s, "axioms=[") {
+        insert(&mut out, "hatch-axioms".as_bytes());
+    }
+    if list_value(s, "unproved=[") || list_value(s, "unproved_tests=[") {
+        insert(&mut out, "hatch-unproved".as_bytes());
+    }
+    if occurs_after(s, "proved=False".as_bytes(), 0) || occurs_after(s, "proves_on_build=False".as_bytes(), 0) {
+        insert(&mut out, "hatch-proved-false".as_bytes());
+    }
+    out
+}
+
+fn call(out: &mut Vec<Vec<u8>>, s: &[u8], needle: &str, rule: u8, id: &str) {
+    if occurs_after(s, needle.as_bytes(), rule) {
+        insert(out, id.as_bytes());
+    }
+}
+
+/// Some `key=[` (squeezed) whose list is not empty.
+fn list_value(s: &[u8], key: &str) -> bool {
+    let k = key.as_bytes();
+    let mut i: usize = 0;
+    let mut found: bool = false;
+    'scan: while i < s.len() {
+        if rest_of(s, i).starts_with(k) {
+            let prev = if i == 0 { 32 } else { at(s, i - 1) };
+            if !is_ident(prev) && at(s, i.saturating_add(k.len())) != 93 {
+                found = true;
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The names of every `bazel_dep(name = "...")`.
+pub fn bazel_deps(stripped: &[u8]) -> Vec<Vec<u8>> {
+    let sq = squeeze(stripped);
+    let s = sq.as_slice();
+    let needle = "bazel_dep(name=\"".as_bytes();
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut i: usize = 0;
+    'scan: while i < s.len() {
+        if rest_of(s, i).starts_with(needle) {
+            let prev = if i == 0 { 32 } else { at(s, i - 1) };
+            let body = rest_of(s, i.saturating_add(needle.len()));
+            match find_from(body, "\"".as_bytes(), 0) {
+                Some(end) => {
+                    if !is_ident(prev) {
+                        insert(&mut out, sub(body, 0, end));
+                    }
+                }
+                None => {}
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn trusted_registry(url: &[u8]) -> bool {
+    let u = trim_slash(url);
+    same(u, "https://raw.githubusercontent.com/papaonlegs/rattle-registry/main".as_bytes())
+        || same(u, "https://rattle.onle.gs".as_bytes())
+        || same(u, "https://rattle-registry-261221.web.app".as_bytes())
+        || same(u, "https://bcr.bazel.build".as_bytes())
+}
+
+fn dangerous_flag(name: &[u8]) -> bool {
+    same(name, "action_env".as_bytes()) || same(name, "host_action_env".as_bytes())
+        || same(name, "repo_env".as_bytes()) || same(name, "test_env".as_bytes())
+        || same(name, "run_under".as_bytes()) || same(name, "workspace_status_command".as_bytes())
+        || same(name, "override_module".as_bytes()) || same(name, "override_repository".as_bytes())
+        || same(name, "credential_helper".as_bytes()) || same(name, "downloader_config".as_bytes())
+        || same(name, "experimental_downloader_config".as_bytes())
+        || same(name, "distdir".as_bytes()) || same(name, "script_path".as_bytes())
+}
+
+/// Finding ids (without the path) for the flags of a comment-stripped
+/// `.bazelrc`.
+pub fn bazelrc_flags(stripped: &[u8]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut tok: Vec<u8> = Vec::new();
+    for &c in stripped.iter() {
+        if ws(c) {
+            flag_token(&mut out, tok.as_slice());
+            tok = Vec::new();
+        } else {
+            tok.push(c);
+        }
+    }
+    flag_token(&mut out, tok.as_slice());
+    out
+}
+
+fn flag_token(out: &mut Vec<Vec<u8>>, tok: &[u8]) {
+    if !tok.starts_with("--".as_bytes()) {
+        return;
+    }
+    let body = rest_of(tok, 2);
+    let (mut name, value) = match find_from(body, "=".as_bytes(), 0) {
+        Some(eq) => (sub(body, 0, eq), rest_of(body, eq.saturating_add(1))),
+        None => (body, sub(body, 0, 0)),
+    };
+    if name.starts_with("no".as_bytes()) && dangerous_flag(rest_of(name, 2)) {
+        name = rest_of(name, 2);
+    }
+    if same(name, "registry".as_bytes()) {
+        if !trusted_registry(value) {
+            insert(out, "bazelrc-registry".as_bytes());
+        }
+    } else if dangerous_flag(name)
+        || name.starts_with("remote".as_bytes())
+        || name.starts_with("bes_".as_bytes())
+        || name.starts_with("experimental_remote".as_bytes())
+        || name.starts_with("@".as_bytes())
+    {
+        insert(out, cat("bazelrc-flag:".as_bytes(), name).as_slice());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Capabilities of Rattle code
+// ---------------------------------------------------------------------------
+
+/// What a version's shipped code can do, beyond pure computation.
+#[derive(Drop, Clone, Copy)]
+pub struct Caps {
+    pub dialect: bool,
+    pub unsafe_: bool,
+    pub fs: bool,
+    pub net: bool,
+    pub process: bool,
+    pub env: bool,
+    pub os: bool,
+    pub io: bool,
+}
+
+pub fn no_caps() -> Caps {
+    Caps {
+        dialect: false,
+        unsafe_: false,
+        fs: false,
+        net: false,
+        process: false,
+        env: false,
+        os: false,
+        io: false,
+    }
+}
+
+/// Every capability in either.
+pub fn union(a: Caps, b: Caps) -> Caps {
+    Caps {
+        dialect: a.dialect || b.dialect,
+        unsafe_: a.unsafe_ || b.unsafe_,
+        fs: a.fs || b.fs,
+        net: a.net || b.net,
+        process: a.process || b.process,
+        env: a.env || b.env,
+        os: a.os || b.os,
+        io: a.io || b.io,
+    }
+}
+
+/// The capability-diff rule: what `cur` has that `prev` did not.
+///
+/// A new capability in a later version fails the scan until an allowlist entry
+/// for that version acknowledges it, so this is the function that decides what
+/// a reviewer must look at. Its contract says exactly that and nothing more.
+pub fn new_caps(prev: Caps, cur: Caps) -> Caps
+    ensures new_dialect { result.dialect ≡ (cur.dialect && not prev.dialect) }
+    ensures new_unsafe { result.unsafe_ ≡ (cur.unsafe_ && not prev.unsafe_) }
+    ensures new_fs { result.fs ≡ (cur.fs && not prev.fs) }
+    ensures new_net { result.net ≡ (cur.net && not prev.net) }
+    ensures new_process { result.process ≡ (cur.process && not prev.process) }
+    ensures new_env { result.env ≡ (cur.env && not prev.env) }
+    ensures new_os { result.os ≡ (cur.os && not prev.os) }
+    ensures new_io { result.io ≡ (cur.io && not prev.io) }
+{
+    Caps {
+        dialect: cur.dialect && !prev.dialect,
+        unsafe_: cur.unsafe_ && !prev.unsafe_,
+        fs: cur.fs && !prev.fs,
+        net: cur.net && !prev.net,
+        process: cur.process && !prev.process,
+        env: cur.env && !prev.env,
+        os: cur.os && !prev.os,
+        io: cur.io && !prev.io,
+    }
+}
+
+/// The labels of `c`, in the fixed order the reports use.
+pub fn cap_labels(c: Caps) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    if c.dialect {
+        out.push(owned("dialect".as_bytes()));
+    }
+    if c.unsafe_ {
+        out.push(owned("unsafe".as_bytes()));
+    }
+    if c.fs {
+        out.push(owned("fs".as_bytes()));
+    }
+    if c.net {
+        out.push(owned("net".as_bytes()));
+    }
+    if c.process {
+        out.push(owned("process".as_bytes()));
+    }
+    if c.env {
+        out.push(owned("env".as_bytes()));
+    }
+    if c.os {
+        out.push(owned("os".as_bytes()));
+    }
+    if c.io {
+        out.push(owned("io".as_bytes()));
+    }
+    out
+}
+
+/// Squeezed source with every `std::{a, b::c}` group also written out as
+/// `std::a` and `std::b::c`, after the original text.
+pub fn expand_std_groups(sq: &[u8]) -> Vec<u8> {
+    let needle = "std::{".as_bytes();
+    let mut out = owned(sq);
+    let mut i: usize = 0;
+    'scan: while i < sq.len() {
+        if rest_of(sq, i).starts_with(needle) {
+            expand_group(&mut out, rest_of(sq, i.saturating_add(needle.len())));
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Write out one `std::{...}` group whose body starts at `body`.
+fn expand_group(out: &mut Vec<u8>, body: &[u8]) {
+    let mut depth: usize = 1;
+    let mut item: Vec<u8> = Vec::new();
+    let mut done: bool = false;
+    for &c in body.iter() {
+        if !done {
+            if c == 123 {
+                depth = depth.saturating_add(1);
+                item.push(c);
+            } else if c == 125 {
+                depth = if depth > 0 { depth - 1 } else { 0 };
+                if depth == 0 {
+                    done = true;
+                } else {
+                    item.push(c);
+                }
+            } else if c == 44 && depth == 1 {
+                push_all(out, "\nstd::".as_bytes());
+                push_all(out, item.as_slice());
+                item = Vec::new();
+            } else {
+                item.push(c);
+            }
+        }
+    }
+    push_all(out, "\nstd::".as_bytes());
+    push_all(out, item.as_slice());
+}
+
+/// What one source file can do, how many `#[unconfined]` and `#[partial]`
+/// items it has, and whether it uses foreign code.
+#[derive(Drop)]
+pub struct SourceFacts {
+    pub caps: Caps,
+    pub unconfined: usize,
+    pub partial: usize,
+    pub ffi: bool,
+    /// `total`, `derives`, `never_panics` or `none`: the crate-level mark.
+    pub mark: u8,
+}
+
+pub const MARK_NONE: u8 = 0;
+pub const MARK_TOTAL: u8 = 1;
+pub const MARK_DERIVES: u8 = 2;
+pub const MARK_NEVER_PANICS: u8 = 3;
+
+pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
+    let stripped = strip_rust(data);
+    let st = stripped.as_slice();
+    let code = expand_std_groups(squeeze(st).as_slice());
+    let c = code.as_slice();
+    let rs = ends(rel, ".rs");
+    let ffi = contains(c, "extern\"".as_bytes()) || contains(c, "externfn".as_bytes())
+        || contains(c, "asmfn".as_bytes());
+    // Foreign functions reach the system without any std import, so a file
+    // with `extern` is also read for the libc names that do each kind of IO.
+    let ffi_process = ffi && any_word(st, &["posix_spawn", "posix_spawnp", "fork", "vfork", "execve", "execv", "execvp", "system", "popen", "kill"]);
+    let ffi_net = ffi && any_word(st, &["socket", "connect", "bind", "accept", "sendto", "recvfrom"]);
+    let ffi_fs = ffi && any_word(st, &["open", "openat", "creat", "unlink", "unlinkat", "rename", "renameat", "mkdir", "rmdir"]);
+    let caps = Caps {
+        dialect: rs || contains(c, "#![dialect(Rust)]".as_bytes()),
+        unsafe_: has_word(st, "unsafe".as_bytes()) || ffi || contains(c, "intrinsics::".as_bytes()),
+        fs: ffi_fs || contains(c, "std::fs".as_bytes()) || contains(c, "std::os::fd".as_bytes())
+            || contains(c, "std::os::unix::fs".as_bytes()),
+        net: ffi_net || contains(c, "std::net".as_bytes()) || contains(c, "std::os::unix::net".as_bytes()),
+        process: ffi_process || (contains(c, "std::process".as_bytes())
+            && (has_word(st, "Command".as_bytes()) || has_word(st, "Child".as_bytes())
+                || has_word(st, "Stdio".as_bytes())))
+            || contains(c, "std::signal".as_bytes()),
+        env: contains(c, "std::env".as_bytes()),
+        os: contains(c, "std::os::linux".as_bytes()) || contains(c, "std::os::raw".as_bytes())
+            || contains(c, "std::os::unix::process".as_bytes())
+            || contains(c, "std::os::unix::io".as_bytes()),
+        io: contains(c, "#[unconfined]".as_bytes()) || contains(c, "std::io".as_bytes()),
+    };
+    let sq = squeeze(st);
+    let mark = if rs {
+        MARK_NONE
+    } else if contains(sq.as_slice(), "#![total]".as_bytes()) {
+        MARK_TOTAL
+    } else if contains(sq.as_slice(), "#![total(derives)]".as_bytes()) {
+        MARK_DERIVES
+    } else if contains(sq.as_slice(), "#![never_panics]".as_bytes()) {
+        MARK_NEVER_PANICS
+    } else {
+        MARK_NONE
+    };
+    SourceFacts {
+        caps: caps,
+        unconfined: count(c, "#[unconfined]".as_bytes()),
+        partial: count(c, "#[partial]".as_bytes()),
+        ffi: ffi,
+        mark: mark,
+    }
+}
+
+/// Is any of `words` a whole word of `text`?
+fn any_word(text: &[u8], words: &[&str]) -> bool {
+    let mut found: bool = false;
+    for w in words.iter() {
+        if has_word(text, w.as_bytes()) {
+            found = true;
+        }
+    }
+    found
+}
+
+/// Does comment-stripped AnTT declare or import an axiom?
+pub fn antt_axiom(stripped: &[u8]) -> bool {
+    let mut spaced: Vec<u8> = Vec::new();
+    for &c in stripped.iter() {
+        spaced.push(if c == 46 { 32 } else { c });
+    }
+    has_word(spaced.as_slice(), "axiom".as_bytes())
+        || contains(squeeze(stripped).as_slice(), "Prim.Axiom".as_bytes())
+}
+
+// ---------------------------------------------------------------------------
+// One version
+// ---------------------------------------------------------------------------
+
+/// What the catalogue claims about a module.
+#[derive(Drop)]
+pub struct Claim {
+    pub proof: Vec<u8>,
+    pub caveats: Vec<u8>,
+}
+
+/// The scan of one version.
+#[derive(Drop)]
+pub struct Scan {
+    /// Finding ids, sorted. Every one fails the scan unless allowlisted.
+    pub findings: Vec<Vec<u8>>,
+    pub caps: Caps,
+    /// The escape-hatch rule names this version uses, sorted.
+    pub hatches: Vec<Vec<u8>>,
+    pub unconfined: usize,
+    pub partial: usize,
+}
+
+fn add(v: &mut Vec<Vec<u8>>, rule: &str, rest: &[u8]) {
+    let mut id = owned(rule.as_bytes());
+    if rest.len() > 0 {
+        id.push(58);
+        push_all(&mut id, rest);
+    }
+    insert(v, id.as_slice());
+}
+
+fn add_id(v: &mut Vec<Vec<u8>>, rule: &[u8], rest: &[u8]) {
+    let mut id = owned(rule);
+    if rest.len() > 0 {
+        id.push(58);
+        push_all(&mut id, rest);
+    }
+    insert(v, id.as_slice());
+}
+
+/// The library crate roots seen so far: path and mark.
+#[derive(Drop)]
+struct Root {
+    path: Vec<u8>,
+    mark: u8,
+}
+
+/// Scan one gunzipped artifact.
+///
+/// `known` is every module in this registry and `bcr` the BCR modules the
+/// allowlist names; a `bazel_dep` on anything else is reported.
+pub fn scan_tar(
+    tar: &[u8],
+    prefix: &[u8],
+    claim: &Option<Claim>,
+    known: &Vec<Vec<u8>>,
+    bcr: &Vec<Vec<u8>>,
+) -> Scan {
+    let w = walk(tar);
+    let mut findings: Vec<Vec<u8>> = Vec::new();
+    let mut hatches: Vec<Vec<u8>> = Vec::new();
+    for p in w.problems.iter() {
+        insert(&mut findings, p.as_slice());
+    }
+    if !readers_agree(tar, &w) {
+        insert(&mut findings, "tar-reader-disagree".as_bytes());
+    }
+    let mut caps = no_caps();
+    let mut unconfined: usize = 0;
+    let mut partial: usize = 0;
+    let mut roots: Vec<Root> = Vec::new();
+
+    for m in w.members.iter() {
+        let name = m.name.as_slice();
+        let kind = m.kind;
+        if same(trim_slash(name), prefix) {
+            if kind != 53 {
+                add(&mut findings, "tar-outside-prefix", name);
+            }
+            continue;
+        }
+        let rel_owned = if under(prefix, name) {
+            owned(rest_of(name, prefix.len() + 1))
+        } else {
+            add(&mut findings, "tar-outside-prefix", name);
+            owned(name)
+        };
+        let rel = rel_owned.as_slice();
+        let rs = trim_slash(rel);
+        if !contained(name) {
+            add(&mut findings, "tar-unsafe-path", rs);
+        }
+        if kind == 50 {
+            if !resolves_inside(dirname(rs), m.link.as_slice()) {
+                add(&mut findings, "tar-link-escape", rs);
+            }
+        } else if kind == 49 {
+            if !path_ok(prefix, m.link.as_slice()) {
+                add(&mut findings, "tar-link-escape", rs);
+            }
+        } else if kind != 0 && kind != 48 && kind != 53 && kind != 55 {
+            add(&mut findings, "tar-special", rs);
+        }
+        if (m.mode / 512) % 8 != 0 {
+            add(&mut findings, "tar-setuid", rs);
+        }
+        if kind != 0 && kind != 48 && kind != 55 {
+            continue;
+        }
+        let data = sub(tar, m.start, m.start.saturating_add(m.size));
+        if ((m.mode % 512) & 73) != 0 && !data.starts_with("#!".as_bytes()) {
+            add(&mut findings, "tar-exec-nonscript", rs);
+        }
+        if data.len() > LARGE_FILE {
+            add(&mut findings, "file-large", rs);
+        }
+        if is_binary(rel, data) {
+            add(&mut findings, "binary", rs);
+            continue;
+        }
+        if !is_text(data) {
+            continue;
+        }
+        let t = text_tricks(data);
+        if t.bidi {
+            add(&mut findings, "text-bidi", rs);
+        }
+        if t.mixed {
+            add(&mut findings, "text-mixed-script", rs);
+        }
+        if t.zero_width {
+            add(&mut findings, "text-zero-width", rs);
+        }
+        if has_blob(data) {
+            add(&mut findings, "blob", rs);
+        }
+        if is_code(rel) && has_long_line(data) {
+            add(&mut findings, "minified", rs);
+        }
+        if is_starlark(rel) {
+            let st = strip_hash(data);
+            for rule in build_calls(st.as_slice()).iter() {
+                add_id(&mut findings, rule.as_slice(), rs);
+                if rule.starts_with("hatch-".as_bytes()) {
+                    insert(&mut hatches, rule.as_slice());
+                }
+            }
+            for dep in bazel_deps(st.as_slice()).iter() {
+                let d = dep.as_slice();
+                if !same(d, "rattle".as_bytes()) && !member(known, d) && !member(bcr, d) {
+                    add(&mut findings, "build-dep-external", d);
+                }
+            }
+        }
+        if ends(basename(rel), "bazelrc") {
+            for f in bazelrc_flags(strip_hash(data).as_slice()).iter() {
+                add_id(&mut findings, f.as_slice(), rs);
+            }
+        }
+        if ends(rel, ".antt") {
+            if antt_axiom(strip_antt(data).as_slice()) {
+                add(&mut findings, "hatch-axiom", rs);
+                insert(&mut hatches, "hatch-axiom".as_bytes());
+            }
+        }
+        if ends(rel, ".rt") || ends(rel, ".rs") {
+            let f = source_facts(rel, data);
+            if f.ffi {
+                add(&mut findings, "hatch-ffi", rs);
+                insert(&mut hatches, "hatch-ffi".as_bytes());
+            }
+            if shipped(rel) {
+                caps = union(caps, f.caps);
+                unconfined = unconfined.saturating_add(f.unconfined);
+                partial = partial.saturating_add(f.partial);
+                let b = basename(rel);
+                if (same(b, "lib.rt".as_bytes()) || same(b, "lib.rs".as_bytes()))
+                    && same(basename(dirname(rel)), "src".as_bytes())
+                {
+                    roots.push(Root {
+                        path: owned(rs),
+                        mark: f.mark,
+                    });
+                }
+            }
+        }
+    }
+    for label in cap_labels(caps).iter() {
+        add_id(&mut findings, cat("cap-".as_bytes(), label.as_slice()).as_slice(), &[]);
+    }
+    match claim {
+        Some(c) => claim_checks(&mut findings, c, &roots, caps),
+        None => {}
+    }
+    Scan {
+        findings: findings,
+        caps: caps,
+        hatches: hatches,
+        unconfined: unconfined,
+        partial: partial,
+    }
+}
+
+/// Does the caveat text say `IO`, as the start of a word?
+fn says_io(caveats: &[u8]) -> bool {
+    let mut i: usize = 0;
+    let mut found: bool = false;
+    'scan: while i < caveats.len() {
+        if rest_of(caveats, i).starts_with("IO".as_bytes()) {
+            let prev = if i == 0 { 32 } else { at(caveats, i - 1) };
+            if !ascii_letter(prev) {
+                found = true;
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+fn claim_checks(findings: &mut Vec<Vec<u8>>, c: &Claim, roots: &Vec<Root>, caps: Caps) {
+    let proof = c.proof.as_slice();
+    let caveats = c.caveats.as_slice();
+    let total = contains(proof, "#![total]".as_bytes());
+    let never = contains(proof, "#![never_panics]".as_bytes());
+    if !total && !never {
+        return;
+    }
+    for r in roots.iter() {
+        let mut ok = r.mark == MARK_TOTAL || (never && !total && r.mark == MARK_NEVER_PANICS);
+        if !ok && r.mark == MARK_DERIVES && contains(caveats, "total(derives)".as_bytes()) {
+            ok = true;
+        }
+        if !ok && contains(caveats, "not total".as_bytes()) {
+            ok = true;
+        }
+        if !ok {
+            add(findings, "claim-root-mark", r.path.as_slice());
+        }
+    }
+    let io = caps.fs || caps.net || caps.process || caps.env || caps.os || caps.io;
+    if io && !says_io(caveats) {
+        add(findings, "claim-io-undisclosed", &[]);
+    }
+    if caps.unsafe_ && !contains(caveats, "unsafe".as_bytes()) {
+        add(findings, "claim-unsafe-undisclosed", &[]);
+    }
+    if caps.dialect && !contains(caveats, "dialect".as_bytes()) {
+        add(findings, "claim-dialect-undisclosed", &[]);
+    }
+}
+
+/// Add the supply-chain diff to `cur`: each capability and each escape-hatch
+/// rule that `prev` did not have becomes a `new-*` finding.
+pub fn diff_into(prev: &Scan, cur: &mut Scan) {
+    let fresh = new_caps(prev.caps, cur.caps);
+    for label in cap_labels(fresh).iter() {
+        add_id(&mut cur.findings, cat("new-cap-".as_bytes(), label.as_slice()).as_slice(), &[]);
+    }
+    let mut added: Vec<Vec<u8>> = Vec::new();
+    for h in cur.hatches.iter() {
+        if !member(&prev.hatches, h.as_slice()) {
+            added.push(cat("new-".as_bytes(), h.as_slice()));
+        }
+    }
+    for a in added.iter() {
+        insert(&mut cur.findings, a.as_slice());
+    }
+}
+
+/// The diff of `cur` against `prev`, as findings to add to `cur`.
+pub fn diff_findings(prev: &Scan, cur: &Scan) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let fresh = new_caps(prev.caps, cur.caps);
+    for label in cap_labels(fresh).iter() {
+        insert(&mut out, cat("new-cap-".as_bytes(), label.as_slice()).as_slice());
+    }
+    for h in cur.hatches.iter() {
+        if !member(&prev.hatches, h.as_slice()) {
+            insert(&mut out, cat("new-".as_bytes(), h.as_slice()).as_slice());
+        }
+    }
+    out
+}
+
+/// `a`, with every item of `b` inserted.
+pub fn merged(a: &Vec<Vec<u8>>, b: &Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    for x in a.iter() {
+        insert(&mut out, x.as_slice());
+    }
+    for x in b.iter() {
+        insert(&mut out, x.as_slice());
+    }
+    out
+}
+
+fn item(v: &Vec<Vec<u8>>, i: usize) -> &[u8] {
+    match v.get(i) {
+        Some(x) => x.as_slice(),
+        None => &[],
+    }
+}
+
+/// Does (module `ma`, version `va`) sort before (`mb`, `vb`)?
+fn key_less(ma: &[u8], va: &[u8], mb: &[u8], vb: &[u8]) -> bool {
+    if !same(ma, mb) {
+        return bytes_less(ma, mb);
+    }
+    version_less(va, vb)
+}
+
+/// Where job `i` goes when the jobs are sorted by module, then version; ties
+/// keep their order.
+fn rank_of(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize) -> usize {
+    let mi = item(mods, i);
+    let vi = item(vers, i);
+    let mut rank: usize = 0;
+    let mut j: usize = 0;
+    for mj in mods.iter() {
+        let vj = item(vers, j);
+        let before = key_less(mj.as_slice(), vj, mi, vi);
+        let tie = !before && !key_less(mi, vi, mj.as_slice(), vj) && j < i;
+        if before || tie {
+            rank = rank.saturating_add(1);
+        }
+        j = j.saturating_add(1);
+    }
+    rank
+}
+
+fn with_rank(ranks: &Vec<usize>, r: usize) -> usize {
+    let mut found: usize = 0;
+    let mut i: usize = 0;
+    for &x in ranks.iter() {
+        if x == r {
+            found = i;
+        }
+        i = i.saturating_add(1);
+    }
+    found
+}
+
+/// The indexes of the jobs, sorted by module and then by version number.
+pub fn order(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>) -> Vec<usize> {
+    let mut ranks: Vec<usize> = Vec::new();
+    let mut i: usize = 0;
+    for _ in mods.iter() {
+        ranks.push(rank_of(mods, vers, i));
+        i = i.saturating_add(1);
+    }
+    let mut out: Vec<usize> = Vec::new();
+    let mut r: usize = 0;
+    for _ in mods.iter() {
+        out.push(with_rank(&ranks, r));
+        r = r.saturating_add(1);
+    }
+    out
+}
+
+/// The job holding the version just before job `i`'s, in the same module.
+pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize) -> Option<usize> {
+    let mi = item(mods, i);
+    let vi = item(vers, i);
+    let mut best: Option<usize> = None;
+    let mut j: usize = 0;
+    for mj in mods.iter() {
+        let vj = item(vers, j);
+        if same(mj.as_slice(), mi) && version_less(vj, vi) {
+            let better = match best {
+                Some(b) => version_less(item(vers, b), vj),
+                None => true,
+            };
+            if better {
+                best = Some(j);
+            }
+        }
+        j = j.saturating_add(1);
+    }
+    best
+}
+
+/// Gunzip and scan, or the finding that says why not.
+pub fn scan_artifact(
+    archive_gz: &[u8],
+    prefix: &[u8],
+    claim: &Option<Claim>,
+    known: &Vec<Vec<u8>>,
+    bcr: &Vec<Vec<u8>>,
+) -> Scan {
+    if !is_gzip(archive_gz) {
+        return failed("artifact-not-gzip");
+    }
+    match gunzip(archive_gz) {
+        Ok(tar) => scan_tar(tar.as_slice(), prefix, claim, known, bcr),
+        Err(_) => failed("artifact-not-gzip"),
+    }
+}
+
+/// A scan that found only `id`.
+pub fn failed(id: &str) -> Scan {
+    let mut findings: Vec<Vec<u8>> = Vec::new();
+    insert(&mut findings, id.as_bytes());
+    Scan {
+        findings: findings,
+        caps: no_caps(),
+        hatches: Vec::new(),
+        unconfined: 0,
+        partial: 0,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Provenance
+// ---------------------------------------------------------------------------
+
+/// The regular files of a tar under `prefix/`, as (relative path, data).
+fn files_under(tar: &[u8], prefix: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let w = walk(tar);
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for m in w.members.iter() {
+        if (m.kind == 0 || m.kind == 48 || m.kind == 55 || m.kind == 50)
+            && under(prefix, m.name.as_slice())
+        {
+            let rel = owned(rest_of(m.name.as_slice(), prefix.len() + 1));
+            let data = if m.kind == 50 {
+                cat("symlink -> ".as_bytes(), m.link.as_slice())
+            } else {
+                owned(sub(tar, m.start, m.start.saturating_add(m.size)))
+            };
+            out.push((rel, data));
+        }
+    }
+    out
+}
+
+fn lookup<'a>(files: &'a Vec<(Vec<u8>, Vec<u8>)>, path: &[u8]) -> Option<&'a Vec<u8>> {
+    let mut found: Option<&'a Vec<u8>> = None;
+    for f in files.iter() {
+        if same(f.0.as_slice(), path) {
+            found = Some(&f.1);
+        }
+    }
+    found
+}
+
+/// Compare an artifact with what upstream's `git archive` of the pinned commit
+/// produced, file by file. Each difference is a finding:
+/// `provenance-differs:<path>`, `provenance-extra:<path>` (only in the
+/// artifact) or `provenance-missing:<path>` (only upstream).
+pub fn provenance(
+    artifact_tar: &[u8],
+    prefix: &[u8],
+    upstream_tar: &[u8],
+    upstream_prefix: &[u8],
+) -> Vec<Vec<u8>> {
+    let ours = files_under(artifact_tar, prefix);
+    let theirs = files_under(upstream_tar, upstream_prefix);
+    let mut findings: Vec<Vec<u8>> = Vec::new();
+    for f in ours.iter() {
+        match lookup(&theirs, f.0.as_slice()) {
+            Some(data) => {
+                if !same(data.as_slice(), f.1.as_slice()) {
+                    add(&mut findings, "provenance-differs", f.0.as_slice());
+                }
+            }
+            None => add(&mut findings, "provenance-extra", f.0.as_slice()),
+        }
+    }
+    for f in theirs.iter() {
+        match lookup(&ours, f.0.as_slice()) {
+            Some(_) => {}
+            None => add(&mut findings, "provenance-missing", f.0.as_slice()),
+        }
+    }
+    if ours.len() == 0 {
+        add(&mut findings, "provenance-empty", &[]);
+    }
+    findings
+}
+
+// ---------------------------------------------------------------------------
+// The allowlist and the verdict
+// ---------------------------------------------------------------------------
+
+/// One allowlist key: `<module>@<version> <finding>`.
+pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> Vec<u8> {
+    let mut k = owned(module);
+    k.push(64);
+    push_all(&mut k, version);
+    k.push(32);
+    push_all(&mut k, finding);
+    k
+}
+
+/// The parsed allowlist: its keys, the BCR modules it names, and whether its
+/// shape was right.
+#[derive(Drop)]
+pub struct Allowlist {
+    pub keys: Vec<String>,
+    pub bcr: Vec<Vec<u8>>,
+    /// Indexes of entries that lack a field or a reason of ten bytes or more.
+    pub malformed: Vec<usize>,
+    pub parsed: bool,
+}
+
+fn text_member(obj: &Json, name: &str) -> Option<Vec<u8>> {
+    match obj.get(name) {
+        Some(Json::String(t)) => Some(owned(t.as_str().as_bytes())),
+        _ => None,
+    }
+}
+
+fn trimmed_len(s: &[u8]) -> usize {
+    let mut first: usize = 0;
+    let mut last: usize = 0;
+    let mut seen: bool = false;
+    let mut i: usize = 0;
+    for &c in s.iter() {
+        if !ws(c) {
+            if !seen {
+                first = i;
+                seen = true;
+            }
+            last = i.saturating_add(1);
+        }
+        i = i.saturating_add(1);
+    }
+    if seen && last >= first {
+        last - first
+    } else {
+        0
+    }
+}
+
+/// Parse `security/allowlist.json`. `tools/check` validates the same shape.
+pub fn parse_allowlist(bytes: &[u8]) -> Allowlist {
+    let mut a = Allowlist {
+        keys: Vec::new(),
+        bcr: Vec::new(),
+        malformed: Vec::new(),
+        parsed: false,
+    };
+    let tree = match read(bytes) {
+        Some(t) => t,
+        None => return a,
+    };
+    match tree.get("entries") {
+        Some(Json::Array(items)) => {
+            a.parsed = true;
+            let mut i: usize = 0;
+            for e in items.iter() {
+                let m = text_member(e, "module");
+                let v = text_member(e, "version");
+                let f = text_member(e, "finding");
+                let r = text_member(e, "reason");
+                match (m, v, f, r) {
+                    (Some(m), Some(v), Some(f), Some(r)) => {
+                        if m.len() > 0 && v.len() > 0 && f.len() > 0 && trimmed_len(r.as_slice()) >= 10 {
+                            a.keys.push(as_text(allow_key(m.as_slice(), v.as_slice(), f.as_slice()).as_slice()));
+                        } else {
+                            a.malformed.push(i);
+                        }
+                    }
+                    _ => a.malformed.push(i),
+                }
+                i = i.saturating_add(1);
+            }
+        }
+        _ => return a,
+    }
+    match tree.get("bcr_modules") {
+        Some(Json::Array(items)) => {
+            for e in items.iter() {
+                match e {
+                    Json::String(t) => insert(&mut a.bcr, t.as_str().as_bytes()),
+                    _ => a.malformed.push(usize::MAX),
+                }
+            }
+        }
+        None => {}
+        _ => a.malformed.push(usize::MAX),
+    }
+    a
+}
+
+/// Is `key` allowlisted?
+pub fn allowed(key: &str, allow: &Vec<String>) -> bool
+    ensures { result ≡ specs.member key.now allow.now }
+{
+    let mut found: bool = false;
+    'find: for entry in allow.iter() {
+        if entry.as_str() == key {
+            found = true;
+        }
+    }
+    found
+}
+
+/// The keys in `keys` that the allowlist does not cover, in order.
+pub fn unallowed(keys: &Vec<String>, allow: &Vec<String>) -> Vec<String>
+    ensures { result ≡ specs.unallowed keys.now allow.now }
+{
+    let mut out: Vec<String> = Vec::new();
+    'keys: for k in keys.iter() {
+        if !allowed(k.as_str(), allow) {
+            out.push(k.clone());
+        }
+    }
+    out
+}
+
+/// The verdict. PASS exactly when no finding is left once the allowlist has
+/// been applied: the contract says a PASS implies that the list of
+/// unallowlisted findings, as `specs.unallowed` defines it, is empty.
+pub fn verdict(keys: &Vec<String>, allow: &Vec<String>) -> bool
+    ensures empty { result ≡ true → specs.unallowed keys.now allow.now ≡ [] }
+    ensures covered { result ≡ true → specs.AllAllowed keys.now allow.now }
+{
+    unallowed(keys, allow).len() == 0
+}
+
+/// Bytes as text, with any byte that is not valid UTF-8 shown as `?`, so that a
+/// finding about a badly named file can still be printed and allowlisted.
+pub fn as_text(bytes: &[u8]) -> String {
+    match String::from_utf8(bytes.to_vec()) {
+        Ok(s) => s,
+        Err(_) => {
+            let mut safe: Vec<u8> = Vec::new();
+            for &c in bytes.iter() {
+                safe.push(if c < 128 { c } else { 63 });
+            }
+            match String::from_utf8(safe) {
+                Ok(s) => s,
+                Err(_) => String::new(),
+            }
+        }
+    }
+}
+
+/// Parse the catalogue entry for `module`.
+pub fn catalog_claim(catalog: &[u8], module: &str) -> Option<Claim> {
+    let tree = read(catalog)?;
+    let modules = tree.get("modules")?;
+    let entry = modules.get(module)?;
+    let proof = match text_member(entry, "proof") {
+        Some(p) => p,
+        None => Vec::new(),
+    };
+    let caveats = match text_member(entry, "caveats") {
+        Some(c) => c,
+        None => Vec::new(),
+    };
+    Some(Claim {
+        proof: proof,
+        caveats: caveats,
+    })
+}
+
+/// `a` sorts before `b` as a version.
+pub fn version_before(a: &[u8], b: &[u8]) -> bool {
+    version_less(a, b)
+}

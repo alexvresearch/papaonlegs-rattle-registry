@@ -1,0 +1,38 @@
+-- A PASS covers every finding: if no key is left over once the allowlist has
+-- been applied, every key was allowlisted.
+
+from RattleGenerated.Prelude use ThisTarget, ⊤
+mod VerdictLaws {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ
+from Rattle.registry_scan.specs use AllAllowed, member, unallowed_from
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, subst, sym, ◌≡◌
+
+-- A list with something in it is not empty.
+abbrev filled : List (List ℕ) → Type 0
+filled [] = ⊥
+filled (_ ∷ _) = ⊤
+
+pub snoc-not-nil : (xs : List (List ℕ)) (x : List ℕ) → xs ++ [ x ] ≡ [] → ⊥
+snoc-not-nil [] _ e = subst filled e tt
+snoc-not-nil (_ ∷ _) _ e = subst filled e tt
+
+-- One step of the fold, by the value of `member key allow`.
+step : (b : Bool) (acc : List (List ℕ)) (key : List ℕ) (rest allow : List (List ℕ))
+    → b ≡ member key allow
+    → ((later : List (List ℕ)) → unallowed_from later rest allow ≡ [] → (later ≡ []) × AllAllowed rest allow)
+    → unallowed_from (cond b acc (acc ++ [ key ])) rest allow ≡ []
+    → (acc ≡ []) × ((member key allow ≡ true) × AllAllowed rest allow)
+step true acc _ rest allow e ih h = let r = ih acc h in (r.0 , (sym e , r.1))
+step false acc key rest allow _ ih h = absurd (snoc-not-nil acc key (ih (acc ++ [ key ]) h).0)
+
+pub all-allowed-from : (acc keys allow : List (List ℕ))
+    → unallowed_from acc keys allow ≡ []
+    → (acc ≡ []) × AllAllowed keys allow
+all-allowed-from acc [] _ h = (h , tt)
+all-allowed-from acc (key ∷ rest) allow h =
+    step (member key allow) acc key rest allow refl (λ later hl. all-allowed-from later rest allow hl) h
+
+pub all-allowed : (keys allow : List (List ℕ)) → unallowed_from [] keys allow ≡ [] → AllAllowed keys allow
+all-allowed keys allow h = (all-allowed-from [] keys allow h).1

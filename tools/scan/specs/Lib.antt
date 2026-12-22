@@ -1,0 +1,49 @@
+-- What the scan's verdict means. Read this file to know what PASS promises.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from native.Bool use eqb
+from Rattle.core.specs.Traits.Cmp use text_eq
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+from RattleGenerated.Prelude use ⊤
+
+-- Whether `key` is among `allow`, folding left from `found`. `text_eq` is the
+-- library's equality of byte strings: `text_eq-eq` in
+-- Rattle.core.specs.Lemmas.Text.Pattern shows it is true exactly when they are equal.
+abbrev pub member_from : List ℕ → Bool → List (List ℕ) → Bool
+member_from _ found [] = found
+member_from key found (entry ∷ rest) = member_from key (cond (text_eq entry key) true found) rest
+
+-- Whether `key` is allowlisted.
+abbrev pub member : List ℕ → List (List ℕ) → Bool
+member key allow = member_from key false allow
+
+-- The keys not allowlisted, in order, appended to `acc`.
+abbrev pub unallowed_from : List (List ℕ) → List (List ℕ) → List (List ℕ) → List (List ℕ)
+unallowed_from acc [] _ = acc
+unallowed_from acc (key ∷ rest) allow = unallowed_from (cond (member key allow) acc (acc ++ [ key ])) rest allow
+
+-- The findings that no allowlist entry covers. The scan passes exactly when this is [].
+abbrev pub unallowed : List (List ℕ) → List (List ℕ) → List (List ℕ)
+unallowed keys allow = unallowed_from [] keys allow
+
+-- Every key is allowlisted.
+abbrev pub AllAllowed : List (List ℕ) → List (List ℕ) → Type 0
+AllAllowed [] _ = ⊤
+AllAllowed (key ∷ rest) allow = (member key allow ≡ true) × AllAllowed rest allow
+
+-- The rule on link targets, over segment kinds (0 stays, 1 goes up, 2 goes
+-- down): from depth `d`, with `ok` still true, the walk never needs to go
+-- above the root. Once it has, `ok` stays false.
+abbrev pub stays_from : ℕ → Bool → List ℕ → Bool
+stays_from _ ok [] = ok
+stays_from d ok (k ∷ rest) =
+  cond (eqb k 1)
+    (cond (eqb d 0) (stays_from d false rest) (stays_from (d - 1) ok rest))
+    (cond (eqb k 2) (stays_from (d + 1) ok rest) (stays_from d ok rest))
+
+-- No segment kind is 1, "go up": the path has no `..` segment.
+abbrev pub no_up_from : Bool → List ℕ → Bool
+no_up_from ok [] = ok
+no_up_from ok (k ∷ rest) = no_up_from (cond (eqb k 1) false ok) rest

@@ -537,3 +537,34 @@ a.tag:hover { color: var(--fg); text-decoration-color: var(--fg); }
   margin: -1.25rem 0 2rem;
   color: var(--fg);
 }
+
+/* Capability badges: what a version's shipped code can reach, from the scan.
+   Small and quiet; "pure" is the only one that reads as good news. */
+.cap {
+  display: inline-block;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.72em;
+  line-height: 1.5;
+  padding: 0 0.45em;
+  border-radius: 0.3em;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+.cap-pure { color: #2f7d4f; }
+.cap-io, .cap-fs, .cap-env, .cap-os { color: #8a6a1f; }
+.cap-net, .cap-process { color: #a8471f; }
+.cap-unsafe, .cap-dialect { color: #9b2c4a; }
+:root[data-theme="dark"] .cap-pure { color: #7fd1a0; }
+:root[data-theme="dark"] .cap-io, :root[data-theme="dark"] .cap-fs,
+:root[data-theme="dark"] .cap-env, :root[data-theme="dark"] .cap-os { color: #e0c070; }
+:root[data-theme="dark"] .cap-net, :root[data-theme="dark"] .cap-process { color: #f0956a; }
+:root[data-theme="dark"] .cap-unsafe, :root[data-theme="dark"] .cap-dialect { color: #f08aa8; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cap-pure { color: #7fd1a0; }
+  :root:not([data-theme="light"]) .cap-io, :root:not([data-theme="light"]) .cap-fs,
+  :root:not([data-theme="light"]) .cap-env, :root:not([data-theme="light"]) .cap-os { color: #e0c070; }
+  :root:not([data-theme="light"]) .cap-net, :root:not([data-theme="light"]) .cap-process { color: #f0956a; }
+  :root:not([data-theme="light"]) .cap-unsafe, :root:not([data-theme="light"]) .cap-dialect { color: #f08aa8; }
+}
+td.caps { line-height: 1.9; }
