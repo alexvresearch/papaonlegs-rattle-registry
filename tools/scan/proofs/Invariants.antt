@@ -3,7 +3,8 @@ mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
 from native.List use length
 use Rattle.registry_scan.crate.given {𝓁} as given
-from Rattle.registry_scan.specs use member_from, unallowed_from
+from Rattle.registry_scan.specs use member_from, no_up_from, stays_from, unallowed_from
+from std.Bool use true
 from std.Bool use false
 from std.List use []
 from std.Path use ◌≡◌
@@ -94,4 +95,16 @@ allowed = record {
 abbrev pub unallowed : given.unallowed-given
 unallowed = record {
   keys = λ now. unallowed_from now.out now.keys-iterator now.allow.now ≡ unallowed_from [] now.keys.now now.allow.now;
+}
+
+-- The depth walk: what the kinds left give from here is what all of them give
+-- from the root, and the depth is never more than the kinds seen so far.
+abbrev pub stays_inside : given.stays_inside-given
+stays_inside = record {
+  walk = λ now. (stays_from now.depth now.ok now.walk-iterator ≡ stays_from 0 true now.kinds.now) × (now.depth + length now.walk-iterator ≤ length now.kinds.now);
+}
+
+abbrev pub no_up : given.no_up-given
+no_up = record {
+  segs = λ now. no_up_from now.ok now.segs-iterator ≡ no_up_from true now.kinds.now;
 }

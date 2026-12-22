@@ -1,3 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
-pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+pub mod VerdictLaws
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.registry_scan.crate.proofs.VerdictLaws {𝓁} use all-allowed
+
+pub ruleset default_tactic = (auto, all-allowed)

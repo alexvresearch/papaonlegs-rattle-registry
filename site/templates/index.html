@@ -56,14 +56,19 @@ common --registry=https://bcr.bazel.build</code></pre>
   <h2 id="modules">Modules</h2>
   <!-- Filtering is progressive enhancement: this block stays hidden until
        app.js has wired it, so without JavaScript the full list below is all
-       there is. The tag and proof options are built from the list's own
-       data-tags and data-proof attributes, never typed here. -->
+       there is. The tag, proof and capability options are built from the
+       list's own data-tags, data-proof and data-caps attributes, never typed
+       here. -->
   <div class="filters" id="filters" hidden>
     <label class="filter-label" for="filter-q">Search</label>
     <input class="search" id="filter-q" type="search" placeholder="Name or description, e.g. sha256" autocomplete="off" spellcheck="false">
     <div class="filter-group">
       <span class="filter-label" id="filter-proof-label">Proof mark <a class="note" href="#badges">what&rsquo;s this?</a></span>
       <div class="chips" id="filter-proof" role="group" aria-labelledby="filter-proof-label"></div>
+    </div>
+    <div class="filter-group">
+      <span class="filter-label" id="filter-caps-label">Capability <a class="note" href="#capabilities">what&rsquo;s this?</a></span>
+      <div class="chips" id="filter-caps" role="group" aria-labelledby="filter-caps-label"></div>
     </div>
     <div class="filter-group">
       <span class="filter-label" id="filter-tags-label">Tag</span>
@@ -78,6 +83,19 @@ common --registry=https://bcr.bazel.build</code></pre>
   <p class="filter-empty" id="filter-empty" hidden>
     No module matches. Try fewer words, or <button class="clear" type="button">clear the filters</button>.
   </p>
+
+  <h2 id="capabilities">What the capability badges mean</h2>
+  <p class="note">
+    Every version is scanned (<a href="https://github.com/papaonlegs/rattle-registry/blob/main/SECURITY.md">SECURITY.md</a>), and its shipped
+    code &mdash; not its tests or examples &mdash; is summarised by what it can reach. The filter above uses each
+    module&rsquo;s newest version; a module page shows every version. This is a heuristic read of imports and
+    attributes, not a proof: a module&rsquo;s own proofs and Rattle&rsquo;s capability confinement are the guarantee.
+  </p>
+  <ul class="rows">
+    <li><div class="row-head"><span><span class="cap cap-pure">pure</span></span></div><span class="desc">No IO module imported, no <code>#[unconfined]</code> item, no <code>unsafe</code>, no Rust-dialect code.</span></li>
+    <li><div class="row-head"><span><span class="cap cap-io">io</span> <span class="cap cap-fs">fs</span> <span class="cap cap-net">net</span> <span class="cap cap-env">env</span> <span class="cap cap-process">process</span> <span class="cap cap-os">os</span></span></div><span class="desc"><code>#[unconfined]</code> items or <code>std::io</code>; the filesystem; the network; the environment and arguments; spawning processes or signals; OS-specific calls such as <code>getrandom</code>.</span></li>
+    <li><div class="row-head"><span><span class="cap cap-unsafe">unsafe</span> <span class="cap cap-dialect">dialect</span></span></div><span class="desc"><code>unsafe</code>, foreign functions or intrinsics; code in the Rust dialect, which Rattle treats as unconfined by default.</span></li>
+  </ul>
 
   <h2 id="badges">What the badges mean</h2>
   <ul class="rows">

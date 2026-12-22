@@ -412,6 +412,32 @@ fn main() -> io::Result<ExitCode> {
         Err(_) => report.fail("registry", "bazel_registry.json is missing"),
     }
 
+    // The scan allowlist's shape is part of the registry's structure, so it is
+    // checked on every run, not only with --scan.
+    match fs::read(allowlist_path.as_str()) {
+        Ok(bytes) => {
+            let shape = registry_check::allowlist_shape(bytes.as_slice());
+            if !shape.parsed {
+                report.fail("allowlist", "security/allowlist.json is not an object with an entries array");
+            } else if shape.bad.len() > 0 || shape.bad_bcr {
+                report.say("  FAIL allowlist: ");
+                report.bytes(decimal(shape.bad.len()).as_slice());
+                report.say(" entr(y/ies) lack module, version, finding or a reason of ten or more bytes");
+                if shape.bad_bcr {
+                    report.say("; bcr_modules is not a list of strings");
+                }
+                report.say("\n");
+                report.problems = report.problems.saturating_add(1);
+            } else {
+                report.say("  ok   allowlist: ");
+                report.bytes(decimal(shape.entries).as_slice());
+                report.say(" entr(y/ies), each with a module, version, finding and reason\n");
+                report.checked = report.checked.saturating_add(1);
+            }
+        }
+        Err(_) => report.fail("allowlist", "security/allowlist.json is missing"),
+    }
+
     let modules_dir = join(root.as_str(), "modules");
     let modules = subdirs(modules_dir.as_str());
     if modules.len() == 0 {

@@ -14,7 +14,10 @@ bazel run //tools/site:site -- "$PWD" public
 Every module, version, integrity string and download link on the site is read
 out of `modules/`. Nothing is retyped, so the site cannot drift from the registry
 it describes. Descriptions come from `site/catalog.json`, kept separate so that
-`modules/*/metadata.json` stays within the Bazel registry schema.
+`modules/*/metadata.json` stays within the Bazel registry schema. Each
+version's capability badges come from `security/capabilities.json`, which the
+scan writes and CI checks against the artifacts (see SECURITY.md); a version
+missing from it shows as "not scanned".
 
 ## Deploy
 

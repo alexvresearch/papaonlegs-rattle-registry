@@ -726,3 +726,99 @@ pub fn metadata_with_version(existing: &[u8], version: &[u8], homepage: &[u8]) -
     push_all(&mut out, "    ]\n}\n".as_bytes());
     Some(out)
 }
+
+// ---------------------------------------------------------------------------
+// The scan allowlist
+// ---------------------------------------------------------------------------
+
+/// What is wrong with `security/allowlist.json`, if anything.
+#[derive(Drop)]
+pub struct AllowlistShape {
+    /// It parsed, as an object with an `entries` array.
+    pub parsed: bool,
+    /// How many entries it has.
+    pub entries: usize,
+    /// The indexes of entries that lack a non-empty `module`, `version` or
+    /// `finding` string, or a `reason` of at least ten non-blank bytes.
+    pub bad: Vec<usize>,
+    /// `bcr_modules`, when present, is not an array of strings.
+    pub bad_bcr: bool,
+}
+
+fn nonempty_text(obj: &Json, name: &str) -> bool {
+    match obj.get(name) {
+        Some(Json::String(t)) => t.as_str().len() > 0,
+        _ => false,
+    }
+}
+
+/// Bytes between the first and last non-blank byte.
+fn reason_length(obj: &Json) -> usize {
+    match obj.get("reason") {
+        Some(Json::String(t)) => {
+            let mut first: usize = 0;
+            let mut last: usize = 0;
+            let mut seen: bool = false;
+            let mut i: usize = 0;
+            for &c in t.as_str().as_bytes().iter() {
+                if c != b' ' && c != b'\t' && c != b'\n' && c != b'\r' {
+                    if !seen {
+                        first = i;
+                        seen = true;
+                    }
+                    last = i.saturating_add(1);
+                }
+                i = i.saturating_add(1);
+            }
+            if last >= first { last - first } else { 0 }
+        }
+        _ => 0,
+    }
+}
+
+/// Check the allowlist's shape. Every entry is keyed by module, version and
+/// finding id, and must say why: an allowlist entry without a reason is an
+/// unexplained exception, which is what this file exists to prevent.
+pub fn allowlist_shape(bytes: &[u8]) -> AllowlistShape {
+    let mut shape = AllowlistShape {
+        parsed: false,
+        entries: 0,
+        bad: Vec::new(),
+        bad_bcr: false,
+    };
+    let tree = match read(bytes) {
+        Some(t) => t,
+        None => return shape,
+    };
+    match tree.get("entries") {
+        Some(Json::Array(items)) => {
+            shape.parsed = true;
+            let mut i: usize = 0;
+            for e in items.iter() {
+                let ok = nonempty_text(e, "module")
+                    && nonempty_text(e, "version")
+                    && nonempty_text(e, "finding")
+                    && reason_length(e) >= 10;
+                if !ok {
+                    shape.bad.push(i);
+                }
+                shape.entries = shape.entries.saturating_add(1);
+                i = i.saturating_add(1);
+            }
+        }
+        _ => return shape,
+    }
+    match tree.get("bcr_modules") {
+        Some(Json::Array(items)) => {
+            for e in items.iter() {
+                match e {
+                    Json::String(_) => {}
+                    _ => shape.bad_bcr = true,
+                }
+            }
+        }
+        None => {}
+        _ => shape.bad_bcr = true,
+    }
+    shape
+}

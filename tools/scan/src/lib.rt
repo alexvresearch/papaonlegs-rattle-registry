@@ -25,7 +25,7 @@ use std::vec::Vec;
 
 use coilson::{Json, read};
 use rattle_gzip::{gunzip, is_gzip};
-use rattle_tar::{entries, is_contained};
+use rattle_tar::entries;
 use registry_check::version_less;
 
 // ---------------------------------------------------------------------------
@@ -566,65 +566,96 @@ pub fn trim_slash(path: &[u8]) -> &[u8] {
 }
 
 /// Read `target` relative to the directory `base` (both inside one root):
-/// does it stay inside that root? An absolute target never does.
+/// does it stay inside that root? An absolute or empty target never does.
 ///
-/// Each segment is counted: a name goes one level down, `..` one level up, and
-/// `.` or an empty segment nowhere. Going above the root at any point fails,
-/// even if a later segment would come back down — that is how
-/// `a/../../root/x` escapes an extractor that only checks the final depth.
+/// The segments of `base` and then of `target` are classified (`seg_kind`) and
+/// walked by `stays_inside`, whose contract is the rule itself.
 pub fn resolves_inside(base: &[u8], target: &[u8]) -> bool {
     if target.len() == 0 || at(target, 0) == 47 {
         return false;
     }
-    let mut depth: usize = segment_depth(base);
+    let mut kinds: Vec<u8> = Vec::new();
+    push_kinds(&mut kinds, base);
+    push_kinds(&mut kinds, target);
+    stays_inside(&kinds)
+}
+
+/// What a path segment does to the depth: 0 nothing (empty or `.`), 1 up
+/// (`..`), 2 down (a name).
+pub fn seg_kind(seg: &[u8]) -> u8 {
+    if seg.len() == 0 || same(seg, ".".as_bytes()) {
+        0
+    } else if same(seg, "..".as_bytes()) {
+        1
+    } else {
+        2
+    }
+}
+
+fn push_kinds(kinds: &mut Vec<u8>, path: &[u8]) {
     let mut seg: Vec<u8> = Vec::new();
-    let mut ok: bool = true;
-    for &c in target.iter() {
+    for &c in path.iter() {
         if c == 47 {
-            step(&mut depth, &mut ok, seg.as_slice());
+            kinds.push(seg_kind(seg.as_slice()));
             seg = Vec::new();
         } else {
             seg.push(c);
         }
     }
-    step(&mut depth, &mut ok, seg.as_slice());
+    kinds.push(seg_kind(seg.as_slice()));
+}
+
+/// The rule on link targets: walking the segment kinds from the archive root,
+/// the depth never has to go below the root. Going above it at any point
+/// fails, even if a later segment comes back down — that is how
+/// `a/../../root/x` escapes an extractor that checks only the final depth.
+///
+/// The contract says this computes `specs.stays_from 0 true`, the rule written
+/// out as a recursive definition.
+pub fn stays_inside(kinds: &Vec<u8>) -> bool
+    ensures { length kinds.now ≤ 4294967296 → result ≡ specs.stays_from 0 true kinds.now }
+{
+    if kinds.len() > 4294967296 {
+        return false;
+    }
+    let mut depth: usize = 0;
+    let mut ok: bool = true;
+    'walk: for &k in kinds.iter() {
+        if k == 1 {
+            if depth == 0 {
+                ok = false;
+            } else {
+                depth = depth - 1;
+            }
+        } else if k == 2 {
+            depth = depth + 1;
+        }
+    }
     ok
 }
 
-fn step(depth: &mut usize, ok: &mut bool, seg: &[u8]) {
-    if same(seg, "..".as_bytes()) {
-        if *depth == 0 {
-            *ok = false;
-        } else {
-            *depth = *depth - 1;
-        }
-    } else if seg.len() > 0 && !same(seg, ".".as_bytes()) {
-        *depth = (*depth).saturating_add(1);
+/// Is a member name safe to extract: not empty, not absolute, and with no `..`
+/// segment? The segment test is `no_up`, whose contract is the rule.
+pub fn contained(path: &[u8]) -> bool {
+    if path.len() == 0 || at(path, 0) == 47 {
+        return false;
     }
+    let mut kinds: Vec<u8> = Vec::new();
+    push_kinds(&mut kinds, path);
+    no_up(&kinds)
 }
 
-fn segment_depth(path: &[u8]) -> usize {
-    let mut depth: usize = 0;
-    let mut seg: usize = 0;
-    let mut dot: bool = true;
-    for &c in path.iter() {
-        if c == 47 {
-            if seg > 0 && !(seg == 1 && dot) {
-                depth = depth.saturating_add(1);
-            }
-            seg = 0;
-            dot = true;
-        } else {
-            seg = seg.saturating_add(1);
-            if c != 46 {
-                dot = false;
-            }
+/// No segment goes up: `specs.no_up_from true`.
+pub fn no_up(kinds: &Vec<u8>) -> bool
+    ensures { result ≡ specs.no_up_from true kinds.now }
+{
+    let mut ok: bool = true;
+    'segs: for &k in kinds.iter() {
+        if k == 1 {
+            ok = false;
         }
     }
-    if seg > 0 && !(seg == 1 && dot) {
-        depth = depth.saturating_add(1);
-    }
-    depth
+    ok
 }
 
 /// Is `path` inside `<prefix>/`, with no absolute start and no `..` segment?
@@ -632,7 +663,7 @@ fn segment_depth(path: &[u8]) -> usize {
 /// This is the hygiene rule on member names, stated as one function so that its
 /// contract can be read in one place.
 pub fn path_ok(prefix: &[u8], path: &[u8]) -> bool {
-    under(prefix, path) && is_contained(path)
+    under(prefix, path) && contained(path)
 }
 
 /// Does `path` start with `prefix` followed by `/`?
@@ -1599,7 +1630,7 @@ pub fn scan_tar(
         };
         let rel = rel_owned.as_slice();
         let rs = trim_slash(rel);
-        if !is_contained(name) {
+        if !contained(name) {
             add(&mut findings, "tar-unsafe-path", rs);
         }
         if kind == 50 {
@@ -2125,7 +2156,8 @@ pub fn unallowed(keys: &Vec<String>, allow: &Vec<String>) -> Vec<String>
 /// been applied: the contract says a PASS implies that the list of
 /// unallowlisted findings, as `specs.unallowed` defines it, is empty.
 pub fn verdict(keys: &Vec<String>, allow: &Vec<String>) -> bool
-    ensures { result ≡ true → specs.unallowed keys.now allow.now ≡ [] }
+    ensures empty { result ≡ true → specs.unallowed keys.now allow.now ≡ [] }
+    ensures covered { result ≡ true → specs.AllAllowed keys.now allow.now }
 {
     unallowed(keys, allow).len() == 0
 }

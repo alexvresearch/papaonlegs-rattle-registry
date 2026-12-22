@@ -163,6 +163,9 @@ fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
     let modules_dir = join(root, "modules");
     let names = subdirs(modules_dir.as_str());
     let catalogue = read(catalog);
+    // The scan's per-version capability summary, which `tools/ci/scan.py
+    // --capabilities-out` writes and CI keeps in step with the artifacts.
+    let capabilities = read(read_file(join(&join(root, "security"), "capabilities.json").as_str()).as_slice());
 
     let mut mods: Vec<Mod> = Vec::new();
     let mut i: usize = 0;
@@ -191,6 +194,13 @@ fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
                     url: owned(s.url.as_slice()),
                     integrity: owned(s.integrity.as_slice()),
                     strip_prefix: owned(s.strip_prefix.as_slice()),
+                    caps: match capabilities {
+                        Some(ref tree) => match tree.get(name.as_str()) {
+                            Some(by_version) => strings(by_version, vtext.as_str()),
+                            None => Vec::new(),
+                        },
+                        None => Vec::new(),
+                    },
                 }),
                 None => {}
             }

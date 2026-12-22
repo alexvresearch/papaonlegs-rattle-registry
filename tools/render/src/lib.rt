@@ -22,6 +22,9 @@ pub struct Version {
     pub url: Vec<u8>,
     pub integrity: Vec<u8>,
     pub strip_prefix: Vec<u8>,
+    /// The scan's capability summary for this version (`pure`, `fs`, `net`,
+    /// ...), from `security/capabilities.json`. Empty when it was not scanned.
+    pub caps: Vec<Vec<u8>>,
 }
 
 /// A module, as the site presents it: the registry's own facts plus the
@@ -214,6 +217,76 @@ pub fn tag_links(m: &Mod) -> Vec<u8> {
     out
 }
 
+/// A version's capability summary as small badges. A version that was not
+/// scanned says so rather than showing nothing, which would read as "pure".
+pub fn cap_badges(caps: &Vec<Vec<u8>>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if caps.len() == 0 {
+        put(&mut out, "<span class=\"note\">not scanned</span>".as_bytes());
+        return out;
+    }
+    let mut first: bool = true;
+    for c in caps.iter() {
+        if !first {
+            out.push(b' ');
+        }
+        first = false;
+        put(&mut out, "<span class=\"cap cap-".as_bytes());
+        put(&mut out, escape(c.as_slice()).as_slice());
+        put(&mut out, "\" title=\"".as_bytes());
+        put(&mut out, cap_meaning(c.as_slice()).as_bytes());
+        put(&mut out, "\">".as_bytes());
+        put(&mut out, escape(c.as_slice()).as_slice());
+        put(&mut out, "</span>".as_bytes());
+    }
+    out
+}
+
+/// What a capability label means, for its badge's tooltip.
+fn cap_meaning(c: &[u8]) -> &'static str {
+    if same(c, "pure".as_bytes()) {
+        "Shipped code imports no IO module and has no #[unconfined] item"
+    } else if same(c, "io".as_bytes()) {
+        "Has #[unconfined] items or uses std::io"
+    } else if same(c, "fs".as_bytes()) {
+        "Uses the filesystem (std::fs)"
+    } else if same(c, "net".as_bytes()) {
+        "Uses the network (std::net)"
+    } else if same(c, "process".as_bytes()) {
+        "Spawns processes or handles signals"
+    } else if same(c, "env".as_bytes()) {
+        "Reads the environment or arguments (std::env)"
+    } else if same(c, "os".as_bytes()) {
+        "Calls OS-specific interfaces (std::os)"
+    } else if same(c, "unsafe".as_bytes()) {
+        "Uses unsafe, foreign functions or intrinsics"
+    } else if same(c, "dialect".as_bytes()) {
+        "Has code in the Rust dialect, which is unconfined by default"
+    } else {
+        "A capability the scan reports"
+    }
+}
+
+/// The newest version's capabilities as a space-separated list, for the
+/// `data-caps` attribute the index page's capability filter reads.
+pub fn cap_list(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    match m.versions.last() {
+        Some(v) => {
+            let mut first: bool = true;
+            for c in v.caps.iter() {
+                if !first {
+                    out.push(b' ');
+                }
+                first = false;
+                put(&mut out, escape(c.as_slice()).as_slice());
+            }
+        }
+        None => {}
+    }
+    out
+}
+
 /// One `<li>` per module for the front page.
 ///
 /// Each carries its name, tags and proof mark as data attributes, which is all
@@ -231,6 +304,8 @@ pub fn index_rows(mods: &Vec<Mod>) -> Vec<u8> {
         put(&mut out, tag_list(m).as_slice());
         put(&mut out, "\" data-proof=\"".as_bytes());
         put(&mut out, escape(m.proof.as_slice()).as_slice());
+        put(&mut out, "\" data-caps=\"".as_bytes());
+        put(&mut out, cap_list(m).as_slice());
         put(&mut out, "\">\n    <div class=\"row-head\">\n      <a href=\"/m/".as_bytes());
         put(&mut out, escape(m.name.as_slice()).as_slice());
         put(&mut out, "/\">".as_bytes());
@@ -283,7 +358,9 @@ pub fn version_rows(m: &Mod) -> Vec<u8> {
         put(&mut out, escape(v.version.as_slice()).as_slice());
         put(&mut out, "</code></td><td><a href=\"".as_bytes());
         put(&mut out, escape(v.url.as_slice()).as_slice());
-        put(&mut out, "\">download</a></td><td><span class=\"integrity\">".as_bytes());
+        put(&mut out, "\">download</a></td><td class=\"caps\">".as_bytes());
+        put(&mut out, cap_badges(&v.caps).as_slice());
+        put(&mut out, "</td><td><span class=\"integrity\">".as_bytes());
         put(&mut out, escape(v.integrity.as_slice()).as_slice());
         put(&mut out, "</span></td></tr>\n".as_bytes());
     }

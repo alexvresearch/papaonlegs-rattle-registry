@@ -80,7 +80,16 @@ bazel run //tools/publish:publish -- \
     --artifact /tmp/a/your-module-0.4.0.tar.gz \
     --registry $PWD
 
-bazel run //tools/validate:validate -- . --artifacts /tmp/a
+bazel run //tools/validate:validate -- . --artifacts /tmp/a --scan
+```
+
+`--scan` runs the malicious-code scan described in [SECURITY.md](SECURITY.md)
+over every artifact. Any finding fails it until it is fixed or acknowledged,
+with a reason, in `security/allowlist.json`. Then refresh the capability
+badges the site shows:
+
+```bash
+python3 -I tools/ci/scan.py . --artifacts /tmp/a --capabilities-out security/capabilities.json
 ```
 
 Then add the module to `site/catalog.json` — a description, two to four
@@ -140,6 +149,18 @@ Without `--artifacts` it reports each entry as "integrity unchecked". With
 a skipped check — asking for integrity checking and then silently not doing it is
 how a validator comes to vouch for something it never looked at.
 
+## Malicious-code scan
+
+Integrity says an artifact is the one recorded; it says nothing about what is
+in it. Every version is also scanned for build-time code execution, its
+capability surface (checked against the proof mark it claims), proof escape
+hatches, new capabilities since its previous version, tarball tricks, hidden
+text, and — on a maintainer's machine — whether it is exactly the source its tag
+or mirror pin says. Each version's capabilities appear as badges on its module
+page and as a filter on the front page. [SECURITY.md](SECURITY.md) has what is
+checked, what is not, how to acknowledge a finding, and how to report a
+malicious module.
+
 ## The tooling is Rattle
 
 `tools/validate` is written in [Rattle](https://github.com/anthropics/rattle),
@@ -148,6 +169,7 @@ and split in two:
 | | What | Marks |
 |---|---|---|
 | [`tools/check`](tools/check) | every judgement the registry makes, as pure functions | `#![total]` — proved to terminate and never panic |
+| [`tools/scan`](tools/scan) | the malicious-code scan's rules, verdict and capability diff, as pure functions | `#![total]`, with the verdict, the capability diff and the path rules proved as contracts |
 | [`tools/validate`](tools/validate) | the IO shell: walks directories, reads files, prints lines | none — it cannot have any |
 
 That split is forced, not stylistic. Rattle's `#[total]` means "it doesn't panic,
@@ -204,7 +226,8 @@ modules/<name>/<version>/source.json       # url + integrity + strip_prefix
 
 Everything else is tooling and is not part of the registry data: `tools/`,
 `site/` (including `site/catalog.json`, the descriptions and tags the web pages
-are generated from), `third_party/`, the root `MODULE.bazel` and `.bazelrc`. A consumer fetches only
+are generated from), `security/` (the scan's allowlist and capability
+summary), `third_party/`, the root `MODULE.bazel` and `.bazelrc`. A consumer fetches only
 the paths above.
 
 ## Licence

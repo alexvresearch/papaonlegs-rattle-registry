@@ -24,6 +24,7 @@ helper for a maintainer's machine, not part of CI.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -86,6 +87,7 @@ def main(root, out):
             with open(base + ".prefix", "w") as f:
                 f.write(PREFIX + "\n")
             print("ok   %s@%s: %s %s" % (module, version, key, tree))
+    shutil.rmtree(work, ignore_errors=True)
     return status
 
 

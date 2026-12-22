@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# Read-only: nothing here writes to the repository, and pull_request (never
+# pull_request_target) runs a fork's code without this repository's secrets.
+permissions:
+  contents: read
+
 # The full validator is written in Rattle (tools/validate), and Rattle ships no
 # prebuilt toolchain — bootstrapping it takes four to six hours, so a hosted
 # runner cannot build it. A self-hosted runner is deliberately not used: this
@@ -89,6 +94,9 @@ jobs:
             * every recorded integrity matches the artifact it points at
             * metadata.json and the version directories agree
 
+          The scan job below runs the toolchain-free subset of the
+          malicious-code scan (tools/ci/scan.py).
+
           Only tools/validate checks these, and it needs a bootstrapped Rattle:
             * MODULE.bazel declares exactly the entry's name and version, read
               from the module(...) call and not from a bazel_dep below it
@@ -98,5 +106,58 @@ jobs:
             * that MODULE.bazel is byte-for-byte the one recorded beside the
               entry, so an entry cannot drift from the source it points at
 
-              bazel run //tools/validate:validate -- . --artifacts <dir>
+            * provenance: each artifact against the git archive of its tag or
+              mirror pin (tools/scan/fetch_upstream.py, then --upstream)
+            * the scan's rules with the proved verdict and capability diff
+
+              bazel run //tools/validate:validate -- . --artifacts <dir> --scan [--upstream <dir>]
           NOTE
+
+  # The malicious-code scan, toolchain-free subset.
+  #
+  # tools/scan (Rattle, run as `validate --scan`) is the AUTHORITATIVE scanner,
+  # and the only one that checks provenance against upstream. It cannot run
+  # here for the same reason as tools/validate above. tools/ci/scan.py is a
+  # dependency-free Python copy of every other rule — build-time execution,
+  # capabilities and proof-mark claims, the capability diff, proof escape
+  # hatches, tarball hygiene and text tricks — kept in step with the Rattle
+  # rules so the two outputs can be diffed. It reads each artifact in memory and
+  # extracts nothing. Any finding not in security/allowlist.json fails the PR.
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch every artifact
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/artifacts"
+          for src in modules/*/*/source.json; do
+            url=$(jq -r '.url' "$src")
+            curl -fsSL -o "$RUNNER_TEMP/artifacts/${url##*/}" "$url"
+          done
+
+      - name: Scan every artifact (fails on any unallowlisted finding)
+        run: |
+          python3 -I tools/ci/scan.py . --artifacts "$RUNNER_TEMP/artifacts" \
+            --check-capabilities security/capabilities.json
+
+      - name: The scan catches every malicious fixture, and passes the clean ones
+        run: |
+          set -eu
+          python3 -I tools/scan/testdata/make_fixtures.py "$RUNNER_TEMP/fixtures"
+          python3 -I tools/scan/testdata/run_fixtures.py "$RUNNER_TEMP/fixtures" . --python
+
+      - name: Every allowlisted BCR module exists in the BCR
+        run: |
+          set -eu
+          fail=0
+          for m in $(jq -r '.bcr_modules[]' security/allowlist.json); do
+            if curl -fsS -o /dev/null "https://bcr.bazel.build/modules/$m/metadata.json"; then
+              echo "  ok   $m is in the BCR"
+            else
+              echo "  FAIL $m is not in the BCR"
+              fail=1
+            fi
+          done
+          exit $fail

@@ -230,21 +230,25 @@ def contained(path):
     return b".." not in path.split(b"/")
 
 
+def seg_kind(seg):
+    """0: empty or `.`; 1: `..` (up); 2: a name (down)."""
+    if seg in (b"", b"."):
+        return 0
+    return 1 if seg == b".." else 2
+
+
 def resolves_inside(base_dir, target):
-    """Does `target`, read relative to `base_dir` (both inside the root),
-    stay inside the root?"""
+    """Walking the segments of `base_dir` and then `target` from the root,
+    the depth never goes above the root. An empty or absolute target fails."""
     if not target or target[:1] == b"/":
         return False
     depth = 0
-    for seg in base_dir.split(b"/") if base_dir else []:
-        if seg and seg != b".":
-            depth += 1
-    for seg in target.split(b"/"):
-        if seg == b"..":
+    for k in [seg_kind(x) for x in base_dir.split(b"/")] + [seg_kind(x) for x in target.split(b"/")]:
+        if k == 1:
             if depth == 0:
                 return False
             depth -= 1
-        elif seg and seg != b".":
+        elif k == 2:
             depth += 1
     return True
 

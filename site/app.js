@@ -105,11 +105,12 @@
 
   // ---- filtering the module list ------------------------------------------
   //
-  // Three filters, combined with AND: a text search, one proof mark, one tag.
-  // Everything is read from the list itself (data-name, data-tags, data-proof
-  // and the visible description, all emitted by the generator), so there is no
-  // second copy of the registry to drift. The state lives in the URL —
-  // ?q=…&proof=total&tag=crypto — so any filtered view can be linked.
+  // Four filters, combined with AND: a text search, one proof mark, one
+  // capability and one tag. Everything is read from the list itself (data-name,
+  // data-tags, data-proof, data-caps and the visible description, all emitted
+  // by the generator), so there is no second copy of the registry to drift. The
+  // state lives in the URL — ?q=…&proof=total&cap=pure&tag=crypto — so any
+  // filtered view can be linked.
 
   var TAGS_SHOWN = 12; // past this, the rest sit behind a "more" button
 
@@ -135,17 +136,20 @@
     var input = document.getElementById("filter-q");
     var proofBox = document.getElementById("filter-proof");
     var tagBox = document.getElementById("filter-tags");
+    var capBox = document.getElementById("filter-caps");
     var count = document.getElementById("filter-count");
     var clearTop = document.getElementById("filter-clear");
     var empty = document.getElementById("filter-empty");
 
     var items = Array.prototype.map.call(list.querySelectorAll("li.module"), function (li) {
       var tags = (li.getAttribute("data-tags") || "").split(" ").filter(Boolean);
+      var caps = (li.getAttribute("data-caps") || "").split(" ").filter(Boolean);
       var proof = proofSlug(li.getAttribute("data-proof") || "");
       var desc = li.querySelector(".desc");
       return {
         li: li,
         tags: tags,
+        caps: caps.length ? caps : ["not-scanned"],
         proof: proof,
         mark: li.getAttribute("data-proof") || "",
         text: [
@@ -156,7 +160,7 @@
       };
     });
 
-    var state = { q: "", proof: "", tag: "" };
+    var state = { q: "", proof: "", cap: "", tag: "" };
     var showAllTags = false;
 
     function readUrl() {
@@ -164,6 +168,7 @@
       state.q = p.get("q") || "";
       state.proof = p.get("proof") || "";
       state.tag = p.get("tag") || "";
+      state.cap = p.get("cap") || "";
       input.value = state.q;
     }
 
@@ -171,6 +176,7 @@
       var p = new URLSearchParams();
       if (state.q) p.set("q", state.q);
       if (state.proof) p.set("proof", state.proof);
+      if (state.cap) p.set("cap", state.cap);
       if (state.tag) p.set("tag", state.tag);
       var qs = p.toString();
       var url = window.location.pathname + (qs ? "?" + qs : "") + window.location.hash;
@@ -192,6 +198,9 @@
     function matchesTag(item) {
       return !state.tag || item.tags.indexOf(state.tag) !== -1;
     }
+    function matchesCap(item) {
+      return !state.cap || item.caps.indexOf(state.cap) !== -1;
+    }
 
     // Every proof mark and tag present, with how many modules carry each. The
     // number beside an option is how many modules you would see if you chose it,
@@ -199,7 +208,7 @@
     function tally(key, other) {
       var all = {};
       items.forEach(function (it) {
-        var values = key === "tag" ? it.tags : [it.proof];
+        var values = key === "tag" ? it.tags : key === "cap" ? it.caps : [it.proof];
         values.forEach(function (v) {
           if (!all[v]) all[v] = { label: key === "proof" ? (it.mark || "No mark") : v, n: 0, total: 0 };
           all[v].total += 1;
@@ -221,7 +230,7 @@
     }
 
     function renderProofs() {
-      var t = tally("proof", function (it) { return matchesText(it) && matchesTag(it); });
+      var t = tally("proof", function (it) { return matchesText(it) && matchesTag(it) && matchesCap(it); });
       // Strongest claim first; "No mark" last.
       var order = ["total", "never_panics"];
       var values = Object.keys(t).sort(function (a, b) {
@@ -243,7 +252,7 @@
     }
 
     function renderTags() {
-      var t = tally("tag", function (it) { return matchesText(it) && matchesProof(it); });
+      var t = tally("tag", function (it) { return matchesText(it) && matchesProof(it) && matchesCap(it); });
       // Most-used across the whole registry first, so the useful ones stay on
       // top as the list grows, and the order does not shuffle as you type.
       // Tags that would show nothing alongside the search and proof filter are
@@ -285,14 +294,34 @@
       }
     }
 
+    function renderCaps() {
+      if (!capBox) return;
+      var t = tally("cap", function (it) { return matchesText(it) && matchesProof(it) && matchesTag(it); });
+      // Least capable first, in a fixed order, so the list does not shuffle.
+      var order = ["pure", "io", "fs", "net", "env", "process", "os", "unsafe", "dialect", "not-scanned"];
+      var values = Object.keys(t).sort(function (a, b) {
+        var ia = order.indexOf(a), ib = order.indexOf(b);
+        return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || (a < b ? -1 : 1);
+      });
+      capBox.textContent = "";
+      capBox.appendChild(chip("Any", null, !state.cap, function () { set("cap", ""); }));
+      values.forEach(function (v) {
+        capBox.appendChild(
+          chip(v, t[v].n, state.cap === v, function () {
+            set("cap", state.cap === v ? "" : v);
+          })
+        );
+      });
+    }
+
     function apply() {
       var shown = 0;
       items.forEach(function (it) {
-        var ok = matchesText(it) && matchesProof(it) && matchesTag(it);
+        var ok = matchesText(it) && matchesProof(it) && matchesTag(it) && matchesCap(it);
         it.li.hidden = !ok;
         if (ok) shown += 1;
       });
-      var filtered = !!(state.q || state.proof || state.tag);
+      var filtered = !!(state.q || state.proof || state.cap || state.tag);
       count.textContent = filtered
         ? "Showing " + shown + " of " + items.length + " modules"
         : "All " + items.length + " modules";
@@ -300,6 +329,7 @@
       empty.hidden = shown !== 0;
       list.hidden = shown === 0;
       renderProofs();
+      renderCaps();
       renderTags();
     }
 
@@ -310,7 +340,7 @@
     }
 
     function clear() {
-      state.q = state.proof = state.tag = "";
+      state.q = state.proof = state.cap = state.tag = "";
       input.value = "";
       writeUrl(true);
       apply();
