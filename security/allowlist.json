@@ -129,37 +129,13 @@
       "module": "rattle_crypto",
       "version": "0.1.0",
       "finding": "cap-dialect",
-      "reason": "rattle_crypto 0.1.0 was written under #![dialect(Rust)]; 0.3.0 moved to plain Rattle under #![total]. Superseded, kept because published versions are immutable."
-    },
-    {
-      "module": "rattle_crypto",
-      "version": "0.1.0",
-      "finding": "claim-dialect-undisclosed",
-      "reason": "The catalog's #![total] mark describes the current version (0.3.0); 0.1.0 predates it and is in the Rust dialect. The per-version capability badge on the site shows this."
-    },
-    {
-      "module": "rattle_crypto",
-      "version": "0.1.0",
-      "finding": "claim-root-mark:src/lib.rt",
-      "reason": "The catalog's #![total] mark describes the current version (0.3.0); 0.1.0 is #![dialect(Rust)] with no crate-level total mark. Superseded."
+      "reason": "rattle_crypto 0.1.0 is written in the Rust dialect (#![dialect(Rust)]), disclosed in its catalogue caveats and shown by the dialect badge. 0.3.0 onward is plain Rattle."
     },
     {
       "module": "rattle_crypto",
       "version": "0.2.0",
       "finding": "cap-dialect",
-      "reason": "rattle_crypto 0.2.0 was written under #![dialect(Rust)]; 0.3.0 moved to plain Rattle under #![total]. Superseded, kept because published versions are immutable."
-    },
-    {
-      "module": "rattle_crypto",
-      "version": "0.2.0",
-      "finding": "claim-dialect-undisclosed",
-      "reason": "The catalog's #![total] mark describes the current version (0.3.0); 0.2.0 predates it and is in the Rust dialect. The per-version capability badge on the site shows this."
-    },
-    {
-      "module": "rattle_crypto",
-      "version": "0.2.0",
-      "finding": "claim-root-mark:src/lib.rt",
-      "reason": "The catalog's #![total] mark describes the current version (0.3.0); 0.2.0 is #![dialect(Rust)] with no crate-level total mark. Superseded."
+      "reason": "rattle_crypto 0.2.0 is written in the Rust dialect (#![dialect(Rust)]), disclosed in its catalogue caveats and shown by the dialect badge. 0.3.0 onward is plain Rattle."
     },
     {
       "module": "rattle_journal",

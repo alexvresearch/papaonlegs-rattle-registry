@@ -85,8 +85,8 @@ This is a heuristic, and a determined author can get past it. In particular:
 
 ## Rust dialect
 
-A third-party module may use `#![dialect(Rust)]` (or ship `.rs` files). It is
-accepted when it is disclosed, in three places:
+Any module may use `#![dialect(Rust)]` (or ship `.rs` files), the registry's
+own included. It is accepted when it is disclosed, in three places:
 
 * the scan's `dialect` capability, which the site shows as a badge on each
   version;
@@ -96,12 +96,8 @@ accepted when it is disclosed, in three places:
   (otherwise the scan also reports `claim-dialect-undisclosed`).
 
 Rust-dialect code is unconfined by default, so a reader should weigh it like
-`#[unconfined]` code. This registry's own (first-party) modules are plain
-Rattle, test harnesses included. The exceptions are `rattle_crypto` 0.1.0 and
-0.2.0, which predate that rule and were written in the dialect; published
-versions are immutable, so they stay, superseded by 0.3.0, with the badge and
-allowlist entries saying so (the catalogue describes the current version, so
-for these two `claim-dialect-undisclosed` is allowlisted instead).
+`#[unconfined]` code. `rattle_crypto` 0.1.0 and 0.2.0, for example, are Rust
+dialect and are marked that way.
 
 ## Acknowledging a finding
 

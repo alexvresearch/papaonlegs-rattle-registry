@@ -53,7 +53,7 @@ git_override(
 
 | Module | Versions | What |
 |---|---|---|
-| [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0, 0.3.1 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — plain Rattle, `#![total]` + `#![never_panics]` |
+| [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0, 0.3.1 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — 0.1.0 and 0.2.0 Rust dialect; from 0.3.0 plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_tar`](https://github.com/papaonlegs/rattle-tar) | 0.1.0, 0.2.0, 0.2.1 | ustar reader: prefix split, pax_global_header, GNU `L` and PAX `x` long names — plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_gzip`](https://github.com/papaonlegs/rattle-gzip) | 0.1.0, 0.1.1 | gzip (RFC 1952) framing and CRC-32 around Rattle's verified DEFLATE decoder — plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_journal`](https://github.com/papaonlegs/rattle-journal) | 0.1.0, 0.2.0, 0.2.1 | durable append-only journal: framing, CRC-32C, torn-tail recovery, crash-atomic batches (0.2.0), atomic snapshots — pure half `#![total]` |
@@ -99,12 +99,10 @@ them; reuse existing tags where they fit), and the `proof` mark its source
 declares — and open a pull request. The catalogue's own `_comment` and
 [the add page](https://rattle.onle.gs/add/#catalog) say what each field means.
 
-A third-party module may use `#![dialect(Rust)]` if it says so: the scan's
-`dialect` badge shows it, a `cap-dialect` entry in `security/allowlist.json`
-gives an honest reason, and the catalogue `caveats` say it is Rust dialect. See
-[SECURITY.md](SECURITY.md#rust-dialect). This registry's own modules are plain
-Rattle, test harnesses included (apart from two superseded versions,
-`rattle_crypto` 0.1.0 and 0.2.0, which SECURITY.md lists).
+Any module may use `#![dialect(Rust)]` if it says so: the scan's `dialect`
+badge shows it, a `cap-dialect` entry in `security/allowlist.json` gives an
+honest reason, and the catalogue `caveats` say it is Rust dialect. See
+[SECURITY.md](SECURITY.md#rust-dialect).
 
 `publish` takes the artifact as a **local file** rather than downloading it.
 Fetching is [`curdle`](https://github.com/oddurs/curdle)'s job — a formally
