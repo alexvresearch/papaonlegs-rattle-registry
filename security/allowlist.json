@@ -1534,6 +1534,72 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 13d8ddb and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../ext/rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust, dev_dependency = True) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings. A dev-dependency extension use is ignored when rattle_service is not the root module (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): ignored when rattle_service is not the root module, so it registers nothing in a consumer (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, as Rattle's own .bazelrc does, for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "cap-unsafe",
+      "reason": "Only service/src/shares.rt line 12: unsafe impl Algebra for Shares, the ghost algebra (no runtime representation) behind the concurrency ledger. Rattle requires every std::algebra::Algebra impl to be unsafe; its laws are proved in service/proofs/Shares.antt. No unsafe block, extern or intrinsic anywhere. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-sh:tests/layers/BUILD.bazel",
+      "reason": "sh_test layers_test runs tests/run.sh (exec \"$@\") on the //tests/layers:layers binary; a test in upstream's own tree, never built or run when rattle_service is a dependency."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-proved-false:tests/layers/BUILD.bazel",
+      "reason": "proved = False on the //tests/layers:layers test binary only (o3, run by layers_test); the library //service:rattle_service keeps proofs on and was built with them on from a clean consumer."
     }
   ]
 }
