@@ -1,0 +1,10 @@
+module(
+    name = "rattle_gzip",
+    version = "0.1.1",
+)
+
+bazel_dep(name = "rattle")
+
+# Only the end-to-end test reads tar; a module that depends on rattle_gzip does
+# not inherit this. It resolves through the Rattle registry named in .bazelrc.
+bazel_dep(name = "rattle_tar", version = "0.2.0", dev_dependency = True)
