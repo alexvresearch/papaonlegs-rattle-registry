@@ -78,6 +78,13 @@
       "io"
     ]
   },
+  "pbwire_rattle": {
+    "0.0.0-20261221": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
   "rattle-geo": {
     "0.0.0-20261221": [
       "dialect",

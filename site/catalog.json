@@ -720,6 +720,27 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "pbwire_rattle": {
+      "description": "A protobuf wire-format reader in plain Rattle (#![total]): varints (at most 10 bytes), zigzag, fixed32/64, tags, length-delimited payloads, nested groups (at most 100 deep) and a walk over a message's top-level fields, over a byte slice and a cursor, proved to end and never panic, index out of bounds or overflow.",
+      "tags": [
+        "protobuf",
+        "parsing",
+        "serialisation"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "IbraheemNofal/rattle-protobuf",
+      "tests": "no #[test] functions; upstream reports the proved binary agreeing with a C reference walker on 21 edge cases, 49 malformed inputs and 100,000 fuzz messages, and four planted bugs the prover refuses (pbwire-bench/ and RESULTS.md, outside this archive)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "a6d46f8e729f106909b81895125071a7cf19ffce (pbwire-rattle/, standalone repack; upstream declares no version)",
+      "mirror_patch": {
+        "0.0.0-20261221": "A standalone repack of the repository's pbwire-rattle/ folder (as exo_http_rt is), with upstream's repository-root Apache-2.0 LICENSE added unchanged because the folder has none. MODULE.bazel gains version = \"0.0.0-20261221\" in its module() call, which upstream does not declare, and a four-line comment saying rattle-registry modified the file and assigned that version. MIRROR.patch, the diff itself, is added. Every other file is upstream's pbwire-rattle/ at the pinned commit, unmodified."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's date, not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Reader only: no encoder, no .proto schemas or generated types, and walk refuses groups (skip_group handles them for other callers). Contracts prove safety and termination, and read_varint's value; they do not state a full protobuf grammar. The library is @pbwire_rattle//pbwire. The archive also carries bench/, a Rust-dialect benchmark driver (bench/src/main.rs) that does IO (it reads its arguments and stdin and writes stdout), with a bench.unproved target built with proved = False, and tools/, a contract stripper and a rustc script; none is part of the library. The benchmark corpus and differential harness (pbwire-bench/) are outside this folder and not mirrored. Divergences from Google's readers, by upstream's fuzzing: tags whose key exceeds 32 bits and 10th varint bytes of 0x02 to 0x7F are rejected (as prost does); tags longer than 5 bytes are accepted."
     }
   }
 }
