@@ -45,6 +45,11 @@
       "pure"
     ]
   },
+  "rattle_fin": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_gzip": {
     "0.1.0": [
       "pure"

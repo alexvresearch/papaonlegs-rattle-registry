@@ -287,6 +287,22 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "rattle_fin": {
+      "description": "Financial primitives: exact i128 scaled money with currencies and ten rounding modes, penny-conserving largest-remainder allocation, double-entry ledgers that must balance exactly, cost-basis lot booking (FIFO/LIFO/HIFO/average) and debt settlement, with conservation laws proved in AnTT.",
+      "tags": [
+        "finance",
+        "money"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "apenugon/rattle-fin",
+      "tests": "65 #[test] functions across the six crates",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "89314aea9925cab0fe1e0a95a630f1c0d7139344 (upstream main HEAD; upstream has no tags or releases, and MODULE.bazel declares 0.1.0)",
+      "caveats": "No crate declares a crate-level proof mark: the public operations are marked #[total] function by function (83 of them), and the build checks every crate's proofs. Upstream has no tags or releases, so this mirror is main at the pinned commit, which declares 0.1.0. The umbrella @rattle_fin//:rattle_fin depends on the five sub-crates //money:fin_money, //allocate:fin_allocate, //ledger:fin_ledger, //lots:fin_lots and //settlement:fin_settlement; x86-64 Linux only (#![targets]). Pure: no IO."
     }
   }
 }
