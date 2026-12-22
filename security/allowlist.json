@@ -3802,6 +3802,30 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:BUILD.bazel",
       "reason": "The public target //:learning is not proved: the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "Same library as 0.1.0 (only the benchmarks moved to benches/): the public library (src/) and the proved gather sub-crate are Rust dialect, as the catalogue caveats say. The proved layout sub-crate is plain Rattle."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.1",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "Same BUILD.bazel as 0.1.0: the public target //:parallel is not proved; scheduling, callbacks and sorting are tested against sequential references. //layout and //gather are separate targets whose proofs are checked. The catalogue caveats say so; 0.2.0 drops proved = False."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "Same library as 0.1.0 (only benchmarks and the integration example moved, to benches/ and examples/integrations/): the public library (src/) is Rust dialect, as the catalogue caveats say. The proved holdout sub-crate it calls is #![total] plain Rattle."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.1",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "Same BUILD.bazel as 0.1.0: the public target //:learning is not proved; the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so; 0.2.0 drops proved = False."
     }
   ]
 }
