@@ -83,6 +83,26 @@ This is a heuristic, and a determined author can get past it. In particular:
 * Nothing here reviews a module's proofs or specifications. A `#![total]` crate
   with a weak spec is still weak.
 
+## Rust dialect
+
+A third-party module may use `#![dialect(Rust)]` (or ship `.rs` files). It is
+accepted when it is disclosed, in three places:
+
+* the scan's `dialect` capability, which the site shows as a badge on each
+  version;
+* an entry in `security/allowlist.json` for the `cap-dialect` finding, with an
+  honest reason;
+* `caveats` in `site/catalog.json` that say the module uses the Rust dialect
+  (otherwise the scan also reports `claim-dialect-undisclosed`).
+
+Rust-dialect code is unconfined by default, so a reader should weigh it like
+`#[unconfined]` code. This registry's own (first-party) modules are plain
+Rattle, test harnesses included. The exceptions are `rattle_crypto` 0.1.0 and
+0.2.0, which predate that rule and were written in the dialect; published
+versions are immutable, so they stay, superseded by 0.3.0, with the badge and
+allowlist entries saying so (the catalogue describes the current version, so
+for these two `claim-dialect-undisclosed` is allowlisted instead).
+
 ## Acknowledging a finding
 
 Add an entry to [`security/allowlist.json`](security/allowlist.json):

@@ -99,6 +99,13 @@ them; reuse existing tags where they fit), and the `proof` mark its source
 declares — and open a pull request. The catalogue's own `_comment` and
 [the add page](https://rattle.onle.gs/add/#catalog) say what each field means.
 
+A third-party module may use `#![dialect(Rust)]` if it says so: the scan's
+`dialect` badge shows it, a `cap-dialect` entry in `security/allowlist.json`
+gives an honest reason, and the catalogue `caveats` say it is Rust dialect. See
+[SECURITY.md](SECURITY.md#rust-dialect). This registry's own modules are plain
+Rattle, test harnesses included (apart from two superseded versions,
+`rattle_crypto` 0.1.0 and 0.2.0, which SECURITY.md lists).
+
 `publish` takes the artifact as a **local file** rather than downloading it.
 Fetching is [`curdle`](https://github.com/oddurs/curdle)'s job — a formally
 verified Rattle HTTP/1.1 + TLS 1.3 client that already does redirect following,
