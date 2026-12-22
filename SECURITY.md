@@ -60,6 +60,16 @@ unless it is allowlisted.
   `security/capabilities.json` (which the site's badges are built from) matches
   the artifacts, and that every malicious fixture in `tools/scan/testdata` is
   caught.
+* **The real Rattle validator also runs on the maintainers' build machine**
+  for every pull request revision and every push to `main`, and reports as the
+  `rattle-validate (droplet)` commit status, while CI runs the Python port
+  ([`tools/droplet-check`](tools/droplet-check)). It is driven from a
+  maintainer's machine, so the build machine holds no GitHub token and the
+  repository still has no self-hosted runner. Only trusted code is built
+  there: `main`'s tools, or a pull request's own tools when it comes from the
+  owner's branch. A fork's pull request contributes data only (plain files
+  under `modules/`, `bazel_registry.json`, `site/catalog.json` and
+  `security/`), and its changes to `tools/` are not run.
 
 ## What it does not check
 

@@ -222,3 +222,13 @@ jobs:
         run: python3 -m unittest discover -s tools/stats -v
       - name: Render fixtures build
         run: python3 tools/stats/testdata/make_render_fixtures.py "$RUNNER_TEMP/fx"
+
+  # tools/droplet-check runs the real Rattle validator on the maintainers' build
+  # machine and reports the rattle-validate (droplet) status. Its tests use
+  # recorded GitHub responses and a fake build machine: no network, no Bazel.
+  droplet-check-tools:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Droplet check unit tests
+        run: python3 -m unittest discover -s tools/droplet-check -v

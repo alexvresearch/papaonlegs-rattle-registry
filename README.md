@@ -175,9 +175,14 @@ libraries do, and prints the same bytes. It is kept honest three ways:
 * `tools/check/testdata` breaks a registry once per check, and CI shows each one
   rejected with its own message.
 
-The differential is run by a maintainer, not by CI, so a change to `tools/`
-that alters a verdict without changing a message is caught when it is next
-run, not on the pull request.
+The real Rattle validator also runs on the maintainers' build machine for
+every pull request revision and every push to `main`, and reports as the
+`rattle-validate (droplet)` commit status, while CI runs the Python port
+([`tools/droplet-check`](tools/droplet-check)). Pull requests from forks are
+checked with `main`'s tools on their data only; the differential runs there on
+every push to `main` and on the owner's own pull requests, so a change to
+`tools/` that alters a verdict without changing a message is caught on the
+pull request that makes it.
 
 ## Malicious-code scan
 
@@ -202,6 +207,7 @@ and split in two:
 | [`tools/scan`](tools/scan) | the malicious-code scan's rules, verdict and capability diff, as pure functions | `#![total]`, with the verdict, the capability diff and the path rules proved as contracts |
 | [`tools/validate`](tools/validate) | the IO shell: walks directories, reads files, prints lines | none — it cannot have any |
 | [`tools/ci`](tools/ci) | a standard-library Python copy of all three, which CI runs because a hosted runner cannot build Rattle | none — differentially tested against the Rattle tools, byte for byte |
+| [`tools/droplet-check`](tools/droplet-check) | Python that builds and runs the real `tools/validate` on the maintainers' build machine for every PR revision and push to `main`, and posts the `rattle-validate (droplet)` status | none — tested against recorded GitHub responses and a fake build machine |
 
 That split is forced, not stylistic. Rattle's `#[total]` means "it doesn't panic,
 and it ends", and the reference adds that total code does no IO; `std::fs::read_dir`

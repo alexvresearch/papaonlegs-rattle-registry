@@ -1,0 +1,20 @@
+# Run the real Rattle validator on the build droplet for every new revision of
+# every open pull request and every push to main, and post the verdict to
+# GitHub as the commit status "rattle-validate (droplet)".
+# Installed by tools/droplet-check/install.sh; runs as the user, not root.
+[Unit]
+Description=rattle-registry: Rattle validator on the build droplet, reported to GitHub
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# GH_TOKEN for gh (statuses and pull request comments on the registry only).
+# The droplet never sees it.
+EnvironmentFile=-%h/.config/rattle-registry/droplet-check.env
+ExecStart=/usr/bin/python3 -I %h/.local/share/rattle-registry/droplet-check/droplet_check.py run
+TimeoutStartSec=3h
+Nice=10
+UMask=0077
+NoNewPrivileges=yes

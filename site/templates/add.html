@@ -110,6 +110,12 @@ bazel run //tools/publish:publish -- \
       instead &mdash; three files, shown below &mdash; and CI will run every
       check below on the pull request.
     </p>
+    <p class="note">
+      CI runs a Python port of the validator. The real Rattle validator also
+      runs on the maintainers' build machine for every pull request revision
+      and every push to <code>main</code>, and reports as the
+      <code>rattle-validate (droplet)</code> status.
+    </p>
   </div>
 
   <h2>3. Open a pull request</h2>
