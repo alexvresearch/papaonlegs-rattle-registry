@@ -1,0 +1,12 @@
+# Left disabled by install.sh. Enable with:
+#   systemctl --user enable --now rattle-site-refresh.timer
+[Unit]
+Description=rattle-registry: refresh download stats and redeploy the site daily
+
+[Timer]
+OnCalendar=*-*-* 05:30:00 UTC
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target

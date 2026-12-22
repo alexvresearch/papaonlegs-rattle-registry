@@ -1,6 +1,6 @@
 //! `site` — generate the registry's web pages from the registry itself.
 //!
-//!     site <registry root> <output directory>
+//!     site <registry root> <output directory> [stats database]
 //!
 //! The point of generating rather than hand-writing is that the listing cannot
 //! drift from what the registry actually serves: every module, version,
@@ -13,6 +13,12 @@
 //! `modules/` tree and `bazel_registry.json` are copied in beside the HTML, so
 //! one origin serves both `--registry=https://host` and a page for a human at
 //! the same address.
+//!
+//! The stats database is optional. Without it every module says "no download
+//! data yet" and the list is in name order. With it, the file and its `-wal`
+//! (if any) are read here and handed to `site_render::db::load`, which reads
+//! them with rattle_sqlite; a database that is given but cannot be read is an
+//! error, so a deploy never quietly drops its numbers.
 //!
 //! This is the IO shell. Every byte of HTML comes from `site_render`, which is
 //! `#![total]`.
@@ -28,8 +34,12 @@ use std::vec::Vec;
 
 use coilson::{Json, read};
 use registry_check::parse_source;
+use site_render::stats::{
+    Facts, SORT_DOWNLOADS, SORT_NAME, SORT_UPDATED, no_facts, sort_nav, stats_block, stats_for,
+    stats_note,
+};
 use site_render::{
-    Mod, Version, caveats_box, dep_snippet, escape, facts, index_rows, meta_description, replace,
+    Mod, Version, caveats_box, dep_snippet, escape, facts, index_rows_by, meta_description, replace,
     version_rows,
 };
 
@@ -159,7 +169,7 @@ fn strings(tree: &Json, name: &str) -> Vec<Vec<u8>> {
 }
 
 #[unconfined]
-fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
+fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
     let modules_dir = join(root, "modules");
     let names = subdirs(modules_dir.as_str());
     let catalogue = read(catalog);
@@ -236,6 +246,7 @@ fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
             None => {}
         }
 
+        let module_stats = stats_for(stats, name.as_bytes(), &versions);
         mods.push(Mod {
             name: owned(name.as_bytes()),
             description: description,
@@ -248,6 +259,7 @@ fn gather(root: &str, catalog: &[u8]) -> Vec<Mod> {
             homepage: homepage,
             versions: versions,
             tags: tags,
+            stats: module_stats,
         });
         i += 1;
     }
@@ -314,7 +326,7 @@ fn main() -> io::Result<ExitCode> {
     let args: Vec<String> = env::args().collect();
     let mut log: Vec<u8> = Vec::new();
     if args.len() < 3 {
-        io::stdout().write_all(b"usage: site <registry root> <output directory>\n")?;
+        io::stdout().write_all(b"usage: site <registry root> <output directory> [stats database]\n")?;
         return Ok(ExitCode::FAILURE);
     }
     let root = args[1].clone();
@@ -324,7 +336,30 @@ fn main() -> io::Result<ExitCode> {
     let templates = join(site_dir.as_str(), "templates");
     let catalog = read_file(join(site_dir.as_str(), "catalog.json").as_str());
 
-    let mods = gather(root.as_str(), catalog.as_slice());
+    // Download stats, when a database is given. See the module comment.
+    let mut stats = no_facts();
+    if args.len() > 3 {
+        let path = args[3].clone();
+        let data = read_file(path.as_str());
+        if data.len() == 0 {
+            io::stdout().write_all(b"error: the stats database is missing or empty\n")?;
+            return Ok(ExitCode::FAILURE);
+        }
+        let mut wal_path = path.clone();
+        wal_path.push_str("-wal");
+        let wal = read_file(wal_path.as_str());
+        match site_render::db::load(data, wal.as_slice()) {
+            Ok(f) => stats = f,
+            Err(e) => {
+                io::stdout().write_all(b"error: cannot read the stats database: ")?;
+                io::stdout().write_all(e.as_bytes())?;
+                io::stdout().write_all(b"\n")?;
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+    }
+
+    let mods = gather(root.as_str(), catalog.as_slice(), &stats);
     if mods.len() == 0 {
         io::stdout().write_all(b"error: no modules found under <registry root>/modules\n")?;
         return Ok(ExitCode::FAILURE);
@@ -383,13 +418,28 @@ fn main() -> io::Result<ExitCode> {
         io::stdout().write_all(b"error: site/templates/index.html is missing\n")?;
         return Ok(ExitCode::FAILURE);
     }
-    let page = replace(
-        replace(index_template.as_slice(), "<!--MODULES-->".as_bytes(), index_rows(&mods).as_slice())
-            .as_slice(),
-        "<!--GENERATED-->".as_bytes(),
-        stamp.as_slice(),
-    );
-    write_file(join(out.as_str(), "index.html").as_str(), page.as_slice());
+    // The default order at /, and the other two pre-rendered at their own
+    // paths, so the sort control is plain links and needs no script.
+    let note = stats_note(&stats);
+    let sort_root = join(out.as_str(), "sort");
+    let orders: [(usize, &str); 3] = [(SORT_DOWNLOADS, ""), (SORT_UPDATED, "updated"), (SORT_NAME, "name")];
+    for (key, slug) in orders.iter() {
+        let mut page = owned(index_template.as_slice());
+        page = replace(page.as_slice(), "<!--SORT-->".as_bytes(), sort_nav(*key).as_slice());
+        page = replace(page.as_slice(), "<!--STATS_NOTE-->".as_bytes(), note.as_slice());
+        page = replace(page.as_slice(), "<!--MODULES-->".as_bytes(), index_rows_by(&mods, *key).as_slice());
+        page = replace(page.as_slice(), "<!--GENERATED-->".as_bytes(), stamp.as_slice());
+        if slug.len() == 0 {
+            write_file(join(out.as_str(), "index.html").as_str(), page.as_slice());
+        } else {
+            let dir = join(sort_root.as_str(), slug);
+            match fs::create_dir_all(dir.as_str()) {
+                Ok(_) => {}
+                Err(_) => {}
+            }
+            write_file(join(dir.as_str(), "index.html").as_str(), page.as_slice());
+        }
+    }
 
     // --- the add page ------------------------------------------------------
     let add_dir = join(out.as_str(), "add");
@@ -425,6 +475,7 @@ fn main() -> io::Result<ExitCode> {
         page = replace(page.as_slice(), "<!--CAVEATS-->".as_bytes(), caveats_box(m).as_slice());
         page = replace(page.as_slice(), "<!--VERSION_ROWS-->".as_bytes(), version_rows(m).as_slice());
         page = replace(page.as_slice(), "<!--FACTS-->".as_bytes(), facts(m).as_slice());
+        page = replace(page.as_slice(), "<!--STATS-->".as_bytes(), stats_block(m).as_slice());
         page = replace(page.as_slice(), "<!--GENERATED-->".as_bytes(), stamp.as_slice());
         write_file(join(dir.as_str(), "index.html").as_str(), page.as_slice());
 
@@ -450,7 +501,10 @@ fn main() -> io::Result<ExitCode> {
     let copied = copy_registry(root.as_str(), out.as_str());
 
     io::stdout().write_all(log.as_slice())?;
-    io::stdout().write_all(b"  wrote index.html and add/index.html\n")?;
+    io::stdout().write_all(b"  wrote index.html, sort/updated/, sort/name/ and add/index.html\n")?;
+    if !stats.known {
+        io::stdout().write_all(b"  no stats database given: every module shows no download data\n")?;
+    }
     io::stdout().write_all(b"  copied ")?;
     io::stdout().write_all(site_render::decimal(copied).as_slice())?;
     io::stdout().write_all(b" registry files, so this output serves as the registry too\n")?;

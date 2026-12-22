@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Cases for the stats half of //tools/render, in plain Rattle: counting,
+# ordering and rendering, read from SQLite fixtures through site_render::db.
+#   python3 tools/stats/testdata/make_render_fixtures.py /tmp/fx
+#   bazel run //tools/render/tests:cases -- /tmp/fx
+# exits non-zero on any failure.
+rattle_binary(
+    name = "cases",
+    deps = [
+        "@rattle//library/std",
+        "//tools/render:site_render",
+    ],
+)

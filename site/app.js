@@ -378,10 +378,24 @@
     apply();
   }
 
+  // ---- sort links keep the filters ----------------------------------------
+  //
+  // The orders are pre-rendered pages (/, /sort/updated/, /sort/name/), so the
+  // links work without script. With script, carry the current ?q=&proof=&tag=
+  // across, so changing the order does not drop the filter.
+  function wireSortLinks() {
+    Array.prototype.forEach.call(document.querySelectorAll("a.sort-link"), function (a) {
+      a.addEventListener("click", function () {
+        a.href = a.pathname + window.location.search + a.hash;
+      });
+    });
+  }
+
   // Tells the stylesheet that script is running; see the .js rules there.
   root.classList.add("js");
 
   wireToggle();
   wireCopy();
   wireFilters();
+  wireSortLinks();
 })();

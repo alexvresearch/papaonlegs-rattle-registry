@@ -1,0 +1,273 @@
+//! Read the stats database with `rattle_sqlite`, into `stats::Facts`.
+//!
+//! The database is written by `tools/stats/stats.py` (Python, because
+//! rattle_sqlite is a reader and nothing in Rattle writes SQLite yet). This
+//! side only reads: given the bytes of the file, and of its `-wal` if one
+//! exists, it returns the counted downloads and the lookup tables. It is pure
+//! and total like the rest of the crate; the site generator does the file IO.
+//!
+//! Columns are found by name from each table's `CREATE TABLE`, not by
+//! position, so a column added to the schema later does not shift the others.
+//! A row whose values are the wrong type is skipped rather than guessed at.
+//!
+//! What counts is decided here, again, rather than trusted to a view: a row of
+//! `requests` is a download when its kind is `source`, its method `GET`, its
+//! status 200, it names a module, and `excluded_reason` is NULL. A row with an
+//! `excluded_reason` and otherwise a download is counted in `Facts::excluded`.
+
+use std::string::String;
+use std::vec::Vec;
+
+use rattle_sqlite::{Db, Row, TableDef, Value};
+
+use crate::put;
+use crate::stats::{Country, Facts, Hit, Meta, no_facts};
+
+fn column(t: &TableDef, name: &str) -> Option<usize> {
+    for (i, c) in t.columns.iter().enumerate() {
+        if c.name.as_str() == name {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The text in a column, or None for NULL, another type, or no such column.
+fn text(r: &Row, at: Option<usize>) -> Option<Vec<u8>> {
+    match at {
+        Some(i) => match r.values.get(i) {
+            Some(Value::Text(b)) => {
+                let mut out: Vec<u8> = Vec::new();
+                put(&mut out, b.as_slice());
+                Some(out)
+            }
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+fn int(r: &Row, at: Option<usize>) -> Option<i64> {
+    match at {
+        Some(i) => match r.values.get(i) {
+            Some(Value::Int(v)) => Some(*v),
+            _ => None,
+        },
+        None => None,
+    }
+}
+
+fn is(v: &Option<Vec<u8>>, want: &str) -> bool {
+    match v {
+        Some(b) => crate::same(b.as_slice(), want.as_bytes()),
+        None => false,
+    }
+}
+
+fn digit(b: &[u8], at: usize) -> Option<u32> {
+    match b.get(at) {
+        Some(c) => {
+            if *c >= b'0' && *c <= b'9' {
+                Some((*c - b'0') as u32)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// The day number of a `YYYY-MM-DD...` string: its first ten bytes, so a full
+/// RFC 3339 timestamp works too. None if those are not a valid date.
+pub fn day_of(s: &[u8]) -> Option<i64> {
+    let y = digit(s, 0)?
+        .saturating_mul(1000)
+        .saturating_add(digit(s, 1)?.saturating_mul(100))
+        .saturating_add(digit(s, 2)?.saturating_mul(10))
+        .saturating_add(digit(s, 3)?);
+    let m = digit(s, 5)?.saturating_mul(10).saturating_add(digit(s, 6)?);
+    let d = digit(s, 8)?.saturating_mul(10).saturating_add(digit(s, 9)?);
+    if s.get(4) != Some(&b'-') || s.get(7) != Some(&b'-') {
+        return None;
+    }
+    rattle_time::days_from_civil(y, m, d)
+}
+
+fn error(what: &str, e: rattle_sqlite::Error) -> String {
+    let mut s = String::new();
+    s.push_str(what);
+    s.push_str(": ");
+    s.push_str(e.message().as_str());
+    s
+}
+
+fn plain(what: &str) -> String {
+    let mut s = String::new();
+    s.push_str(what);
+    s
+}
+
+fn requests(db: &Db, f: &mut Facts) -> Result<(), String> {
+    let t = match db.table("requests") {
+        Ok(t) => t,
+        Err(e) => return Err(error("table requests", e)),
+    };
+    let ts = column(&t, "ts");
+    let method = column(&t, "method");
+    let status = column(&t, "status");
+    let country = column(&t, "country");
+    let module = column(&t, "module");
+    let version = column(&t, "version");
+    let kind = column(&t, "kind");
+    let excluded = column(&t, "excluded_reason");
+    if ts.is_none() || module.is_none() || kind.is_none() || excluded.is_none() || status.is_none() {
+        return Err(plain("table requests lacks a column the renderer needs"));
+    }
+    let rows = match db.rows("requests") {
+        Ok(r) => r,
+        Err(e) => return Err(error("reading requests", e)),
+    };
+    for r in rows.iter() {
+        let download = is(&text(r, kind), "source") && is(&text(r, method), "GET") && int(r, status) == Some(200);
+        if !download {
+            continue;
+        }
+        let name = match text(r, module) {
+            Some(n) => n,
+            None => continue,
+        };
+        let day = match text(r, ts) {
+            Some(s) => match day_of(s.as_slice()) {
+                Some(d) => d,
+                None => continue,
+            },
+            None => continue,
+        };
+        match r.values.get(match excluded { Some(i) => i, None => 0 }) {
+            Some(Value::Null) => {}
+            _ => {
+                f.excluded = f.excluded.saturating_add(1);
+                continue;
+            }
+        }
+        f.hits.push(Hit {
+            module: name,
+            version: match text(r, version) { Some(v) => v, None => Vec::new() },
+            day: day,
+            country: match text(r, country) { Some(c) => c, None => Vec::new() },
+        });
+    }
+    Ok(())
+}
+
+fn state(db: &Db, f: &mut Facts) -> Result<(), String> {
+    let t = match db.table("ingest_state") {
+        Ok(t) => t,
+        Err(e) => return Err(error("table ingest_state", e)),
+    };
+    let key = column(&t, "key");
+    let value = column(&t, "value");
+    let rows = match db.rows("ingest_state") {
+        Ok(r) => r,
+        Err(e) => return Err(error("reading ingest_state", e)),
+    };
+    let mut as_of: Option<i64> = None;
+    let mut since: Option<i64> = None;
+    for r in rows.iter() {
+        let v = match text(r, value) {
+            Some(v) => v,
+            None => continue,
+        };
+        if is(&text(r, key), "as_of") {
+            as_of = day_of(v.as_slice());
+        } else if is(&text(r, key), "logging_since") {
+            since = day_of(v.as_slice());
+        }
+    }
+    match (as_of, since) {
+        (Some(a), Some(s)) => {
+            f.as_of_day = a;
+            f.since_day = s;
+            Ok(())
+        }
+        (Some(a), None) => {
+            // Nothing has been logged yet: the window starts today.
+            f.as_of_day = a;
+            f.since_day = a;
+            Ok(())
+        }
+        _ => Err(plain("ingest_state has no as_of: the database has never been ingested into")),
+    }
+}
+
+fn countries(db: &Db, f: &mut Facts) -> Result<(), String> {
+    let t = match db.table("countries") {
+        Ok(t) => t,
+        Err(e) => return Err(error("table countries", e)),
+    };
+    let code = column(&t, "code");
+    let name = column(&t, "name");
+    let rows = match db.rows("countries") {
+        Ok(r) => r,
+        Err(e) => return Err(error("reading countries", e)),
+    };
+    for r in rows.iter() {
+        match (text(r, code), text(r, name)) {
+            (Some(c), Some(n)) => f.countries.push(Country { code: c, name: n }),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn meta(db: &Db, f: &mut Facts) -> Result<(), String> {
+    let t = match db.table("meta") {
+        Ok(t) => t,
+        Err(e) => return Err(error("table meta", e)),
+    };
+    let module = column(&t, "module");
+    let stars = column(&t, "stars");
+    let released = column(&t, "last_release");
+    let rows = match db.rows("meta") {
+        Ok(r) => r,
+        Err(e) => return Err(error("reading meta", e)),
+    };
+    for r in rows.iter() {
+        let name = match text(r, module) {
+            Some(n) => n,
+            None => continue,
+        };
+        let (known, n) = match int(r, stars) {
+            Some(v) => {
+                if v >= 0 {
+                    (true, v as usize)
+                } else {
+                    (false, 0)
+                }
+            }
+            None => (false, 0),
+        };
+        f.meta.push(Meta {
+            module: name,
+            stars_known: known,
+            stars: n,
+            released_at: match text(r, released) { Some(v) => v, None => Vec::new() },
+        });
+    }
+    Ok(())
+}
+
+/// Read a stats database. `wal` is the `-wal` file's bytes, or empty.
+pub fn load(data: Vec<u8>, wal: &[u8]) -> Result<Facts, String> {
+    let db = match rattle_sqlite::open(data, wal) {
+        Ok(db) => db,
+        Err(e) => return Err(error("opening the stats database", e)),
+    };
+    let mut f = no_facts();
+    state(&db, &mut f)?;
+    requests(&db, &mut f)?;
+    countries(&db, &mut f)?;
+    meta(&db, &mut f)?;
+    f.known = true;
+    Ok(f)
+}

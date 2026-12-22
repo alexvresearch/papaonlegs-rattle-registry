@@ -17,9 +17,10 @@ in every consumer. This registry makes `bazel_dep(name = "…", version = "…")
 resolve instead.
 
 **There is no server.** A Bazel registry is just a directory of JSON and
-`MODULE.bazel` files served over HTTP, so this one is served straight from GitHub.
-Nothing to deploy, nothing to keep up, no attack surface, and it works from any
-fork or mirror.
+`MODULE.bazel` files served over HTTP, so this one is static files on Firebase
+Hosting, generated from this repository. Nothing runs server-side, and the same
+files work from any fork or mirror (the repository's raw files on GitHub are a
+complete copy).
 
 ## Use it
 
@@ -27,7 +28,7 @@ Add the registry to your `.bazelrc` (keep the central registry too, for
 `rules_cc` and friends — the order is the lookup order):
 
 ```
-common --registry=https://raw.githubusercontent.com/papaonlegs/rattle-registry/main
+common --registry=https://rattle.onle.gs
 common --registry=https://bcr.bazel.build
 ```
 
@@ -212,6 +213,20 @@ Entries here point at uploaded release assets, which are immutable.
 immutable; to fix a bad release, publish a new version and add the old one to
 `yanked_versions` in `metadata.json`. Consumers pin integrity hashes, so editing a
 version in place breaks their builds rather than fixing anything.
+
+## Download stats
+
+The site orders modules by downloads and shows each module's counts, top
+country and a sparkline. A download is a successful `GET` of a version's
+`source.json` from `https://rattle.onle.gs` (which Bazel fetches when it
+resolves that version through this registry), from Firebase Hosting's request
+log, with the registry's own CI, builds and tests excluded. The numbers live
+in a SQLite database on the maintainer's machine, not in git, and the site
+generator reads it with [`rattle_sqlite`](https://github.com/papaonlegs/rattle-sqlite).
+Anyone pointing `--registry` at the repository's raw files on
+raw.githubusercontent.com instead (which also works) is not seen. See
+[`tools/stats/README.md`](tools/stats/README.md) for the definition, the
+exclusions, what one real Bazel build produces, and how the IPs are kept.
 
 ## Layout
 
