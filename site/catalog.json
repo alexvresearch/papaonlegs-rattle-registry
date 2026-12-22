@@ -720,6 +720,26 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattlecv": {
+      "description": "Object-detection post-processing: given candidate boxes, class IDs and scores, return the original indices of the detections that survive filtering and class-aware non-maximum suppression, plus IoU and box geometry, ranking, a tracker, metrics and image resizing, with contracts proved on the core.",
+      "tags": [
+        "algorithms",
+        "geometry",
+        "machine-learning"
+      ],
+      "licence": "Apache-2.0; NOTICE",
+      "repo": "Sakiel2025/RattleCV",
+      "tests": "16 #[test] functions (rattle_test suites); Python tests of the bindings; SoccerNet experiments",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "ff63897a537ee0fe1774a50d6870d538f792038b (upstream main HEAD; upstream declares no version in MODULE.bazel; its tags v0.1.0a2, v0.1.0a3 and v0.2.0a1 are Python package pre-releases; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version in MODULE.bazel (its tags v0.1.0a2, v0.1.0a3 and v0.2.0a1 are Python package pre-releases, and no release asset holds a MODULE.bazel), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux with AVX2 only. Library crates @rattlecv//rattlecv, //vision, //tracker, //sort:ranking, //metrics and //pipeline; none declares a crate-level mark (functions carry their own marks and contracts), and they do no IO. Its MODULE.bazel depends on rules_rust 0.74.0 and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"); rules_rust reads toolchain settings only from the root module, and see the pull request for the consumer check. Its .bazelrc sets @rules_rust//rust/toolchain/channel=nightly, which Bazel never reads for a dependency. The archive also carries cli/ and extra_cli/ (binaries that read stdin and write stdout, IO), python/ bindings, native/ (a C bridge and build script) and Chinese-language tutorials."
     }
   }
 }
