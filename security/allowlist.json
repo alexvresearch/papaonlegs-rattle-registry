@@ -1569,7 +1569,7 @@
       "module": "rattle_http1",
       "version": "0.0.0-20261221",
       "finding": "build-register-toolchains:MODULE.bazel",
-      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust's own MODULE.bazel already registers, so it adds no toolchain; checked on 2026-12-22 as the sandbox user, from clean consumers with and without rattle_http1 (a plain Rattle consumer, and one with its own rust.toolchain 1.86.0 and a rust_binary): --toolchain_resolution_debug selects the same Rust toolchain for Rattle's antt and for the consumer's own rust_binary with and without this module."
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust's own MODULE.bazel already registers, so it adds no toolchain. Checked on 2026-12-22 as the sandbox user, from clean consumers with and without rattle_http1 (a plain Rattle consumer, and one with its own rust.toolchain 1.86.0 and a rust_binary): --toolchain_resolution_debug selects the same Rust toolchain for Rattle's antt with and without this module in both consumers, the external repositories fetched are the same, and the consumer's own rust_binary builds either way."
     },
     {
       "module": "rattle_http1",
