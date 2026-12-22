@@ -206,47 +206,64 @@ def cases():
     yield "probe-mirror-patch-not-text", put("site/catalog.json", catalog_entry(mirror_patch={"1.0.0": ["x"]})), \
         "  FAIL fx_a: mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version", std
 
-    # mirror_approval links where the upstream author agreed to the listing:
-    # a mirror only, one GitHub comment, in a repository of the upstream owner.
+    # author_approval links where the upstream author agreed to the listing,
+    # on a mirror or not: one GitHub issue, pull request or comment, in a
+    # repository of the upstream owner.
     comment = "https://github.com/fx-owner/fx_a/issues/5#issuecomment-7968603737"
 
     def approved(url=comment, **extra):
-        e = {"mirror": True, "mirror_pin": "0" * 40, "repo": "fx-owner/fx_a", "mirror_approval": url}
+        e = {"mirror": True, "mirror_pin": "0" * 40, "repo": "fx-owner/fx_a", "author_approval": url}
         e.update(extra)
         return put("site/catalog.json", catalog_entry(**e))
 
-    link = "  FAIL fx_a: mirror_approval in site/catalog.json must be the https link to one GitHub comment, " \
-        "github.com/<owner>/<repo>/issues/<n>#issuecomment-<id> (or pull/<n>)"
-    yield "probe-mirror-approval-good", approved(), None, std
-    yield "probe-mirror-approval-pull", approved("https://github.com/fx-owner/other.repo/pull/12#issuecomment-1"), None, std
-    yield "mirror-approval-mirror", approved(mirror=False), \
-        "  FAIL fx_a: mirror_approval in site/catalog.json is only for a mirror, and this module is not one", std
-    yield "probe-mirror-approval-no-mirror", put("site/catalog.json", catalog_entry(repo="fx-owner/fx_a", mirror_approval=comment)), \
-        "  FAIL fx_a: mirror_approval in site/catalog.json is only for a mirror, and this module is not one", std
-    yield "mirror-approval-owner", approved("https://github.com/someone-else/fx_a/issues/5#issuecomment-7968603737"), \
-        "  FAIL fx_a: mirror_approval in site/catalog.json links a comment outside the upstream owner's repositories (the owner in repo)", std
-    yield "probe-mirror-approval-owner-case", approved("https://github.com/FX-owner/fx_a/issues/5#issuecomment-7968603737"), \
-        "  FAIL fx_a: mirror_approval in site/catalog.json links a comment outside the upstream owner's repositories (the owner in repo)", std
-    yield "probe-mirror-approval-no-repo", approved(repo=7), \
-        "  FAIL fx_a: mirror_approval in site/catalog.json links a comment outside the upstream owner's repositories (the owner in repo)", std
-    yield "mirror-approval-link", approved("http://github.com/fx-owner/fx_a/issues/5#issuecomment-7968603737"), link, std
+    def own_release(url=comment, **extra):
+        e = {"repo": "fx-owner/fx_a", "author_approval": url}
+        e.update(extra)
+        return put("site/catalog.json", catalog_entry(**e))
+
+    link = "  FAIL fx_a: author_approval in site/catalog.json must be the https link to one GitHub issue, " \
+        "pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>"
+    owner = "  FAIL fx_a: author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)"
+    yield "probe-author-approval-good", approved(), None, std
+    yield "probe-author-approval-pull", approved("https://github.com/fx-owner/other.repo/pull/12#issuecomment-1"), None, std
+    yield "probe-author-approval-not-mirror", own_release(), None, std
+    yield "probe-author-approval-mirror-false", approved(mirror=False), None, std
+    yield "probe-author-approval-bare-issue", own_release("https://github.com/fx-owner/fx_a/issues/312"), None, std
+    yield "probe-author-approval-bare-pull", approved("https://github.com/fx-owner/fx_a/pull/7"), None, std
+    yield "author-approval-owner", approved("https://github.com/someone-else/fx_a/issues/5#issuecomment-7968603737"), owner, std
+    yield "probe-author-approval-owner-bare", own_release("https://github.com/someone-else/fx_a/issues/5"), owner, std
+    yield "probe-author-approval-owner-case", approved("https://github.com/FX-owner/fx_a/issues/5#issuecomment-7968603737"), owner, std
+    yield "probe-author-approval-no-repo", approved(repo=7), owner, std
+    yield "author-approval-link", approved("http://github.com/fx-owner/fx_a/issues/5#issuecomment-7968603737"), link, std
     for i, bad in enumerate([
-            "https://github.com/fx-owner/fx_a/issues/5",
+            "https://github.com/fx-owner/fx_a/issues/5/",
+            "https://github.com/fx-owner/fx_a/issues/5/files",
+            "https://github.com/fx-owner/fx_a/pull/5/commits/abc",
+            "https://github.com/fx-owner/fx_a/issues/5#",
+            "https://github.com/fx-owner/fx_a/issues/5#top",
+            "https://github.com/fx-owner/fx_a/pull/5#discussion_r7968603737",
+            "https://github.com/fx-owner/fx_a/pull/5#pullrequestreview-1",
+            "https://github.com/fx-owner/fx_a/issues/5?x=1",
+            "https://github.com/fx-owner/fx_a/issues/",
+            "https://github.com/fx-owner/fx_a/issues",
             "https://github.com/fx-owner/fx_a/issues/5#issuecomment-",
             "https://github.com/fx-owner/fx_a/issues/5#issuecomment-79x",
             "https://github.com/fx-owner/fx_a/issues/5#issuecomment-7968603737/",
             "https://github.com/fx-owner/fx_a/discussions/5#issuecomment-7968603737",
+            "https://github.com/fx-owner/fx_a/discussions/5",
             "https://github.com/fx-owner/../issues/5#issuecomment-7968603737",
+            "https://github.com/fx-owner/../issues/5",
             "https://github.com/fx-owner//issues/5#issuecomment-7968603737",
             "https://github.com/fx-owner/fx_a/issues/#issuecomment-7968603737",
-            "https://github.com/fx-owner/fx_a/issues/5#discussion_r7968603737",
             "https://github.com.evil.example/fx-owner/fx_a/issues/5#issuecomment-1",
+            "https://github.com.evil.example/fx-owner/fx_a/issues/5",
             "https://github.com/fx-owner/fx_a/issues/5#issuecomment-1\u00a0",
+            "https://github.com/fx-owner/fx_a/issues/5\u00a0",
             ""]):
-        yield "probe-mirror-approval-link-%d" % i, approved(bad), link, std
-    yield "probe-mirror-approval-not-text", approved(["https://github.com/fx-owner/fx_a/issues/5#issuecomment-1"]), link, std
-    yield "probe-mirror-approval-both", approved("ftp://x", mirror="yes"), \
-        ["  FAIL fx_a: mirror_approval in site/catalog.json is only for a mirror, and this module is not one", link], std
+        yield "probe-author-approval-link-%d" % i, approved(bad), link, std
+    yield "probe-author-approval-link-not-mirror", own_release("https://github.com/fx-owner/fx_a/issues/5#top"), link, std
+    yield "probe-author-approval-not-text", approved(["https://github.com/fx-owner/fx_a/issues/5#issuecomment-1"]), link, std
+    yield "probe-author-approval-both", own_release("ftp://x", mirror="yes"), link, std
 
     # Probes for the differential (tools/ci/differential.py): inputs where
     # Python's own json, gzip or os.walk would answer differently from

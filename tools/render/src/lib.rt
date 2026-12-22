@@ -55,12 +55,13 @@ pub struct Mod {
     /// Non-empty when this registry hosts the artifact because upstream
     /// publishes none; the value is the upstream commit or tag it was cut from.
     pub mirror_pin: Vec<u8>,
-    /// For a mirror whose upstream author agreed to the listing, the link to
-    /// the comment where they said so (the catalogue's `mirror_approval`,
-    /// which tools/validate checks). Empty otherwise. It says the author
-    /// approved the listing, nothing more: the archive is still this
-    /// registry's repack, and the author is not made a maintainer by it.
-    pub mirror_approval: Vec<u8>,
+    /// For a module whose upstream author agreed to the listing, the link to
+    /// the issue, pull request or comment where they said so (the catalogue's
+    /// `author_approval`, which tools/validate checks). Empty otherwise. It
+    /// says the author approved the listing, nothing more: on a mirror the
+    /// archive is still this registry's repack, and the author is not made a
+    /// maintainer by it.
+    pub author_approval: Vec<u8>,
     pub homepage: Vec<u8>,
     pub versions: Vec<Version>,
     /// What kind of library it is (`crypto`, `parsing`, `storage`, ...), from
@@ -173,7 +174,7 @@ fn pill(out: &mut Vec<u8>, class: &[u8], text: &[u8]) {
 }
 
 /// The badges for a module: its own proof claim, whether it is mirrored, and
-/// whether the upstream author approved that mirror's listing.
+/// whether the upstream author approved the listing.
 pub fn badges(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     if same(m.proof.as_slice(), "#![total]".as_bytes()) {
@@ -188,12 +189,16 @@ pub fn badges(m: &Mod) -> Vec<u8> {
     if m.mirror_pin.len() > 0 {
         out.push(b' ');
         pill(&mut out, "mirror".as_bytes(), "mirrored".as_bytes());
-        // Only ever a link to GitHub, whatever the catalogue holds.
-        if matches_at(m.mirror_approval.as_slice(), 0, "https://github.com/".as_bytes()) {
-            put(&mut out, " <a class=\"pill approved\" href=\"".as_bytes());
-            put(&mut out, escape(m.mirror_approval.as_slice()).as_slice());
-            put(&mut out, "\" title=\"The upstream author agreed to this listing; the link goes to where they said so. The archive is still hosted by this registry.\">author approved</a>".as_bytes());
+    }
+    // Only ever a link to GitHub, whatever the catalogue holds.
+    if matches_at(m.author_approval.as_slice(), 0, "https://github.com/".as_bytes()) {
+        put(&mut out, " <a class=\"pill approved\" href=\"".as_bytes());
+        put(&mut out, escape(m.author_approval.as_slice()).as_slice());
+        put(&mut out, "\" title=\"The upstream author agreed to this listing; the link goes to where they said so.".as_bytes());
+        if m.mirror_pin.len() > 0 {
+            put(&mut out, " The archive is still hosted by this registry.".as_bytes());
         }
+        put(&mut out, "\">author approved</a>".as_bytes());
     }
     out
 }

@@ -891,14 +891,12 @@ pub fn mirror_patch_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>)
     shape
 }
 
-/// What is wrong with a module's `mirror_approval` in `site/catalog.json`.
+/// What is wrong with a module's `author_approval` in `site/catalog.json`.
 #[derive(Drop)]
-pub struct MirrorApprovalShape {
-    /// Present on a module whose `mirror` is not `true`. A module that points
-    /// at the author's own release asset has no mirror for anyone to approve.
-    pub not_mirror: bool,
-    /// Not text, or not a link to one comment on GitHub:
-    /// `https://github.com/<owner>/<repo>/(issues|pull)/<n>#issuecomment-<id>`.
+pub struct AuthorApprovalShape {
+    /// Not text, or not a link to one GitHub issue, pull request or comment:
+    /// `https://github.com/<owner>/<repo>/(issues|pull)/<n>`, optionally
+    /// followed by `#issuecomment-<id>`.
     pub bad_link: bool,
     /// A well-formed link whose owner is not the owner of the module's
     /// upstream `repo`: the approval has to come from the upstream author.
@@ -917,12 +915,14 @@ fn ascii_letter(c: u8) -> bool {
     ascii_lower(c) || (c >= b'A' && c <= b'Z')
 }
 
-/// The owner named by a link to one GitHub comment, or `None` if `url` is not
-/// exactly `https://github.com/<owner>/<repo>/(issues|pull)/<n>#issuecomment-<id>`.
+/// The owner named by a link to one GitHub issue, pull request or comment, or
+/// `None` if `url` is not exactly `https://github.com/<owner>/<repo>/(issues|pull)/<n>`,
+/// optionally followed by `#issuecomment-<id>`.
 ///
 /// The owner is letters, digits and hyphens, as GitHub allows; the repo is
 /// those plus `.` and `_`, and not dots alone, so it cannot climb out of the
-/// owner's path; `<n>` and `<id>` are digits. Nothing may follow `<id>`.
+/// owner's path; `<n>` and `<id>` are digits. Nothing may follow `<n>` but
+/// that one fragment, and nothing may follow `<id>`.
 pub fn approval_owner(url: &[u8]) -> Option<Vec<u8>> {
     let head = "https://github.com/".as_bytes();
     if !matches_at(url, 0, head) {
@@ -997,20 +997,22 @@ pub fn approval_owner(url: &[u8]) -> Option<Vec<u8>> {
         }
         i = i.saturating_add(1);
     }
-    if bad || state != 5 {
+    // A bare issue or pull request ends in state 3 after its number; a
+    // comment link ends in state 5 after its id.
+    if bad || !(state == 5 || (state == 3 && number.len() > 0)) {
         return None;
     }
     Some(owner)
 }
 
-/// Check `mirror_approval` for `module`: the link to where the upstream author
-/// agreed to this listing. It is for mirrors only, it must link one comment,
-/// and that comment must be in a repository of the module's upstream owner
-/// (the part of the catalogue's `repo` before its `/`). A catalogue that does
-/// not parse, or has no entry for the module, has nothing to check here.
-pub fn mirror_approval_shape(catalog: &[u8], module: &str) -> MirrorApprovalShape {
-    let mut shape = MirrorApprovalShape {
-        not_mirror: false,
+/// Check `author_approval` for `module`: the link to where the upstream author
+/// agreed to this listing, whether or not the module is a mirror. It must link
+/// one issue, pull request or comment, in a repository of the module's
+/// upstream owner (the part of the catalogue's `repo` before its `/`). A
+/// catalogue that does not parse, or has no entry for the module, has nothing
+/// to check here.
+pub fn author_approval_shape(catalog: &[u8], module: &str) -> AuthorApprovalShape {
+    let mut shape = AuthorApprovalShape {
         bad_link: false,
         wrong_owner: false,
     };
@@ -1029,19 +1031,11 @@ pub fn mirror_approval_shape(catalog: &[u8], module: &str) -> MirrorApprovalShap
         Json::Object(_) => {}
         _ => return shape,
     }
-    let url = match entry.get("mirror_approval") {
+    let url = match entry.get("author_approval") {
         None => return shape,
         Some(Json::String(t)) => Some(owned(t.as_str().as_bytes())),
         Some(_) => None,
     };
-    match entry.get("mirror") {
-        Some(Json::Bool(b)) => {
-            if !*b {
-                shape.not_mirror = true;
-            }
-        }
-        _ => shape.not_mirror = true,
-    }
     let owner = match url {
         Some(u) => match approval_owner(u.as_slice()) {
             Some(o) => o,
