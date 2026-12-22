@@ -720,6 +720,26 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_network": {
+      "description": "An IPv4 and IPv6 network stack: proved IPv4, IPv6, UDP and TCP headers and checksums (wire), a TCP endpoint where one side reads a prefix of what the other wrote whatever the network loses, repeats, reorders or delays (tcp), UDP sockets and an interface that routes raw packets (udp, net), Ethernet, ARP, neighbour discovery and ICMP (link), and a Linux TAP driver.",
+      "tags": [
+        "network",
+        "protocol"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT; Rust comparison code in compare/ derived from smoltcp is marked 0BSD",
+      "repo": "roflcopterpanda/rattle-network",
+      "tests": "comparison with smoltcp and Linux (compare/, Cargo and Rattle programs); TAP interop scripts; planted-bug checks",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "ec71421ec1158d808f10cbadb557a07f947e07c0 (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Not ready for production or untrusted networks by its author's account: a review in December 2026 found 16 bugs the first proofs allowed (fixed since), nobody outside has audited it, and IP fragments, DHCP, DNS and IPv6 autoconfiguration are missing. Upstream was still committing on the day it was mirrored. The library crates @rattle_network//wire, //tcp, //udp, //net and //link are #![total] and do no IO; //drivers/tap, the Linux TAP driver, is not total and does IO through std::os::linux (#[unconfined]) on a TAP device that whoever starts the program attaches. The archive also carries compare/: an unproved crate named rattle (//compare/rattle:rattle, proved = False) that exports the stack as extern \"C\" functions with unsafe, Rust/Cargo programs that compare it with smoltcp and Linux (Rust dialect, unsafe FFI, reading files and the environment, starting a child process), and Rattle timing programs that print; plus tools/ scripts. None is part of a library crate. Its MODULE.bazel depends on rules_cc 0.2.18 (for compare/) and keeps a local_path_override for rattle that Bazel ignores in a dependency."
     }
   }
 }
