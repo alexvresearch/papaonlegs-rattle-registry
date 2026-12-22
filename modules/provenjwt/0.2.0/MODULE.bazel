@@ -1,0 +1,19 @@
+"""provenjwt: a JWT verifier written and proved in Rattle.
+
+Written from rattle/tests/outside at Rattle commit 3237c1496bb7566637d2bacf51c67d8c984d4e56.
+Builds with that commit (checked 2026-12-22).
+"""
+
+module(
+    name = "provenjwt",
+    version = "0.2.0",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    # The `rattle/` folder of the anthropics/rattle checkout in the build container's volume
+    # (tools/rattle-build). .bazelrc has this path too. Elsewhere, override it in user.bazelrc
+    # with `common --override_module=rattle=/path/to/rattle/rattle`.
+    path = "/work/rattle/rattle",
+)
