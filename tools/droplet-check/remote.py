@@ -441,6 +441,12 @@ def run(bundle_path, want_sha):
 def main(argv):
     if len(argv) == 4 and argv[1] == "run":
         os.umask(0o077)
+        # Earlier versions of this script, shipped by earlier runs.
+        me = os.path.basename(argv[0])
+        incoming = os.path.dirname(os.path.abspath(argv[0]))
+        for f in os.listdir(incoming):
+            if f.startswith("remote-") and f.endswith(".py") and f != me:
+                os.unlink(os.path.join(incoming, f))
         result = run(argv[2], argv[3])
         sys.stdout.write("\nDROPLET-CHECK-RESULT " + json.dumps(result, sort_keys=True) + "\n")
         return 0

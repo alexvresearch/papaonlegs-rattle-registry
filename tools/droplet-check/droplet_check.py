@@ -302,7 +302,17 @@ class Mirror:
             subprocess.run(["git", "init", "-q", "--bare", self.path], check=True)
             self.git("remote", "add", "origin", self.url)
         refs = ["+refs/heads/main:refs/heads/main"] + ["+refs/pull/%d/head:refs/pull/%d" % (n, n) for n in prs]
-        self.git("fetch", "-q", "--no-tags", "origin", *refs)
+        try:
+            self.git("fetch", "-q", "--no-tags", "origin", *refs)
+        except RuntimeError:
+            # GitHub creates refs/pull/<n>/head a moment after the pull request:
+            # fetch one by one, and leave any that is not there yet to the next run.
+            self.git("fetch", "-q", "--no-tags", "origin", refs[0])
+            for r in refs[1:]:
+                try:
+                    self.git("fetch", "-q", "--no-tags", "origin", r)
+                except RuntimeError:
+                    pass
 
     def rev(self, ref):
         return self.git("rev-parse", "--verify", "-q", ref + "^{commit}").decode().strip()
@@ -567,7 +577,11 @@ class Checker:
             pr = None
         else:
             pr = item["number"]
-            if self.mirror.rev("refs/pull/%d" % pr) != item["head"]["sha"]:
+            try:
+                fetched = self.mirror.rev("refs/pull/%d" % pr)
+            except RuntimeError:
+                fetched = None
+            if fetched != item["head"]["sha"]:
                 self.log("#%d moved while fetching; next run" % pr)
                 return
             detail = self.gh.api("GET", "repos/%s/pulls/%d" % (REPO, pr))
