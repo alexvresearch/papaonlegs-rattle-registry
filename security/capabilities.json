@@ -78,6 +78,15 @@
       "io"
     ]
   },
+  "provenjwt": {
+    "0.2.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "rattle-geo": {
     "0.0.0-20261221": [
       "dialect",

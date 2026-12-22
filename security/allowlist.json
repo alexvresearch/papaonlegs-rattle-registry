@@ -1534,6 +1534,60 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "blob:attacks/keysets.jsonl",
+      "reason": "JSON Lines key-set cases of upstream's JWT attack corpus. The 256+ character base64url runs are public RSA JWK moduli (n, 342 characters), a base64 DER public key (k41) and JWS headers of 4096 and 4098 bytes padded with x (k70, k71). Decoded and read on 2026-12-22: test data only; attacks/README.md says every key is public."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "blob:attacks/tokens.jsonl",
+      "reason": "JSON Lines token cases of upstream's JWT attack corpus. Seven cases have base64url runs of 256+ characters, decoded and read on 2026-12-22: a 256-byte junk signature of 0x01 bytes (042), a public RSA JWK modulus (050, 051), JSON payloads nested 10,000 deep (127, 128) and 64 KiB payloads padded with A (222, 223). Test data only."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path /work/rattle/rattle, upstream's build container). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-dialect",
+      "reason": "The only shipped .rs file is bench/adapters/rust-jsonwebtoken/src/main.rs, ordinary Rust (serde_json, jsonwebtoken). It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-env",
+      "reason": "std::env::var(\"LARGE_DIR\") at line 69 of bench/adapters/rust-jsonwebtoken/src/main.rs, the directory holding the corpus's large tokens. It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-fs",
+      "reason": "std::fs::read_to_string at line 75 of bench/adapters/rust-jsonwebtoken/src/main.rs, reading a large token's file after checking that its canonical path is under LARGE_DIR. It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "stdin and stdout in bench/adapters/rust-jsonwebtoken/src/main.rs (use std::io at line 7): one JSON case per line in, one outcome per line out. It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-unsafe",
+      "reason": "pub unsafe extern \"C\" fn clock_gettime at line 95 of bench/adapters/rust-jsonwebtoken/src/main.rs, which replaces libc's clock_gettime so the jsonwebtoken crate sees each case's fixed time, and otherwise calls the real syscall. It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats. The Rattle crates use no unsafe."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:bench/adapters/rust-jsonwebtoken/src/main.rs",
+      "reason": "extern \"C\" { fn syscall(...) } at line 88 and the extern \"C\" clock_gettime at line 95: ordinary Rust FFI in a Cargo-built benchmark adapter that the Bazel build never compiles, so no Rattle proof rests on it. Disclosed in catalog caveats."
     }
   ]
 }

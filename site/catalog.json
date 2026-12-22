@@ -720,6 +720,23 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "provenjwt": {
+      "description": "A JWT verifier (JWS compact form, HS256) whose verify is proved equal to a short specification for every token, configuration and time: header and alg checks, choosing the key by kid from JWK text, HMAC-SHA256, and the exp, nbf, iss and aud claims, with no axioms.",
+      "tags": [
+        "crypto",
+        "jwt",
+        "parsing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "CuKhoi/provenjwt",
+      "tests": "a 224-case attack corpus (165 tokens, 59 key sets); RFC 4231 HMAC vectors; 32 planted bugs the build refused; a dudect-style timing test",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "b36becb38b5c07ea7a159ce61e05bf83bb2ca6f8 (tag v0.2.0, also main HEAD)",
+      "caveats": "Upstream calls it a research preview and says not to use it in production. HS256 only. The library @provenjwt//:provenjwt declares no crate-level mark; its verify contract is proved. It vendors the sha256 and hmac crates of apenugon/rattle-seeds (commit 93962b78, Apache-2.0, #![total(derives)]) under third_party/ as crates named sha256 and hmac, so a crate that also depends on another crate of either name will clash. Constant-time comparison is tested, not proved. The library does no IO. The archive also carries attacks/ (the attack corpus as JSON Lines, with public test keys and a Python generator), bench/ (Dockerfiles and adapters that run the corpus against other JWT libraries; among them bench/adapters/rust-jsonwebtoken, a Cargo-built Rust program that does IO: it reads stdin, an environment variable and files, and replaces libc's clock_gettime with an unsafe extern \"C\" function), examples/check (Rust dialect, reads its argument and an environment variable) and tests/; none is part of the library, and the Bazel build never compiles bench/. Its MODULE.bazel and .bazelrc point at upstream's build-container path /work/rattle/rattle; Bazel ignores both in a dependency."
     }
   }
 }
