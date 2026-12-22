@@ -279,6 +279,23 @@
         "libc"
       ],
       "caveats": "x86-64 Linux with glibc 2.34+. The core (//core) is #![total]; the shell (//:rattle_process) is not total: it is proved partial code that does process and pipe IO through unsafe extern \"C\" calls to glibc's posix_spawn, waitpid and kill, whose contracts are axioms, so programs using it link libc (cc_deps = []). waitpid/kill failures carry no errno."
+    },
+    "coilbig": {
+      "description": "Integers of any size in plain Rattle (#![total]): BigUint and BigInt with addition, subtraction, multiplication, Knuth division, powers, mod_pow, gcd, modular inverse, square root, and bytes and text in bases 2 to 36, each with a proved contract that it gives the exact result.",
+      "tags": [
+        "math",
+        "bignum"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coilbig",
+      "tests": "8 #[test] functions; differential vs Python's integers; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.1.2 (c2ae22abfa47b87f1933ec2916aee8d4fe0e962a)",
+      "caveats": "Not constant time: how long a function takes depends on the numbers, and upstream says not to use it with secrets such as private keys. Multiplication is schoolbook and division is Knuth's Algorithm D; running time is not proved. The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO for upstream's differential tests; it is not part of the library target @coilbig//coilbig, which is plain Rattle. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
     }
   }
 }
