@@ -181,6 +181,11 @@
       "io"
     ]
   },
+  "rattle_parse": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_process": {
     "0.1.0": [
       "unsafe",
