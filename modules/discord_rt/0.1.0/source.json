@@ -1,5 +1,5 @@
 {
-    "integrity": "sha256-VwZZiPO21V0QrRXGoFVUCzJzo06izPypEAa4kPrLhbs=",
-    "url": "https://github.com/papaonlegs/rattle-registry/releases/download/mirror-2026.12.22-4/discord_rt-0.1.0.tar.gz",
+    "integrity": "sha256-qea4z2LiE/+OFEjGezhBPKhRVPJx1GG2tc4CD85mPWY=",
+    "url": "https://github.com/papaonlegs/rattle-registry/releases/download/mirror-2026.12.22-6/discord_rt-0.1.0-ff06515.tar.gz",
     "strip_prefix": "discord_rt-0.1.0"
 }
