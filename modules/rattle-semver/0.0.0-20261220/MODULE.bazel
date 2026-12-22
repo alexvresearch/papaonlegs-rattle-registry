@@ -1,0 +1,15 @@
+# Copyright 2026
+# SPDX-License-Identifier: Apache-2.0
+
+"""The rattle-semver package."""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. rattle-semver declares no version upstream, so the
+# registry assigned 0.0.0-20261220 from the committer date (2026-12-20, UTC) of the mirrored commit 1901da7.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "rattle-semver", version = "0.0.0-20261220")
+
+bazel_dep(name = "rattle")
+
+# v0: the rattle module is local. A registry entry replaces this override.
+local_path_override(module_name = "rattle", path = "../../rattle-src/rattle")
