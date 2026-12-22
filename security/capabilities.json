@@ -1,6 +1,74 @@
 {
+  "base64_rattle": {
+    "0.0.0-20261220": [
+      "dialect",
+      "io"
+    ]
+  },
+  "boros": {
+    "0.0.0-20261221": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "bplustree": {
+    "0.0.0-20261222": [
+      "env",
+      "io"
+    ]
+  },
+  "coilback": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilbig": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilcsv": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coildate": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coildiff": {
+    "0.1.1": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilmend": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilproto": {
+    "0.1.1": [
+      "dialect",
+      "io"
+    ]
+  },
   "coilregex": {
     "0.1.0": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coilroute": {
+    "0.1.1": [
       "dialect",
       "io"
     ]
@@ -20,14 +88,158 @@
       "io"
     ]
   },
+  "discord_rt": {
+    "0.1.0": [
+      "dialect",
+      "io"
+    ]
+  },
   "exo_http_rt": {
     "0.1.0": [
       "net",
       "io"
     ]
   },
+  "fang": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "env",
+      "os",
+      "io"
+    ]
+  },
+  "hermes_kexparse": {
+    "0.0.0-20261222": [
+      "pure"
+    ]
+  },
+  "html5_parser": {
+    "0.0.0-20261220": [
+      "dialect",
+      "fs",
+      "env"
+    ]
+  },
+  "ironwire": {
+    "0.0.0-20261222": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "process",
+      "env",
+      "os",
+      "io"
+    ]
+  },
+  "jomodb": {
+    "0.1.0": [
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "ml_with_rattle": {
+    "0.0.0-20261221": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "pbwire_rattle": {
+    "0.0.0-20261221": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
+  "provenjwt": {
+    "0.2.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "rattle-bridge": {
+    "0.0.0-20261221": [
+      "pure"
+    ]
+  },
+  "rattle-geo": {
+    "0.0.0-20261221": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
+  "rattle-semver": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_amm": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_anvil_suite": {
+    "0.1.0": [
+      "dialect"
+    ]
+  },
   "rattle_args": {
     "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_base32": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_bloom": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_bytes": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_candles": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_cidr": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_cli": {
+    "0.1.0": [
+      "dialect"
+    ]
+  },
+  "rattle_cobs": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_cron": {
+    "0.0.0-20261220": [
       "pure"
     ]
   },
@@ -45,10 +257,64 @@
       "pure"
     ]
   },
+  "rattle_cycles": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
   "rattle_dataframe": {
     "0.1.1": [
       "dialect",
       "fs",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_dns": {
+    "0.1.0": [
+      "io"
+    ]
+  },
+  "rattle_fin": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_finance": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_float": {
+    "0.0.0-20261221": [
+      "dialect"
+    ]
+  },
+  "rattle_funding": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_graph": {
+    "0.0.0-20261222": [
+      "pure"
+    ]
+  },
+  "rattle_grid": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_gtpu": {
+    "0.0.0-20261221": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
       "env",
       "io"
     ]
@@ -61,8 +327,29 @@
       "pure"
     ]
   },
+  "rattle_hangul": {
+    "0.0.0-20261219": [
+      "env",
+      "io"
+    ]
+  },
   "rattle_http": {
     "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_http1": {
+    "0.0.0-20261221": [
+      "io"
+    ]
+  },
+  "rattle_intervals": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_iter": {
+    "0.0.0-20261220": [
       "pure"
     ]
   },
@@ -80,11 +367,22 @@
       "io"
     ]
   },
+  "rattle_lz4": {
+    "0.1.0": [
+      "io"
+    ]
+  },
   "rattle_machine_learning": {
     "0.1.0": [
       "dialect",
       "fs",
       "env"
+    ]
+  },
+  "rattle_mark": {
+    "0.0.0-20261220": [
+      "dialect",
+      "io"
     ]
   },
   "rattle_mcp": {
@@ -98,10 +396,71 @@
       "io"
     ]
   },
+  "rattle_msgpack": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_network": {
+    "0.0.0-20261222": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "process",
+      "env",
+      "os",
+      "io"
+    ]
+  },
+  "rattle_orderbook": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_osc7501": {
+    "0.9.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "process",
+      "env"
+    ]
+  },
+  "rattle_pack": {
+    "0.5.0": [
+      "dialect",
+      "net",
+      "io"
+    ]
+  },
   "rattle_parallel": {
     "0.1.0": [
       "dialect",
       "env"
+    ]
+  },
+  "rattle_parse": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_pcap": {
+    "0.0.0-20261221": [
+      "env",
+      "io"
+    ]
+  },
+  "rattle_perps": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_pgwire": {
+    "0.0.0-20261220": [
+      "io"
     ]
   },
   "rattle_process": {
@@ -110,6 +469,63 @@
       "process",
       "env",
       "os",
+      "io"
+    ]
+  },
+  "rattle_quant": {
+    "0.0.0-20261222": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_queue": {
+    "0.1.0": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_random": {
+    "0.0.0-20261221": [
+      "io"
+    ]
+  },
+  "rattle_rendezvous": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_ringbuf": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_roaringbitmap": {
+    "0.3.0": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "rattle_service": {
+    "0.0.0-20261221": [
+      "unsafe"
+    ]
+  },
+  "rattle_sha2": {
+    "0.0.0-20261221": [
+      "dialect",
+      "io"
+    ]
+  },
+  "rattle_sha256": {
+    "0.0.0-20261219": [
+      "pure"
+    ]
+  },
+  "rattle_sha3": {
+    "0.0.0-20261221": [
       "io"
     ]
   },
@@ -149,6 +565,104 @@
     ],
     "0.1.1": [
       "pure"
+    ]
+  },
+  "rattle_toposort": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_transport": {
+    "0.0.0-20261221": [
+      "io"
+    ]
+  },
+  "rattle_varint": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_vpvr": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_x25519": {
+    "0.0.0-20261221": [
+      "dialect",
+      "io"
+    ]
+  },
+  "rattlecv": {
+    "0.0.0-20261222": [
+      "io"
+    ]
+  },
+  "rattlejson": {
+    "0.1.0": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "rattlestack_core": {
+    "0.0.0-20261222": [
+      "pure"
+    ]
+  },
+  "roarproof": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
+  "sidewinder": {
+    "0.0.0-20261221": [
+      "unsafe",
+      "io"
+    ]
+  },
+  "stateright_rattle": {
+    "0.0.0-20261222": [
+      "dialect",
+      "fs",
+      "process",
+      "env",
+      "io"
+    ]
+  },
+  "verified_wasm": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "process",
+      "env",
+      "io"
+    ]
+  },
+  "vial": {
+    "0.1.0": [
+      "net",
+      "io"
+    ]
+  },
+  "vow": {
+    "0.1.1": [
+      "dialect",
+      "io"
+    ]
+  },
+  "zstd_decoder": {
+    "0.0.0-20261220": [
+      "dialect",
+      "fs",
+      "env"
     ]
   }
 }

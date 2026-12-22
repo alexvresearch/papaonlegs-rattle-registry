@@ -1,0 +1,11 @@
+"""A B+ tree map, written and proved in Rattle."""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. bplustree declares no version upstream, so the
+# registry assigned 0.0.0-20261222 from the committer date (2026-12-22, UTC) of the mirrored commit d4fc823.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "bplustree", version = "0.0.0-20261222")
+
+# Rattle has no registry yet. Point at your checkout of anthropics/rattle in user.bazelrc:
+#   common --override_module=rattle=/path/to/rattle/rattle
+bazel_dep(name = "rattle")

@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""roarproof: verified Roaring bitmaps, built with Rattle."""
+
+module(
+    name = "roarproof",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",  # .bazelrc has this path too.
+)
+
+bazel_dep(name = "rules_cc", version = "0.2.18")
+bazel_dep(name = "rules_shell", version = "0.8.0")
+
+# Benchmarks (task 06a, docs/bench/PROTOCOL.md). Each third-party input is
+# pinned by SHA-256 here and fetched only when a target under
+# experiments/bench needs it. They are all dev dependencies, so projects that
+# depend on roarproof don't get them.
+# roaring-rs, through rules_rust (already in Rattle's dependency graph). A
+# stable compiler: Rattle's nightly would need a channel flag on every build.
+bazel_dep(name = "rules_rust", version = "0.74.0", dev_dependency = True)
+
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust", dev_dependency = True)
+rust.toolchain(
+    edition = "2021",
+    extra_exec_rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
+    # Cargo's release profile for every crate, without needing -c opt.
+    extra_rustc_flags = [
+        "-Copt-level=3",
+        "-Clink-arg=-fuse-ld=bfd",
+    ],
+    versions = ["1.92.0"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains(
+    "@rust_toolchains//:all",
+    dev_dependency = True,
+)
+
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate", dev_dependency = True)
+
+# roaring 0.12.0, MIT OR Apache-2.0; its .crate has SHA-256
+# eccfaa25083dbde9444486adda410c9cd23565d7f54a2df916c0bdf4bee44931, which the
+# lock (experiments/bench/rust/Cargo.lock) checks.
+crate.from_cargo(
+    name = "bench_crates",
+    cargo_lockfile = "//experiments/bench/rust:Cargo.lock",
+    manifests = ["//experiments/bench/rust:Cargo.toml"],
+)
+use_repo(crate, "bench_crates")
+
+# Roaring for Go, through rules_go and gazelle's go_deps, each module pinned
+# by its go.sum hash.
+# Older releases than the latest, so that no module that Rattle uses (such as
+# rules_cc) is upgraded beyond Rattle's own pins.
+bazel_dep(name = "rules_go", version = "0.59.0", dev_dependency = True)
+bazel_dep(name = "gazelle", version = "0.47.0", dev_dependency = True)
+
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk", dev_dependency = True)
+go_sdk.download(version = "1.24.4")
+
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps", dev_dependency = True)
+
+# Apache-2.0.
+go_deps.module(
+    path = "github.com/RoaringBitmap/roaring/v2",
+    sum = "h1:skfME6MO8OUV8SHAoYeUqgEm8hYQNNBVH/Y6RkqfdUA=",
+    version = "v2.34.0",
+)
+
+# BSD-3-Clause.
+go_deps.module(
+    path = "github.com/bits-and-blooms/bitset",
+    sum = "h1:95H15Og1clikBrKr/DuzMXkQzECs1M6hhoGXLwLQOZE=",
+    version = "v1.24.4",
+)
+
+# BSD-3-Clause.
+go_deps.module(
+    path = "golang.org/x/sys",
+    sum = "h1:QjkSwP/36a20jFYWkSue1YwXzLmsV5Gfq7Eiy72C1uc=",
+    version = "v0.30.0",
+)
+use_repo(go_deps, "com_github_roaringbitmap_roaring_v2")
+
+croaring_amalgamation = use_repo_rule("//experiments/bench:deps.bzl", "croaring_amalgamation")
+
+# CRoaring v5.7.1 (tag commit 252d032), Apache-2.0 OR MIT.
+croaring_amalgamation(
+    name = "croaring",
+    dev_dependency = True,
+    c_sha256 = "1b9e65363c29215fd25e4dfeb672ce9ace2fcd39b4541f40021cd15dfe1c8867",
+    c_url = "https://github.com/RoaringBitmap/CRoaring/releases/download/v5.7.1/roaring.c",
+    h_sha256 = "79c46356ca7ad2346c385e878c84585ed06eb4369d3bee7aba156f5d5a02b1f6",
+    h_url = "https://github.com/RoaringBitmap/CRoaring/releases/download/v5.7.1/roaring.h",
+)
+
+real_datasets = use_repo_rule("//experiments/bench:deps.bzl", "real_datasets")
+
+# The data sets of the Roaring papers. The repository has no licence file, so
+# they are fetched at benchmark time and never committed.
+real_datasets(
+    name = "real_roaring_datasets",
+    dev_dependency = True,
+    sha256 = "6eda10d3cbd9eed98d4c248dd18e7801ce0fa51570ca011b407efb0a136c6960",
+    strip_prefix = "real-roaring-datasets-929d8088817840f43ffaa8592b49373b5a2d43b2",
+    url = "https://github.com/RoaringBitmap/real-roaring-datasets/archive/929d8088817840f43ffaa8592b49373b5a2d43b2.tar.gz",
+)

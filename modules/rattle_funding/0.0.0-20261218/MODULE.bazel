@@ -1,0 +1,11 @@
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. rattle_funding declares no version upstream, so the
+# registry assigned 0.0.0-20261218 from the committer date (2026-12-18, UTC) of the mirrored commit 707df1f.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "rattle_funding", version = "0.0.0-20261218")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../anthropics-rattle/rattle",
+)

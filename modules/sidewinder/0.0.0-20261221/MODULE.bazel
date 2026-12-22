@@ -1,0 +1,14 @@
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. sidewinder declares 0.1.0 upstream but has never
+# tagged or released it, so the registry assigned 0.0.0-20261221 from the committer date (2026-12-21 UTC)
+# of the mirrored commit ae24b5f. It is not an upstream release. See MIRROR.patch.
+module(
+    name = "sidewinder",
+    version = "0.0.0-20261221",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = ".rattle/rattle",
+)

@@ -444,7 +444,7 @@ def classify(finding):
                          ("artifact-", "integrity")):
         if rule.startswith(prefix):
             return "problem", kind
-    if rule in ("binary", "blob", "file-large", "minified"):
+    if rule in ("binary", "blob", "file-large", "minified", "use-groups-large"):
         return "problem", "binary or opaque content"
     return "problem", "finding"
 
