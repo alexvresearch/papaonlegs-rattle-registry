@@ -37,6 +37,18 @@
       "io"
     ]
   },
+  "coildate": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
+  "coildiff": {
+    "0.1.1": [
+      "dialect",
+      "io"
+    ]
+  },
   "coilmend": {
     "0.1.2": [
       "dialect",
@@ -88,6 +100,17 @@
       "io"
     ]
   },
+  "fang": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "env",
+      "os",
+      "io"
+    ]
+  },
   "hermes_kexparse": {
     "0.0.0-20261222": [
       "pure"
@@ -98,6 +121,18 @@
       "dialect",
       "fs",
       "env"
+    ]
+  },
+  "ironwire": {
+    "0.0.0-20261222": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "process",
+      "env",
+      "os",
+      "io"
     ]
   },
   "jomodb": {
@@ -117,6 +152,22 @@
       "io"
     ]
   },
+  "pbwire_rattle": {
+    "0.0.0-20261221": [
+      "dialect",
+      "env",
+      "io"
+    ]
+  },
+  "provenjwt": {
+    "0.2.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "rattle-bridge": {
     "0.0.0-20261221": [
       "pure"
@@ -129,10 +180,20 @@
       "io"
     ]
   },
+  "rattle-semver": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
   "rattle_amm": {
     "0.0.0-20261218": [
       "dialect",
       "env"
+    ]
+  },
+  "rattle_anvil_suite": {
+    "0.1.0": [
+      "dialect"
     ]
   },
   "rattle_args": {
@@ -144,6 +205,42 @@
     "0.0.0-20261218": [
       "dialect",
       "env"
+    ]
+  },
+  "rattle_bloom": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_bytes": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_candles": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_cidr": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_cli": {
+    "0.1.0": [
+      "dialect"
+    ]
+  },
+  "rattle_cobs": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_cron": {
+    "0.0.0-20261220": [
+      "pure"
     ]
   },
   "rattle_crypto": {
@@ -182,6 +279,38 @@
       "env"
     ]
   },
+  "rattle_float": {
+    "0.0.0-20261221": [
+      "dialect"
+    ]
+  },
+  "rattle_funding": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_graph": {
+    "0.0.0-20261222": [
+      "pure"
+    ]
+  },
+  "rattle_grid": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
+  "rattle_gtpu": {
+    "0.0.0-20261221": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "env",
+      "io"
+    ]
+  },
   "rattle_gzip": {
     "0.1.0": [
       "pure"
@@ -199,6 +328,11 @@
   "rattle_http": {
     "0.1.0": [
       "pure"
+    ]
+  },
+  "rattle_http1": {
+    "0.0.0-20261221": [
+      "io"
     ]
   },
   "rattle_intervals": {
@@ -247,9 +381,35 @@
       "io"
     ]
   },
+  "rattle_msgpack": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_network": {
+    "0.0.0-20261222": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "process",
+      "env",
+      "os",
+      "io"
+    ]
+  },
   "rattle_orderbook": {
     "0.0.0-20261218": [
       "dialect",
+      "env"
+    ]
+  },
+  "rattle_osc7501": {
+    "0.9.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "process",
       "env"
     ]
   },
@@ -260,10 +420,26 @@
       "io"
     ]
   },
+  "rattle_parse": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
+  "rattle_pcap": {
+    "0.0.0-20261221": [
+      "env",
+      "io"
+    ]
+  },
   "rattle_perps": {
     "0.0.0-20261218": [
       "dialect",
       "env"
+    ]
+  },
+  "rattle_pgwire": {
+    "0.0.0-20261220": [
+      "io"
     ]
   },
   "rattle_process": {
@@ -288,7 +464,17 @@
       "env"
     ]
   },
+  "rattle_random": {
+    "0.0.0-20261221": [
+      "io"
+    ]
+  },
   "rattle_rendezvous": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_ringbuf": {
     "0.0.0-20261220": [
       "pure"
     ]
@@ -360,6 +546,21 @@
       "pure"
     ]
   },
+  "rattle_toposort": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
+  "rattle_transport": {
+    "0.0.0-20261221": [
+      "io"
+    ]
+  },
+  "rattle_varint": {
+    "0.0.0-20261220": [
+      "pure"
+    ]
+  },
   "rattle_vpvr": {
     "0.0.0-20261218": [
       "dialect",
@@ -396,10 +597,42 @@
       "io"
     ]
   },
+  "stateright_rattle": {
+    "0.0.0-20261222": [
+      "dialect",
+      "fs",
+      "process",
+      "env",
+      "io"
+    ]
+  },
+  "verified_wasm": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "process",
+      "env",
+      "io"
+    ]
+  },
+  "vial": {
+    "0.1.0": [
+      "net",
+      "io"
+    ]
+  },
   "vow": {
     "0.1.1": [
       "dialect",
       "io"
+    ]
+  },
+  "zstd_decoder": {
+    "0.0.0-20261220": [
+      "dialect",
+      "fs",
+      "env"
     ]
   }
 }

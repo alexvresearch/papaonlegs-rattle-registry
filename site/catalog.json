@@ -738,6 +738,1069 @@
       "mirror": true,
       "mirror_pin": "cc2cacbe970b2fd7f23746f91650c5fc22661171 (master HEAD, the commit that declares module(name = \"jomodb\", version = \"0.1.0\"); upstream has no tags or releases)",
       "caveats": "Use the library target @jomodb//crates/jomodb (crate jomodb). Its crate root declares no crate-level proof mark, only #![targets(\"x86_64-linux\")], so it builds for x86-64 Linux only and is not #![total]: it locks, waits and does IO. What is proved, by the author's account and with every goal discharged in this registry's build with proofs on: no integer overflow or out-of-bounds index on any path the contracts cover, corrupt files included; every system call has one of a listed set of shapes, with proved bounds on what WAL writes and syncs cover; the page, meta and WAL codecs, CRC-32C, key order, log analysis and page invariants; and no dirty reads and pinned-key stability in the form the author calls Tier A. The author reports no axioms and no #[unconfined] function in the library or CLI. What is not proved: crash recovery, rollback, scan completeness and the whole-tree invariant are proved over an abstract model whose link to the code is informal; write ordering, WAL byte contents and the literal durability statement are not proved; the literal interleaving-level repeatable-read statement (Tier B) is still being built; the public commit/rollback phase ensures and the error-liveness table are tested, not proved. Phantoms are possible (scans lock only the keys they return). It does file IO: the library opens, reads, writes and fsyncs <dbfile> and <dbfile>.wal, writes <dbfile>.rebuild and renames it over the database, removes it, and fsyncs the parent directory; it spawns no threads, but a transaction abort reads the clock and parks the calling thread for backoff (std::time, std::thread::park_timeout). The files are not locked against other processes, and the WAL is never truncated. The only unsafe is unsafe impl Algebra for DbAlgebra in src/brand.rt, a proof-only resource algebra whose IsAlgebra law is proved in proofs/Algebra.antt; there is no unsafe block. The archive also carries crates/jomodb-cli, the proved REPL binary (arguments, stdin/stdout/stderr and the database files), the jomodb_test_helper binary in the same package, an unproved (proved = False) test driver that reads arguments, writes temporary files and prints, and shell scripts (build.sh, tests/*.sh) that the Bazel build never runs; none of them is part of the library target. Upstream's MODULE.bazel points rattle at an absolute path in the author's home with local_path_override, which Bazel ignores in a dependency. Built against Rattle 3237c14, the commit the author develops with. The proofs are large (proofs/Algebra.antt alone is 2.3 MB), so a first build with proofs on takes a while."
+    },
+    "rattle_amm": {
+      "description": "Constant-product AMM arithmetic on 8-decimal fixed-point integers: exact-input swaps with the fee kept in the pool and price impact in basis points, LP shares minted at the limiting ratio, and pro-rata burns. Rust dialect, except src/invariant.rt, whose #[total] function carries a contract the build proves.",
+      "tags": [
+        "finance",
+        "trading"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-amm",
+      "tests": "3 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "9dcbcf8775ec31a9b9b87d1bc34f23d69c7d6f67 (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_amm//:rattle_amm is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/pool.rt is Rust dialect, and only src/invariant.rt is plain Rattle (#![dialect(Rattle)]), with 1 #[total] function under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_amm//:rattle_amm with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:amm) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./amm, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_base32": {
+      "description": "RFC 4648 Base32 decoding of TOTP secrets, the RFC 6238 time step and counter, and RFC 4226 dynamic truncation of a 20-byte HMAC-SHA-1 digest to a 6- or 8-digit code. It does not compute the HMAC itself. Rust dialect, except src/trunc.rt, whose #[total] functions carry a contract the build proves.",
+      "tags": [
+        "encoding",
+        "otp"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-base32",
+      "tests": "2 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "26c56ee8d078ecf68a5a8d4503712276fe3fe1da (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_base32//:rattle_base32 is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/codec.rt is Rust dialect, and only src/trunc.rt is plain Rattle (#![dialect(Rattle)]), with 2 #[total] functions under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_base32//:rattle_base32 with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:base32) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./base32, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_candles": {
+      "description": "Aggregates ordered trades (timestamp, price and quantity in 8-decimal fixed point) into epoch-aligned OHLCV candles of a fixed number of seconds, leaving out empty windows. Rust dialect, except src/window.rt, whose #[total] function carries a contract the build proves.",
+      "tags": [
+        "finance",
+        "market-data"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-candles",
+      "tests": "2 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "2841c3be1957be2577a7aad4ae382e49b49346c0 (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_candles//:rattle_candles is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/candles.rt is Rust dialect, and only src/window.rt is plain Rattle (#![dialect(Rattle)]), with 1 #[total] function under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_candles//:rattle_candles with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:candles) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./candles, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_cycles": {
+      "description": "Rebuilds flat-to-flat position cycles from ordered perpetual-futures fills in 8-decimal fixed point, splitting a fill that flips long to short (or back) into two cycles, with average entry and exit, gross and net P&L and fees. Rust dialect, except src/split.rt, whose #[total] functions carry a contract the build proves.",
+      "tags": [
+        "finance",
+        "trading"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-cycles",
+      "tests": "1 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "96ce32884aab3c5cc4197dc7acaf4f17a04f9047 (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_cycles//:rattle_cycles is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/lifecycle.rt is Rust dialect, and only src/split.rt is plain Rattle (#![dialect(Rattle)]), with 2 #[total] functions under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_cycles//:rattle_cycles with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:cycles) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./cycles, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "vow": {
+      "description": "Processes that keep their promises: write a process as a state, commands and effects with a pure step, prove what you need of a single step, and vow's lemmas make it true of every history of commands. run returns every effect of a history and recover rebuilds the state a restart needs from its command log. Nine examples (coupon, order, refund, subscription, booking, approval, stock, job, agent) prove promises such as 'at most once'.",
+      "tags": [
+        "verification",
+        "state-machines",
+        "workflow"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "NotFully/vow",
+      "tests": "nine example programs whose promises are proved on every build (bazel build //...); upstream's Python tests in tests/ run through check.sh",
+      "deps": [
+        "std"
+      ],
+      "caveats": "No crate-level proof mark: vow/src/lib.rt declares only #![targets(\"x86_64-linux\")], so it is x86-64 Linux only; the contracts of run, recover and Process::apply and the lemmas in vow/lemmas/Promises.antt are checked on every build, with no axioms. vow::text (vow/src/text.rt) is Rust dialect (#![dialect(Rust)]) and #[unconfined]: it is the host side, reading commands from standard input and writing effects to standard output and errors to standard error (IO), proved safe but only tested to be right, so host programs built on it do IO; template/src/host.rt is Rust dialect too. The Python parts (python/, the vow-check package, and tools/*.py) are not built by Bazel and are not part of @vow//vow. Built and proved against Rattle 3237c1496, the commit upstream's tools/setup.sh pins; other Rattle commits are untested. Use the library as @vow//vow; Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout, as vow's MODULE.bazel explains."
+    },
+    "rattle_bloom": {
+      "description": "A Bloom filter over byte-slice keys with a configurable number of bits and hashes per key (FNV-1a with double hashing), proved to have no false negatives: once a key is inserted, contains returns true for it after any later inserts.",
+      "tags": [
+        "data-structures",
+        "hashing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-bloom",
+      "tests": "contracts proved on every build; #[test] functions (FNV-1a vectors, inserted keys found, empty filter) are #[total], so their asserts are proved",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "bdfe3de85e8f8d15387167edc831bc53219fc54e (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_bloom//:bloom. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. The false-positive rate is not proved, and each bit takes one byte."
+    },
+    "rattle_finance": {
+      "description": "Fixed-point (8-decimal) trading arithmetic: bid/ask quotes, trading fees, spot cost basis, break-even and exit P&L, buy-to-target, ROI, compound growth, dollar-cost averaging, SMA, EMA and maximum drawdown. Rust dialect, except src/pricing.rt, whose #[total] functions carry a contract the build proves.",
+      "tags": [
+        "finance",
+        "trading"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-finance",
+      "tests": "7 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "116fdde33bc3250d779b3ecdd39e484051f8ffd0 (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_finance//:rattle_finance is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/indicators.rt, src/savings.rt and src/spot.rt are Rust dialect, and only src/pricing.rt is plain Rattle (#![dialect(Rattle)]), with 3 #[total] functions under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_finance//:rattle_finance with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:finance) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./finance, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_funding": {
+      "description": "Perpetual-futures funding in fixed point: the premium index from impact bid and ask against an index price, its time-weighted average, the clamped 8-hour funding rate, and annualised basis of a dated future. Rust dialect, except src/clamp.rt, whose #[total] function carries a contract the build proves.",
+      "tags": [
+        "finance",
+        "trading"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-funding",
+      "tests": "3 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "707df1f40b255bda00f58d4da142a4b284d65bdc (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_funding//:rattle_funding is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/rates.rt is Rust dialect, and only src/clamp.rt is plain Rattle (#![dialect(Rattle)]), with 1 #[total] function under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_funding//:rattle_funding with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:funding) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./funding, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_cidr": {
+      "description": "IPv4 CIDR prefixes (10.0.0.0/8): parsing from text, membership and overlap proved against an arithmetic specification, and a longest-prefix-match table whose lookup is proved to return a matching entry of maximal prefix length.",
+      "tags": [
+        "network",
+        "parsing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-cidr",
+      "tests": "contracts proved on every build; #[test] functions are #[total], so their asserts on parsing vectors are proved",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "9d5774345941e69b70591a3ae409079451b70f5d (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_cidr//:cidr. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. IPv4 only. The parser is proved total and equal to a byte-level state machine, not to a grammar, and there is no formatter. Table lookup is a linear scan."
+    },
+    "rattle_grid": {
+      "description": "Plans grid-trading orders in fixed point: arithmetic or geometric price levels between two bounds, two-sided maker fees and the capital each order needs. Rust dialect, except src/grid.rt, whose #[total] function carries a contract the build proves.",
+      "tags": [
+        "finance",
+        "trading"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-grid",
+      "tests": "3 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "fcb69404e7cae1810fec4d455f291225d493f7ae (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_grid//:rattle_grid is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/levels.rt is Rust dialect, and only src/grid.rt is plain Rattle (#![dialect(Rattle)]), with 1 #[total] function under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_grid//:rattle_grid with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:grid) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./grid, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_cobs": {
+      "description": "Consistent Overhead Byte Stuffing (COBS) encode and decode, proved against a short specification: the encoding has no zero byte, decoding it gives the input back, and the overhead is at most one byte in 254 plus one.",
+      "tags": [
+        "encoding",
+        "serialisation"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-cobs",
+      "tests": "specification checked on known vectors in AnTT (proofs/Examples.antt); #[test] functions check the same vectors against the code",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "a98582b63b767a37fd9d61cb3736ca493b3083b2 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_cobs//:cobs. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. decode also accepts some frames encode never produces (for example [] decodes to []), as its specification says."
+    },
+    "rattle_cron": {
+      "description": "Five-field cron expressions: a parser to bitmasks that is proved never to panic on any input, a matcher proved to compute a short specification including cron's rule for combining the two day fields, and a search for the next firing minute in a day.",
+      "tags": [
+        "time",
+        "parsing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-cron",
+      "tests": "#[total] tests proved to pass on matching; parser tests on examples run as //:cron_test",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "bcb612736e318b6aa3d0695442d59fb3705bf5e4 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_cron//:cron. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. No contract relates the parsed text to the masks (the parser is checked on examples only), matches does not check that the weekday agrees with the date, and next_in_day searches one day."
+    },
+    "rattle_orderbook": {
+      "description": "Simulates a market order walking one side of a static order book in fixed point: filled and unfilled quantity, volume-weighted average price, worst price reached, quote notional and slippage from the best level. Rust dialect, except src/pricing.rt, whose #[total] functions carry a contract the build proves.",
+      "tags": [
+        "finance",
+        "market-data"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-orderbook",
+      "tests": "3 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "f0eaf744bc61846a31dea5b295055d7daad7bcc7 (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_orderbook//:rattle_orderbook is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/engine.rt is Rust dialect, and only src/pricing.rt is plain Rattle (#![dialect(Rattle)]), with 2 #[total] functions under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_orderbook//:rattle_orderbook with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:orderbook) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./orderbook, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_intervals": {
+      "description": "A set of u64 values stored as sorted, disjoint, non-adjacent half-open intervals, with insert merging and remove splitting; the canonical form is a type invariant and membership is proved to be the union of what was inserted minus what was removed.",
+      "tags": [
+        "data-structures",
+        "collections"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-intervals",
+      "tests": "contracts proved on every build; #[test] functions are #[total], so their asserts are proved",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "cf3c69218bf18a7254b2a4a3ea3791a81424fe0f (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_intervals//:intervals. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. Each operation is O(n) in the number of intervals, and u64::MAX can never be in a set."
+    },
+    "rattle_perps": {
+      "description": "Isolated and cross margin for one-way linear USD-settled perpetual futures in 8-decimal fixed point: initial margin, tiered maintenance margin, unrealised P&L, ROE and the liquidation price. Rust dialect, except src/margin.rt, whose #[total] function carries a contract the build proves.",
+      "tags": [
+        "finance",
+        "trading"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-perps",
+      "tests": "4 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "aa803bfa03a6323404bd551eaa7c8ce0fb52ca6e (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_perps//:rattle_perps is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/engine.rt is Rust dialect, and only src/margin.rt is plain Rattle (#![dialect(Rattle)]), with 1 #[total] function under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_perps//:rattle_perps with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:perps) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./perps, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_msgpack": {
+      "description": "A token-at-a-time MessagePack encoder and decoder (nil, booleans, integers, strings, binary, array and map headers), both proved equal to a specification of the format, with a proved round trip: decoding what the encoder writes gives the value back.",
+      "tags": [
+        "serialisation",
+        "encoding",
+        "parsing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-msgpack",
+      "tests": "#[test] functions with vectors from the MessagePack specification (//:msgpack_test); contracts proved on every build",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "36bc76179b31904cb3291e029721dc4535fee2d5 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_msgpack//:msgpack. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. No floats, extension types or timestamps, no UTF-8 check on Str, and the specification is not machine-checked against MessagePack's own."
+    },
+    "rattle_vpvr": {
+      "description": "Volume profile (VPVR) of OHLCV bars in 8-decimal fixed point: equal-width price bins, the point of control, and the value area (VAL to VAH) holding a share of volume given in basis points. Rust dialect, except src/bins.rt, whose #[total] functions carry a contract the build proves.",
+      "tags": [
+        "finance",
+        "market-data"
+      ],
+      "licence": "MIT",
+      "repo": "dalangdalang934/rattle-vpvr",
+      "tests": "2 #[test] functions (library and cli); upstream ran them only with stock rustc",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "69c6960fb0738f07877921afc4dddb36fce5c545 (upstream tag v0.1.0 and main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261218, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261218": "MODULE.bazel declares version 0.0.0-20261218, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261218 is a version this registry assigned from the pinned commit's committer date (2026-12-18, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this same commit, with a GitHub release but no release asset; its MODULE.bazel declares no version, so this registry did not take 0.1.0. The library @rattle_vpvr//:rattle_vpvr is Rust dialect (#![dialect(Rust)] in src/lib.rt), so Rattle proves it free of undefined behaviour only, and it declares no proof mark; src/profile.rt is Rust dialect, and only src/bins.rt is plain Rattle (#![dialect(Rattle)]), with 2 #[total] functions under a requires/ensures contract. The library does no IO. By its author's account (README) only the stock-rustc preview had been tested and native Rattle proof checking had not been run; this registry built @rattle_vpvr//:rattle_vpvr with proofs on from a clean consumer on 2026-12-22. The archive also carries cli/, a Rust-dialect command-line program (//cli:vpvr) that reads its arguments (std::env) and prints results; compat/, a shim for building with stock rustc; and ./vpvr, upstream's executable shell script that runs bazel or rustc. None is part of the library, and Bazel never runs the script. Integer arithmetic only, with no market data or network access; the author calls it an experimental reference, not settlement or trading advice. The README is in English and Chinese."
+    },
+    "rattle_rendezvous": {
+      "description": "Rendezvous (highest random weight) hashing: choose the node that owns a key, proved to be one of the nodes and the highest ranked, independent of node order, and unchanged when a node that was not chosen is removed.",
+      "tags": [
+        "hashing",
+        "algorithms"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-rendezvous",
+      "tests": "#[test] functions (SplitMix64 and FNV-1a vectors, reordered and shrunken node lists) are #[total], so their asserts are proved",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "f62579c309a828635210ffb71e8474db7fa4590f (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_rendezvous//:rendezvous. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. Nothing is proved about how evenly keys spread, and nodes have no weights."
+    },
+    "rattle_pcap": {
+      "description": "A reader for classic pcap files in memory: the file header, each packet's timestamp and lengths, and its bytes borrowed without copying, in both byte orders and micro- or nanosecond precision, proved never to read out of bounds, overflow, panic or fail to end, and to return what its AnTT specification says.",
+      "tags": [
+        "network",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "Silent-Wolf-Labs/rattle-pcap",
+      "tests": "tests/compare.py checks the spec against other readers; a demo deletes a check and the build refuses the result",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "239fdda594fabc24d38a7b5b4feff19908da6e30 (upstream main HEAD; upstream declares no version in MODULE.bazel; its tag v0.1.0 is an earlier commit whose release ships a binary; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream declares no version in MODULE.bazel (its tag v0.1.0 is an earlier commit whose release ships a prebuilt binary, not a MODULE.bazel), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Experimental and unofficial by its author's account, not for production. Reads pcap version 2.4 only, not pcapng, and does not decode packets. Upstream builds with its own Rattle fork, swl-rattle v0.1.2; the library @rattle_pcap//pcap is #![total] plain Rattle and does no IO. The archive also carries cli/, the pcapinfo binary, which reads a file on stdin and its arguments (IO, std::env), and tests/ and demo/ scripts."
+    },
+    "rattle_ringbuf": {
+      "description": "A fixed-capacity ring buffer (double-ended queue) over VecDeque, with refusing and overwriting pushes at either end; the capacity bound is a type invariant and every method's contract is stated on a list model.",
+      "tags": [
+        "collections",
+        "data-structures"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-ringbuf",
+      "tests": "contracts proved on every build; #[test] functions are proved safe, and their asserts are checked when run",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "7933970e8e25abadec9231a6b608414a8efd01ad (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_ringbuf//:ringbuf. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. That the buffer never reallocates and that operations are O(1) follow from the code, not from a contract."
+    },
+    "ironwire": {
+      "description": "Proven building blocks for an HTTP/1.1 backend: request-line, header and body parsing (chunked included) that refuses ambiguous framing, a router with parameter and query checks, response writers, keep-alive and connection lifecycle, static-path safety, a JSON validator, access logs and configuration. Thirteen crates; @ironwire//crates/ironwire is the handler API.",
+      "tags": [
+        "network",
+        "http",
+        "parsing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "chtouroudev-ui/Ironwire",
+      "tests": "118 #[test] functions in the crates; upstream's fuzzer, RFC 9112/9110 conformance cases and differential tests against httparse (scripts/, bench/, not run here)",
+      "deps": [
+        "std",
+        "rules_cc"
+      ],
+      "mirror": true,
+      "mirror_pin": "fffa9efcfa4473c4ce638c581db13c7c29e78619 (upstream tag v0.12.0, its latest release; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The pin is upstream's latest release tag, v0.12.0, which has no release asset and whose MODULE.bazel declares no version, so this registry did not take 0.12.0; upstream main has moved on since. A research project on a research preview by its author's account, not for production use. The library crates are @ironwire//crates/accesslog, body, config, connection, headers, ironwire, json, lifecycle, paths, request, request_line, response and router: plain Rattle, built with proofs on, with no IO; none declares a crate-level mark (each has #![targets(\"x86_64-linux\")] only), so it declares no proof mark, and their functions carry their own contracts. x86-64 Linux only. The archive also carries code that is not proved and not part of the library crates: server/, an experimental HTTP server binary (proved = False) that does network, file and other IO (TCP sockets, epoll through std::os::linux, static files, its config file, std::env, std::process::exit); ffi/, the crates as a C shared library (rattle_library ironwire_core, proved = False, with unsafe extern \"C\" exports and a cc_binary through rules_cc 0.2.18); ffi/native and bench/rattle, unproved drivers that read files; framework/, Rust (Cargo) crates that wrap that shared library with unsafe FFI and add a tokio web framework and a SeaORM/PostgreSQL data layer, with dependencies from crates.io; and bench/rust, deploy/ (Dockerfile, Caddy, compose) and scripts/ (shell and Python, some driving Docker). Bazel builds none of these for a consumer that depends on the library crates."
+    },
+    "discord_rt": {
+      "description": "Typed Discord API values after discord.js: snowflakes, an insertion-ordered Collection, intents and permission bitfields, colours, channel, message and component types, validated builders for buttons, select menus, action rows, text inputs, modals and embeds with JSON serialisation, and a REST v10 route catalogue. No HTTP client or Gateway yet.",
+      "tags": [
+        "protocol",
+        "json",
+        "web"
+      ],
+      "licence": "MIT",
+      "repo": "ry8h/discord.rt",
+      "tests": "80 #[test] functions (rattle_test //:discord_test)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "a48bad1f2f4dbd1fd7051336c69991837f35dcee (upstream main HEAD; upstream has no tags or releases, and MODULE.bazel declares 0.1.0)",
+      "caveats": "Early development by its author's account: the API is not stable. Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. The library @discord_rt//:discord exports everything from src/all.rt, which is Rust dialect (#![dialect(Rust)]), so it is proved memory safe only and declares no proof mark. Collection's random, random_n, random_key and random_keys are #[unconfined]: they draw OS entropy through std's RandomState, the only IO in the library. It makes no network calls. Its MODULE.bazel keeps a local_path_override for rattle that Bazel ignores in a dependency."
+    },
+    "rattle_toposort": {
+      "description": "Topological sort with cycle detection over vertices 0..n: returns an order proved to place every vertex once with every edge pointing forward, or a cycle proved to be in the graph, which shows that no order exists.",
+      "tags": [
+        "graph",
+        "algorithms"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-toposort",
+      "tests": "contracts proved on every build; #[test] functions are proved safe, and their asserts are checked when run",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "bd43e988cfc2a6b1600d6ffabbe7f5ecd4004706 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_toposort//:toposort. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. Worst case O(n * (n + edges)); which of several valid orders is returned is not fixed by a contract."
+    },
+    "rattle_graph": {
+      "description": "The first proved piece of a planned graph library: the out-degree of a vertex in a compressed sparse row (CSR) graph, from its offsets, with a contract that says exactly when a row exists and what its degree is.",
+      "tags": [
+        "graph",
+        "algorithms"
+      ],
+      "licence": "MIT",
+      "repo": "0xR3da/rattle-graph",
+      "tests": "17 #[test] functions; contracts proved on every build",
+      "deps": [
+        "core"
+      ],
+      "mirror": true,
+      "mirror_pin": "acd577cc65485dd3e147bf0ba997b043053de6f6 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "A standalone repack of upstream's native/ folder, which holds the module's MODULE.bazel. MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it; upstream's repository-root LICENSE (MIT) is added, byte-for-byte, since native/ has none; and MIRROR.patch is added. Every other file is upstream's native/, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). This archive is upstream's native/ folder only, plus the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. Early-stage by its author's own account: the library @rattle_graph//:csr has two functions, degree and row_degree, both #[total]; the crate declares no crate-level mark. row_degree does not check that a graph is valid. Plain Rattle, depends only on Rattle's core, no IO. native/check.sh is upstream's developer script, which the Bazel build never runs."
+    },
+    "rattle_bytes": {
+      "description": "Krait: reads unsigned integers in either byte order, borrows payloads and skips fields from a byte slice through a plain usize cursor that a failed read leaves where it was. No allocation, no unsafe, no copying.",
+      "tags": [
+        "parsing",
+        "encoding"
+      ],
+      "licence": "MIT",
+      "repo": "MacHatter1/rattle-bytes",
+      "tests": "7 #[test] functions in tests/ (rattle_test //tests:bytes_test); browser and Python portability checks",
+      "deps": [
+        "core"
+      ],
+      "mirror": true,
+      "mirror_pin": "98c07161c89a4215feb3e79b1b2eec03939fade2 (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
+      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. The library @rattle_bytes//:rattle_bytes is plain Rattle with every public function #[total], but the crate declares no crate-level mark; it does no IO. The archive also carries upstream's browser demo (index.html, web/, test/*.cjs, package.json), docs/ images, scripts/*.py and examples/; none is part of the library. examples/consumer/MODULE.bazel has a local_path_override to a sibling checkout, which matters only when that example is built as its own root module."
+    },
+    "rattle_cli": {
+      "description": "Coachwhip: command-line arguments from one small schema: short flags, bundled short options, long options with = or a separate value, -- and positional operands, with errors that say which word or schema entry failed.",
+      "tags": [
+        "cli",
+        "parsing"
+      ],
+      "licence": "MIT",
+      "repo": "MacHatter1/rattle-cli",
+      "tests": "the token grammar in src/lib.rt proved; traversal covered by tests/portable.py, tests/label.py and browser tests",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "5ae3c446ad318c09bda658a854c50c3a27439d66 (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
+      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. Part of the library is Rust dialect: src/parser.rt (#![dialect(Rust)]) does schema validation, traversal and result assembly, and is tested, not proved; only the token grammar in src/lib.rt (three #[total] functions) is proved. The crate declares no crate-level mark. The library does no IO: it parses a slice of words that the caller supplies. The archive also carries upstream's browser demo (index.html, web/, test/*.cjs, package.json), docs/ images, scripts/*.py and examples/; none is part of the library. examples/consumer/MODULE.bazel has a local_path_override to a sibling checkout, which matters only when that example is built as its own root module."
+    },
+    "rattle_osc7501": {
+      "description": "OSC 7501, the Program Status Protocol (revision 0.4): encode and decode status reports and feature probes, scan a terminal byte stream for them, and keep a terminal's per-pane records. Terminal IO and presentation are left to the caller.",
+      "tags": [
+        "protocol",
+        "parsing",
+        "encoding"
+      ],
+      "licence": "Apache-2.0; tests/fixtures (termstate's spec tests) are MIT, see tests/fixtures/LICENSE-MIT",
+      "repo": "RattleNative/rattle-osc7501",
+      "tests": "termstate's language-neutral spec vectors (parse, scan, store) through a driver; 20 #[test] functions; Node tests of the Wasm build",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.9.0 (3926598341a20f80d7e3ab186081e452f63cffd4, also upstream main HEAD)",
+      "caveats": "Pre-1.0 by its author's account: the API may change before 1.0. The library @rattle_osc7501//osc7501 declares no crate-level mark: its plain-Rattle parts (base64.rt, records.rt and the checks in lib.rt) carry #[total] and contracts function by function, and six of its modules (decode.rs, encode.rs, model.rs, scan.rs, store.rs, text.rs) are Rust dialect, which Rattle proves memory safe only. The library does no IO. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. The archive also carries wasm/, a Cargo build of the same sources for WebAssembly whose build.rs runs tests/compat.sh with bash (process, fs, env) and whose adapter.rs exports extern \"C\" functions with unsafe (Cargo only, never built by Bazel); bench/ and examples/ (Rust-dialect programs; bench reads its arguments with std::env); and tests/, including termstate's MIT-licensed fixtures, one of which deliberately holds a U+202E bidi override as test data."
+    },
+    "rattle_varint": {
+      "description": "LEB128 variable-length integers: unsigned LEB128 for u64 and ZigZag LEB128 for i64 (as in Protocol Buffers and WebAssembly), encoders and decoders proved against a short specification with a proved round trip.",
+      "tags": [
+        "encoding",
+        "serialisation"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "telotonet/rattle-varint",
+      "tests": "specification checked on known vectors in AnTT (proofs/Examples.antt); #[test] functions check the same vectors against the code",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "5940c5e9ac4b28f43f51878b8f2dae71297a8204 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_varint//:varint. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. The decoders accept padded (non-minimal) encodings such as [0x80, 0x00], by design."
+    },
+    "rattle_parse": {
+      "description": "Ribbon: small parser functions over a byte slice (byte, tag, digits, hex bytes, end and others) that each return the next offset, to compose fixed-format record and argument parsers with ? and no mutable state.",
+      "tags": [
+        "parsing",
+        "text"
+      ],
+      "licence": "MIT",
+      "repo": "MacHatter1/rattle-parse",
+      "tests": "contracts proved on every build; //tests:check_parse binary; browser and Python portability checks",
+      "deps": [
+        "core"
+      ],
+      "mirror": true,
+      "mirror_pin": "af7f045f408154bd3fb76256f65c1a686ff9363e (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
+      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. The library @rattle_parse//:rattle_parse is plain Rattle with every public function #[total], but the crate declares no crate-level mark; it does no IO. The archive also carries upstream's browser demo (index.html, web/, test/*.cjs, package.json), docs/ images, scripts/*.py and examples/; none is part of the library. examples/consumer/MODULE.bazel has a local_path_override to a sibling checkout, which matters only when that example is built as its own root module."
+    },
+    "hermes_kexparse": {
+      "description": "An SSH banner and KEXINIT parser for honeypot telemetry: from the bytes a client sends first, the version string and the HASSH algorithm string, or the step that refused the session, with every parsing function proved equal to a reference decoder (RFC 4251, RFC 4253) and its JSON output proved safe from field injection.",
+      "tags": [
+        "network",
+        "protocol",
+        "parsing",
+        "ssh"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "hellasleeper108/hermes-kexparse",
+      "tests": "41 hostile cases and five captured clients against a Python reference, Wireshark's HASSH and the salesforce formula; mutational fuzzing with the reference as oracle; planted bugs the build refused",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "b4dfdcf205d25b8515acfdf65528d6aa66a7068d (main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library targets are @hermes_kexparse//kexparse and //report, plain #![total] Rattle with no IO. The command-line program //main:hermes_kexparse (#![never_panics]; reads stdin, writes stdout) also needs Rattle's examples/zlib/cli from a Rattle checkout. HASSH's MD5 step is not in the proof. Upstream calls it a research project and says not to use it in an enforcement path. The archive also carries corpus/ (pcap captures of local clients and a hex-encoded hostile-input corpus), tools/ (Python scripts and a Go client for capture and testing) and docs/; none is part of the library. Its MODULE.bazel keeps upstream's local_path_override for rattle (../rattle/rattle), which Bazel ignores in a dependency."
+    },
+    "rattle-bridge": {
+      "description": "Byte and UTF-8 text trimming (trim, trim_str) with proved contracts, trim_str cutting only on character boundaries: the first rungs of a planned interop layer for calling npm packages from Rattle, which makes no foreign calls yet.",
+      "tags": [
+        "text",
+        "unicode"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "Zdgsd/rattle-bridge",
+      "tests": "17 #[test] functions (//:bridge_test); proved = True",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "e9629d0a22acc7f7139daa103c359c86109fdeab (upstream tag v0.2.0, also main HEAD; upstream's MODULE.bazel declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declares no version (its tag v0.2.0 and rattle.toml say 0.2.0, but a registry version must be the one MODULE.bazel declares), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The module name has a hyphen, so the repository is @rattle-bridge and the library is @rattle-bridge//:bridge. It holds two functions, trim and trim_str, and declares no crate-level mark; plain Rattle, no IO. Its BUILD declares two axioms through rattle_logic and crypto_axiom/ (an uninterpreted Crypto.sha256 and that its result is 32 bytes) and lists them in the library's axioms, so a proof may assume them; at the pinned commit no code, spec or proof uses them. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "provenjwt": {
+      "description": "A JWT verifier (JWS compact form, HS256) whose verify is proved equal to a short specification for every token, configuration and time: header and alg checks, choosing the key by kid from JWK text, HMAC-SHA256, and the exp, nbf, iss and aud claims, with no axioms.",
+      "tags": [
+        "crypto",
+        "jwt",
+        "parsing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "CuKhoi/provenjwt",
+      "tests": "a 224-case attack corpus (165 tokens, 59 key sets); RFC 4231 HMAC vectors; 32 planted bugs the build refused; a dudect-style timing test",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "b36becb38b5c07ea7a159ce61e05bf83bb2ca6f8 (tag v0.2.0, also main HEAD)",
+      "caveats": "Upstream calls it a research preview and says not to use it in production. HS256 only. The library @provenjwt//:provenjwt declares no crate-level mark; its verify contract is proved. It vendors the sha256 and hmac crates of apenugon/rattle-seeds (commit 93962b78, Apache-2.0, #![total(derives)]) under third_party/ as crates named sha256 and hmac, so a crate that also depends on another crate of either name will clash. Constant-time comparison is tested, not proved. The library does no IO. The archive also carries attacks/ (the attack corpus as JSON Lines, with public test keys and a Python generator), bench/ (Dockerfiles and adapters that run the corpus against other JWT libraries; among them bench/adapters/rust-jsonwebtoken, a Cargo-built Rust program that does IO: it reads stdin, an environment variable and files, and replaces libc's clock_gettime with an unsafe extern \"C\" function), examples/check (Rust dialect, reads its argument and an environment variable) and tests/; none is part of the library, and the Bazel build never compiles bench/. Its MODULE.bazel and .bazelrc point at upstream's build-container path /work/rattle/rattle; Bazel ignores both in a dependency."
+    },
+    "rattle-semver": {
+      "description": "Semantic versioning after npm's semver: parse (semver.org grammar), compare (full precedence, prerelease and build rules) and caret, tilde and exact ranges with npm's left-most-non-zero caret rule, under machine-checked contracts.",
+      "tags": [
+        "parsing",
+        "versioning"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "Zdgsd/rattle-semver",
+      "tests": "18 #[test] functions (//:semver_test); proved = True",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "1901da7c5f47f44952765cd701fe6bec2f268a64 (upstream tag v0.1.0, also main HEAD; upstream's MODULE.bazel declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream's MODULE.bazel declares no version (its tag v0.1.0 and rattle.toml say 0.1.0, but a registry version must be the one MODULE.bazel declares), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The module name has a hyphen, so the repository is @rattle-semver and the library is @rattle-semver//:semver. The crate declares no crate-level mark. Plain Rattle, no IO. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattlestack_core": {
+      "description": "Three small independent libraries: stack_math (IEEE reciprocal square roots for f32 and f64, and a two-step binary32 approximation), stack_bytes (16-bit words in wire order) and stack_spans (clipping half-open byte ranges and consuming complete frames, without wrapping at u32::MAX).",
+      "tags": [
+        "math",
+        "encoding"
+      ],
+      "licence": "Apache-2.0; NOTICE",
+      "repo": "rattle-stack/core",
+      "tests": "contracts proved on every build; deliberately wrong twins that must fail verification; a C sweep against reference square roots",
+      "deps": [],
+      "mirror": true,
+      "mirror_pin": "6fbc4f13e4c102bc24d9fb420192c6dad43412f0 (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Three library crates, @rattlestack_core//math:stack_math, //bytes:stack_bytes and //spans:stack_spans; none declares a crate-level mark, and their public functions are #[total] with contracts. Plain Rattle, no IO. NaN payloads from stack_math are unspecified. The archive also carries examples/, including a separate example module (examples/standalone/MODULE.bazel) that points rattlestack_core at ../.. with local_path_override, and math/tests (a C sweep and shell scripts)."
+    },
+    "vial": {
+      "description": "A small web framework in the style of Flask: routes with path parameters, requests and responses, HTML escaping, read-only request hooks and a blocking HTTP/1.1 server over std::net, with contracts on status codes, header safety and escaping.",
+      "tags": [
+        "web",
+        "http",
+        "network"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "edmer664/vial",
+      "tests": "contracts proved on every build; Python tests of the escaping, HTTP and router invariants, hooks, CLI and MCP server (tests/)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "5a00f20d9499445aa5b6ec69a4a938abb03c2281 (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
+      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. Licence: upstream's README says Apache-2.0 and LICENSE ends \"Licensed under the Apache License, Version 2.0.\", but LICENSE itself is an abridged, partly reworded text of the Apache License (the definitions and short versions of sections 2 to 4), not the full licence; the registry records Apache-2.0 on the strength of those statements. The library @vial//:vial declares no crate-level mark and does network IO: src/server.rt binds a TcpListener and serves connections (#[unconfined] serve and handle_connection). The archive also carries upstream's tooling, none of it part of the library: bin/vial and tools/vial-boost (a Python CLI and an MCP server for AI agents), install.sh and install.ps1 (installers that clone upstream's repository into the home directory), hooks/, skills/, AGENTS.md and CLAUDE.md (instructions for AI coding agents), and Python tests. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
+    },
+    "rattle_gtpu": {
+      "description": "An encoder and decoder for GTP-U, the 4G/5G user-plane tunnel between base station and core: headers, sequence numbers and extension headers, proved never to panic, read out of bounds or fail to end, and to give exactly what its AnTT specification says.",
+      "tags": [
+        "network",
+        "protocol",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "Silent-Wolf-Labs/rattle-gtpu",
+      "tests": "comparison with other GTP-U implementations, planted bugs and model checkers (research/)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "5b13548606dbf85edec6ef2fa374914c1988c404 (upstream main HEAD; upstream declares no version in MODULE.bazel; its tags v0.1.0 and v0.1.1 are earlier commits whose releases ship binaries; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream declares no version in MODULE.bazel (its tags v0.1.0 and v0.1.1 are earlier commits whose releases ship prebuilt binaries, not a MODULE.bazel), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Experimental and unofficial by its author's account, not for production. Upstream builds with its own Rattle fork, swl-rattle v0.1.2; the library @rattle_gtpu//gtpu is #![total] plain Rattle and does no IO. The archive also carries encode/ and decode/, the gtpuencode and gtpudecode binaries (stdin/stdout IO, arguments), and research/: a separate benchmark module (research/speed/rattle, proved = False, UDP sockets and files) with its own MODULE.bazel, Rust-dialect and C comparison code with unsafe FFI, Python scripts and a fetch-third-party.sh script; none is part of the library and Bazel never runs them for a consumer."
+    },
+    "rattle_transport": {
+      "description": "Two traits: Transport, a byte stream both ways (poll_read, poll_write, poll_flush, poll_close) whose read and write counts are part of the contract, and Clock, a monotonic time source with alarms, so that protocols and what carries their bytes need not know each other.",
+      "tags": [
+        "network",
+        "async"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "by77er/rattle-transport",
+      "tests": "none of its own (traits only); used by upstream's rattle-tls and rattle-h2",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "defe5589d9ad3d44cb751a6d877e367ecaa6b927 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Traits only, no implementation: @rattle_transport//transport:rattle_transport declares no crate-level mark and imports std::io only for the io::Result in the trait signatures (the scan counts that as IO; the crate performs none itself). Its MODULE.bazel depends on rules_rust 0.74.0 and rules_shell 0.8.0 (the versions Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings with register_toolchains, both marked dev_dependency = True, so Bazel ignores them in a consumer; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, adding it changed no resolved version, neither Rust toolchain selection, nor what was fetched. It keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. Research code by its author's own account, not for production."
+    },
+    "rattle_service": {
+      "description": "Services and layers with proofs, knowing no protocol or runtime: authorization, body limits, concurrency slots, timeouts, request ids, header setting, turning errors into responses, and logging, each asking for what it needs through a small trait.",
+      "tags": [
+        "network",
+        "concurrency",
+        "middleware"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "by77er/rattle-service",
+      "tests": "contracts proved on every build; tests/layers drives every layer through an example stack (sh_test); tests/mutations.py",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "13d8ddbb924e3299cc3fb9790bf3c5f0ab6a3a0c (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_service//service:rattle_service declares no crate-level mark and does no IO. service/src/shares.rt has one unsafe impl, of std::algebra::Algebra for a ghost Shares type (Rattle marks every algebra unsafe; its laws are proved in proofs/Shares.antt). The archive also carries examples/ and tests/layers, a binary built with proved = False and run by an sh_test through tests/run.sh; neither is part of the library. Its MODULE.bazel depends on rules_rust 0.74.0 and rules_shell 0.8.0 (the versions Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings with register_toolchains, both marked dev_dependency = True, so Bazel ignores them in a consumer; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, adding it changed no resolved version, neither Rust toolchain selection, nor what was fetched. It keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. Research code by its author's own account, not for production."
+    },
+    "coilback": {
+      "description": "Hex and Base64 (RFC 4648) in plain Rattle (#![total]): lower-case hex, strict padded Base64 and unpadded URL-safe Base64, with proved contracts that each decoder takes nothing but what its encoder writes and gives the bytes back.",
+      "tags": [
+        "encoding",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coilback",
+      "tests": "4 #[test] functions (RFC 4648 vectors); differential vs Python's encoders; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.1.2 (2199f4301d0bdd03852c429e89eadbca0f92cab1)",
+      "caveats": "Base64 is strict: it requires the padding, takes no line breaks and refuses unused bits that are not 0. The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO for upstream's differential tests; it is not part of the library target @coilback//coilback, which is plain Rattle. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
+    },
+    "coilcsv": {
+      "description": "CSV (RFC 4180, also LF line ends and any separator) in plain Rattle (#![total]): read gives records exactly when the text is CSV, fault says where it stops being CSV, and write quotes only where needed and is proved to read back.",
+      "tags": [
+        "csv",
+        "parsing",
+        "text"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coilcsv",
+      "tests": "3 #[test] functions; differential vs Python's csv; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.1.2 (7cdfec506d331dd6ba57ccecc699df730540445b)",
+      "caveats": "read is strict (stray quotes, text after a closing quote and a lone CR are errors) and holds every field in memory; the running time is not proved. The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO for upstream's differential tests; it is not part of the library target @coilcsv//coilcsv, which is plain Rattle. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
+    },
+    "coildate": {
+      "description": "Gregorian calendar dates from 0000-01-01 to 9999-12-31 in plain Rattle (#![total]): day numbers and back, weekdays, ordering, and ISO 8601 / RFC 3339 full-date text, with laws proved that the specification counts days.",
+      "tags": [
+        "time",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coildate",
+      "tests": "1 #[test] function; differential vs Python's datetime; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.1.2 (8b7fda01b8ae2db22d994af95a8b46a501a85995)",
+      "caveats": "Dates only: no times, offsets or time zones, and the Gregorian rules are used before 1582 too (proleptic, as ISO 8601). The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO for upstream's differential tests; it is not part of the library target @coildate//coildate, which is plain Rattle. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
+    },
+    "coildiff": {
+      "description": "The shortest diff of two lists in plain Rattle (#![total]): Myers' algorithm, with a proved contract that the Keep/Remove/Insert steps turn the old list into the new one and that no shorter script exists.",
+      "tags": [
+        "algorithms",
+        "text"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "iluebbe/coildiff",
+      "tests": "3 #[test] functions; differential vs a table of longest common subsequences; planted bugs the proofs must refuse",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.1.1 (5d74b2a09735503623a101acb70909ef655d6a3a)",
+      "caveats": "Not the linear-memory variant: memory grows with the square of the number of changes (two files with 10,000 different lines take some gigabytes), and the running time is not proved. Upstream main has a later change to tests/logic.py only, under the same version; this mirror is the v0.1.1 tag. The archive also carries upstream's cli/, a Rust-dialect binary (cli/src/main.rs) that does stdin/stdout IO for upstream's differential tests; it is not part of the library target @coildiff//coildiff, which is plain Rattle. x86-64 Linux only (#![targets(\"x86_64-linux\")])."
+    },
+    "pbwire_rattle": {
+      "description": "A protobuf wire-format reader in plain Rattle (#![total]): varints (at most 10 bytes), zigzag, fixed32/64, tags, length-delimited payloads, nested groups (at most 100 deep) and a walk over a message's top-level fields, over a byte slice and a cursor, proved to end and never panic, index out of bounds or overflow.",
+      "tags": [
+        "protobuf",
+        "parsing",
+        "serialisation"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "IbraheemNofal/rattle-protobuf",
+      "tests": "no #[test] functions; upstream reports the proved binary agreeing with a C reference walker on 21 edge cases, 49 malformed inputs and 100,000 fuzz messages, and four planted bugs the prover refuses (pbwire-bench/ and RESULTS.md, outside this archive)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "a6d46f8e729f106909b81895125071a7cf19ffce (pbwire-rattle/, standalone repack; upstream declares no version)",
+      "mirror_patch": {
+        "0.0.0-20261221": "A standalone repack of the repository's pbwire-rattle/ folder (as exo_http_rt is), with upstream's repository-root Apache-2.0 LICENSE added unchanged because the folder has none. MODULE.bazel gains version = \"0.0.0-20261221\" in its module() call, which upstream does not declare, and a four-line comment saying rattle-registry modified the file and assigned that version. MIRROR.patch, the diff itself, is added. Every other file is upstream's pbwire-rattle/ at the pinned commit, unmodified."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's date, not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Reader only: no encoder, no .proto schemas or generated types, and walk refuses groups (skip_group handles them for other callers). Contracts prove safety and termination, and read_varint's value; they do not state a full protobuf grammar. The library is @pbwire_rattle//pbwire. The archive also carries bench/, a Rust-dialect benchmark driver (bench/src/main.rs) that does IO (it reads its arguments and stdin and writes stdout), with a bench.unproved target built with proved = False, and tools/, a contract stripper and a rustc script; none is part of the library. The benchmark corpus and differential harness (pbwire-bench/) are outside this folder and not mirrored. Divergences from Google's readers, by upstream's fuzzing: tags whose key exceeds 32 bits and 10th varint bytes of 0x02 to 0x7F are rejected (as prost does); tags longer than 5 bytes are accepted."
+    },
+    "rattle_http1": {
+      "description": "A bounded HTTP/1.1 profile (RFC 9110, RFC 9112): request and response parsing, serialisation and sans-IO client and server engines for origin-form GET, HEAD and POST with Content-Length or no body, each public function proved equal to an independent AnTT twin of the RFCs, with theorems about the twin (stability, partition, at most one dispatch, bounded state).",
+      "tags": [
+        "http",
+        "network",
+        "protocol",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT; third-party material under Apache-2.0 (Rattle), see NOTICE",
+      "repo": "mikekelly/rattle-http1",
+      "tests": "171 known answers proved by kernel evaluation; boundary, split, EOF and compatibility tests vs Python's http.client/http.server, run against the proved test driver",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "035478dda4948a3703af4dfe3f744a85e7e7af43 (upstream declares no version)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel gains version = \"0.0.0-20261221\" in its module() call, which upstream does not declare, and a four-line comment saying rattle-registry modified the file and assigned that version. MIRROR.patch, the diff itself, is added. Every other file is upstream's at the pinned commit, unmodified."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's date, not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Research code by its author's own account: no security audit; timing, memory use and side channels are not claimed; a test subset of HTTP/1.1 (one request per connection, no chunked encoding, declared deviations D-H1 to D-H5), not a general implementation. No socket or TLS: callers supply the IO. The code crates //types:http1_types, //wire:http1_wire, //fields:http1_fields, //encode:http1_encode and //engine:http1_engine are #![total]; //rfc9112 (the twin), //rfc9112/theorems and //rfc9112/kats hold specifications, lemmas and known answers and no executable code, and declare no crate mark, so they are not total by declaration. The archive also carries cli/, the proved test driver http1cli, which does stdin/stdout IO (std::io, #[unconfined] #[partial]). Its MODULE.bazel depends on rules_rust 0.74.0 (the version Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"), byte for byte as rattle_sha2's does; see the PR for the consumer-impact check. x86-64 Linux only."
+    },
+    "rattle_anvil_suite": {
+      "description": "Five engineering-check crates: tolerance stack-ups in integer SI units (anvil_tolstack), load and layout invariants for one porch solar mount (porch_mount_invariants), binary STL measurement and a manifold audit (datumlock_rt), a digest-bound review and approval gate (rattle_coldgate), and a G-code and .3mf validator for two 3D-printer envelopes (rattle_gcode_guard).",
+      "tags": [
+        "engineering",
+        "geometry",
+        "parsing"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0",
+      "repo": "davesanvil/rattle-anvil-suite",
+      "tests": "cargo test suites for one-to-one Rust mirrors of each crate (rust/); black-box and web checks (scripts/)",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "428e996cde224eb173111eaa6978284094dac53a (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
+      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. There is no single library target: the five crates are @rattle_anvil_suite//crates/anvil-tolstack:anvil_tolstack, @rattle_anvil_suite//crates/porch_mount_invariants, @rattle_anvil_suite//crates/datumlock-rt:datumlock_rt, @rattle_anvil_suite//crates/rattle-coldgate:rattle_coldgate, @rattle_anvil_suite//crates/rattle-gcode-guard:rattle_gcode_guard, each plain #![total] Rattle with no IO. The load figures and site assumptions are upstream's for one specific panel and mount, and upstream says a qualified site check is still needed before permanent installation. The archive also carries rust/, Cargo-built Rust mirrors of each crate with their tests (Rust dialect and not total: their crate roots rust/*/src/lib.rs declare no mark; never compiled by Bazel, not part of the Rattle crates), Python and Node scripts (scripts/) and web pages (web/)."
+    },
+    "rattle_quant": {
+      "description": "Spot-trading ledgers over u64 integer ticks, each a port of a written contract with a JavaScript reference model: buy and sell fills with fees, cost basis and realized P&L, execution accounting for one order, an offline order lifecycle with limit prices and cancellation, visibility of closed bars, and composition theorems across them.",
+      "tags": [
+        "finance",
+        "accounting"
+      ],
+      "licence": "MIT",
+      "repo": "guofeng201507/rattle-quant",
+      "tests": "JavaScript reference models with fixtures and exhaustive small-domain cases; step-by-step comparisons of the Rattle ledgers with them; AnTT replay and conservation theorems",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "3aa71ee13b1b78ff7755dea88fe87115255246c0 (tag v0.1.0; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Upstream's tag v0.1.0 is this commit and has a GitHub release with no assets, but MODULE.bazel at that tag declares no version, so the registry did not take 0.1.0; upstream main has moved on since. Upstream calls the Rattle ports experimental; its reference implementations are the JavaScript files at the root. The library targets are @rattle_quant//rattle:spot_ledger, //rattle/cost:cost_ledger, //rattle/exec:exec_ledger, //rattle/order:order_ledger, //rattle/time:time_visibility, //rattle/compose:composition and //rattle/balance; only balance declares a crate-level mark (#![total]), and the others are proved function by function. The libraries do no IO. The archive also carries five harness binaries (rattle/harness, cost_harness, exec_harness, order_harness and bench_harness) built with proved = False, which do IO (they read stdin, and bench_harness its arguments) to compare the ledgers with the JavaScript models; bench/rust/bench.rs, a Rust-dialect benchmark that no BUILD file builds; and Node and Python scripts. None is part of the libraries. Its MODULE.bazel has bazel_dep(name = \"rattle\", version = \"0.0.0\"), which a consumer's override of rattle replaces."
+    },
+    "rattle_pgwire": {
+      "description": "The message layer of a PostgreSQL client (protocol 3.0): encodes simple and extended queries (Parse, Bind, Execute, Sync) and parses backend frames, row descriptions, nullable typed values and server errors, checked against AnTT specifications of the supported messages.",
+      "tags": [
+        "database",
+        "protocol"
+      ],
+      "licence": "0BSD",
+      "repo": "martinshane/rattle-postgresql-wire-protocol",
+      "tests": "12 #[test] functions (//pg_wire:pg_wire_test); tests/vectors.py and tests/interop.py against PostgreSQL through the cli",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "e858817892cd5dd4b481b7abdf324939e7d06a50 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Not a driver: the caller handles sockets, startup, authentication and TLS. The library @rattle_pgwire//pg_wire:pg_wire declares no crate-level mark and does no IO. The archive also carries cli/, a binary that reads one request on stdin and writes stdout (std::io, IO) for upstream's interop tests, consumer/, tests/downstream/ (its own MODULE.bazel with local_path_overrides) and tests/fang.rs, a Rust comparison source nothing builds; none is part of the library. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_float": {
+      "description": "Integer-only floating point: eight binary formats (f128, f80, f64, f32, f16, bf16, FP8 E4M3FN and E5M2) and three decimal ones (BID decimal32/64/128), with conversion in all 110 directions, rounding modes and IEEE flags, using no heap, floating-point instructions or system calls.",
+      "tags": [
+        "math",
+        "encoding"
+      ],
+      "licence": "MIT",
+      "repo": "mk-murayama/rattle-float",
+      "tests": "differential tests against MPFR, Berkeley SoftFloat and Intel's BID library (C and Rust harnesses in tests/), Python reference checks; 5 #[test] functions",
+      "deps": [],
+      "mirror": true,
+      "mirror_pin": "92cce818bf58dc7a0bfc1061bc9cd96c71939e5b (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_float//:rattle_float (root lib.rt, with the generated single file rattle_float.rt) is plain Rattle with no IO and depends only on core; it declares no crate-level mark and no AnTT specification, so its build proves memory safety and the absence of undefined behaviour, not that the arithmetic is correct, which upstream tests against MPFR, SoftFloat and Intel's BID library. The archive also carries upstream's Cargo build (lib.rs, Rust dialect), a browser demo, Python tools, and tests/: a genrule that runs tests/dispatch.py with python3 to write a test driver (testonly, never built for the library), and Rust harnesses that call C reference libraries through extern \"C\" with unsafe. Its MODULE.bazel keeps a local_path_override for rattle that Bazel ignores in a dependency."
+    },
+    "stateright_rattle": {
+      "description": "A model checker for distributed systems, ported from Stateright-TL and Stateright Frontends: states and actions as closures or a Model type, LTL, CTL and CTL* properties with fairness, counterexamples to replay, actors over simulated networks and consistency checks such as linearizability, with #![total] kernels that re-check a supported verdict before it is reported.",
+      "tags": [
+        "testing",
+        "model-checking",
+        "concurrency"
+      ],
+      "licence": "MIT; NOTICE and licenses/ carry the notices of Stateright (MIT) and Stateright Frontends (BSD-3-Clause)",
+      "repo": "electronjoe/stateright-rattle",
+      "tests": "Rust-dialect test crates (tests/); differential tests against the original Stateright and Stateright-TL; mutation testing of the kernels",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "fd33f8a86ad55e32ffbaabdcfc19a948e96baa00 (main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Most of it is Rust dialect: every library crate except the kernels (//kernel:sr_kernel, //kernel/fair, //kernel/ltl and //kernel/word, plain #![total] Rattle) is #![dialect(Rust)], which Rattle proves memory safe only. The main library targets are @stateright_rattle//frontend:sr_frontend, //stateright, //checker:sr_checker and //actors:sr_actors. Some of it does IO: checker/src/report.rt writes reports through std::io; protocol/ and backend-both/ (which frontend uses) speak upstream's line protocol over stdin and stdout, read SR_TIMEOUT_MS, SR_REPLAY, SR_RECORD and SR_CACHE_ROWS from the environment, read and create the recording files those name, and exit the process when the timeout passes; the engine and history binaries exit through std::process::exit. Upstream builds with --jobs=3 because proving is memory hungry. NOTICE also names Stateright-TL (MIT), whose licence text is not in licenses/. The archive also carries upstream's tools/ and tests/ scripts (Python and shell; tools/setup.sh downloads Rattle and Bazel), examples/, docs/, AGENTS.md and CLAUDE.md; none is part of the library. Its MODULE.bazel keeps upstream's local_path_override for rattle (.toolchain/rattle/rattle), and its .bazelrc adds the BCR's GitHub repository as a registry; Bazel ignores both in a dependency. x86-64 Linux only."
+    },
+    "rattle_random": {
+      "description": "Unbiased bounded integers by rejection sampling and resumable Fisher–Yates shuffles over caller-supplied 64-bit words, with a proof that every output of a draw has exactly the same count of accepted inputs and that a shuffle, even stopped halfway, never loses or duplicates an item.",
+      "tags": [
+        "random",
+        "algorithms"
+      ],
+      "licence": "0BSD",
+      "repo": "martinshane/rattle-random",
+      "tests": "21 #[test] functions (//rand_range:rand_range_test); tests/oracle.py and tests/linked.py through the pick binary; MUTATIONS.md",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "c3115a9246feb9cd5702dda667530abee50fe985 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). It generates no random bits and does not judge the source's quality: the caller supplies the words. The library @rattle_random//rand_range:rand_range declares no crate-level mark and does no IO. The archive also carries pick/, a binary that reads request batches on stdin and writes stdout (std::io, #[unconfined], IO) for upstream's tests; not part of the library. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "zstd_decoder": {
+      "description": "A Zstandard (RFC 8878) decoder with the XXH64 content checksum, in Rattle's Rust dialect with no unsafe and no dependencies, for HTTP's zstd content coding: windows over 8 MiB and output over a caller's limit are refused. The Huffman fast loop is plain Rattle, proved never to abort and to end.",
+      "tags": [
+        "compression",
+        "parsing"
+      ],
+      "licence": "MIT; files that follow libzstd 1.5.7 are also under its BSD-3-Clause licence, see LICENSE-LIBZSTD",
+      "repo": "olivetty/zstd-decoder",
+      "tests": "36 #[test] functions; byte-for-byte against libzstd 1.5.7 on 20,297 streams and 6,000,000 mostly damaged inputs; fuzzing; planted bugs in the proved loop",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "8f2b103fc3968b77199cc62e696eeea313507308 (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @zstd_decoder//:zstd_decoder (root src/lib.rs) is Rust dialect, which Rattle proves memory safe only, and declares no proof mark; only src/huf4.rt, the Huffman fast loop, is plain Rattle with contracts, proved never to abort and to end. The library does no IO. Six files follow libzstd's structure and carry its BSD-3-Clause notice besides MIT (LICENSE-LIBZSTD). The archive also carries upstream's Cargo build: build.rs, a Cargo build script that reads src/huf4.rt and writes OUT_DIR (fs, env) and that Bazel never runs; bench/main.rs, a Rust-dialect timing binary that reads files named in its arguments (fs, env); examples, fuzz targets, Rust tests and Python/C tools."
+    },
+    "rattle_sha256": {
+      "description": "SHA-256, one-shot and streaming, with functional correctness proved in AnTT against a FIPS 180-4 specification, and an exported theorem that streaming equals one-shot for any split of the input into chunks.",
+      "tags": [
+        "crypto",
+        "hashing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "martinshane/rattle-sha256",
+      "tests": "22 #[test] functions (//:vectors); check/verify.py through the proved check binary; MUTATIONS.md",
+      "deps": [
+        "core"
+      ],
+      "mirror": true,
+      "mirror_pin": "bd319e6cc852d661daab32e78f1e088259e488a0 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261219, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261219": "MODULE.bazel declares version 0.0.0-20261219, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261219 is a version this registry assigned from the pinned commit's committer date (2026-12-19, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Proved for messages shorter than 2^61 bytes. Constant time is not claimed. The library @rattle_sha256//:sha256 declares no crate-level mark and does no IO. The archive also carries check/, a proved executable (#![never_panics]) that reads stdin and writes the digest through Rattle's examples/zlib/cli helpers; it is not part of the library, and builds only with a Rattle checkout that has that example. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_network": {
+      "description": "An IPv4 and IPv6 network stack: proved IPv4, IPv6, UDP and TCP headers and checksums (wire), a TCP endpoint where one side reads a prefix of what the other wrote whatever the network loses, repeats, reorders or delays (tcp), UDP sockets and an interface that routes raw packets (udp, net), Ethernet, ARP, neighbour discovery and ICMP (link), and a Linux TAP driver.",
+      "tags": [
+        "network",
+        "protocol"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT; Rust comparison code in compare/ derived from smoltcp is marked 0BSD",
+      "repo": "roflcopterpanda/rattle-network",
+      "tests": "comparison with smoltcp and Linux (compare/, Cargo and Rattle programs); TAP interop scripts; planted-bug checks",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "ec71421ec1158d808f10cbadb557a07f947e07c0 (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Not ready for production or untrusted networks by its author's account: a review in December 2026 found 16 bugs the first proofs allowed (fixed since), nobody outside has audited it, and IP fragments, DHCP, DNS and IPv6 autoconfiguration are missing. Upstream was still committing on the day it was mirrored. The library crates @rattle_network//wire, //tcp, //udp, //net and //link are #![total] and do no IO; //drivers/tap, the Linux TAP driver, is not total and does IO through std::os::linux (#[unconfined]) on a TAP device that whoever starts the program attaches. The archive also carries compare/: an unproved crate named rattle (//compare/rattle:rattle, proved = False) that exports the stack as extern \"C\" functions with unsafe, Rust/Cargo programs that compare it with smoltcp and Linux (Rust dialect, unsafe FFI, reading files and the environment, starting a child process), and Rattle timing programs that print; plus tools/ scripts. None is part of a library crate. Its MODULE.bazel depends on rules_cc 0.2.18 (for compare/) and keeps a local_path_override for rattle that Bazel ignores in a dependency."
+    },
+    "boros": {
+      "description": "A machine learning core in binary64 for x86-64 CPUs: checked owned tensors, dense layers, attention, autodiff tapes, backward passes, optimisers with momentum, classification objectives and checkpoints whose training updates can be replayed byte for byte, with a Python runtime that drives the Rattle binaries.",
+      "tags": [
+        "machine-learning",
+        "math"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0; NOTICE",
+      "repo": "RattleSolana/boros",
+      "tests": "Python checks against PyTorch and reference implementations (check/); proved verify/ packet checker; 8 #[test] functions",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "09a130a8bb7bd44781cc690d7bc270a6489f7969 (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). CPU alpha by its author's account (x86-64 Linux with AVX2). The library target is @boros//boros (an alias of //rattle/boros), #![total], which depends on //rattle/checkpoint and //rattle/linalg; those two and //rattle/kernel declare no crate mark, so they are not total by declaration. Most other crates under rattle/ are #![total]; rattle/nn is Rust dialect (#![dialect(Rust)]) and saves and loads tensors with std::fs (fs and IO); it is not a dependency of @boros//boros. The archive also carries Python (boros_run/, check/, scripts/), benchmarks (Rust and Rattle programs reading arguments and files) and examples that print. Its MODULE.bazel keeps a local_path_override for rattle (third_party/rattle) that Bazel ignores in a dependency."
+    },
+    "rattlecv": {
+      "description": "Object-detection post-processing: given candidate boxes, class IDs and scores, return the original indices of the detections that survive filtering and class-aware non-maximum suppression, plus IoU and box geometry, ranking, a tracker, metrics and image resizing, with contracts proved on the core.",
+      "tags": [
+        "algorithms",
+        "geometry",
+        "machine-learning"
+      ],
+      "licence": "Apache-2.0; NOTICE",
+      "repo": "Sakiel2025/RattleCV",
+      "tests": "16 #[test] functions (rattle_test suites); Python tests of the bindings; SoccerNet experiments",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "ff63897a537ee0fe1774a50d6870d538f792038b (upstream main HEAD; upstream declares no version in MODULE.bazel; its tags v0.1.0a2, v0.1.0a3 and v0.2.0a1 are Python package pre-releases; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version in MODULE.bazel (its tags v0.1.0a2, v0.1.0a3 and v0.2.0a1 are Python package pre-releases, and no release asset holds a MODULE.bazel), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux with AVX2 only. Library crates @rattlecv//rattlecv, //vision, //tracker, //sort:ranking, //metrics and //pipeline; none declares a crate-level mark (functions carry their own marks and contracts), and they do no IO. Its MODULE.bazel depends on rules_rust 0.74.0 and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"); rules_rust reads toolchain settings only from the root module, and see the pull request for the consumer check. Its .bazelrc sets @rules_rust//rust/toolchain/channel=nightly, which Bazel never reads for a dependency. The archive also carries cli/ and extra_cli/ (binaries that read stdin and write stdout, IO), python/ bindings, native/ (a C bridge and build script) and Chinese-language tutorials."
+    },
+    "fang": {
+      "description": "An experimental HTTP/1 server framework: a bounded request parser that rejects ambiguous framing, exact and compiled method-and-path routing with captures and nested groups, ordered middleware, fixed-length and bounded chunked bodies, multipart and form input, JSON text helpers, CORS, a serial or worker-pool server with timeouts and cooperative stop, and opt-in WebSocket sessions.",
+      "tags": [
+        "network",
+        "http",
+        "web"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "hvckfy/Rattle-Fang",
+      "tests": "rattle_test //:protocol_test runs the crate's 163 #[test] functions, some over loopback sockets; upstream's consumer programs in tests/consumer (a separate Bazel module) run in its hosted CI",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Experimental: Fang's own README says it is not production-ready, its API is not stable, and Rattle itself is a research preview. No crate-level proof mark: src/lib.rt is #![dialect(Rust)], so the fang crate is Rust dialect, unconfined by default, and its HTTP behaviour is tested, not specified; only five small #![dialect(Rattle)] submodules (chunk_size, content_length, buffered_body, cors/allow_origin, protocol/chunk_data) are #[total] with ensures contracts proved on every build, using the lemmas in proofs/ and specs/, with no axioms. It is an HTTP server, so it does network IO: it binds, accepts, reads and writes TCP sockets on worker threads (App::run listens on 127.0.0.1:8080; run_on and Server::bind listen on the address you pass). x86-64 Linux only: src/readiness.rt and src/server.rt call std::os::linux directly (epoll, eventfd, poll, listen, non-blocking recvfrom and sendto) with x86-64 struct layouts, and readiness.rt has one unsafe block, OwnedFd::from_raw_fd on a descriptor that epoll_create1 or eventfd2 has just returned. The fs badge comes from std::os::fd descriptor handles, not file access: the library opens no files and reads no environment (the env badge is the benchmark binaries' std::env::args). Built and proved against Rattle 3237c1496, the commit upstream pins, with Bazel 9.3.1; other Rattle commits are untested. Use the library as @fang//:fang; Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout. Not part of @fang//:fang: benchmarks/ (Rust-dialect Fang and Keratine benchmark servers in their own Bazel modules, one with a git_override of benelog/keratine, a Cargo Axum server, Go clients and Python drivers), tests/consumer/ (a separate module using local_path_override), site/ (the docs website) and scripts/. The README in this release predates it and still says there is no registry package and v0.1.0 is unpublished."
+    },
+    "verified_wasm": {
+      "description": "WebAssembly subset runtime in Rattle: binary decoder, validator, fuel-metered interpreter and a single-pass x86-64 baseline JIT, with AnTT specs and contracts for a few of its parts. An early research project: by its author's count 4 of 180 planned components carry functional proofs.",
+      "tags": [
+        "parsing",
+        "wasm",
+        "jit"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "MuncleUscles/verified-wasm",
+      "tests": "no Bazel tests; upstream runs W3C .wast assertions, a red-team suite and a Rust conformance harness through Cargo and Python scripts outside Bazel",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "f1d8333f6fa3469e280d08f4243965f6002454be (upstream main HEAD on 2026-12-22; MODULE.bazel declares 0.1.0 and no upstream tag matches it: the only tags, rattle-sdk-v1 and ffi-latest, mark SDK and prebuilt-library releases that hold no MODULE.bazel)",
+      "caveats": "Research preview by its author's own account: 4 of the 180 planned components carry functional proofs and the rest are unproved seed code, so read the README before relying on it. The library @verified_wasm//crates/verified_wasm_core is plain Rattle, proved = True against AnTT specs (//spec, //bricks/sockets, //jit_proofs, //lemmas, joined by rattle_logic), but its crate root declares no proof mark: it is neither #![total] nor #![never_panics]. It does no IO. Upstream's LICENSE holds only the Apache-2.0 notice (copyright line and the standard boilerplate pointing to apache.org), not the full licence text; it is mirrored as is. No upstream tag matches 0.1.0, so this mirror is main at the pinned commit. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 from the BCR (rules_shell is not used by any BUILD file), so a consumer resolves both, and keeps a local_path_override for rattle that Bazel ignores in a dependency. The archive also carries crates/verified_wasm_ffi, an unproved (proved = False) C-ABI shared library with unsafe extern C calls into crates/verified_wasm_ffi/wx_runner.c, a C runtime that maps JIT code with mmap/mprotect and installs a SIGSEGV handler; crates/verified_wasm_verdict, a self-check binary with an #[unconfined] main; and a Rust-dialect harness (Rust files under verified-wasm/ and verifier/diff_oracle/, built only by Cargo, outside Bazel) whose build.rs downloads upstream's prebuilt libverified_wasm.so with curl and whose benchmark binary overrides getrandom, plus Python verifier scripts, site files and small .wasm test inputs."
     }
   }
 }
