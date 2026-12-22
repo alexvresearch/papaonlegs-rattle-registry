@@ -114,6 +114,11 @@
       "pure"
     ]
   },
+  "rattle_float": {
+    "0.0.0-20261221": [
+      "dialect"
+    ]
+  },
   "rattle_gzip": {
     "0.1.0": [
       "pure"
