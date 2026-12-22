@@ -69,6 +69,14 @@
       "env"
     ]
   },
+  "jomodb": {
+    "0.1.0": [
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "ml_with_rattle": {
     "0.0.0-20261221": [
       "dialect",

@@ -1534,6 +1534,78 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (absolute path /home/ryo/work/rattle/rattle, the author's own checkout). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "env::args in crates/jomodb-cli/src/main.rt (the REPL's optional --no-prompt flag and the database path) and env::args / env::temp_dir in crates/jomodb/src/test_helper.rt (the proved = False test driver). The library target @jomodb//crates/jomodb imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "The library is an on-disk database: crates/jomodb/src/disk.rt opens <dbfile>, <dbfile>.wal and <dbfile>.rebuild (std::fs File/OpenOptions), reads and writes them positionally through std::fs::logged, fsyncs them and the parent directory, renames .rebuild over the database file and removes .rebuild, every call under the proved Tier 1 call-shape claim. crates/jomodb-cli/src/main.rt checks whether the path exists (File::metadata_of); crates/jomodb/src/test_helper.rt (proved = False) creates, corrupts and removes test files under the temp dir. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "std::io in crates/jomodb/src/disk.rt (io::Result of the file calls above) and error.rt (wrapping io::Error into the Io error kind); crates/jomodb-cli/src/main.rt reads stdin and writes stdout/stderr, under the claimed fd 0/1/2 shapes; crates/jomodb/src/test_helper.rt prints results. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "The only unsafe in the archive is crates/jomodb/src/brand.rt line 140, unsafe impl Algebra for DbAlgebra { ghost compose = { specs.composition }; }: a ghost (proof-only) resource algebra, whose IsAlgebra obligation is proved in crates/jomodb/proofs/Algebra.antt (is_algebra : IsAlgebra composition). No unsafe block, no extern, no FFI. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:crates/jomodb/BUILD.bazel",
+      "reason": "proved = False on rattle_binary jomodb_test_helper only, the in-crate test driver (src/test_helper.rt; its BUILD comment: 'Deliberately unproved (design/05)'). The library target @jomodb//crates/jomodb, in the same BUILD file, is built with proofs on."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "file-large:crates/jomodb/proofs/Algebra.antt",
+      "reason": "2,340,980-byte AnTT proof file (24,996 lines): the counted assertion algebra's IsAlgebra proof and its transition lemmas. Read: plain proof text, no base64 runs or control bytes; it is checked by the build with proofs on."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Algebra.antt",
+      "reason": "397 lines over 1000 bytes (longest 10,206): line 15 is a 4.9 kB import list of spec names, the rest are single proof terms (nested λ / grind only / elim cases over tx, k, prev, pinned, write_set, tx_view). Read: identifiers and proof syntax only, no base64 runs or control bytes."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Brand.antt",
+      "reason": "31 lines over 1000 bytes (longest 1,996), each one proof term applying valid_registry_master_view_pin_auth or a grind only step to long argument lists. Read: identifiers and proof syntax only, no hidden content."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Codec.antt",
+      "reason": "Line 76 (2,111 bytes) is one import line listing the crate's generated goal names (buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-occupancy-goal, ...). Read: identifiers only."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Tree.antt",
+      "reason": "Line 170 (1,184 bytes) is one case split whose branches are grind only (known, way, way2, no_dup_pin_mirror_keys_set). Read: proof syntax only."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Tx.antt",
+      "reason": "Lines 502 (3,225 bytes) and 1314 (1,501 bytes) are single proof terms (a let rcases case split on ctx.remarked, and a write-set prefix decomposition). Read: proof syntax only, no hidden content."
     }
   ]
 }
