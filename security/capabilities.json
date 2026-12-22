@@ -11,6 +11,12 @@
       "io"
     ]
   },
+  "coilback": {
+    "0.1.2": [
+      "dialect",
+      "io"
+    ]
+  },
   "coilbig": {
     "0.1.2": [
       "dialect",
