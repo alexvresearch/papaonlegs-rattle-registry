@@ -302,7 +302,10 @@
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "745f7592404bb44cf12e1ea9e576c299af7a7482 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_pin": "745f7592404bb44cf12e1ea9e576c299af7a7482 (upstream declares no version)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel gains version = \"0.0.0-20261221\" in its module() call, which upstream does not declare, and a four-line comment saying rattle-registry modified the file and assigned that version. MIRROR.patch, the diff itself, is added. Every other file is upstream's at the pinned commit, unmodified."
+      },
       "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's date, not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Research code by its author's own account: not audited, constant time not claimed, wiping not tested. The library @rattle_sha3//sha3 is #![total]; @rattle_sha3//keccak, which it depends on, declares no crate mark, so it is not total by declaration, although each of its functions is #[total]; fips202 and fips202/kats hold only the FIPS 202 specification twin and its known-answer theorems, no code, and declare no crate mark, so they are not total by declaration. The archive also carries the cli/ test driver, which does stdin/stdout IO (std::io, #[unconfined]). Its MODULE.bazel depends on rules_rust 0.74.0 (the version Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"); rules_rust reads toolchain settings only from the root module, and in a consumer build checked on 2026-12-22 adding this module changed neither the resolved rules_rust version, the Rust toolchain selected for Rattle's own antt or for the consumer's own Rust code, nor what was downloaded. testdata/nist/ holds NIST's CAVP vector zips (over 1 MiB), used only by upstream's tests."
     }
   }
