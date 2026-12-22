@@ -720,6 +720,25 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle-bridge": {
+      "description": "Byte and UTF-8 text trimming (trim, trim_str) with proved contracts, trim_str cutting only on character boundaries: the first rungs of a planned interop layer for calling npm packages from Rattle, which makes no foreign calls yet.",
+      "tags": [
+        "text",
+        "unicode"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "Zdgsd/rattle-bridge",
+      "tests": "17 #[test] functions (//:bridge_test); proved = True",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "e9629d0a22acc7f7139daa103c359c86109fdeab (upstream tag v0.2.0, also main HEAD; upstream's MODULE.bazel declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
+      },
+      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declares no version (its tag v0.2.0 and rattle.toml say 0.2.0, but a registry version must be the one MODULE.bazel declares), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The module name has a hyphen, so the repository is @rattle-bridge and the library is @rattle-bridge//:bridge. It holds two functions, trim and trim_str, and declares no crate-level mark; plain Rattle, no IO. Its BUILD declares two axioms through rattle_logic and crypto_axiom/ (an uninterpreted Crypto.sha256 and that its result is 32 bytes) and lists them in the library's axioms, so a proof may assume them; at the pinned commit no code, spec or proof uses them. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
     }
   }
 }

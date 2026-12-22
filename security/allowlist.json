@@ -1534,6 +1534,48 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream e9629d0 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../../rattle-src/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axiom:crypto_axiom/src/Lib.antt",
+      "reason": "Two AnTT axioms: sha256 : List ℕ → List ℕ (uninterpreted) and sha256-is-32-bytes (its result has length 32), stating the contract of a foreign SHA-256 the bridge plans to call. At the pinned commit nothing in src/, specs/ or proofs/ references them (grep for Crypto and sha256 finds only this folder and BUILD files). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:BUILD.bazel",
+      "reason": "axioms = [\"Crypto.sha256\", \"Crypto.sha256-is-32-bytes\"] on rattle_logic bridge_logic, the library //:bridge and //:bridge_test: the two crypto_axiom/ axioms above may be assumed; at the pinned commit no proof uses them. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:crypto_axiom/BUILD.bazel",
+      "reason": "antt_library crypto_axiom declaring the same two axioms (Crypto.sha256, Crypto.sha256-is-32-bytes), registered as the Crypto logic folder; unused at the pinned commit. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-logic:BUILD.bazel",
+      "reason": "rattle_logic(name = bridge_logic) registers //crypto_axiom as the Crypto folder so that the library may name its two axioms; at the pinned commit no proof uses them. Disclosed in catalog caveats."
     }
   ]
 }
