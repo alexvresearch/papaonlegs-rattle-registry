@@ -229,6 +229,22 @@
         "coilson"
       ],
       "caveats": "Also #![never_panics]. Proved: totality, error positions inside the text, and that no table holds a key twice (a type invariant). That the tree matches the TOML grammar is tested, not proved. No serializer; TOML 1.0, not 1.1."
+    },
+    "rattle_sqlite": {
+      "description": "A read-only reader for the SQLite 3 file format: header, table and index b-trees, overflow chains, records with every serial type, sqlite_schema, CREATE TABLE columns, affinities and defaults, the freelist, and a structural check. Rows come back as SELECT rowid, * returns them. Refuses UTF-16, un-checkpointed WAL frames and WITHOUT ROWID tables.",
+      "tags": [
+        "database",
+        "parsing",
+        "sqlite"
+      ],
+      "proof": "#![total] #![never_panics]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-sqlite",
+      "tests": "300 generated databases (157,117 rows, 138,248 index entries, page sizes 512-65536) vs Python sqlite3; 5,000 fuzzed files, no crash or hang",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Totality and panic-freedom are proved; reading correctly is tested, not proved. Every walk marks pages so cycles are errors, a bound by construction rather than a stated theorem. No WAL replay, no UTF-16, no expression defaults."
     }
   }
 }
