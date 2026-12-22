@@ -1,0 +1,6 @@
+module(
+    name = "vial",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rattle")
