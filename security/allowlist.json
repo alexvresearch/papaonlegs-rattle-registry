@@ -1534,6 +1534,18 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "vow/src/text.rt is #![dialect(Rust)]: the stdin/stdout text host (serve, answer, unread) that turns lines into commands and effects into lines. template/src/host.rt, the starting point tools/new.sh copies, is the same kind of Rust-dialect host for one example process. The core in vow/src/lib.rt (Process, run, recover) is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "std::io only, in vow/src/text.rt: serve reads histories line by line from standard input, writes effects to standard output and a 'line N can't be read' message to standard error. No fs, net, process or env. The pure core (vow/src/lib.rt) does no IO. Disclosed in catalog caveats."
     }
   ]
 }
