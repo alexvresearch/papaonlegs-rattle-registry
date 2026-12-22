@@ -70,6 +70,12 @@
       "pure"
     ]
   },
+  "rattle_hangul": {
+    "0.0.0-20261219": [
+      "env",
+      "io"
+    ]
+  },
   "rattle_http": {
     "0.1.0": [
       "pure"
