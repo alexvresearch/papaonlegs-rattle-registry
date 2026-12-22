@@ -57,6 +57,10 @@ LARGE_FILE = 1048576  # bytes
 OCTAL_CAP = 1099511627776
 BLOB_RUN = 256  # bytes of base64/hex with no break
 MINIFIED_LINE = 1000  # bytes in one line of a code file
+# What expand_std_groups may add to a file's squeezed text: this many times its
+# length, plus this many bytes. Past that the file is reported (use-groups-large).
+EXPANSION_FACTOR = 4
+EXPANSION_SLACK = 65536
 
 CAP_ORDER = ["dialect", "unsafe", "fs", "net", "process", "env", "os", "io"]
 IO_CAPS = {"fs", "net", "process", "env", "os", "io"}
@@ -746,42 +750,103 @@ def bazelrc_findings(stripped):
     return found
 
 
+def use_path_byte(c):
+    """A byte that can continue a squeezed `use` path: an identifier byte,
+    `:` or the `*` of a glob."""
+    return is_ident(c) or c == 58 or c == 42
+
+
+def use_leaf_end(cur, top):
+    """How much of `cur` the item that ends it names; `top` is where the item
+    starts. `self` (or `self as x`, which squeezes to `selfasx`) names the
+    group's own prefix, without its `::`; any other item names all of `cur`."""
+    item = cur[top:]
+    if item == b"self" or (item.startswith(b"selfas") and len(item) > 6):
+        if top >= 2 and cur[top - 2:top] == b"::":
+            return top - 2
+        return top
+    return len(cur)
+
+
+def expansion_limit(n):
+    """The most bytes expand_std_groups may add to `n` bytes of text."""
+    return EXPANSION_FACTOR * n + EXPANSION_SLACK
+
+
 def expand_std_groups(sq):
-    """Squeezed Rust text with every `std::{a,b::c}` group written out as
-    `std::a` and `std::b::c`, appended to the text after a newline."""
+    """Squeezed Rust text with every path a `std::` use-tree names written out
+    in full after it, one per line: `std::os::{fd::AsRawFd,linux}` adds
+    `std::os::fd::AsRawFd` and `std::os::linux`. Groups nest to any depth;
+    `self`, `as` renames, `*` globs and trailing commas are understood.
+    Returns the text and whether the additions would have passed
+    expansion_limit (they stop there, and the file is reported).
+
+    One pass. A tree starts at any `std::` met outside a tree. Outside its
+    groups it runs over path bytes, and any other byte ends it. Inside a group
+    every byte but `{`, `,` and `}` belongs to the current item (a `$x` in a
+    macro, say), and the tree ends only when its outermost group closes. Each
+    item inside a group is written out when it ends, and so is the path
+    before a nested group, so that an empty `{}` still names it. A path with
+    no group is already in the text as it is."""
+    limit = expansion_limit(len(sq))
     extra = bytearray()
-    needle = b"std::{"
-    at = sq.find(needle)
-    while at >= 0:
-        j = at + len(needle)
-        depth = 1
-        item = bytearray()
-        while j < len(sq) and depth > 0:
-            c = sq[j]
+    over = False
+    active = False
+    cur = bytearray()
+    stack = []
+    pending = False
+
+    def emit(end):
+        nonlocal over
+        if over:
+            return
+        if len(extra) + 1 + end > limit:
+            over = True
+            return
+        extra.append(10)
+        extra.extend(cur[:end])
+
+    for i in range(len(sq)):
+        c = sq[i]
+        if not active and sq.startswith(b"std::", i):
+            active = True
+            del cur[:]
+            stack = []
+            pending = False
+        if active:
             if c == 123:
-                depth += 1
-                item.append(c)
-            elif c == 125:
-                depth -= 1
-                if depth == 0:
-                    break
-                item.append(c)
-            elif c == 44 and depth == 1:
-                extra += b"\nstd::" + item
-                item = bytearray()
+                if stack and pending:
+                    emit(len(cur))
+                stack.append(len(cur))
+                pending = False
+            elif c == 44 and stack:
+                if pending:
+                    emit(use_leaf_end(cur, stack[-1]))
+                del cur[stack[-1]:]
+                pending = False
+            elif c == 125 and stack:
+                if pending:
+                    emit(use_leaf_end(cur, stack[-1]))
+                del cur[stack[-1]:]
+                stack.pop()
+                pending = False
+                if not stack:
+                    active = False
+            elif stack or use_path_byte(c):
+                cur.append(c)
+                pending = True
             else:
-                item.append(c)
-            j += 1
-        extra += b"\nstd::" + item
-        at = sq.find(needle, at + 1)
-    return sq + extra
+                active = False
+    if active and stack and pending:
+        emit(use_leaf_end(cur, stack[-1]))
+    return sq + bytes(extra), over
 
 
 def capabilities(rel, data):
     caps = set()
     if rel.endswith(b".rs"):
         caps.add("dialect")
-    code = expand_std_groups(squeeze(strip_rust(data)))
+    code, groups_large = expand_std_groups(squeeze(strip_rust(data)))
     ws = set(words(strip_rust(data)))
     if b"#![dialect(Rust)]" in code:
         caps.add("dialect")
@@ -805,7 +870,7 @@ def capabilities(rel, data):
     hatches = set()
     if b'extern"' in code or b"externfn" in code or b"asmfn" in code:
         hatches.add("hatch-ffi")
-    return caps, hatches, code.count(b"#[unconfined]"), code.count(b"#[partial]")
+    return caps, hatches, code.count(b"#[unconfined]"), code.count(b"#[partial]"), groups_large
 
 
 def crate_root_mark(code):
@@ -923,7 +988,9 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                 v.findings.add("hatch-axiom:" + rs)
                 v.hatches.add("hatch-axiom")
         if rel.endswith(b".rt") or rel.endswith(b".rs"):
-            caps, hatches, unc, par = capabilities(rel, data)
+            caps, hatches, unc, par, groups_large = capabilities(rel, data)
+            if groups_large:
+                v.findings.add("use-groups-large:" + rs)
             for h in hatches:
                 v.findings.add(h + ":" + rs)
                 v.hatches.add(h)
