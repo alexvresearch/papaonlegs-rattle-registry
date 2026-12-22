@@ -92,6 +92,12 @@
       "io"
     ]
   },
+  "rattle_queue": {
+    "0.1.0": [
+      "dialect",
+      "env"
+    ]
+  },
   "rattle_sqlite": {
     "0.1.0": [
       "pure"

@@ -1,0 +1,13 @@
+module(name = "rattle_queue", version = "0.1.0")
+
+bazel_dep(name = "rattle")
+
+# Only the simulator and failure tests need the three companion checkouts.
+# A downstream application that imports the core needs none of these.
+bazel_dep(name = "rattle_bytes", version = "0.1.0", dev_dependency = True)
+bazel_dep(name = "rattle_parse", version = "0.1.0", dev_dependency = True)
+bazel_dep(name = "rattle_cli", version = "0.1.0", dev_dependency = True)
+
+local_path_override(module_name = "rattle_bytes", path = "../rattle-bytes")
+local_path_override(module_name = "rattle_parse", path = "../rattle-parse")
+local_path_override(module_name = "rattle_cli", path = "../rattle-cli")

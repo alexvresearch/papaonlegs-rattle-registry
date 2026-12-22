@@ -322,6 +322,54 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:tool/BUILD.bazel",
       "reason": "tool/ is process_tool, the binary tests/ drive differentially against CPython; it is not part of the library a consumer depends on (//:rattle_process), whose proofs are checked."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rattle_bytes",
+      "reason": "bazel_dep(rattle_bytes, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator and failure tests only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rattle_cli",
+      "reason": "bazel_dep(rattle_cli, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rattle_parse",
+      "reason": "bazel_dep(rattle_parse, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the dev-only rattle_bytes, rattle_parse and rattle_cli (../rattle-bytes, ../rattle-parse, ../rattle-cli). Bazel ignores overrides in non-root modules, so they have no effect on a consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "build-local-path:examples/consumer/MODULE.bazel",
+      "reason": "examples/consumer is a separate example module (lease_example) that points rattle_queue at ../rattle-queue with local_path_override; it is not part of this module's build and Bazel never reads it for a consumer."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/queue.rt (#![dialect(Rust)]), the collection module of the library crate, which builds the FIFO on the checked transitions in src/lib.rt; plus simulator/src/main.rt, simulator/protocol/src/lib.rt and scripts/model.rs, the simulator and model, which are not part of the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "simulator/src/main.rt: the simulator reads its arguments with std::env::args_os. Not part of the library target @rattle_queue//:rattle_queue, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.0",
+      "finding": "minified:web/traces.js",
+      "reason": "One line (11 kB): globalThis.QUEUE_TRACES = {...}, the recorded native queue decisions (command, accepted, tick, jobs with id/phase/attempt/worker/deadline) that the browser demo replays. Read: plain JSON data, no code."
     }
   ]
 }
