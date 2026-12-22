@@ -181,6 +181,12 @@
       "io"
     ]
   },
+  "rattle_perps": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
   "rattle_process": {
     "0.1.0": [
       "unsafe",
