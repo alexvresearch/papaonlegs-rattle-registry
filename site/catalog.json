@@ -29,7 +29,8 @@
       "tests": "44 published vectors",
       "deps": [
         "std"
-      ]
+      ],
+      "caveats": "Versions 0.1.0 and 0.2.0 are Rust dialect (#![dialect(Rust)]) and not total. From 0.3.0 it is plain Rattle under #![total] and #![never_panics]."
     },
     "rattle_tar": {
       "description": "A ustar reader that handles what real archives actually do: paths over 100 bytes split across prefix and name, the pax_global_header git archive emits, GNU L and PAX x long names, and the signed-checksum variant.",

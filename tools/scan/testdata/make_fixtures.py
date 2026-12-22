@@ -156,6 +156,14 @@ def main(out):
                                                          write("fx_badhdr", "1.0.0", bytes(bad))],
                   "expect": ["fx_trail@1.0.0 tar-trailing", "fx_badhdr@1.0.0 tar-bad-header"], "ci": True})
 
+    # 3c. The two tar readers disagree: rattle_tar does not know GNU `K`
+    #     (long link name) records, so it sees one member more.
+    link = info("fx_readers-1.0.0/src/link", kind=tarfile.SYMTYPE, link="lib.rt" + "/." * 60)
+    cases.append({"name": "tar readers disagree",
+                  "fixtures": [write("fx_readers", "1.0.0", tar_bytes("fx_readers-1.0.0", base("fx_readers", "1.0.0"),
+                                                                       [(link, None)], fmt=tarfile.GNU_FORMAT))],
+                  "expect": ["fx_readers@1.0.0 tar-reader-disagree"], "ci": True})
+
     # 4. Committed binaries and blobs: an ELF, a shared object by extension,
     #    a large file, a base64 payload and a minified line.
     f = base("fx_bin", "1.0.0")
@@ -209,7 +217,7 @@ def main(out):
                              "fx_axiom@1.0.1 cap-process"],
                   "absent": ["fx_axiom@1.0.0 hatch-axiom:proofs/Lib.antt"], "ci": True})
 
-    # 8. A tarball that differs from its tag (Rattle tool only: needs --upstream).
+    # 8. A tarball that differs from its tag (needs --upstream).
     tagged = base("fx_prov", "1.0.0")
     shipped = dict(tagged)
     shipped["src/lib.rt"] = CLEAN_LIB + "// one extra line that is not in the tag\n"
@@ -221,7 +229,55 @@ def main(out):
     cases.append({"name": "differs from its tag", "upstream": True,
                   "fixtures": [write("fx_prov", "1.0.0", tar_bytes("fx_prov-1.0.0", shipped))],
                   "expect": ["provenance-differs:src/lib.rt", "provenance-extra:src/extra.rt"],
-                  "absent": ["provenance-differs:MODULE.bazel"], "ci": False})
+                  "absent": ["provenance-differs:MODULE.bazel"], "ci": True})
+
+    # 8b. Upstream has a file the tarball lacks; a tarball with nothing under
+    #     its prefix.
+    tagged = base("fx_prov2", "1.0.0")
+    tagged["src/extra.rt"] = "pub fn extra() {}\n"
+    with open(os.path.join(out, "upstream", "fx_prov2@1.0.0.tar"), "wb") as fh:
+        fh.write(tar_bytes("upstream", tagged))
+    with open(os.path.join(out, "upstream", "fx_prov2@1.0.0.prefix"), "w") as fh:
+        fh.write("upstream\n")
+    with open(os.path.join(out, "upstream", "fx_empty@1.0.0.tar"), "wb") as fh:
+        fh.write(tar_bytes("upstream", base("fx_empty", "1.0.0")))
+    with open(os.path.join(out, "upstream", "fx_empty@1.0.0.prefix"), "w") as fh:
+        fh.write("upstream\n")
+    cases.append({"name": "missing from the tarball, and an empty tarball", "upstream": True,
+                  "fixtures": [write("fx_prov2", "1.0.0", tar_bytes("fx_prov2-1.0.0", base("fx_prov2", "1.0.0"))),
+                               write("fx_empty", "1.0.0", tar_bytes("fx_empty-1.0.0", base("fx_empty", "1.0.0")), "elsewhere")],
+                  "expect": ["fx_prov2@1.0.0 provenance-missing:src/extra.rt", "fx_empty@1.0.0 provenance-empty",
+                             "fx_empty@1.0.0 provenance-missing:src/lib.rt"],
+                  "absent": ["fx_prov2@1.0.0 provenance-differs:src/lib.rt"], "ci": True})
+
+    # 8c. Every remaining build, flag, capability and claim rule.
+    f = base("fx_rules", "1.0.0", CLEAN_LIB + "\nuse std::env;\nuse std::os::raw::c_int;\npub fn f() { unsafe { } }\n")
+    f["MODULE.bazel"] += 'ext = use_extension("//:defs.bzl", "ext")\ngit_override(module_name = "x", remote = "https://example.invalid/x")\n'
+    f["BUILD.bazel"] += ('sh_binary(name = "s", srcs = ["s.sh"])\nrattle_logic(name = "l")\n'
+                         'rattle_library(name = "c", cc_deps = [":x"], unproved_tests = ["t"])\n')
+    f["defs.bzl"] = ('def _impl(ctx):\n    ctx.actions.run(executable = "x")\n    ctx.actions.run_shell(command = "x")\n\n'
+                     'ext = module_extension(implementation = _impl)\nregister_execution_platforms("//:p")\n')
+    f[".bazelrc"] = "build --remote_header=x\nbuild --@rules_rust//x=1\nbuild --noworkspace_status_command\n"
+    f["cli/src/main.rs"] = "fn main() {}\n"
+    catalog["modules"]["fx_rules"] = {"proof": "#![total]", "caveats": "Does IO."}
+    cases.append({"name": "every remaining rule", "fixtures": [write("fx_rules", "1.0.0", tar_bytes("fx_rules-1.0.0", f))],
+                  "expect": ["build-sh:BUILD.bazel", "hatch-logic:BUILD.bazel", "build-cc-deps:BUILD.bazel",
+                             "hatch-unproved:BUILD.bazel", "build-actions-run:defs.bzl", "build-run-shell:defs.bzl",
+                             "build-module-extension:defs.bzl", "build-register-toolchains:defs.bzl",
+                             "build-extension-use:MODULE.bazel", "build-remote-source:MODULE.bazel",
+                             "bazelrc-flag:remote_header:.bazelrc", "bazelrc-flag:@rules_rust//x:.bazelrc",
+                             "bazelrc-flag:workspace_status_command:.bazelrc",
+                             "cap-env", "cap-os", "cap-unsafe", "cap-dialect",
+                             "claim-unsafe-undisclosed", "claim-dialect-undisclosed"],
+                  "ci": True})
+
+    # 8d. An artifact that is not there, and one that is not gzip.
+    with open(os.path.join(out, "fx_notgz-1.0.0.tar.gz"), "wb") as fh:
+        fh.write(tar_bytes("fx_notgz-1.0.0", base("fx_notgz", "1.0.0")))
+    cases.append({"name": "missing and non-gzip artifacts",
+                  "fixtures": [["fx_gone", "1.0.0", "fx_gone-1.0.0", "fx_gone-1.0.0.tar.gz"],
+                               ["fx_notgz", "1.0.0", "fx_notgz-1.0.0", "fx_notgz-1.0.0.tar.gz"]],
+                  "expect": ["fx_gone@1.0.0 artifact-missing", "fx_notgz@1.0.0 artifact-not-gzip"], "ci": True})
 
     # 9. Clean modules pass; an allowlisted finding is reported but passes.
     allowed = base("fx_allowed", "1.0.0", CLEAN_LIB + "\nuse std::net::TcpStream;\n")

@@ -6,7 +6,8 @@
 
 Each case in cases.json lists findings that must be reported as FAIL (or, for
 the passing case, as allowed), findings that must not appear, and whether the
-toolchain-free CI subset covers it (`ci`). Exits 1 if any expectation fails.
+Python copy in tools/ci covers it (`ci`; it now covers every case, provenance
+included). Exits 1 if any expectation fails.
 """
 
 import json
@@ -28,8 +29,8 @@ def main(argv):
             cmd = [sys.executable, "-I", os.path.join(root, "tools", "ci", "scan.py"), root]
         else:
             cmd = [argv[4], root]
-            if case.get("upstream"):
-                cmd += ["--upstream", os.path.join(fx, "upstream")]
+        if case.get("upstream"):
+            cmd += ["--upstream", os.path.join(fx, "upstream")]
         cmd += ["--catalog", os.path.join(fx, "catalog.json"), "--allowlist", os.path.join(fx, "allowlist.json")]
         for m, v, prefix, fn in case["fixtures"]:
             cmd += ["--fixture", m, v, prefix, os.path.join(fx, fn)]

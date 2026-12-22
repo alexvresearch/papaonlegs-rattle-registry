@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""Standard-library copy of tools/validate, for hosted CI.
+
+THE AUTHORITATIVE VALIDATOR IS tools/validate, WRITTEN IN RATTLE, with its
+judgements in tools/check and tools/scan. A hosted GitHub runner cannot build
+Rattle (the toolchain takes hours to bootstrap and publishes no release) and this
+public repository deliberately has no self-hosted runner, so CI runs this copy
+instead. It makes every check tools/validate makes, in the same order, and
+prints the same bytes:
+
+    python3 -I tools/ci/validate.py <root> [--artifacts <dir>] [--scan]
+        [--upstream <dir>] [--allowlist FILE] [--catalog FILE]
+        [--fixture <module> <version> <prefix> <tar.gz>]...
+
+JSON, gzip and tar are read with tools/ci/compat.py, which follows coilson,
+rattle_gzip and rattle_tar rather than Python's own libraries. `--scan` runs
+tools/ci/scan.py. tools/ci/differential.py runs both validators over the
+registry and every fixture and fails on any byte of difference; if they
+disagree, the Rattle tool is right and this script has a bug.
+tools/ci/checks.json lists every check, and tools/ci/check_manifest.py fails CI
+if the Rattle sources gain a check this copy does not make.
+"""
+
+import base64
+import hashlib
+import importlib.util
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # importing compat.py must not write into the checkout
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+compat = _load("compat")
+
+
+# ---------------------------------------------------------------------------
+# tools/check/src/lib.rt
+# ---------------------------------------------------------------------------
+
+def _text(tree, name):
+    v = tree.get(name) if isinstance(tree, dict) else None
+    return v.encode() if isinstance(v, str) else None
+
+
+def parse_source(data):
+    """(integrity, url, strip_prefix) or None."""
+    tree = compat.json_or_none(data)
+    if tree is None:
+        return None
+    integrity = _text(tree, "integrity")
+    url = _text(tree, "url")
+    if integrity is None or url is None:
+        return None
+    prefix = _text(tree, "strip_prefix")
+    return integrity, url, prefix if prefix is not None else b""
+
+
+def parse_versions(data):
+    tree = compat.json_or_none(data)
+    if not isinstance(tree, dict):
+        return None
+    items = tree.get("versions")
+    if not isinstance(items, list):
+        return None
+    return [x.encode() for x in items if isinstance(x, str)]
+
+
+def _after(text, needle):
+    i = text.find(needle)
+    return 0 if i < 0 else i + len(needle)
+
+
+def _quoted(text, at):
+    if at >= len(text) or text[at] != 34:
+        return None
+    end = text.find(b'"', at + 1)
+    return None if end < 0 else text[at + 1:end]
+
+
+def _starlark_string(text, key):
+    at = _after(text, key)
+    if at == 0:
+        return None
+    guard = 0
+    while at < len(text) and guard < 64:
+        if text[at] in b" =\t\n\r":
+            at += 1
+            guard += 1
+        else:
+            guard = 64
+    return _quoted(text, at)
+
+
+def module_decl(text):
+    """The name and version in the module(...) call, never a bazel_dep."""
+    open_ = _after(text, b"module(")
+    if open_ == 0:
+        return None, None
+    depth = 1
+    close = len(text)
+    for i in range(open_, len(text)):
+        c = text[i]
+        if c == 40 and depth < len(text):
+            depth += 1
+        elif c == 41:
+            if depth > 0:
+                depth -= 1
+            if depth == 0 and close == len(text):
+                close = i
+    block = text[open_:close]
+    return _starlark_string(block, b"name"), _starlark_string(block, b"version")
+
+
+def integrity_of(data):
+    return b"sha256-" + base64.b64encode(hashlib.sha256(data).digest())
+
+
+_B64 = set(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+
+
+def integrity_well_formed(s):
+    if len(s) != 7 + 44 or s[:7] != b"sha256-":
+        return False
+    return all(c in _B64 for c in s[7:-1]) and s[-1] == 61
+
+
+GOOD, INTEGRITY_MISMATCH, NOT_GZIP, GUNZIP_FAILED, MODULE_MISSING, MODULE_DIFFERS = range(6)
+
+
+def verify_artifact(archive, source, recorded):
+    integrity, _url, prefix = source
+    if integrity_of(archive) != integrity:
+        return INTEGRITY_MISMATCH
+    if not compat.is_gzip(archive):
+        return NOT_GZIP
+    tar = compat.gunzip(archive)
+    if tar is None:
+        return GUNZIP_FAILED
+    wanted = (prefix + b"/" if prefix else b"") + b"MODULE.bazel"
+    found = compat.tar_read_file(tar, wanted)
+    if found is None:
+        return MODULE_MISSING
+    return GOOD if found == recorded else MODULE_DIFFERS
+
+
+def _reason_length(obj):
+    r = obj.get("reason") if isinstance(obj, dict) else None
+    if not isinstance(r, str):
+        return 0
+    return len(r.encode().strip(b" \t\n\r"))
+
+
+def allowlist_shape(data):
+    """(parsed, entries, bad, bad_bcr)."""
+    tree = compat.json_or_none(data)
+    items = tree.get("entries") if isinstance(tree, dict) else None
+    if not isinstance(items, list):
+        return False, 0, [], False
+    bad = []
+    for i, e in enumerate(items):
+        ok = all(_text(e, k) for k in ("module", "version", "finding")) and _reason_length(e) >= 10
+        if not ok:
+            bad.append(i)
+    bcr = tree.get("bcr_modules", [])
+    bad_bcr = not isinstance(bcr, list) or not all(isinstance(x, str) for x in bcr)
+    return True, len(items), bad, bad_bcr
+
+
+# ---------------------------------------------------------------------------
+# tools/validate/src/main.rt
+# ---------------------------------------------------------------------------
+
+class Report:
+    def __init__(self):
+        self.out = bytearray()
+        self.problems = 0
+        self.checked = 0
+
+    def say(self, s):
+        self.out += s.encode() if isinstance(s, str) else s
+
+    def ok(self, where, detail):
+        self.say("  ok   %s: %s\n" % (where, detail))
+        self.checked += 1
+
+    def fail(self, where, detail):
+        self.say("  FAIL %s: %s\n" % (where, detail))
+        self.problems += 1
+
+
+def read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def subdirs(path):
+    """Sorted names of real subdirectories: like read_dir's file_type, a
+    symlink to a directory is not one."""
+    names = []
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        e.name.encode("utf-8")
+                        names.append(e.name)
+                except (OSError, UnicodeEncodeError):
+                    pass
+    except OSError:
+        pass
+    return sorted(names, key=lambda n: n.encode())
+
+
+def basename(url):
+    return url.rsplit(b"/", 1)[-1]
+
+
+def text_of(b):
+    try:
+        return b.decode("utf-8")
+    except UnicodeDecodeError:
+        return "<not utf-8>"
+
+
+def check_version(report, root, module, version, versions, artifacts):
+    label = "%s@%s" % (module, version)
+    vdir = os.path.join(root, "modules", module, version)
+    source_bytes = read(vdir + "/source.json")
+    if source_bytes is None:
+        return report.fail(label, "no source.json")
+    module_bytes = read(vdir + "/MODULE.bazel")
+    if module_bytes is None:
+        return report.fail(label, "no MODULE.bazel")
+    source = parse_source(source_bytes)
+    if source is None:
+        return report.fail(label, "source.json is not valid JSON, or lacks url or integrity")
+    if not integrity_well_formed(source[0]):
+        return report.fail(label, "integrity is not a well-formed sha256-<base64> string")
+
+    name, ver = module_decl(module_bytes)
+    if name is None:
+        return report.fail(label, "MODULE.bazel declares no name")
+    if name != module.encode():
+        report.say(b'  FAIL ' + label.encode() + b': MODULE.bazel declares name "' + name
+                   + b'", expected "' + module.encode() + b'"\n')
+        report.problems += 1
+        return
+    if ver is None:
+        return report.fail(label, "MODULE.bazel declares no version")
+    if ver != version.encode():
+        report.say(b'  FAIL ' + label.encode() + b': MODULE.bazel declares version "' + ver
+                   + b'", expected "' + version.encode() + b'"\n')
+        report.problems += 1
+        return
+
+    if version.encode() not in versions:
+        return report.fail(label, "not listed in metadata.json versions")
+
+    if artifacts is None:
+        return report.ok(label, "structure fine (integrity unchecked: no --artifacts)")
+    archive = read(artifacts + "/" + text_of(basename(source[1])))
+    if archive is None:
+        return report.fail(label, "artifact is not in the cache, so its integrity could not be checked")
+    v = verify_artifact(archive, source, module_bytes)
+    if v == GOOD:
+        report.say("  ok   %s: integrity matches, and the archive's MODULE.bazel is the recorded one\n" % label)
+        report.checked += 1
+    elif v == INTEGRITY_MISMATCH:
+        report.say(b"  FAIL " + label.encode() + b": integrity mismatch\n           recorded " + source[0]
+                   + b"\n           actual   " + integrity_of(archive) + b"\n")
+        report.problems += 1
+    elif v == NOT_GZIP:
+        report.fail(label, "the artifact is not a gzip member")
+    elif v == GUNZIP_FAILED:
+        report.fail(label, "the artifact would not decompress")
+    elif v == MODULE_MISSING:
+        report.fail(label, "the archive has no MODULE.bazel at strip_prefix — strip_prefix is likely wrong")
+    else:
+        report.fail(label, "the archive's MODULE.bazel differs from the one recorded here — the entry has drifted from its source")
+
+
+def scan_jobs(root, dir_):
+    """One job per version directory whose source.json parses, as scan_jobs."""
+    jobs = []
+    mods = os.path.join(root, "modules")
+    for module in subdirs(mods):
+        for version in subdirs(os.path.join(mods, module)):
+            data = read(os.path.join(mods, module, version, "source.json"))
+            s = parse_source(data) if data is not None else None
+            if s is not None:
+                jobs.append((module, version, text_of(s[2]), dir_ + "/" + text_of(basename(s[1]))))
+    return jobs
+
+
+def main(argv):
+    root = "."
+    artifacts = None
+    do_scan = False
+    upstream = None
+    allowlist = None
+    catalog = None
+    fixtures = []
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--artifacts" and i + 1 < len(argv):
+            artifacts = argv[i + 1]
+            i += 2
+        elif a == "--scan":
+            do_scan = True
+            i += 1
+        elif a == "--upstream" and i + 1 < len(argv):
+            upstream = argv[i + 1]
+            i += 2
+        elif a == "--allowlist" and i + 1 < len(argv):
+            allowlist = argv[i + 1]
+            i += 2
+        elif a == "--catalog" and i + 1 < len(argv):
+            catalog = argv[i + 1]
+            i += 2
+        elif a == "--fixture" and i + 4 < len(argv):
+            fixtures.append(tuple(argv[i + 1:i + 5]))
+            do_scan = True
+            i += 5
+        else:
+            root = a
+            i += 1
+
+    report = Report()
+    allowlist_path = allowlist or root + "/security/allowlist.json"
+    catalog_path = catalog or root + "/site/catalog.json"
+    known = subdirs(root + "/modules")
+    scan = _load("scan")
+
+    if fixtures:
+        out, failures, _ = scan.run(fixtures, known, catalog_path, allowlist_path, upstream, True)
+        sys.stdout.buffer.write(out)
+        return 0 if failures == 0 else 1
+
+    if read(root + "/bazel_registry.json") is not None:
+        report.ok("registry", "bazel_registry.json is present")
+    else:
+        report.fail("registry", "bazel_registry.json is missing")
+
+    data = read(allowlist_path)
+    if data is None:
+        report.fail("allowlist", "security/allowlist.json is missing")
+    else:
+        parsed, entries, bad, bad_bcr = allowlist_shape(data)
+        if not parsed:
+            report.fail("allowlist", "security/allowlist.json is not an object with an entries array")
+        elif bad or bad_bcr:
+            report.say("  FAIL allowlist: %d entr(y/ies) lack module, version, finding or a reason of ten or more bytes" % len(bad))
+            if bad_bcr:
+                report.say("; bcr_modules is not a list of strings")
+            report.say("\n")
+            report.problems += 1
+        else:
+            report.say("  ok   allowlist: %d entr(y/ies), each with a module, version, finding and reason\n" % entries)
+            report.checked += 1
+
+    modules_dir = root + "/modules"
+    modules = subdirs(modules_dir)
+    if not modules:
+        report.fail("registry", "modules/ has no module directories")
+
+    for module in modules:
+        data = read(modules_dir + "/" + module + "/metadata.json")
+        if data is None:
+            report.fail(module, "missing metadata.json")
+            versions = []
+        else:
+            versions = parse_versions(data)
+            if versions is None:
+                report.fail(module, "metadata.json is not valid JSON, or has no versions array")
+                versions = []
+            else:
+                report.say("  ok   %s: metadata lists %d version(s)\n" % (module, len(versions)))
+                report.checked += 1
+        on_disk = subdirs(modules_dir + "/" + module)
+        for v in versions:
+            if v not in [d.encode() for d in on_disk]:
+                report.say(b"  FAIL " + module.encode() + b"@" + v + b": listed in metadata.json but has no directory\n")
+                report.problems += 1
+        for v in on_disk:
+            check_version(report, root, module, v, versions, artifacts)
+
+    if do_scan:
+        if artifacts is not None:
+            report.say("\nmalicious-code scan (see SECURITY.md)\n")
+            out, failures, _ = scan.run(scan_jobs(root, artifacts), known, catalog_path,
+                                     allowlist_path, upstream, False)
+            report.say(out)
+            if failures > 0:
+                report.problems += 1
+        else:
+            report.fail("scan", "--scan needs --artifacts: the scan reads every artifact")
+
+    report.say("\n")
+    if report.problems == 0:
+        report.say("PASS — %d check(s), every module entry checks out\n" % report.checked)
+    else:
+        report.say("FAILED — %d problem(s)\n" % report.problems)
+    sys.stdout.buffer.write(bytes(report.out))
+    return 0 if report.problems == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

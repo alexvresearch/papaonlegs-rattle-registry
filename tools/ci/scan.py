@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Toolchain-free subset of the registry's malicious-code scan.
+"""Standard-library copy of the registry's malicious-code scan, for hosted CI.
 
-THE AUTHORITATIVE SCANNER IS tools/scan, WRITTEN IN RATTLE. This script exists
-only because a hosted GitHub runner cannot build Rattle (bootstrapping takes
-hours) and this public repository deliberately has no self-hosted runner. It
-runs on every pull request and covers, on every artifact:
+THE AUTHORITATIVE SCANNER IS tools/scan, WRITTEN IN RATTLE (run as
+`tools/validate --scan`). This copy exists only because a hosted GitHub runner
+cannot build Rattle (bootstrapping takes hours) and this public repository
+deliberately has no self-hosted runner. It runs on every pull request and every
+push to main, through tools/ci/validate.py, and covers every rule of the scan on
+every artifact:
 
   1. build-time code execution in MODULE.bazel / BUILD / .bzl / .bazelrc
   2. the capability greps (fs, net, process, env, os, io, unsafe, dialect),
@@ -14,25 +16,38 @@ runs on every pull request and covers, on every artifact:
   5. tarball hygiene (prefix, paths, links, special files, modes, binaries,
      size, blobs, minified lines)
   6. text tricks (bidi controls, zero-width characters, mixed-script words)
+  7. provenance, with --upstream <dir> from tools/scan/fetch_upstream.py
 
-It does NOT check provenance against upstream (item 7); only tools/scan does.
-
-The rules are kept byte-for-byte in step with tools/scan/src/lib.rt: both read
-the archive with the same minimal ustar walk, strip comments with the same
-state machine, and print the same finding ids, so the two outputs can be
-diffed. If they disagree, the Rattle tool is right and this script has a bug.
-Standard library only, Python 3.8+, no network.
+The rules are kept byte-for-byte in step with tools/scan/src/lib.rt and the
+shell in tools/validate/src/scan.rt: both read the archive with the same
+minimal ustar walk, strip comments with the same state machine, and print the
+same lines, so the two outputs can be diffed (tools/ci/differential.py). If
+they disagree, the Rattle tool is right and this script has a bug. Standard
+library only, Python 3.8+, no network.
 
     python3 -I tools/ci/scan.py <registry-root> --artifacts <dir>
-        [--capabilities-out FILE] [--check-capabilities FILE]
+        [--upstream <dir>] [--capabilities-out FILE] [--check-capabilities FILE]
         [--allowlist FILE] [--catalog FILE]
         [--fixture <module> <version> <prefix> <tar.gz>]...
 """
 
-import gzip
+import importlib.util
 import json
 import os
 import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # importing compat.py must not write into the checkout
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+compat = _load("compat")  # coilson, rattle_gzip and rattle_tar, byte for byte
 
 # ---------------------------------------------------------------------------
 # Constants shared with tools/scan (keep in step)
@@ -214,13 +229,22 @@ def walk(tar):
             if plink is not None:
                 link = plink
             members.append({"name": name, "kind": kind, "mode": mode,
-                            "link": link, "data": data})
+                            "link": link, "data": data, "start": start})
             pname = None
             plink = None
         at = start + run
     if at < len(tar):
         problems.append("tar-trailing")
     return members, problems
+
+
+def readers_agree(tar, members):
+    """Does rattle_tar see the same members, at the same offsets, under the
+    same names? One reader is what the scan reads; the other may be what a
+    build extracts."""
+    theirs = compat.tar_entries(tar)
+    return len(theirs) == len(members) and all(
+        e[1] == m["start"] and e[0] == m["name"] for e, m in zip(theirs, members))
 
 
 # ---------------------------------------------------------------------------
@@ -818,6 +842,8 @@ class Version:
 def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     members, problems = walk(tar)
     v.findings.update(problems)
+    if not readers_agree(tar, members):
+        v.findings.add("tar-reader-disagree")
     lib_roots = []
     pre = prefix.encode()
     for m in members:
@@ -956,35 +982,190 @@ def diff_versions(versions):
         for h in cur.hatches - prev.hatches:
             cur.findings.add("new-" + h)
 
+# ---------------------------------------------------------------------------
+# Provenance (tools/scan/src/lib.rt `provenance`, tools/validate/src/scan.rt
+# `add_provenance`)
+# ---------------------------------------------------------------------------
+
+def files_under(tar, prefix):
+    """Regular files and symlinks under `prefix/`, as [(rel, data)]."""
+    members, _ = walk(tar)
+    out = []
+    for m in members:
+        if m["kind"] in (0, 48, 55, 50) and prefix and m["name"].startswith(prefix + b"/"):
+            rel = m["name"][len(prefix) + 1:]
+            data = b"symlink -> " + m["link"] if m["kind"] == 50 else m["data"]
+            out.append((rel, data))
+    return out
+
+
+def provenance(ours_tar, prefix, upstream_tar, upstream_prefix):
+    ours = files_under(ours_tar, prefix)
+    theirs = files_under(upstream_tar, upstream_prefix)
+    last_ours = dict(ours)  # lookup() keeps the last match
+    last_theirs = dict(theirs)
+    found = set()
+    for rel, data in ours:
+        if rel not in last_theirs:
+            found.add("provenance-extra:" + rel.decode("utf-8", "replace"))
+        elif last_theirs[rel] != data:
+            found.add("provenance-differs:" + rel.decode("utf-8", "replace"))
+    for rel, _ in theirs:
+        if rel not in last_ours:
+            found.add("provenance-missing:" + rel.decode("utf-8", "replace"))
+    if not ours:
+        found.add("provenance-empty")
+    return found
+
+
+def add_provenance(v, raw, prefix, upstream):
+    base = "%s/%s@%s" % (upstream, v.module, v.version)
+    up = compat_read(base + ".tar")
+    up_prefix = compat_read(base + ".prefix")
+    if up is None or up_prefix is None:
+        v.findings.add("provenance-unavailable")
+        return
+    ours = compat.gunzip(raw)
+    if ours is None:
+        return
+    v.findings.update(provenance(ours, prefix.encode(), up, up_prefix.rstrip(b"\n\r ")))
+
 
 # ---------------------------------------------------------------------------
-# Allowlist
+# The run (tools/validate/src/scan.rt `run`)
 # ---------------------------------------------------------------------------
 
-def load_allowlist(path, problems):
+def compat_read(path):
     try:
         with open(path, "rb") as f:
-            doc = json.loads(f.read())
-    except (OSError, ValueError):
-        problems.append("security/allowlist.json is missing or not valid JSON")
-        return {}, []
-    allow = {}
-    entries = doc.get("entries") if isinstance(doc, dict) else None
-    if not isinstance(entries, list):
-        problems.append("security/allowlist.json has no entries array")
-        return {}, []
-    for i, e in enumerate(entries):
-        ok = isinstance(e, dict) and all(isinstance(e.get(k), str) and e.get(k) for k in
-                                         ("module", "version", "finding", "reason"))
-        if not ok or len(e["reason"].strip()) < 10:
-            problems.append("allowlist entry %d lacks module, version, finding or a reason" % i)
-            continue
-        allow[(e["module"], e["version"], e["finding"])] = e["reason"]
-    bcr = doc.get("bcr_modules", []) if isinstance(doc, dict) else []
-    if not isinstance(bcr, list) or not all(isinstance(x, str) for x in bcr):
-        problems.append("allowlist bcr_modules must be a list of strings")
-        bcr = []
-    return allow, bcr
+            return f.read()
+    except OSError:
+        return None
+
+
+def parse_allowlist(data):
+    """(keys in file order, bcr, malformed indexes, parsed), as parse_allowlist."""
+    tree = compat.json_or_none(data) if data is not None else None
+    items = tree.get("entries") if isinstance(tree, dict) else None
+    if not isinstance(items, list):
+        return [], set(), [], False
+    keys, malformed = [], []
+    for i, e in enumerate(items):
+        vals = [e.get(k) if isinstance(e, dict) else None for k in ("module", "version", "finding", "reason")]
+        if all(isinstance(x, str) for x in vals) and all(vals[:3]) \
+                and len(vals[3].encode().strip(b" \t\n\r")) >= 10:
+            keys.append("%s@%s %s" % tuple(vals[:3]))
+        else:
+            malformed.append(i)
+    bcr = set()
+    b = tree.get("bcr_modules")
+    if "bcr_modules" in tree:
+        if isinstance(b, list):
+            for x in b:
+                if isinstance(x, str):
+                    bcr.add(x)
+                else:
+                    malformed.append(2 ** 64 - 1)  # usize::MAX
+        else:
+            malformed.append(2 ** 64 - 1)
+    return keys, bcr, malformed, True
+
+
+def catalog_claim(catalog, module):
+    """The catalogue entry as catalog_claim reads it, or None."""
+    mods = catalog.get("modules") if isinstance(catalog, dict) else None
+    if not isinstance(mods, dict) or module not in mods:
+        return None
+    entry = mods[module]
+    if not isinstance(entry, dict):
+        entry = {}
+    return {k: entry[k] if isinstance(entry.get(k), str) else "" for k in ("proof", "caveats")}
+
+
+def jobs_for(root, artifacts):
+    """One job per version directory whose source.json parses (scan_jobs)."""
+    validate = _load("validate")
+    return validate.scan_jobs(root, artifacts)
+
+
+def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
+    """Scan `jobs` [(module, version, prefix, path)]. Returns (output bytes,
+    number of unallowlisted findings, {module: {version: caps}})."""
+    catalog = compat.json_or_none(compat_read(catalog_path) or b"")
+    # A catalogue that does not parse would make every module look
+    # uncatalogued and silently skip the claim checks, so it is a failure.
+    catalog_ok = isinstance(catalog, dict) and isinstance(catalog.get("modules"), dict)
+    keys, bcr, malformed, parsed = parse_allowlist(compat_read(allowlist_path))
+    problems = []
+    if not parsed:
+        problems.append("security/allowlist.json is missing, not valid JSON, or has no entries array")
+    for bad in malformed:
+        problems.append("allowlist entry %d lacks module, version, finding or a reason" % bad)
+
+    by_module = {}
+    order = []
+    for module, version, prefix, path in jobs:
+        v = Version(module, version)
+        raw = compat_read(path)
+        if raw is None:
+            v.findings.add("artifact-missing")
+        else:
+            tar = compat.gunzip(raw) if compat.is_gzip(raw) else None
+            if tar is None:
+                v.findings.add("artifact-not-gzip")
+            else:
+                scan_archive(v, tar, prefix, catalog_claim(catalog, module), set(known), bcr)
+            if upstream is not None:
+                add_provenance(v, raw, prefix, upstream)
+        by_module.setdefault(module, []).append(v)
+        order.append(v)
+
+    for vs in by_module.values():
+        diff_versions(vs)
+
+    fail = 0
+    allowed_n = 0
+    used = set()
+    capmap = {}
+    out = []
+    allow = set(keys)
+    all_keys = []
+    for v in sorted(order, key=lambda x: (x.module.encode(), version_key(x.version))):
+        label = "%s@%s" % (v.module, v.version)
+        caps = [c for c in CAP_ORDER if c in v.caps] or ["pure"]
+        capmap.setdefault(v.module, {})[v.version] = caps
+        out.append("scan %s: caps=%s unconfined=%d partial=%d\n" % (
+            label, ",".join(caps), v.unconfined, v.partial))
+        for fid in sorted(v.findings, key=lambda f: f.encode()):
+            key = "%s %s" % (label, fid)
+            all_keys.append(key)
+            if key in allow:
+                used.add(key)
+                allowed_n += 1
+                out.append("  allowed %s %s\n" % (label, fid))
+            else:
+                fail += 1
+                out.append("  FAIL %s %s\n" % (label, fid))
+    # The whole-registry verdict over every key, as scan.rt computes it.
+    if all(k in allow for k in all_keys) != (fail == 0):
+        out.append("  FAIL internal: per-finding and overall verdicts disagree\n")
+        fail += 1
+    for p in problems:
+        fail += 1
+        out.append("  FAIL allowlist: " + p + "\n")
+    if not catalog_ok:
+        fail += 1
+        out.append("  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n")
+    if not fixtures:
+        for key in keys:
+            if key not in used and not (" provenance-" in key and upstream is None):
+                out.append("  note stale allowlist entry " + key + "\n")
+    out.append("\n")
+    if fail == 0:
+        out.append("PASS - %d allowlisted finding(s), no unallowlisted finding\n" % allowed_n)
+    else:
+        out.append("FAILED - %d unallowlisted finding(s)\n" % fail)
+    return "".join(out).encode("utf-8", "surrogateescape"), fail, capmap
 
 
 # ---------------------------------------------------------------------------
@@ -998,6 +1179,7 @@ def main(argv):
     caps_check = None
     catalog_path = None
     allowlist_path = None
+    upstream = None
     fixtures = []
     i = 1
     while i < len(argv):
@@ -1017,6 +1199,9 @@ def main(argv):
         elif a == "--allowlist" and i + 1 < len(argv):
             allowlist_path = argv[i + 1]
             i += 2
+        elif a == "--upstream" and i + 1 < len(argv):
+            upstream = argv[i + 1]
+            i += 2
         elif a == "--fixture" and i + 4 < len(argv):
             fixtures.append(tuple(argv[i + 1:i + 5]))
             i += 5
@@ -1024,84 +1209,17 @@ def main(argv):
             root = a
             i += 1
 
-    problems = []
-    allow, bcr = load_allowlist(allowlist_path or os.path.join(root, "security", "allowlist.json"), problems)
-    with open(catalog_path or os.path.join(root, "site", "catalog.json"), "rb") as f:
-        catalog = json.loads(f.read()).get("modules", {})
-    mods_dir = os.path.join(root, "modules")
-    known = set(d for d in os.listdir(mods_dir) if os.path.isdir(os.path.join(mods_dir, d)))
-
-    by_module = {}
-    jobs = []
+    validate = _load("validate")
+    known = validate.subdirs(root + "/modules")
     if fixtures:
-        for module, version, prefix, path in fixtures:
-            jobs.append((module, version, prefix, path))
+        jobs = fixtures
+    elif artifacts is None:
+        print("scan: --artifacts <dir> is required (the scan reads every artifact)")
+        return 2
     else:
-        if artifacts is None:
-            print("scan: --artifacts <dir> is required (the scan reads every artifact)")
-            return 2
-        for module in sorted(known):
-            mdir = os.path.join(mods_dir, module)
-            for version in sorted(os.listdir(mdir)):
-                src = os.path.join(mdir, version, "source.json")
-                if not os.path.isfile(src):
-                    continue
-                with open(src, "rb") as f:
-                    s = json.loads(f.read())
-                name = s["url"].rsplit("/", 1)[-1]
-                jobs.append((module, version, s.get("strip_prefix", ""),
-                             os.path.join(artifacts, name)))
-
-    for module, version, prefix, path in jobs:
-        v = Version(module, version)
-        try:
-            with open(path, "rb") as f:
-                raw = f.read()
-        except OSError:
-            v.findings.add("artifact-missing")
-            raw = None
-        if raw is not None:
-            try:
-                tar = gzip.decompress(raw)
-            except (OSError, EOFError, ValueError):
-                v.findings.add("artifact-not-gzip")
-                tar = None
-            if tar is not None:
-                scan_archive(v, tar, prefix, catalog.get(module), known, set(bcr))
-        by_module.setdefault(module, []).append(v)
-
-    for vs in by_module.values():
-        diff_versions(vs)
-
-    fail = 0
-    allowed_n = 0
-    used = set()
-    capmap = {}
-    lines = []
-    for module in sorted(by_module):
-        for v in sorted(by_module[module], key=lambda x: version_key(x.version)):
-            label = "%s@%s" % (v.module, v.version)
-            caps = [c for c in CAP_ORDER if c in v.caps] or ["pure"]
-            capmap.setdefault(v.module, {})[v.version] = caps
-            lines.append("scan %s: caps=%s unconfined=%d partial=%d" % (
-                label, ",".join(caps), v.unconfined, v.partial))
-            for fid in sorted(v.findings):
-                key = (v.module, v.version, fid)
-                if key in allow:
-                    used.add(key)
-                    allowed_n += 1
-                    lines.append("  allowed %s %s" % (label, fid))
-                else:
-                    fail += 1
-                    lines.append("  FAIL %s %s" % (label, fid))
-    for p in problems:
-        fail += 1
-        lines.append("  FAIL allowlist: " + p)
-    if not fixtures:
-        for key in sorted(set(allow) - used):
-            if key[2].startswith("provenance-"):
-                continue  # only tools/scan checks provenance
-            lines.append("  note stale allowlist entry %s@%s %s" % key)
+        jobs = jobs_for(root, artifacts)
+    out, fail, capmap = run(jobs, known, catalog_path or root + "/site/catalog.json",
+                            allowlist_path or root + "/security/allowlist.json", upstream, bool(fixtures))
 
     if caps_out:
         with open(caps_out, "w") as f:
@@ -1114,16 +1232,12 @@ def main(argv):
         except (OSError, ValueError):
             committed = None
         if committed != capmap:
-            fail += 1
-            lines.append("  FAIL %s is out of date; regenerate it with --capabilities-out" % caps_check)
-
-    print("\n".join(lines))
-    print()
-    if fail == 0:
-        print("PASS - %d allowlisted finding(s), no unallowlisted finding" % allowed_n)
-        return 0
-    print("FAILED - %d unallowlisted finding(s)" % fail)
-    return 1
+            # Python only: the site's capability badges are built from this file.
+            sys.stdout.buffer.write(out)
+            print("  FAIL %s is out of date; regenerate it with --capabilities-out" % caps_check)
+            return 1
+    sys.stdout.buffer.write(out)
+    return 0 if fail == 0 else 1
 
 
 if __name__ == "__main__":

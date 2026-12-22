@@ -23,7 +23,7 @@ The scan covers what that guarantee does not reach:
 | 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the previous version's | A patch release that quietly gains `net` is the classic attack |
 | 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link resolving outside the prefix; no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, and the registry's two tar readers agreeing about every member | An extractor, a build or a reviewer can be shown something different from what the scan read |
 | 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones | The compiler sees different code from the reviewer |
-| 7 | **Provenance**: a first-party module's tarball must be exactly `git archive` of its `v<version>` tag in the repository its `metadata.json` names; a mirrored module's must be exactly the subtree of the commit in `mirror_pin` (`site/catalog.json`, also recorded in the `mirror-*` release notes) | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
+| 7 | **Provenance**: a first-party module's tarball must be exactly `git archive` of its `v<version>` tag in the repository its `metadata.json` names; a mirrored module's must be exactly the subtree of the commit in `mirror_pin` (`site/catalog.json`, also recorded in the `mirror-*` release notes), and that commit must be on one of upstream's branches or tags — GitHub serves fork and pull-request commits through the parent repository, so being fetchable proves nothing | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
 
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 `build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan
@@ -46,11 +46,17 @@ unless it is allowlisted.
   What is proved, and what is only tested, is in
   [`tools/scan/README.md`](tools/scan/README.md).
 
-* **`tools/ci/scan.py`** runs on every pull request. A hosted runner cannot
-  build Rattle, and this public repository will not use a self-hosted runner, so
-  CI runs a dependency-free Python copy of every rule except provenance. The two
-  print identical output on the registry and on the fixture corpus; when they
-  disagree, the Rattle tool is right. CI also checks that
+* **`tools/ci/scan.py`** runs on every pull request and every push to `main`,
+  through `tools/ci/validate.py`, over every artifact. A hosted runner cannot
+  build Rattle from source, and this public repository will not use a
+  self-hosted runner, so CI runs a dependency-free Python copy of **every** rule,
+  provenance included: CI resolves each tag with `git ls-remote`, archives that
+  commit with `tools/scan/fetch_upstream.py` (clones are cached between runs,
+  and only a missing commit is fetched), and compares file by file. The two
+  print byte-identical output on the registry and on every fixture
+  (`tools/ci/differential.py`, run where Rattle is built); when they disagree,
+  the Rattle tool is right. CI also fails if `tools/scan` can report a finding
+  `tools/ci/scan.py` cannot (`tools/ci/check_manifest.py`), checks that
   `security/capabilities.json` (which the site's badges are built from) matches
   the artifacts, and that every malicious fixture in `tools/scan/testdata` is
   caught.
@@ -71,9 +77,27 @@ This is a heuristic, and a determined author can get past it. In particular:
 * A `bazel_dep` is judged by name only: this registry's modules, `rattle`
   itself (which is in no registry), and the BCR modules listed in
   `security/allowlist.json` (CI checks that each exists in the BCR).
-* Provenance needs network access and runs on a maintainer's machine, not in CI.
+* Provenance trusts GitHub to serve the repository a module's `metadata.json`
+  names: it shows the artifact is that tag's source, not that the tag's source
+  is benign.
 * Nothing here reviews a module's proofs or specifications. A `#![total]` crate
   with a weak spec is still weak.
+
+## Rust dialect
+
+Any module may use `#![dialect(Rust)]` (or ship `.rs` files), the registry's
+own included. It is accepted when it is disclosed, in three places:
+
+* the scan's `dialect` capability, which the site shows as a badge on each
+  version;
+* an entry in `security/allowlist.json` for the `cap-dialect` finding, with an
+  honest reason;
+* `caveats` in `site/catalog.json` that say the module uses the Rust dialect
+  (otherwise the scan also reports `claim-dialect-undisclosed`).
+
+Rust-dialect code is unconfined by default, so a reader should weigh it like
+`#[unconfined]` code. `rattle_crypto` 0.1.0 and 0.2.0, for example, are Rust
+dialect and are marked that way.
 
 ## Acknowledging a finding
 

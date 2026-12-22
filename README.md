@@ -53,7 +53,7 @@ git_override(
 
 | Module | Versions | What |
 |---|---|---|
-| [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0, 0.3.1 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — plain Rattle, `#![total]` + `#![never_panics]` |
+| [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0, 0.3.1 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — 0.1.0 and 0.2.0 Rust dialect; from 0.3.0 plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_tar`](https://github.com/papaonlegs/rattle-tar) | 0.1.0, 0.2.0, 0.2.1 | ustar reader: prefix split, pax_global_header, GNU `L` and PAX `x` long names — plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_gzip`](https://github.com/papaonlegs/rattle-gzip) | 0.1.0, 0.1.1 | gzip (RFC 1952) framing and CRC-32 around Rattle's verified DEFLATE decoder — plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_journal`](https://github.com/papaonlegs/rattle-journal) | 0.1.0, 0.2.0, 0.2.1 | durable append-only journal: framing, CRC-32C, torn-tail recovery, crash-atomic batches (0.2.0), atomic snapshots — pure half `#![total]` |
@@ -99,6 +99,11 @@ them; reuse existing tags where they fit), and the `proof` mark its source
 declares — and open a pull request. The catalogue's own `_comment` and
 [the add page](https://rattle.onle.gs/add/#catalog) say what each field means.
 
+Any module may use `#![dialect(Rust)]` if it says so: the scan's `dialect`
+badge shows it, a `cap-dialect` entry in `security/allowlist.json` gives an
+honest reason, and the catalogue `caveats` say it is Rust dialect. See
+[SECURITY.md](SECURITY.md#rust-dialect).
+
 `publish` takes the artifact as a **local file** rather than downloading it.
 Fetching is [`curdle`](https://github.com/oddurs/curdle)'s job — a formally
 verified Rattle HTTP/1.1 + TLS 1.3 client that already does redirect following,
@@ -119,9 +124,13 @@ preserved exactly.
 
 ## How entries are trusted
 
-`tools/validate` runs on every pull request and push, and it does not take the
-recorded values on faith. For each entry it checks that:
+Every check below, and the malicious-code scan with provenance, runs on every
+entry, on every pull request and every push to `main` — nothing is taken on
+faith. For each entry, `tools/validate` checks that:
 
+* the registry has `bazel_registry.json`, a well-formed scan allowlist and a
+  catalogue that parses, and each module's `metadata.json` parses and lists its
+  versions;
 * `source.json` parses and carries `url` and `integrity`;
 * the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
   *worse* failure than a wrong one, because Bazel reports it as a download error
@@ -150,15 +159,35 @@ Without `--artifacts` it reports each entry as "integrity unchecked". With
 a skipped check — asking for integrity checking and then silently not doing it is
 how a validator comes to vouch for something it never looked at.
 
+**Where it runs.** `tools/validate` is written in Rattle. Rattle publishes no
+prebuilt toolchain and bootstrapping one takes hours, so a hosted CI runner
+cannot build it from source, and this public repository deliberately has no
+self-hosted runner. CI therefore runs
+[`tools/ci/validate.py`](tools/ci/validate.py), a standard-library copy that
+makes every one of the same checks, reads JSON, gzip and tar the way the Rattle
+libraries do, and prints the same bytes. It is kept honest three ways:
+
+* `tools/ci/differential.py` runs both over the whole registry and every
+  fixture on a machine with a bootstrapped Rattle and fails on any byte of
+  difference (when they disagree, the Rattle tool is right);
+* `tools/ci/checks.json` lists every check, and CI fails if the Rattle sources
+  print a message or finding the Python copy cannot, or a check has no fixture;
+* `tools/check/testdata` breaks a registry once per check, and CI shows each one
+  rejected with its own message.
+
+The differential is run by a maintainer, not by CI, so a change to `tools/`
+that alters a verdict without changing a message is caught when it is next
+run, not on the pull request.
+
 ## Malicious-code scan
 
 Integrity says an artifact is the one recorded; it says nothing about what is
 in it. Every version is also scanned for build-time code execution, its
 capability surface (checked against the proof mark it claims), proof escape
 hatches, new capabilities since its previous version, tarball tricks, hidden
-text, and — on a maintainer's machine — whether it is exactly the source its tag
-or mirror pin says. Each version's capabilities appear as badges on its module
-page and as a filter on the front page. [SECURITY.md](SECURITY.md) has what is
+text, and whether it is exactly the source its tag or mirror pin says. Each
+version's capabilities appear as badges on its module page and as a filter on
+the front page. [SECURITY.md](SECURITY.md) has what is
 checked, what is not, how to acknowledge a finding, and how to report a
 malicious module.
 
@@ -172,6 +201,7 @@ and split in two:
 | [`tools/check`](tools/check) | every judgement the registry makes, as pure functions | `#![total]` — proved to terminate and never panic |
 | [`tools/scan`](tools/scan) | the malicious-code scan's rules, verdict and capability diff, as pure functions | `#![total]`, with the verdict, the capability diff and the path rules proved as contracts |
 | [`tools/validate`](tools/validate) | the IO shell: walks directories, reads files, prints lines | none — it cannot have any |
+| [`tools/ci`](tools/ci) | a standard-library Python copy of all three, which CI runs because a hosted runner cannot build Rattle | none — differentially tested against the Rattle tools, byte for byte |
 
 That split is forced, not stylistic. Rattle's `#[total]` means "it doesn't panic,
 and it ends", and the reference adds that total code does no IO; `std::fs::read_dir`
