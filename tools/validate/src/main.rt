@@ -438,6 +438,13 @@ fn main() -> io::Result<ExitCode> {
         Err(_) => report.fail("allowlist", "security/allowlist.json is missing"),
     }
 
+    // Read once for the per-module mirror_patch check; a missing catalogue
+    // reads as empty, which the scan reports.
+    let catalog_bytes = match fs::read(catalog_path.as_str()) {
+        Ok(b) => b,
+        Err(_) => Vec::new(),
+    };
+
     let modules_dir = join(root.as_str(), "modules");
     let modules = subdirs(modules_dir.as_str());
     if modules.len() == 0 {
@@ -494,6 +501,23 @@ fn main() -> io::Result<ExitCode> {
                 report.problems = report.problems.saturating_add(1);
             }
             l += 1;
+        }
+
+        // mirror_patch is keyed by published version.
+        let shape = registry_check::mirror_patch_shape(catalog_bytes.as_slice(), module.as_str(), &versions);
+        if shape.wrong_form {
+            report.fail(
+                module.as_str(),
+                "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version",
+            );
+        }
+        for k in shape.unknown.iter() {
+            report.say("  FAIL ");
+            report.say(module.as_str());
+            report.say("@");
+            report.bytes(k.as_slice());
+            report.say(": mirror_patch in site/catalog.json names a version metadata.json does not list\n");
+            report.problems = report.problems.saturating_add(1);
         }
 
         let mut v: usize = 0;

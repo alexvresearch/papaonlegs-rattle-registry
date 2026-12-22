@@ -307,15 +307,36 @@ def main(out):
                   "absent": ["fx_mirror_differs@1.0.0 claim-mirror-patch-undeclared:MIRROR.patch"], "ci": True})
 
     catalog["modules"]["fx_mirror_nofile"] = {"mirror": True, "mirror_pin": "2" * 40,
-                                              "mirror_patch": "The doc comment in src/lib.rt is reworded."}
+                                              "mirror_patch": {"1.0.0": "The doc comment in src/lib.rt is reworded."}}
     cases.append({"name": "mirror that declares a patch but ships no MIRROR.patch",
                   "fixtures": [write("fx_mirror_nofile", "1.0.0",
                                      tar_bytes("fx_mirror_nofile-1.0.0", base("fx_mirror_nofile", "1.0.0")))],
                   "expect": ["fx_mirror_nofile@1.0.0 claim-mirror-patch-missing"], "ci": True})
 
+    # 8e'. mirror_patch is per version: 1.0.0 declares its patch and ships
+    #      MIRROR.patch, 1.0.1 carries one too but declares nothing, and
+    #      1.0.2 declares a patch but ships none. Only the last two fail.
+    v1 = base("fx_mirror_versions", "1.0.0")
+    v1["MIRROR.patch"] = PATCH
+    v2 = base("fx_mirror_versions", "1.0.1")
+    v2["MIRROR.patch"] = PATCH
+    v3 = base("fx_mirror_versions", "1.0.2")
+    catalog["modules"]["fx_mirror_versions"] = {"mirror": True, "mirror_pin": "5" * 40, "mirror_patch": {
+        "1.0.0": "The doc comment in src/lib.rt is reworded.", "1.0.2": "The same rewording, again."}}
+    cases.append({"name": "mirror_patch applies per version",
+                  "fixtures": [write("fx_mirror_versions", "1.0.0", tar_bytes("fx_mirror_versions-1.0.0", v1)),
+                               write("fx_mirror_versions", "1.0.1", tar_bytes("fx_mirror_versions-1.0.1", v2)),
+                               write("fx_mirror_versions", "1.0.2", tar_bytes("fx_mirror_versions-1.0.2", v3))],
+                  "expect": ["fx_mirror_versions@1.0.1 claim-mirror-patch-undeclared:MIRROR.patch",
+                             "fx_mirror_versions@1.0.2 claim-mirror-patch-missing"],
+                  "absent": ["fx_mirror_versions@1.0.0 claim-mirror-patch-undeclared:MIRROR.patch",
+                             "fx_mirror_versions@1.0.0 claim-mirror-patch-missing",
+                             "fx_mirror_versions@1.0.1 claim-mirror-patch-missing",
+                             "fx_mirror_versions@1.0.2 claim-mirror-patch-undeclared:MIRROR.patch"], "ci": True})
+
     # 8f. Mirrors that say what they are pass: a declared patch whose
     #     provenance differences are acknowledged, and an unmodified mirror
-    #     identical to its pin. A blank mirror_patch counts as none.
+    #     identical to its pin. A blank mirror_patch entry counts as none.
     pinned = base("fx_mirror_patched", "1.0.0")
     shipped = dict(pinned)
     shipped["src/lib.rt"] = CLEAN_LIB.replace("harmless library", "harmless library, repacked")
@@ -326,8 +347,8 @@ def main(out):
         with open(os.path.join(out, "upstream", m + "@1.0.0.prefix"), "w") as fh:
             fh.write("upstream\n")
     catalog["modules"]["fx_mirror_patched"] = {"mirror": True, "mirror_pin": "3" * 40,
-                                               "mirror_patch": "The doc comment in src/lib.rt is reworded."}
-    catalog["modules"]["fx_mirror_same"] = {"mirror": True, "mirror_pin": "4" * 40, "mirror_patch": " "}
+                                               "mirror_patch": {"1.0.0": "The doc comment in src/lib.rt is reworded."}}
+    catalog["modules"]["fx_mirror_same"] = {"mirror": True, "mirror_pin": "4" * 40, "mirror_patch": {"1.0.0": " "}}
     cases.append({"name": "mirrors that say what they are pass", "upstream": True, "pass": True,
                   "fixtures": [write("fx_mirror_patched", "1.0.0", tar_bytes("fx_mirror_patched-1.0.0", shipped)),
                                write("fx_mirror_same", "1.0.0", tar_bytes("fx_mirror_same-1.0.0", base("fx_mirror_same", "1.0.0")))],

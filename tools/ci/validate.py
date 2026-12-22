@@ -73,6 +73,21 @@ def parse_versions(data):
     return [x.encode() for x in items if isinstance(x, str)]
 
 
+def mirror_patch_shape(catalog, module, versions):
+    """registry_check::mirror_patch_shape: (wrong_form, unknown keys)."""
+    tree = compat.json_or_none(catalog)
+    mods = tree.get("modules") if isinstance(tree, dict) else None
+    entry = mods.get(module) if isinstance(mods, dict) else None
+    if not isinstance(entry, dict) or "mirror_patch" not in entry:
+        return False, []
+    patch = entry["mirror_patch"]
+    if not isinstance(patch, dict):
+        return True, []
+    wrong = any(not isinstance(v, str) for v in patch.values())
+    unknown = [k.encode() for k in patch if k.encode() not in versions]
+    return wrong, unknown
+
+
 def _after(text, needle):
     i = text.find(needle)
     return 0 if i < 0 else i + len(needle)
@@ -370,6 +385,8 @@ def main(argv):
             report.say("  ok   allowlist: %d entr(y/ies), each with a module, version, finding and reason\n" % entries)
             report.checked += 1
 
+    catalog_bytes = read(catalog_path) or b""
+
     modules_dir = root + "/modules"
     modules = subdirs(modules_dir)
     if not modules:
@@ -393,6 +410,13 @@ def main(argv):
             if v not in [d.encode() for d in on_disk]:
                 report.say(b"  FAIL " + module.encode() + b"@" + v + b": listed in metadata.json but has no directory\n")
                 report.problems += 1
+        wrong_form, unknown = mirror_patch_shape(catalog_bytes, module, versions)
+        if wrong_form:
+            report.fail(module, "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version")
+        for k in unknown:
+            report.say(b"  FAIL " + module.encode() + b"@" + k +
+                       b": mirror_patch in site/catalog.json names a version metadata.json does not list\n")
+            report.problems += 1
         for v in on_disk:
             check_version(report, root, module, v, versions, artifacts)
 

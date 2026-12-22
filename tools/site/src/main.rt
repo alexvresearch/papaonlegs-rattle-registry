@@ -211,6 +211,8 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
                         },
                         None => Vec::new(),
                     },
+                    // Filled from the catalogue below.
+                    patch: Vec::new(),
                 }),
                 None => {}
             }
@@ -225,7 +227,6 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
         let mut tests: Vec<u8> = Vec::new();
         let mut caveats: Vec<u8> = Vec::new();
         let mut mirror_pin: Vec<u8> = Vec::new();
-        let mut mirror_patch: Vec<u8> = Vec::new();
         let mut tags: Vec<Vec<u8>> = Vec::new();
         match catalogue {
             Some(ref tree) => match tree.get("modules") {
@@ -238,7 +239,18 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
                         tests = member(entry, "tests");
                         caveats = member(entry, "caveats");
                         mirror_pin = member(entry, "mirror_pin");
-                        mirror_patch = member(entry, "mirror_patch");
+                        // mirror_patch is keyed by version.
+                        match entry.get("mirror_patch") {
+                            Some(by_version) => {
+                                let mut k: usize = 0;
+                                while k < versions.len() {
+                                    let vt = text_of(versions[k].version.as_slice());
+                                    versions[k].patch = member(by_version, vt.as_str());
+                                    k += 1;
+                                }
+                            }
+                            None => {}
+                        }
                         tags = strings(entry, "tags");
                     }
                     None => {}
@@ -258,7 +270,6 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
             tests: tests,
             caveats: caveats,
             mirror_pin: mirror_pin,
-            mirror_patch: mirror_patch,
             homepage: homepage,
             versions: versions,
             tags: tags,

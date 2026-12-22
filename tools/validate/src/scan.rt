@@ -139,7 +139,7 @@ pub fn run(
     let mut mods: Vec<Vec<u8>> = Vec::new();
     let mut vers: Vec<Vec<u8>> = Vec::new();
     for job in jobs.iter() {
-        let claim: Option<Claim> = catalog_claim(catalog.as_slice(), job.module.as_str());
+        let claim: Option<Claim> = catalog_claim(catalog.as_slice(), job.module.as_str(), job.version.as_str());
         let scan = match read_or_empty(job.path.as_str()) {
             Some(bytes) => {
                 let mut s = scan_artifact(

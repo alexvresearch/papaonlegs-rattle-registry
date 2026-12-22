@@ -1103,16 +1103,21 @@ def parse_allowlist(data):
     return keys, bcr, malformed, True
 
 
-def catalog_claim(catalog, module):
-    """The catalogue entry as catalog_claim reads it, or None."""
+def catalog_claim(catalog, module, version):
+    """The catalogue entry as catalog_claim reads it for `version`, or None."""
     mods = catalog.get("modules") if isinstance(catalog, dict) else None
     if not isinstance(mods, dict) or module not in mods:
         return None
     entry = mods[module]
     if not isinstance(entry, dict):
         entry = {}
-    claim = {k: entry[k] if isinstance(entry.get(k), str) else "" for k in ("proof", "caveats", "mirror_patch")}
+    claim = {k: entry[k] if isinstance(entry.get(k), str) else "" for k in ("proof", "caveats")}
     claim["mirror"] = entry.get("mirror") is True
+    # Keyed by version; any other shape reads as no patch (tools/validate
+    # fails it structurally).
+    patches = entry.get("mirror_patch")
+    patch = patches.get(version) if isinstance(patches, dict) else None
+    claim["mirror_patch"] = patch if isinstance(patch, str) else ""
     return claim
 
 
@@ -1141,7 +1146,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     for module, version, prefix, path in jobs:
         v = Version(module, version)
         raw = compat_read(path)
-        claim = catalog_claim(catalog, module)
+        claim = catalog_claim(catalog, module, version)
         if raw is None:
             v.findings.add("artifact-missing")
         else:

@@ -822,3 +822,71 @@ pub fn allowlist_shape(bytes: &[u8]) -> AllowlistShape {
     }
     shape
 }
+
+/// What is wrong with a module's `mirror_patch` in `site/catalog.json`.
+#[derive(Drop)]
+pub struct MirrorPatchShape {
+    /// Present, but not an object whose values are all text. That includes
+    /// the old form, one string for the whole module.
+    pub wrong_form: bool,
+    /// Keys that are not a version `metadata.json` lists, once each, in the
+    /// order they first appear.
+    pub unknown: Vec<Vec<u8>>,
+}
+
+/// Check `mirror_patch` for `module`: an object from a published version to
+/// what that version's mirror changed. A patch for a version that does not
+/// exist describes nothing, and is most likely a typo for one that does.
+/// A catalogue that does not parse, or has no entry for the module, has
+/// nothing to check here; the scan reports an unparseable catalogue.
+pub fn mirror_patch_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -> MirrorPatchShape {
+    let mut shape = MirrorPatchShape {
+        wrong_form: false,
+        unknown: Vec::new(),
+    };
+    let tree = match read(catalog) {
+        Some(t) => t,
+        None => return shape,
+    };
+    let entry = match tree.get("modules") {
+        Some(all) => match all.get(module) {
+            Some(e) => e,
+            None => return shape,
+        },
+        None => return shape,
+    };
+    match entry {
+        Json::Object(_) => {}
+        _ => return shape,
+    }
+    match entry.get("mirror_patch") {
+        None => {}
+        Some(Json::Object(members)) => {
+            for m in members.iter() {
+                let key = m.0.as_str();
+                // The value a reader gets is the last one with this key.
+                match entry.get("mirror_patch") {
+                    Some(obj) => match obj.get(key) {
+                        Some(Json::String(_)) => {}
+                        _ => shape.wrong_form = true,
+                    },
+                    None => {}
+                }
+                let k = key.as_bytes();
+                if !listed(versions, k) {
+                    let mut seen: bool = false;
+                    for u in shape.unknown.iter() {
+                        if constant_time_eq(u.as_slice(), k) {
+                            seen = true;
+                        }
+                    }
+                    if !seen {
+                        shape.unknown.push(owned(k));
+                    }
+                }
+            }
+        }
+        Some(_) => shape.wrong_form = true,
+    }
+    shape
+}

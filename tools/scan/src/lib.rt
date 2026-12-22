@@ -1568,8 +1568,9 @@ pub struct Claim {
     pub caveats: Vec<u8>,
     /// `"mirror": true`: this registry hosts a repack of a pinned commit.
     pub mirror: bool,
-    /// `mirror_patch`: what the mirror changed from its pin, in a sentence or
-    /// two. Empty (or blank) means the catalogue says the mirror is unmodified.
+    /// This version's entry in `mirror_patch`: what its mirror changed from
+    /// the pin, in a sentence or two. Empty (or blank, or no entry for this
+    /// version) means the catalogue says this version is unmodified.
     pub patch: Vec<u8>,
 }
 
@@ -2262,8 +2263,8 @@ pub fn as_text(bytes: &[u8]) -> String {
     }
 }
 
-/// Parse the catalogue entry for `module`.
-pub fn catalog_claim(catalog: &[u8], module: &str) -> Option<Claim> {
+/// Parse the catalogue entry for `module`, as it applies to `version`.
+pub fn catalog_claim(catalog: &[u8], module: &str, version: &str) -> Option<Claim> {
     let tree = read(catalog)?;
     let modules = tree.get("modules")?;
     let entry = modules.get(module)?;
@@ -2279,8 +2280,13 @@ pub fn catalog_claim(catalog: &[u8], module: &str) -> Option<Claim> {
         Some(Json::Bool(b)) => *b,
         _ => false,
     };
-    let patch = match text_member(entry, "mirror_patch") {
-        Some(p) => p,
+    // Keyed by version. Any other shape (the old single string included) is
+    // a structural failure in tools/validate, and reads here as no patch.
+    let patch = match entry.get("mirror_patch") {
+        Some(by_version) => match text_member(by_version, version) {
+            Some(p) => p,
+            None => Vec::new(),
+        },
         None => Vec::new(),
     };
     Some(Claim {

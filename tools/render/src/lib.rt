@@ -30,6 +30,12 @@ pub struct Version {
     /// The scan's capability summary for this version (`pure`, `fs`, `net`,
     /// ...), from `security/capabilities.json`. Empty when it was not scanned.
     pub caps: Vec<Vec<u8>>,
+    /// For a mirror, what this version's archive changed from the pin, from
+    /// the catalogue's `mirror_patch` entry for this version; the archive
+    /// carries the full diff as `MIRROR.patch`. Empty (or blank) for a version
+    /// that is an unmodified repack, which the scan checks against the archive
+    /// and the pin.
+    pub patch: Vec<u8>,
 }
 
 /// A module, as the site presents it: the registry's own facts plus the
@@ -49,11 +55,6 @@ pub struct Mod {
     /// Non-empty when this registry hosts the artifact because upstream
     /// publishes none; the value is the upstream commit or tag it was cut from.
     pub mirror_pin: Vec<u8>,
-    /// For a mirror, what it changed from its pin, from the catalogue's
-    /// `mirror_patch`; the archive carries the full diff as `MIRROR.patch`.
-    /// Empty (or blank) for a mirror that is an unmodified repack, which the
-    /// scan checks against the archive and its pin.
-    pub mirror_patch: Vec<u8>,
     pub homepage: Vec<u8>,
     pub versions: Vec<Version>,
     /// What kind of library it is (`crypto`, `parsing`, `storage`, ...), from
@@ -466,11 +467,11 @@ pub fn facts(m: &Mod) -> Vec<u8> {
     out
 }
 
-/// Whether the catalogue says this mirror changed anything. Blank text does
-/// not count, as in the scan's `declares_patch`.
-pub fn is_patched(m: &Mod) -> bool {
+/// Whether the catalogue says this version's mirror changed anything. Blank
+/// text does not count, as in the scan's `declares_patch`.
+pub fn is_patched(v: &Version) -> bool {
     let mut seen: bool = false;
-    for &c in m.mirror_patch.iter() {
+    for &c in v.patch.iter() {
         if c != b' ' && c != b'\t' && c != b'\n' && c != b'\r' {
             seen = true;
         }
@@ -526,15 +527,23 @@ fn seg_is(segs: &Vec<Vec<u8>>, k: usize, want: &str) -> bool {
     }
 }
 
-/// The "Mirrored" fact. An unmodified mirror says so. A modified one says it
-/// is modified, says briefly what changed (the catalogue's `mirror_patch`),
-/// and points to the full diff: `MIRROR.patch` at the root of the newest
-/// version's archive, which is a release asset and so cannot be linked file by
-/// file, and the mirror release's notes, which describe each change.
+/// The "Mirrored" fact. A mirror with no modified version says it is an
+/// unmodified repack, in the one sentence it always had. Otherwise it says
+/// which versions are modified repacks and, for each, newest first, what
+/// changed (the catalogue's `mirror_patch` for that version) and where the
+/// full diff is: `MIRROR.patch` at the root of that version's archive, which
+/// is a release asset and so cannot be linked file by file, and the mirror
+/// release's notes, which describe each change.
 pub fn mirror_note(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     let hosts = "This registry hosts the artifact, because upstream publishes no release asset. ";
-    if !is_patched(m) {
+    let mut patched: usize = 0;
+    for v in m.versions.iter() {
+        if is_patched(v) {
+            patched = patched.saturating_add(1);
+        }
+    }
+    if patched == 0 {
         put(&mut out, hosts.as_bytes());
         put(&mut out, "It is an unmodified repack of <code>".as_bytes());
         put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
@@ -543,30 +552,53 @@ pub fn mirror_note(m: &Mod) -> Vec<u8> {
     }
     put(&mut out, "<p>".as_bytes());
     put(&mut out, hosts.as_bytes());
-    put(&mut out, "It is a <strong>modified repack</strong> of <code>".as_bytes());
-    put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
-    put(&mut out, "</code>, licence and notices intact.</p>\n    <p class=\"mirror-changes\"><strong>What changed:</strong> ".as_bytes());
-    put(&mut out, escape(m.mirror_patch.as_slice()).as_slice());
-    put(&mut out, "</p>\n    <p>The full diff is <code>".as_bytes());
-    match m.versions.last() {
-        Some(v) => {
-            if v.strip_prefix.len() > 0 {
-                put(&mut out, escape(v.strip_prefix.as_slice()).as_slice());
-                out.push(b'/');
-            }
-            put(&mut out, "MIRROR.patch</code>, inside <a href=\"".as_bytes());
-            put(&mut out, escape(v.url.as_slice()).as_slice());
-            put(&mut out, "\">the archive</a>".as_bytes());
-            let notes = release_notes_url(v.url.as_slice());
-            if notes.len() > 0 {
-                put(&mut out, "; the <a href=\"".as_bytes());
-                put(&mut out, escape(notes.as_slice()).as_slice());
-                put(&mut out, "\">mirror release notes</a> describe each change".as_bytes());
-            }
-        }
-        None => put(&mut out, "MIRROR.patch</code>, inside the archive".as_bytes()),
+    if patched == m.versions.len() {
+        put(&mut out, "It is a <strong>modified repack</strong> of <code>".as_bytes());
+        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, "</code>, licence and notices intact.</p>\n".as_bytes());
+    } else {
+        put(&mut out, "Each version is a repack of <code>".as_bytes());
+        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, "</code>, licence and notices intact. The versions below are <strong>modified repacks</strong>; the others are unmodified.</p>\n".as_bytes());
     }
-    put(&mut out, ". A mirror is not an endorsement by the author.</p>".as_bytes());
+    // One paragraph per modified version, oldest first, then reversed so the
+    // newest, the one a reader depends on, comes first.
+    let mut paras: Vec<Vec<u8>> = Vec::new();
+    for v in m.versions.iter() {
+        if is_patched(v) {
+            paras.push(version_changes(v));
+        }
+    }
+    paras.reverse();
+    for p in paras.iter() {
+        put(&mut out, p.as_slice());
+    }
+    put(&mut out, "    <p>A mirror is not an endorsement by the author.</p>".as_bytes());
+    out
+}
+
+/// One modified version's paragraph: what changed, and where the diff is.
+fn version_changes(v: &Version) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "    <p class=\"mirror-changes\"><strong>What changed in <code>".as_bytes());
+    put(&mut out, escape(v.version.as_slice()).as_slice());
+    put(&mut out, "</code>:</strong> ".as_bytes());
+    put(&mut out, escape(v.patch.as_slice()).as_slice());
+    put(&mut out, " The full diff is <code>".as_bytes());
+    if v.strip_prefix.len() > 0 {
+        put(&mut out, escape(v.strip_prefix.as_slice()).as_slice());
+        out.push(b'/');
+    }
+    put(&mut out, "MIRROR.patch</code>, inside <a href=\"".as_bytes());
+    put(&mut out, escape(v.url.as_slice()).as_slice());
+    put(&mut out, "\">the archive</a>".as_bytes());
+    let notes = release_notes_url(v.url.as_slice());
+    if notes.len() > 0 {
+        put(&mut out, "; the <a href=\"".as_bytes());
+        put(&mut out, escape(notes.as_slice()).as_slice());
+        put(&mut out, "\">mirror release notes</a> describe each change".as_bytes());
+    }
+    put(&mut out, ".</p>\n".as_bytes());
     out
 }
 
