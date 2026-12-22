@@ -124,6 +124,12 @@
       "pure"
     ]
   },
+  "rattle_cycles": {
+    "0.0.0-20261218": [
+      "dialect",
+      "env"
+    ]
+  },
   "rattle_dns": {
     "0.1.0": [
       "io"
