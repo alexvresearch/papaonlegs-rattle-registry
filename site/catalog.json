@@ -720,6 +720,23 @@
         "0.0.0-20261221": "MODULE.bazel's version changes from 0.1.0 to 0.0.0-20261221, with a comment saying this registry assigned it from the pinned commit's date; upstream has never tagged or released 0.1.0. MIRROR.patch, the diff, is added. Nothing else changes."
       },
       "caveats": "0.0.0-20261221 is a version this registry assigned, not an upstream release: upstream's MODULE.bazel declares 0.1.0, but upstream has never tagged or released it (its CHANGELOG lists everything as Unreleased), so the registry assigned a pre-release version from the pinned commit's committer date (2026-12-21 UTC), which a real 0.1.0 will sort above. The mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux only, and the AVX2 tiers need an AVX2 (x86-64-v3) CPU. The AVX2 kernels in avx2/ and aead/ are asm fn: hand-written machine code whose contracts are proved against Rattle's x86-64 instruction model (RattleAssembly), not compiled from Rattle; the scan counts asm fn as unsafe foreign code, and that instruction model is trusted. The proofs cover functional correctness and memory safety, not timing side channels. The library crates (aead, avx2, simd8, scalar, poly1305) are #![total]; the spec crate (//spec:chacha20_spec), which holds only the AnTT specifications and no code, declares no crate mark, so it is not total by declaration. The main library target is @sidewinder//aead:chacha20_poly1305_aead. The archive also carries bench/, an #[unconfined] benchmark binary that prints timings (IO); bench/*.c, C harnesses that upstream's scripts compile with gcc to compare with OpenSSL and to run the assembled kernels; and scripts/ and .githooks/, upstream's executable developer scripts (git and gh workflow, formatting and checks). None of these is part of the library targets, and the Bazel build never compiles the C files or runs the scripts. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "rattle_osc7501": {
+      "description": "OSC 7501, the Program Status Protocol (revision 0.4): encode and decode status reports and feature probes, scan a terminal byte stream for them, and keep a terminal's per-pane records. Terminal IO and presentation are left to the caller.",
+      "tags": [
+        "protocol",
+        "parsing",
+        "encoding"
+      ],
+      "licence": "Apache-2.0; tests/fixtures (termstate's spec tests) are MIT, see tests/fixtures/LICENSE-MIT",
+      "repo": "RattleNative/rattle-osc7501",
+      "tests": "termstate's language-neutral spec vectors (parse, scan, store) through a driver; 20 #[test] functions; Node tests of the Wasm build",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "v0.9.0 (3926598341a20f80d7e3ab186081e452f63cffd4, also upstream main HEAD)",
+      "caveats": "Pre-1.0 by its author's account: the API may change before 1.0. The library @rattle_osc7501//osc7501 declares no crate-level mark: its plain-Rattle parts (base64.rt, records.rt and the checks in lib.rt) carry #[total] and contracts function by function, and six of its modules (decode.rs, encode.rs, model.rs, scan.rs, store.rs, text.rs) are Rust dialect, which Rattle proves memory safe only. The library does no IO. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. The archive also carries wasm/, a Cargo build of the same sources for WebAssembly whose build.rs runs tests/compat.sh with bash (process, fs, env) and whose adapter.rs exports extern \"C\" functions with unsafe (Cargo only, never built by Bazel); bench/ and examples/ (Rust-dialect programs; bench reads its arguments with std::env); and tests/, including termstate's MIT-licensed fixtures, one of which deliberately holds a U+202E bidi override as test data."
     }
   }
 }

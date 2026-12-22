@@ -1534,6 +1534,66 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "blob:tests/fixtures/parse.json",
+      "reason": "termstate's spec-test vectors (tests/fixtures/README.md: reproduced unchanged from linyiru/termstate c960166 under MIT). The run is a size-limit case (LIM-MSG, LIM-ATOMIC): msg= followed by a long run of the letter A in base64. Read: test data only, no code."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "blob:tests/fixtures/scan.json",
+      "reason": "termstate's spec-test vectors for the stream scanner (reproduced unchanged under MIT). The run is a size-limit case (LIM-SEQUENCE): an OSC 7501 sequence with x= followed by a long run of the letter a. Read: test data only, no code."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "text-bidi:tests/fixtures/parse.json",
+      "reason": "One U+202E in the expected output of the case 'bidi override is not refused by the parser' (body msg=YeKArmI=, which decodes to a U+202E b). The control character is the point of the test. Test data only."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-dialect",
+      "reason": "Six modules of the library crate (osc7501/src/decode.rs, encode.rs, model.rs, scan.rs, store.rs, text.rs) are Rust dialect, which Rattle proves memory safe only; also bench/src/main.rs, examples/status/src/main.rs, tests/driver and wasm/ (Cargo only). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-env",
+      "reason": "bench/src/main.rs reads the round count with std::env::args, and wasm/build.rs (a Cargo build script Bazel never runs) reads OUT_DIR. Not in the library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-fs",
+      "reason": "wasm/build.rs only: Cargo's build script rewrites OUT_DIR/lib.rs with std::fs. Bazel never runs it; the library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-process",
+      "reason": "wasm/build.rs only: Cargo's build script runs `bash ../tests/compat.sh OUT_DIR` with std::process::Command to produce the contract-free sources for the Wasm build. Bazel never runs it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-unsafe",
+      "reason": "wasm/adapter.rs only: #[unsafe(no_mangle)] extern \"C\" functions (reserve, request, decode, ...) that export the codec to WebAssembly hosts in the Cargo build. Bazel never builds it; the library has no unsafe. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "hatch-ffi:wasm/adapter.rs",
+      "reason": "The Wasm adapter's extern \"C\" exports (lines 92-135), for the Cargo/rustc WebAssembly build only; no BUILD file references wasm/. Disclosed in catalog caveats."
     }
   ]
 }
