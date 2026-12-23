@@ -35,6 +35,19 @@ record the SHA in droplet-check.db
   Bazel runs only on the droplet, one check at a time (a `flock` on each side),
   with `--jobs=4` so other work on the droplet is not starved.
 
+### The droplet is a throwaway box
+
+By default (`DROPLET_CHECK_HOST=burst`) there is no always-on droplet. The orchestrator polls every ten
+minutes, and only when a revision needs checking does it run `burst run --fresh`: a new box, with the Rattle
+toolchain and a warm build cache, that is destroyed after that one check. So no verdict depends on what ran
+there before. The job runs as an ordinary user. The bundle, its checksums and the rules below are the same.
+Because each try costs money, a revision whose check fails to *run* three times is left alone for six hours;
+`--recheck` tries it at once. Polls that find no box available don't count.
+`tools/stats/refresh-site.sh` renders the site the same way.
+
+To use an always-on machine instead, set `DROPLET_CHECK_HOST` to an ssh target such as `root@build-machine`
+in the service's environment (and `DROPLET` for `refresh-site.sh`).
+
 ## What gets built and run, by who opened the pull request
 
 | Revision | Tools built and run | Data checked | Differential |
@@ -61,7 +74,7 @@ port of the same tree over the registry and every fixture, byte for byte. If
 they differ, the status fails even when the validator passes, because then CI
 is not running what it claims to.
 
-### What runs on untrusted data, on the droplet (as root)
+### What runs on untrusted data, on the droplet (as an ordinary user on a burst box, as root on an ssh one)
 
 * the validator binary built from a trusted tree. It reads files and prints
   lines; artifacts are opened in memory, never extracted;
@@ -83,7 +96,7 @@ is not running what it claims to.
 
 * A **commit status** `rattle-validate (droplet)` on the revision: `pending`
   when it starts, then `success` or `failure` with a short description, or
-  `error` (`droplet unreachable`, or main's tools failing to build), which is
+  `error` (`build machine unreachable`, or main's tools failing to build), which is
   retried on the next run.
 * On a failure, or a pass with notes (a conflict with main, tool changes not
   run, refused artifact URLs, a differential mismatch), **one comment per pull

@@ -23,7 +23,7 @@
 # rattle-registry-261221.web.app and the rattle-registry-deploy/1 user agent.
 #
 # Environment: STATS_DB, OUT (where the rendered site lands), DROPLET (default
-# root@ubuntu-c-16-nyc1), DROPLET_DIR (default /root/site-refresh, removed
+# "burst", a throwaway box; or an ssh target), and for an ssh target DROPLET_DIR (default /root/site-refresh, removed
 # afterwards), OUTPUT_BASE (default /root/.cache/bazel/site-refresh, kept so
 # the next run is quick), RATTLE_SRC (default /root/rattle-src/rattle).
 
@@ -45,7 +45,7 @@ done
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHECKOUT="${CHECKOUT:-$(cd "$HERE/../.." && pwd)}"
 STATS_DB="${STATS_DB:-$HOME/.local/share/rattle-registry/stats.db}"
-DROPLET="${DROPLET:-root@ubuntu-c-16-nyc1}"
+DROPLET="${DROPLET:-burst}"
 DROPLET_DIR="${DROPLET_DIR:-/root/site-refresh}"
 RATTLE_SRC="${RATTLE_SRC:-/root/rattle-src/rattle}"
 OUTPUT_BASE="${OUTPUT_BASE:-/root/.cache/bazel/site-refresh}"
@@ -82,12 +82,27 @@ git -C "$CHECKOUT" archive --format=tar HEAD > "$WORK/src.tar"
 tar -C "$WORK" -cf "$WORK/bundle.tar" src.tar site.db
 want=$(sha256sum "$WORK/bundle.tar" | cut -d' ' -f1)
 
-echo "== 6. render on the droplet"
+echo "== 6. render on $DROPLET"
+if [ "$DROPLET" = burst ]; then
+  # A new throwaway box: burst copies this folder there, runs the job and brings public.tgz back.
+  JOB="$WORK/site-refresh"
+  mkdir "$JOB" && mv "$WORK/bundle.tar" "$JOB/"
+  (cd "$JOB" && timeout 9000 burst run --fresh --size "${BURST_SIZE:-m}" --pull public.tgz --pull public.sum -- "set -eo pipefail
+    echo '$want  bundle.tar' | sha256sum -c --quiet
+    rm -rf work && mkdir -p work/src && tar xf bundle.tar -C work && tar xf work/src.tar -C work/src && cd work/src
+    timeout 1700 bazel --output_base=\$HOME/site-refresh-output build --disk_cache=\$HOME/bazel-disk \\
+      --override_module=rattle=\$HOME/work/rattle/rattle //tools/site:site 2>&1 | tail -3
+    ./bazel-bin/tools/site/site . ../public ../site.db | tail -4
+    cd .. && tar -czf ../public.tgz public && sha256sum ../public.tgz | cut -d' ' -f1 > ../public.sum")
+  mv "$JOB/public.tgz" "$WORK/public.tgz"
+  [ "$(sha256sum "$WORK/public.tgz" | cut -d' ' -f1)" = "$(cat "$JOB/public.sum")" ] \
+    || { echo "error: public.tgz checksum mismatch" >&2; exit 1; }
+else
 remote "rm -rf $DROPLET_DIR && mkdir -p $DROPLET_DIR" 
 remote "cat > $DROPLET_DIR/bundle.tar" < "$WORK/bundle.tar"
 got=$(remote "sha256sum $DROPLET_DIR/bundle.tar | cut -d' ' -f1")
 [ "$got" = "$want" ] || { echo "error: bundle checksum mismatch after transfer" >&2; exit 1; }
-remote "set -e; export PATH=/usr/local/bin:\$PATH; cd $DROPLET_DIR && tar xf bundle.tar && mkdir src && tar xf src.tar -C src && cd src && \
+remote "set -eo pipefail; export PATH=/usr/local/bin:\$PATH; cd $DROPLET_DIR && tar xf bundle.tar && mkdir src && tar xf src.tar -C src && cd src && \
   timeout 1700 bazel --output_base=$OUTPUT_BASE build --jobs=4 --disk_cache=/root/.cache/bazel-disk \
     --override_module=rattle=$RATTLE_SRC //tools/site:site 2>&1 | tail -3 && \
   ./bazel-bin/tools/site/site . ../public ../site.db | tail -4 && \
@@ -97,6 +112,7 @@ remote "cat $DROPLET_DIR/public.tgz" > "$WORK/public.tgz"
 [ "$(sha256sum "$WORK/public.tgz" | cut -d' ' -f1)" = "$(remote "cat $DROPLET_DIR/public.sum")" ] \
   || { echo "error: public.tgz checksum mismatch" >&2; exit 1; }
 remote "rm -rf $DROPLET_DIR"
+fi
 OUT="${OUT:-$HOME/.local/share/rattle-registry/public}"
 rm -rf "$OUT" && mkdir -p "$OUT"
 tar -xzf "$WORK/public.tgz" -C "$OUT" --strip-components=1
