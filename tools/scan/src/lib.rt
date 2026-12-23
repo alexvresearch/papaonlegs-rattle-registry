@@ -2145,15 +2145,28 @@ pub fn order(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>) -> Vec<usize> {
     out
 }
 
-/// The job holding the version just before job `i`'s, in the same module.
-pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize) -> Option<usize> {
+/// A hyphen before any build metadata starts a prerelease.
+pub fn release(v: &[u8]) -> bool {
+    for &c in v.iter() {
+        if c == b'+' {
+            return true;
+        }
+        if c == b'-' {
+            return false;
+        }
+    }
+    true
+}
+
+/// The highest lower version in this module, optionally skipping prereleases.
+pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize, releases_only: bool) -> Option<usize> {
     let mi = item(mods, i);
     let vi = item(vers, i);
     let mut best: Option<usize> = None;
     let mut j: usize = 0;
     for mj in mods.iter() {
         let vj = item(vers, j);
-        if same(mj.as_slice(), mi) && version_less(vj, vi) {
+        if same(mj.as_slice(), mi) && (!releases_only || release(vj)) && version_less(vj, vi) {
             let better = match best {
                 Some(b) => version_less(item(vers, b), vj),
                 None => true,
