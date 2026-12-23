@@ -537,6 +537,11 @@
       "pure"
     ]
   },
+  "rattle_tensor": {
+    "0.1.1": [
+      "pure"
+    ]
+  },
   "rattle_time": {
     "0.1.0": [
       "pure"
