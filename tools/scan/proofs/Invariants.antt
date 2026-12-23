@@ -60,6 +60,12 @@ pax_value = record {
   records-measure = λ now. length now.data - now.at_;
 }
 
+abbrev pub plain_pax : given.plain_pax-given
+plain_pax = record {
+  records = λ now. now.at_ ≤ length now.data.now;
+  records-measure = λ now. length now.data - now.at_;
+}
+
 abbrev pub walk : given.walk-given
 walk = record {
   headers = λ now. now.pos ≤ length now.tar.now;

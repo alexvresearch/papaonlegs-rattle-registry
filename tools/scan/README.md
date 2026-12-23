@@ -15,8 +15,16 @@ python3 -I tools/scan/fetch_upstream.py . <dir>     # what --upstream reads
 It reads every archive in memory: `rattle_gzip` decompresses, `rattle_tar`
 lists the members, and a second header walk here reads what `rattle_tar` does
 not expose (mode bits, link targets, PAX `linkpath`, GNU `K` records). If the
-two readers disagree about any member, that is itself a finding. Nothing is
-extracted to disk.
+two readers disagree about the sequence of member names and data offsets,
+the scan reports `tar-reader-disagree`. For example, `rattle_tar` counts a
+GNU long link target record as an extra member. Nothing is extracted to disk.
+
+Other programs unpack the same archives, Bazel first of all, and they don't all
+read odd headers the same way. The walk checks the format rules in
+[SECURITY.md](../../SECURITY.md#one-plain-form-of-archive) and reports each
+violation as `tar-odd-header:<what>`. A bad checksum can stop the walk early
+with `tar-bad-header` alone. The duplicate check folds ASCII letters only.
+Names outside ASCII get a separate finding for manual review.
 
 ## What is proved
 
@@ -39,13 +47,16 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
   `.bazelrc`, AnTT and source matchers, the binary, blob, minified-line, size,
   mode and text-trick checks, the header walk and the claim checks. Their
   totality is proved; that they find what they should is tested:
-  * by the fixture corpus in `testdata/` — fourteen cases, at least one per
+  * by the fixture corpus in `testdata/` — at least one case per
     finding id in `tools/ci/checks.json` (a genrule that curls, a repository rule that downloads and executes,
     `--action_env`/`--remote_cache`/foreign `--registry`, a Trojan Source
-    branch, a zero-width identifier, a Cyrillic homoglyph, a symlink and a hard
-    link escaping the prefix, `..` and absolute paths, setuid, a device node, an
+    branch, a zero-width identifier, a Cyrillic homoglyph, a build file, a
+    source file and a proof with one odd byte in a comment, two that start like
+    a binary, the same files under names in another case, under a name outside
+    ASCII and behind links, names that would end a line of the report, a
+    dependency behind a string, a symlink and a hard link escaping the prefix, `..` and absolute paths, setuid, a device node, an
     executable non-script, content after the end of the archive, a corrupt
-    header, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
+    header, about a hundred archives with one odd header each, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
     line, a new `net` capability in a patch version, `fs`/`os`/`net`/`env`
     imports hidden in nested `use std::{...}` groups (behind a raw identifier
     or a macro's `$a`, too, and pure ones that must not count), a group whose
@@ -56,12 +67,17 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     missing a file of its tag, an empty one, the two tar readers disagreeing,
     every remaining build, flag, capability and claim rule, a missing and a
     non-gzip artifact, and a clean and an allowlisted module that must pass). `run_fixtures.py` checks
-    each expected finding is reported, some near-misses are not (a link inside
-    the prefix; `axiom` in a comment), and the clean cases pass;
+    each expected finding is reported, some near-misses are not (`axiom` in a
+    comment; `tar-link-escape` for a link that stays inside the prefix, which is
+    only a `tar-link`), and the clean cases pass;
   * differentially against `tools/ci/scan.py`, the copy CI runs: on every
     registry artifact (with provenance) and every fixture case, the two print
     byte-identical output (`tools/ci/differential.py`, which also covers
-    `tools/check/testdata`).
+    `tools/check/testdata`);
+  * by `testdata/fuzz_tar.py`, for the plain form: it changes archives at random
+    and unpacks each one that the scan accepts with GNU tar, Python's tarfile,
+    busybox, bsdtar and Bazel. All of them have to find the files that the scan
+    read. Not run in CI; run it after a change to the walk.
 * **The shell** (`tools/validate/src/scan.rt`) is not total and has no
   contracts beyond memory safety: it reads files, orders jobs, and prints.
 * **`seg_kind`**, which classifies one path segment as nothing, up or down, is
@@ -80,3 +96,5 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
   clones (CI caches them between runs).
 * `testdata/make_fixtures.py`, `testdata/run_fixtures.py` — the malicious corpus
   (generated, so no binaries are committed) and its checker.
+* `testdata/fuzz_tar.py` — looks for an archive that the scan accepts and that
+  another program unpacks differently.

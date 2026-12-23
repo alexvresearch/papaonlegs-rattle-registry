@@ -1840,6 +1840,25 @@
       "mirror_pin": "c983ab50133e7afd34761c18469929d1b9310820 (upstream main: the merge of jpg/roarproof#7, which declares roarproof 0.1.0; no upstream tag or release yet, and the author asked for a commit on main to be listed)",
       "author_approval": "https://github.com/jpg/roarproof/issues/5#issuecomment-7968603737",
       "caveats": "Research software by its author's own account: Rattle is a research preview for x86-64 Linux, and the README says not to use it in production. The library @roarproof//:roarproof is plain Rattle and does no IO, but its crate root declares no proof mark (neither #![total] nor #![never_panics]): its contracts prove what each function returns, and by the README only new, len, is_empty and contains are also proved to finish. unsafe in the library: src/serial.rt's block writers use unchecked SIMD slice loads and stores inside functions with contracts, and src/kernels.rt has an AVX-512 asm fn (and_count_v4) that runs only in the manual roarproof.avx512 target; //:roarproof runs its Rattle reference instead. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 (both at Rattle's own versions) and keeps a local_path_override for rattle that Bazel ignores in a dependency; rules_rust, rules_go, gazelle, their toolchains, CRoaring and the benchmark data sets are dev dependencies, which a consumer never resolves or fetches. Build @roarproof//:roarproof rather than @roarproof//...: from a consumer the benchmark packages under experiments/bench fail to load, because their dev-only rules are not visible to a dependency. The archive also carries upstream's benchmark and profiling programs under experiments/ (Rust-dialect Rattle binaries and a rules_rust harness that read files and argv, C and Go harnesses), roaring-rs 0.12.0 vendored under experiments/roaring-rs with its own MIT and Apache-2.0 licence files, example programs that print to stdout, and infra/ scripts for the author's AWS dev box; none is part of the library target."
+    },
+    "rattle_linalg": {
+      "description": "The first proved kernel of a planned linear-algebra library: an exact 2 by 2 u8 matrix-vector product widened to u32 (widening_mul, dot, matvec), each proved to return the exact integer result against an AnTT specification.",
+      "tags": [
+        "math",
+        "linear-algebra"
+      ],
+      "licence": "MIT",
+      "repo": "0xR3da/rattle-linalg",
+      "tests": "6 #[test] functions; contracts proved on every build",
+      "deps": [
+        "core"
+      ],
+      "mirror": true,
+      "mirror_pin": "c109fdf972a0ebe0772e8427069ee416849c08c1 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "A standalone repack of upstream's native/ folder, which holds the module's MODULE.bazel. MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it; upstream's repository-root LICENSE (MIT) is added, byte-for-byte, since native/ has none; and MIRROR.patch is added. Every other file is upstream's native/, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). This archive is upstream's native/ folder only, plus the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. Early-stage by its author's own account: the library @rattle_linalg//dense:dense has three functions for one fixed size (2 by 2, u8), each #[total]; the crate declares no crate-level mark, and there is no floating-point code. Plain Rattle, depends only on Rattle's core, no IO. native/check.sh is upstream's developer script, which the Bazel build never runs."
     }
   }
 }

@@ -40,6 +40,7 @@ def _load(name):
 
 
 compat = _load("compat")
+scan = _load("scan")
 
 
 # ---------------------------------------------------------------------------
@@ -351,12 +352,18 @@ class Report:
         self.out += s.encode() if isinstance(s, str) else s
 
     def ok(self, where, detail):
-        self.say("  ok   %s: %s\n" % (where, detail))
+        self.say("  ok   %s: %s\n" % (shown(where), detail))
         self.checked += 1
 
     def fail(self, where, detail):
-        self.say("  FAIL %s: %s\n" % (where, detail))
+        self.say("  FAIL %s: %s\n" % (shown(where), detail))
         self.problems += 1
+
+
+def shown(s):
+    """A name or value from the registry's files as main.rt's `text` prints
+    it: on one line, so that it can't look like another line of the report."""
+    return scan.as_text(s.encode() if isinstance(s, str) else s)
 
 
 def read(path):
@@ -418,15 +425,15 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
     if name is None:
         return report.fail(label, "MODULE.bazel declares no name")
     if name != module.encode():
-        report.say(b'  FAIL ' + label.encode() + b': MODULE.bazel declares name "' + name
-                   + b'", expected "' + module.encode() + b'"\n')
+        report.say('  FAIL ' + shown(label) + ': MODULE.bazel declares name "' + shown(name)
+                   + '", expected "' + shown(module) + '"\n')
         report.problems += 1
         return
     if ver is None:
         return report.fail(label, "MODULE.bazel declares no version")
     if ver != version.encode():
-        report.say(b'  FAIL ' + label.encode() + b': MODULE.bazel declares version "' + ver
-                   + b'", expected "' + version.encode() + b'"\n')
+        report.say('  FAIL ' + shown(label) + ': MODULE.bazel declares version "' + shown(ver)
+                   + '", expected "' + shown(version) + '"\n')
         report.problems += 1
         return
 
@@ -445,11 +452,11 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
         return report.fail(label, "artifact is not in the cache, so its integrity could not be checked")
     v = verify_artifact(archive, source, module_bytes)
     if v == GOOD:
-        report.say("  ok   %s: integrity matches, and the archive's MODULE.bazel is the recorded one\n" % label)
+        report.say("  ok   %s: integrity matches, and the archive's MODULE.bazel is the recorded one\n" % shown(label))
         report.checked += 1
     elif v == INTEGRITY_MISMATCH:
-        report.say(b"  FAIL " + label.encode() + b": integrity mismatch\n           recorded " + source[0]
-                   + b"\n           actual   " + integrity_of(archive) + b"\n")
+        report.say("  FAIL " + shown(label) + ": integrity mismatch\n           recorded " + shown(source[0])
+                   + "\n           actual   " + shown(integrity_of(archive)) + "\n")
         report.problems += 1
     elif v == NOT_GZIP:
         report.fail(label, "the artifact is not a gzip member")
@@ -512,7 +519,6 @@ def main(argv):
     allowlist_path = allowlist or root + "/security/allowlist.json"
     catalog_path = catalog or root + "/site/catalog.json"
     known = subdirs(root + "/modules")
-    scan = _load("scan")
 
     if fixtures:
         out, failures, _ = scan.run(fixtures, known, catalog_path, allowlist_path, upstream, True)
@@ -559,12 +565,12 @@ def main(argv):
                 report.fail(module, "metadata.json is not valid JSON, or has no versions array")
                 versions = []
             else:
-                report.say("  ok   %s: metadata lists %d version(s)\n" % (module, len(versions)))
+                report.say("  ok   %s: metadata lists %d version(s)\n" % (shown(module), len(versions)))
                 report.checked += 1
         on_disk = subdirs(modules_dir + "/" + module)
         for v in versions:
             if v not in [d.encode() for d in on_disk]:
-                report.say(b"  FAIL " + module.encode() + b"@" + v + b": listed in metadata.json but has no directory\n")
+                report.say("  FAIL " + shown(module) + "@" + shown(v) + ": listed in metadata.json but has no directory\n")
                 report.problems += 1
         disagree, wrong_form, unknown, unmirrored, covered, repo = mirror_pin_shape(catalog, module, versions)
         if disagree:
@@ -583,8 +589,8 @@ def main(argv):
         if wrong_form:
             report.fail(module, "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version")
         for k in unknown:
-            report.say(b"  FAIL " + module.encode() + b"@" + k +
-                       b": mirror_patch in site/catalog.json names a version metadata.json does not list\n")
+            report.say("  FAIL " + shown(module) + "@" + shown(k) +
+                       ": mirror_patch in site/catalog.json names a version metadata.json does not list\n")
             report.problems += 1
         bad_link, wrong_owner = author_approval_shape(catalog, module)
         if bad_link:
