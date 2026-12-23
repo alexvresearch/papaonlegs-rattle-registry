@@ -1,0 +1,6 @@
+module(
+    name = "rattle_rng",
+    version = "0.1.0-preview.4",
+)
+
+bazel_dep(name = "rattle")

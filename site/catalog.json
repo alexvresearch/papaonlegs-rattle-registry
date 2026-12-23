@@ -1126,6 +1126,20 @@
       },
       "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_ringbuf//:ringbuf. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. That the buffer never reallocates and that operations are O(1) follow from the code, not from a contract."
     },
+    "rattle_rng": {
+      "description": "Random numbers that can be replayed, for simulation: SplitMix32 and SplitMix64, with the same sequences as Java's SplittableRandom. Every word has a position, so you can jump to any draw, fill a batch, or divide a range between workers and get the same words whatever their number. A second version of the 32-bit stream uses only 32-bit arithmetic. Not for cryptography.",
+      "tags": [
+        "random",
+        "algorithms"
+      ],
+      "licence": "MIT",
+      "repo": "ngomes82/rattle-rng",
+      "tests": "no rattle_test; the //:replay example checks itself, with 1 to 16 threads, and must print tests/vectors.csv (78 rows). Upstream's scripts/check.py also runs 11 #[test] functions (tests/native.rs) and comparisons with OpenJDK and C++, outside Bazel",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Not for cryptography: its output can be predicted. Two 64-bit words in a row are enough to work out the rest of a stream, so never use it for keys, tokens, passwords or anything else that nobody may guess. It is a preview, and its 32-bit sequence already changed once, between previews 1 and 2. Rng32::new(seed), Rng64::new(seed) and the free functions (noise32, fill32 and so on) give the fixed-increment root stream. That is not the sequence of SplitMix::new(seed), which upstream's README recommends for new simulations: its own statistics found too many repeated bit patterns in the 32-bit root stream with seed 0. No crate-level proof mark. Proved on every build, with no axioms: in src/lib.rt the counter, both mixers, noise32, noise64, skipping and the whole-number half of the float conversions (numerator24, numerator53) are #[total], and their contracts say exactly what they compute, by the formulas in specs/Lib.antt. Tested, not proved: src/stream.rs, src/samples.rs and src/portable32.rs are Rust dialect with no contracts (SplitMix, Rng32, Rng64, the batch fills, partition, the conversions to f32 and f64 and the version with 32-bit arithmetic). Rattle proves that they have no undefined behaviour and do no IO, but not what they return or that they never panic. The further proofs in math/ (replay from any position, full cycles, partition coverage, the 32-bit arithmetic) are about the formulas, not about that code, and a Bazel build doesn't check them; upstream's scripts/check_math.py does. Not part of @rattle_rng//:rattle_rng: replay/, a Rust-dialect example that starts threads and prints, and tests/stats/, adapters for external statistics programs. Built and proved against Rattle 3237c1496, the commit upstream names; other Rattle commits are untested. Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout, although the README in this release says that isn't needed."
+    },
     "ironwire": {
       "description": "Proven building blocks for an HTTP/1.1 backend: request-line, header and body parsing (chunked included) that refuses ambiguous framing, a router with parameter and query checks, response writers, keep-alive and connection lifecycle, static-path safety, a JSON validator, access logs and configuration. Thirteen crates; @ironwire//crates/ironwire is the handler API.",
       "tags": [
