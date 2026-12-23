@@ -249,7 +249,9 @@ def main(out):
     f["\udcff/BUILD.bazel"] = GENRULE
     cases.append({"name": "invalid path bytes preserve the module name",
                   "fixtures": [write("fx_\u00e9", "1.0.0\n", tar_bytes("fx_\u00e9-1.0.0\n", f, fmt=tarfile.USTAR_FORMAT))],
-                  "expect": ["fx_\u00e9@1.0.0%0A build-genrule:%FF/BUILD.bazel"],
+                  "expect": ["fx_\u00e9@1.0.0%0A build-genrule:%FF/BUILD.bazel",
+                             "tar-name-non-ascii:fx_\u00e9-1.0.0%0A/"],
+                  "absent": ["tar-name-non-ascii:BUILD.bazel"],
                   "lines": ["scan fx_\u00e9@1.0.0%0A: caps=pure unconfined=0 partial=0"], "ci": True})
 
     # 2j. A string that holds the start of a bazel_dep call, whose "name" then
