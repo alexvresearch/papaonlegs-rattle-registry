@@ -248,7 +248,8 @@ def plain_bytes(text):
     """UTF-8 without control characters or a backslash, and not empty. A name
     in a PAX record is UTF-8 to some readers and plain bytes to others, a NUL
     ends it for some, and a backslash is a `/` on Windows."""
-    return bool(text) and is_text(text) and not any(c < 32 or c in (92, 127) for c in text)
+    return bool(text) and is_text(text) and not any(
+        ord(c) < 32 or ord(c) == 92 or 127 <= ord(c) <= 159 for c in text.decode("utf-8"))
 
 
 def plain_path(path):
@@ -374,7 +375,7 @@ def walk(tar):
                 problems.append("tar-trailing")
             # Two blocks of zeros or more. With one or none the archive may have
             # lost its end, and not every reader says so.
-            if len(rest) < 1024 or len(rest) % 512:
+            if rest[512:1024] != b"\0" * 512 or len(rest) % 512:
                 problems.append("tar-odd-header:end")
             if records:
                 problems.append("tar-odd-header:names")

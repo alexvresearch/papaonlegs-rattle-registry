@@ -484,6 +484,7 @@ def main(out):
         ("two-slashes", plain() + member(p + "/src//lib.rt", "use std::net::TcpStream;\n") + END),
         ("up", plain() + member(p + "/docs/../src/lib.rt", "use std::net::TcpStream;\n") + END),
         ("backslash", plain() + member(p + "/sub\\BUILD.bazel", GENRULE) + END),
+        ("c1-control", plain() + member(p + "/notes\u0085.txt", "Hello.\n") + END),
         ("control-character", plain() + member(p + "/notes\x07.txt", "Hello.\n") + END),
         ("delete-character", plain() + member(p + "/notes\x7f.txt", "Hello.\n") + END),
         ("not-utf-8", plain() + member(p + "/notes\udcff.txt", "Hello.\n") + END),
@@ -515,6 +516,7 @@ def main(out):
         ("link-comes-later", plain() + member(p + "/docs/lib.rt", "Hello.\n") + member(p + "/docs", kind="2", link="src") + END))
     odd("end",
         ("none", plain()),
+        ("nonzero-second-block", plain() + b"\0" * 512 + b"x" + b"\0" * 511),
         ("one-block", plain() + b"\0" * 512),
         ("part-of-a-block", plain() + END + b"\0" * 100),
         ("zeros-cut-short", plain() + b"\0" * 100))

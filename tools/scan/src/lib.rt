@@ -499,10 +499,13 @@ fn plain_fields(h: &[u8], form: u8) -> bool {
 /// for some, and a backslash is a `/` on Windows.
 fn plain_bytes(text: &[u8]) -> bool {
     let mut ok: bool = text.len() > 0;
+    let mut prev: u8 = 0;
     for &c in text.iter() {
-        if c < 32 || c == 92 || c == 127 {
+        // A C1 control is encoded as C2 80 through C2 9F in UTF-8.
+        if c < 32 || c == 92 || c == 127 || (prev == 194 && c >= 128 && c <= 159) {
             ok = false;
         }
+        prev = c;
     }
     ok && is_text(text)
 }
@@ -699,7 +702,8 @@ pub fn walk(tar: &[u8]) -> Walk {
                 }
                 // Two blocks of zeros or more. With one or none the archive may
                 // have lost its end, and not every reader says so.
-                cut = tar.len() - pos < 1024 || tar.len() % 512 != 0;
+                cut = tar.len() - pos < 1024 || tar.len() % 512 != 0
+                    || !all_zero(sub(tar, pos + 512, pos.saturating_add(1024)));
                 pos = tar.len();
             } else if !checksum_ok(h) {
                 insert(&mut problems, "tar-bad-header".as_bytes());
