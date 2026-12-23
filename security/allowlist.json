@@ -1740,6 +1740,18 @@
       "reason": "std::io only, in vow/src/text.rt: serve reads histories line by line from standard input, writes effects to standard output and a 'line N can't be read' message to standard error. No fs, net, process or env. The pure core (vow/src/lib.rt) does no IO. Disclosed in catalog caveats."
     },
     {
+      "module": "vow",
+      "version": "0.2.0",
+      "finding": "cap-dialect",
+      "reason": "Every .rt file is byte-identical to 0.1.1 (checked file by file; 0.2.0 changes only MODULE.bazel's version and the Python, docs and workflows). vow/src/text.rt is #![dialect(Rust)]: the stdin/stdout text host (serve, answer, unread) that turns lines into commands and effects into lines. The host.rt of template/ and of the nine examples/*/ programs are the same kind of Rust-dialect host for one process each. The core in vow/src/lib.rt (Process, run, recover) is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "Unchanged from 0.1.1 (vow/src/text.rt is byte-identical). std::io only, in vow/src/text.rt: serve reads histories line by line from standard input, writes effects to standard output and a 'line N can't be read' message to standard error. No fs, net, process or env in any .rt file. The pure core (vow/src/lib.rt) does no IO. Disclosed in catalog caveats."
+    },
+    {
       "module": "rattle_bloom",
       "version": "0.0.0-20261220",
       "finding": "provenance-differs:MODULE.bazel",
@@ -2163,7 +2175,37 @@
       "module": "discord_rt",
       "version": "0.1.0",
       "finding": "cap-io",
-      "reason": "src/all/collection.rt: random_indices, random, random_n, random_key and random_keys (lines 413-476) and one test are #[unconfined] because they seed from std's RandomState (OS entropy); doc comment line 412 says so. No std::io, fs or net anywhere. Disclosed in catalog caveats."
+      "reason": "src/all/collection.rt: random_indices, random, random_n, random_key and random_keys (lines 413-476) and one test are #[unconfined] because they seed from std's RandomState (OS entropy); doc comment line 412 says so. The only std::io import is in the #[cfg(test)] module of src/all/rest.rt (line 1037), whose loopback mock servers read and write TcpStreams. No std::fs anywhere. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "src/all/rest.rt: RestClient is a blocking HTTPS REST client for the Discord API, and that is its purpose. The requests themselves go through libcurl in ffi/rest_curl.c (curl_easy_perform; HTTPS only, TLS peer and host verification on, no redirects, bounded body and headers, plain http only for 127.0.0.1/localhost/[::1] base URLs, which only the private for_test constructors allow). The std::net import that this finding keys on is the #[cfg(test)] module (lines 1029-1762), whose tests bind TcpListener on 127.0.0.1:0 as mock servers. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "src/all/rest.rt only: the unsafe extern \"C\" block (lines 59-80) declaring ffi/rest_curl.c's discord_rest_perform and discord_rest_result_* accessors, the unsafe calls to them in perform_once (lines 634-688), and from_raw_parts over the body and header bytes the C result owns until discord_rest_result_free (copy_ffi_string, line 712, copied into a String before the free). No other unsafe in the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:src/all/rest.rt",
+      "reason": "Lines 59-80: unsafe extern \"C\" block for the libcurl shim ffi/rest_curl.c (discord_rest_perform, which builds the request and runs curl_easy_perform, and the discord_rest_result_* getters and free). The crate is proved = False, so nothing is proved about these calls or anything else in it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "proved = False on rattle_library //:discord, the library itself, and on rattle_test //:discord_test. Upstream added it with the libcurl transport in 2be06c9, because the crate now calls foreign code. A build of @discord_rt//:discord type-checks and compiles but proves nothing, including the memory-safety proofs a48bad1 had. Disclosed in catalog caveats, which no longer say it is proved memory safe."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:BUILD.bazel",
+      "reason": "cc_deps = [\":rest_curl\"] on //:discord and //:discord_test: a rules_cc cc_library compiling ffi/rest_curl.c (-std=c11 -Wall -Wextra) and linking the system libcurl with linkopts -lcurl. Read: 607 lines of C that call only libcurl (curl_easy_*, curl_slist_*) and libc malloc/calloc/realloc/free/memcpy/memcmp/memset/strlen; no system, exec, getenv, file or socket calls of its own. It is compiled when a program links the crate, not when the library is built. It needs libcurl 7.85+ development headers on the build machine. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_toposort",
@@ -3384,6 +3426,102 @@
       "reason": "Chinese tutorial on contracts: the only mixed word is n（λ, Latin n with a full-width parenthesis and the Greek λ of a lambda in running text. Not a homoglyph. Documentation only."
     },
     {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "build-local-path:tests/consumer/MODULE.bazel",
+      "reason": "tests/consumer is a separate sample application that checks the library can be imported; its local_path_override points at the checkout next to it. The module's own MODULE.bazel has no override."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "The whole public library is Rust dialect: every file under src/ is #![dialect(Rust)], as the catalogue caveats say."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-env",
+      "reason": "Only benchmarks/*.rt read std::env::args, to choose a workload. Nothing under src/ reads arguments or the environment."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-fs",
+      "reason": "src/scan/files.rt opens the CSV, JSON Lines, Arrow or Parquet path the caller passes to a *_path scan, for reading. The other file access is in benchmarks/, examples/ and tests/, on their own data files."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "The CSV, JSON Lines, Arrow IPC and Parquet codecs read and write through Read, Seek and Write values the caller supplies; that is their purpose."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The public library (src/) and the proved gather sub-crate are Rust dialect, as the catalogue caveats say. The proved layout sub-crate is plain Rattle."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only benchmarks/query.rt and benchmarks/search.rt read std::env::args, to choose a workload. The library does not read arguments or the environment."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "The public target //:parallel is not proved: scheduling, callbacks and sorting are tested against sequential references. //layout and //gather are separate targets whose proofs are checked. The catalogue caveats say so."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The public library (src/) is Rust dialect, as the catalogue caveats say. The proved holdout sub-crate it calls is #![total] plain Rattle."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only the benchmark programs in benchmarks/ read std::env::args, to choose a workload. The library does not read arguments or the environment."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Only sample programs touch files: integrations/train.rt reads integrations/parts.csv, then saves and reloads a model file, and examples/forest.rt saves and reloads one. Nothing under src/ or holdout/ opens files."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "The public target //:learning is not proved: the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "Same library as 0.1.0 (only the benchmarks moved to benches/): the public library (src/) and the proved gather sub-crate are Rust dialect, as the catalogue caveats say. The proved layout sub-crate is plain Rattle."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.1",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "Same BUILD.bazel as 0.1.0: the public target //:parallel is not proved; scheduling, callbacks and sorting are tested against sequential references. //layout and //gather are separate targets whose proofs are checked. The catalogue caveats say so; 0.2.0 drops proved = False."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "Same library as 0.1.0 (only benchmarks and the integration example moved, to benches/ and examples/integrations/): the public library (src/) is Rust dialect, as the catalogue caveats say. The proved holdout sub-crate it calls is #![total] plain Rattle."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.1",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "Same BUILD.bazel as 0.1.0: the public target //:learning is not proved; the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so; 0.2.0 drops proved = False."
+    },
+    {
       "module": "fang",
       "version": "0.1.0",
       "finding": "cap-dialect",
@@ -3732,100 +3870,22 @@
       "reason": "Line 332: #[total] pub(crate) asm fn and_count_v4, AVX-512 machine code (vpandq/vpopcntq over two 1,024-word slices) written with RattleAssembly mnemonics and carrying requires/ensures contracts. It runs only in a build for processor x86-64-v4+vbmi2+vnni+vpopcntdq (the manual target //:roarproof.avx512); in //:roarproof its Rattle reference body, and_count, runs instead. No foreign call. Disclosed in catalog caveats."
     },
     {
-      "module": "rattle_dataframe",
-      "version": "0.1.1",
-      "finding": "build-local-path:tests/consumer/MODULE.bazel",
-      "reason": "tests/consumer is a separate sample application that checks the library can be imported; its local_path_override points at the checkout next to it. The module's own MODULE.bazel has no override."
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream c109fdf and matches MIRROR.patch exactly."
     },
     {
-      "module": "rattle_dataframe",
-      "version": "0.1.1",
-      "finding": "cap-dialect",
-      "reason": "The whole public library is Rust dialect: every file under src/ is #![dialect(Rust)], as the catalogue caveats say."
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff (MODULE.bazel's version, and LICENSE added) with a header naming the upstream commit, the folder native/ and the registry-assigned version."
     },
     {
-      "module": "rattle_dataframe",
-      "version": "0.1.1",
-      "finding": "cap-env",
-      "reason": "Only benchmarks/*.rt read std::env::args, to choose a workload. Nothing under src/ reads arguments or the environment."
-    },
-    {
-      "module": "rattle_dataframe",
-      "version": "0.1.1",
-      "finding": "cap-fs",
-      "reason": "src/scan/files.rt opens the CSV, JSON Lines, Arrow or Parquet path the caller passes to a *_path scan, for reading. The other file access is in benchmarks/, examples/ and tests/, on their own data files."
-    },
-    {
-      "module": "rattle_dataframe",
-      "version": "0.1.1",
-      "finding": "cap-io",
-      "reason": "The CSV, JSON Lines, Arrow IPC and Parquet codecs read and write through Read, Seek and Write values the caller supplies; that is their purpose."
-    },
-    {
-      "module": "rattle_parallel",
-      "version": "0.1.0",
-      "finding": "cap-dialect",
-      "reason": "The public library (src/) and the proved gather sub-crate are Rust dialect, as the catalogue caveats say. The proved layout sub-crate is plain Rattle."
-    },
-    {
-      "module": "rattle_parallel",
-      "version": "0.1.0",
-      "finding": "cap-env",
-      "reason": "Only benchmarks/query.rt and benchmarks/search.rt read std::env::args, to choose a workload. The library does not read arguments or the environment."
-    },
-    {
-      "module": "rattle_parallel",
-      "version": "0.1.0",
-      "finding": "hatch-proved-false:BUILD.bazel",
-      "reason": "The public target //:parallel is not proved: scheduling, callbacks and sorting are tested against sequential references. //layout and //gather are separate targets whose proofs are checked. The catalogue caveats say so."
-    },
-    {
-      "module": "rattle_machine_learning",
-      "version": "0.1.0",
-      "finding": "cap-dialect",
-      "reason": "The public library (src/) is Rust dialect, as the catalogue caveats say. The proved holdout sub-crate it calls is #![total] plain Rattle."
-    },
-    {
-      "module": "rattle_machine_learning",
-      "version": "0.1.0",
-      "finding": "cap-env",
-      "reason": "Only the benchmark programs in benchmarks/ read std::env::args, to choose a workload. The library does not read arguments or the environment."
-    },
-    {
-      "module": "rattle_machine_learning",
-      "version": "0.1.0",
-      "finding": "cap-fs",
-      "reason": "Only sample programs touch files: integrations/train.rt reads integrations/parts.csv, then saves and reloads a model file, and examples/forest.rt saves and reloads one. Nothing under src/ or holdout/ opens files."
-    },
-    {
-      "module": "rattle_machine_learning",
-      "version": "0.1.0",
-      "finding": "hatch-proved-false:BUILD.bazel",
-      "reason": "The public target //:learning is not proved: the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so."
-    },
-    {
-      "module": "rattle_parallel",
-      "version": "0.1.1",
-      "finding": "cap-dialect",
-      "reason": "Same library as 0.1.0 (only the benchmarks moved to benches/): the public library (src/) and the proved gather sub-crate are Rust dialect, as the catalogue caveats say. The proved layout sub-crate is plain Rattle."
-    },
-    {
-      "module": "rattle_parallel",
-      "version": "0.1.1",
-      "finding": "hatch-proved-false:BUILD.bazel",
-      "reason": "Same BUILD.bazel as 0.1.0: the public target //:parallel is not proved; scheduling, callbacks and sorting are tested against sequential references. //layout and //gather are separate targets whose proofs are checked. The catalogue caveats say so; 0.2.0 drops proved = False."
-    },
-    {
-      "module": "rattle_machine_learning",
-      "version": "0.1.1",
-      "finding": "cap-dialect",
-      "reason": "Same library as 0.1.0 (only benchmarks and the integration example moved, to benches/ and examples/integrations/): the public library (src/) is Rust dialect, as the catalogue caveats say. The proved holdout sub-crate it calls is #![total] plain Rattle."
-    },
-    {
-      "module": "rattle_machine_learning",
-      "version": "0.1.1",
-      "finding": "hatch-proved-false:BUILD.bazel",
-      "reason": "Same BUILD.bazel as 0.1.0: the public target //:learning is not proved; the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so; 0.2.0 drops proved = False."
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:LICENSE",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's repository-root MIT LICENSE, checked byte-for-byte identical to LICENSE at c109fdf; native/, the folder this archive repacks, has none."
     }
   ]
 }

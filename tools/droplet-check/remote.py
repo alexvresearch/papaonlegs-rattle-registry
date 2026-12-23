@@ -59,8 +59,8 @@ import urllib.request
 
 BASE = os.environ.get("DROPLET_CHECK_BASE", "/root/registry-check")
 OUTPUT_BASES = os.environ.get("DROPLET_CHECK_OUTPUT_BASES", "/root/.cache/bazel")
-DISK_CACHE = "/root/.cache/bazel-disk"
-TOOLCHAIN = "/root/rattle-src/rattle"
+DISK_CACHE = os.environ.get("DROPLET_CHECK_DISK_CACHE", "/root/.cache/bazel-disk")
+TOOLCHAIN = os.environ.get("DROPLET_CHECK_TOOLCHAIN", "/root/rattle-src/rattle")
 JOBS = "4"
 UA = "rattle-registry-droplet-check/1"
 MAX_ARTIFACT = 64 << 20

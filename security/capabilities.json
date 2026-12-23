@@ -91,6 +91,8 @@
   "discord_rt": {
     "0.1.0": [
       "dialect",
+      "unsafe",
+      "net",
       "io"
     ]
   },
@@ -365,6 +367,11 @@
     "0.2.1": [
       "fs",
       "io"
+    ]
+  },
+  "rattle_linalg": {
+    "0.0.0-20261222": [
+      "pure"
     ]
   },
   "rattle_lz4": {
@@ -666,6 +673,10 @@
   },
   "vow": {
     "0.1.1": [
+      "dialect",
+      "io"
+    ],
+    "0.2.0": [
       "dialect",
       "io"
     ]

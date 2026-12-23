@@ -14,11 +14,12 @@
     "MIRROR.patch); the page calls such a version a modified repack. A version with",
     "no entry, or a blank one, is unmodified, and the scan checks that: no",
     "MIRROR.patch in its archive, and no difference from the pin.",
-    "'mirror_approval' is, for a mirror whose upstream author explicitly agreed",
-    "to the listing, the link to the GitHub comment where they said so",
-    "(https://github.com/<owner>/<repo>/(issues|pull)/<n>#issuecomment-<id>, in a",
-    "repository of the owner in 'repo'); the site shows it as 'author approved'.",
-    "It is not maintenance and not an upstream release (TRUST.md).",
+    "'author_approval' is, for a module whose upstream author explicitly agreed",
+    "to the listing (mirror or not), the link to the GitHub issue, pull request or",
+    "comment where they said so (https://github.com/<owner>/<repo>/(issues|pull)/<n>,",
+    "optionally #issuecomment-<id>, in a repository of the owner in 'repo'); the site",
+    "shows it as 'author approved'. It is not maintenance and, on a mirror, not an",
+    "upstream release (TRUST.md).",
     "",
     "'tags' say what kind of library it is, and are what the front page filters",
     "on. Lowercase letters, digits and hyphens, no spaces; two to four, broadest",
@@ -681,7 +682,7 @@
       ],
       "mirror": true,
       "mirror_pin": "545c350be5562384cc9f0aafa4405402994d2eb9 (tag v0.5.0; upstream main is about 99 commits ahead with code changes still declaring 0.5.0, so this mirror is the tag, not main)",
-      "mirror_approval": "https://github.com/jrusso1020/rattle-pack/issues/41#issuecomment-7963452553",
+      "author_approval": "https://github.com/jrusso1020/rattle-pack/issues/41#issuecomment-7963452553",
       "caveats": "Rust dialect: every library crate root is a .rs file (crates/*/src/lib.rs, adapters/postgres/src/lib.rs), so the crates are Rust dialect, where a function with no clause about IO is unconfined by default; each has a plain-Rattle verified.rt module with #[total] functions, and no crate declares a crate-level proof mark. pack_repo does network IO: TCP to PostgreSQL on 127.0.0.1 only, non-password authentication only. By the author's account a research preview: use disposable environments and synthetic data; the HTTP subset and the trust-only PostgreSQL client are unsuitable for production. There is no umbrella target: depend on @rattle_pack//crates/http:pack_http, //crates/model:pack_model, //crates/repo:pack_repo, //crates/check:pack_check, //crates/iotest:pack_iotest, //crates/frame:pack_frame or //adapters/postgres:pack_postgres. Upstream marks its releases as pre-releases. The archive also carries Cargo files, scripts and examples/ (a notes service and an issue tracker that listen on TCP)."
     },
     "ml_with_rattle": {
@@ -743,7 +744,7 @@
       ],
       "mirror": true,
       "mirror_pin": "cc2cacbe970b2fd7f23746f91650c5fc22661171 (master HEAD, the commit that declares module(name = \"jomodb\", version = \"0.1.0\"); upstream has no tags or releases)",
-      "mirror_approval": "https://github.com/ryogrid/JomoDB_rattle/issues/1#issuecomment-7959782250",
+      "author_approval": "https://github.com/ryogrid/JomoDB_rattle/issues/1#issuecomment-7959782250",
       "caveats": "Use the library target @jomodb//crates/jomodb (crate jomodb). Its crate root declares no crate-level proof mark, only #![targets(\"x86_64-linux\")], so it builds for x86-64 Linux only and is not #![total]: it locks, waits and does IO. What is proved, by the author's account and with every goal discharged in this registry's build with proofs on: no integer overflow or out-of-bounds index on any path the contracts cover, corrupt files included; every system call has one of a listed set of shapes, with proved bounds on what WAL writes and syncs cover; the page, meta and WAL codecs, CRC-32C, key order, log analysis and page invariants; and no dirty reads and pinned-key stability in the form the author calls Tier A. The author reports no axioms and no #[unconfined] function in the library or CLI. What is not proved: crash recovery, rollback, scan completeness and the whole-tree invariant are proved over an abstract model whose link to the code is informal; write ordering, WAL byte contents and the literal durability statement are not proved; the literal interleaving-level repeatable-read statement (Tier B) is still being built; the public commit/rollback phase ensures and the error-liveness table are tested, not proved. Phantoms are possible (scans lock only the keys they return). It does file IO: the library opens, reads, writes and fsyncs <dbfile> and <dbfile>.wal, writes <dbfile>.rebuild and renames it over the database, removes it, and fsyncs the parent directory; it spawns no threads, but a transaction abort reads the clock and parks the calling thread for backoff (std::time, std::thread::park_timeout). The files are not locked against other processes, and the WAL is never truncated. The only unsafe is unsafe impl Algebra for DbAlgebra in src/brand.rt, a proof-only resource algebra whose IsAlgebra law is proved in proofs/Algebra.antt; there is no unsafe block. The archive also carries crates/jomodb-cli, the proved REPL binary (arguments, stdin/stdout/stderr and the database files), the jomodb_test_helper binary in the same package, an unproved (proved = False) test driver that reads arguments, writes temporary files and prints, and shell scripts (build.sh, tests/*.sh) that the Bazel build never runs; none of them is part of the library target. Upstream's MODULE.bazel points rattle at an absolute path in the author's home with local_path_override, which Bazel ignores in a dependency. Built against Rattle 3237c14, the commit the author develops with. The proofs are large (proofs/Algebra.antt alone is 2.3 MB), so a first build with proofs on takes a while."
     },
     "rattle_amm": {
@@ -835,7 +836,8 @@
       "deps": [
         "std"
       ],
-      "caveats": "No crate-level proof mark: vow/src/lib.rt declares only #![targets(\"x86_64-linux\")], so it is x86-64 Linux only; the contracts of run, recover and Process::apply and the lemmas in vow/lemmas/Promises.antt are checked on every build, with no axioms. vow::text (vow/src/text.rt) is Rust dialect (#![dialect(Rust)]) and #[unconfined]: it is the host side, reading commands from standard input and writing effects to standard output and errors to standard error (IO), proved safe but only tested to be right, so host programs built on it do IO; template/src/host.rt is Rust dialect too. The Python parts (python/, the vow-check package, and tools/*.py) are not built by Bazel and are not part of @vow//vow. Built and proved against Rattle 3237c1496, the commit upstream's tools/setup.sh pins; other Rattle commits are untested. Use the library as @vow//vow; Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout, as vow's MODULE.bazel explains."
+      "author_approval": "https://github.com/NotFully/vow/issues/8#issuecomment-7958806851",
+      "caveats": "No crate-level proof mark: vow/src/lib.rt declares only #![targets(\"x86_64-linux\")], so it is x86-64 Linux only; the contracts of run, recover and Process::apply and the lemmas in vow/lemmas/Promises.antt are checked on every build, with no axioms. vow::text (vow/src/text.rt) is Rust dialect (#![dialect(Rust)]) and #[unconfined]: it is the host side, reading commands from standard input and writing effects to standard output and errors to standard error (IO), proved safe but only tested to be right, so host programs built on it do IO; template/src/host.rt and the nine example hosts (examples/*/src/host.rt) are Rust dialect too; none of them is part of @vow//vow. The Python parts (python/, the vow-check package, and tools/*.py) are not built by Bazel and are not part of @vow//vow. Built and proved against Rattle 3237c1496, the commit upstream's tools/setup.sh pins; other Rattle commits are untested. Use the library as @vow//vow; Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout, as vow's MODULE.bazel explains."
     },
     "rattle_bloom": {
       "description": "A Bloom filter over byte-slice keys with a configurable number of bits and hashes per key (FNV-1a with double hashing), proved to have no false negatives: once a key is inserted, contains returns true for it after any later inserts.",
@@ -1143,25 +1145,27 @@
       "mirror_patch": {
         "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
       },
+      "author_approval": "https://github.com/chtouroudev-ui/Ironwire/issues/103#issuecomment-7972279079",
       "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The pin is upstream's latest release tag, v0.12.0, which has no release asset and whose MODULE.bazel declares no version, so this registry did not take 0.12.0; upstream main has moved on since. A research project on a research preview by its author's account, not for production use. The library crates are @ironwire//crates/accesslog, body, config, connection, headers, ironwire, json, lifecycle, paths, request, request_line, response and router: plain Rattle, built with proofs on, with no IO; none declares a crate-level mark (each has #![targets(\"x86_64-linux\")] only), so it declares no proof mark, and their functions carry their own contracts. x86-64 Linux only. The archive also carries code that is not proved and not part of the library crates: server/, an experimental HTTP server binary (proved = False) that does network, file and other IO (TCP sockets, epoll through std::os::linux, static files, its config file, std::env, std::process::exit); ffi/, the crates as a C shared library (rattle_library ironwire_core, proved = False, with unsafe extern \"C\" exports and a cc_binary through rules_cc 0.2.18); ffi/native and bench/rattle, unproved drivers that read files; framework/, Rust (Cargo) crates that wrap that shared library with unsafe FFI and add a tokio web framework and a SeaORM/PostgreSQL data layer, with dependencies from crates.io; and bench/rust, deploy/ (Dockerfile, Caddy, compose) and scripts/ (shell and Python, some driving Docker). Bazel builds none of these for a consumer that depends on the library crates."
     },
     "discord_rt": {
-      "description": "Typed Discord API values after discord.js: snowflakes, an insertion-ordered Collection, intents and permission bitfields, colours, channel, message and component types, validated builders for buttons, select menus, action rows, text inputs, modals and embeds with JSON serialisation, and a REST v10 route catalogue. No HTTP client or Gateway yet.",
+      "description": "Typed Discord API values after discord.js: snowflakes, an insertion-ordered Collection, intents and permission bitfields, colours, channel, message and component types, validated builders for buttons, select menus, action rows, text inputs, modals and embeds with JSON serialisation, a REST v10 route catalogue, and a blocking REST client over libcurl with bot-token auth, rate-limit tracking and bounded retries. No Gateway or Discord client yet.",
       "tags": [
         "protocol",
+        "network",
         "json",
         "web"
       ],
       "licence": "MIT",
       "repo": "ry8h/discord.rt",
-      "tests": "80 #[test] functions (rattle_test //:discord_test)",
+      "tests": "100 #[test] functions (rattle_test //:discord_test, unproved), the REST client's against loopback mock servers",
       "deps": [
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "a48bad1f2f4dbd1fd7051336c69991837f35dcee (upstream main HEAD; upstream has no tags or releases, and MODULE.bazel declares 0.1.0)",
-      "mirror_approval": "https://github.com/ry8h/discord.rt/issues/1#issuecomment-7969625388",
-      "caveats": "Early development by its author's account: the API is not stable. Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. The library @discord_rt//:discord exports everything from src/all.rt, which is Rust dialect (#![dialect(Rust)]), so it is proved memory safe only and declares no proof mark. Collection's random, random_n, random_key and random_keys are #[unconfined]: they draw OS entropy through std's RandomState, the only IO in the library. It makes no network calls. Its MODULE.bazel keeps a local_path_override for rattle that Bazel ignores in a dependency."
+      "mirror_pin": "ff0651530284deb8a753243cfad08730ef5364d9 (tag v0.1.0; upstream publishes no release asset)",
+      "author_approval": "https://github.com/ry8h/discord.rt/issues/1#issuecomment-7969625388",
+      "caveats": "Early development by its author's account: the API is not stable, and 0.1.0 is far from discord.js parity. This mirror is upstream's tag v0.1.0. The library @discord_rt//:discord exports everything from src/all.rt, which is Rust dialect (#![dialect(Rust)]) and declares no proof mark. It is unproved: its BUILD.bazel sets proved = False on the library and its tests, so a build of @discord_rt//:discord type-checks and compiles but proves nothing, not even memory safety. It does network IO: RestClient (src/all/rest.rt) makes blocking HTTPS requests to https://discord.com/api/v10 through unsafe extern \"C\" calls into ffi/rest_curl.c, a C shim over the system libcurl (TLS verification on, no redirects, bounded responses), and sleeps the calling thread for rate-limit and retry waits. Its tests run loopback TCP mock servers. Any program that links the crate compiles that C file with cc_library and links -lcurl, so the build machine needs a C compiler and libcurl 7.85 or newer development headers (for example libcurl4-openssl-dev). @discord_rt//:discord itself builds without them, because the shim is compiled only when a program links it. Collection's random, random_n, random_key and random_keys are #[unconfined]: they draw OS entropy through std's RandomState. Its MODULE.bazel depends on rules_cc from the BCR and keeps a local_path_override for rattle, which Bazel ignores in a dependency."
     },
     "rattle_toposort": {
       "description": "Topological sort with cycle detection over vertices 0..n: returns an order proved to place every vertex once with every edge pointing forward, or a cycle proved to be in the graph, which shows that no order exists.",
@@ -1776,56 +1780,6 @@
       },
       "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version in MODULE.bazel (its tags v0.1.0a2, v0.1.0a3 and v0.2.0a1 are Python package pre-releases, and no release asset holds a MODULE.bazel), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux with AVX2 only. Library crates @rattlecv//rattlecv, //vision, //tracker, //sort:ranking, //metrics and //pipeline; none declares a crate-level mark (functions carry their own marks and contracts), and they do no IO. Its MODULE.bazel depends on rules_rust 0.74.0 and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"); rules_rust reads toolchain settings only from the root module, and see the pull request for the consumer check. Its .bazelrc sets @rules_rust//rust/toolchain/channel=nightly, which Bazel never reads for a dependency. The archive also carries cli/ and extra_cli/ (binaries that read stdin and write stdout, IO), python/ bindings, native/ (a C bridge and build script) and Chinese-language tutorials."
     },
-    "fang": {
-      "description": "An experimental HTTP/1 server framework: a bounded request parser that rejects ambiguous framing, exact and compiled method-and-path routing with captures and nested groups, ordered middleware, fixed-length and bounded chunked bodies, multipart and form input, JSON text helpers, CORS, a serial or worker-pool server with timeouts and cooperative stop, and opt-in WebSocket sessions.",
-      "tags": [
-        "network",
-        "http",
-        "web"
-      ],
-      "licence": "Apache-2.0",
-      "repo": "hvckfy/Rattle-Fang",
-      "tests": "rattle_test //:protocol_test runs the crate's 163 #[test] functions, some over loopback sockets; upstream's consumer programs in tests/consumer (a separate Bazel module) run in its hosted CI",
-      "deps": [
-        "std"
-      ],
-      "caveats": "Experimental: Fang's own README says it is not production-ready, its API is not stable, and Rattle itself is a research preview. No crate-level proof mark: src/lib.rt is #![dialect(Rust)], so the fang crate is Rust dialect, unconfined by default, and its HTTP behaviour is tested, not specified; only five small #![dialect(Rattle)] submodules (chunk_size, content_length, buffered_body, cors/allow_origin, protocol/chunk_data) are #[total] with ensures contracts proved on every build, using the lemmas in proofs/ and specs/, with no axioms. It is an HTTP server, so it does network IO: it binds, accepts, reads and writes TCP sockets on worker threads (App::run listens on 127.0.0.1:8080; run_on and Server::bind listen on the address you pass). x86-64 Linux only: src/readiness.rt and src/server.rt call std::os::linux directly (epoll, eventfd, poll, listen, non-blocking recvfrom and sendto) with x86-64 struct layouts, and readiness.rt has one unsafe block, OwnedFd::from_raw_fd on a descriptor that epoll_create1 or eventfd2 has just returned. The fs badge comes from std::os::fd descriptor handles, not file access: the library opens no files and reads no environment (the env badge is the benchmark binaries' std::env::args). Built and proved against Rattle 3237c1496, the commit upstream pins, with Bazel 9.3.1; other Rattle commits are untested. Use the library as @fang//:fang; Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout. Not part of @fang//:fang: benchmarks/ (Rust-dialect Fang and Keratine benchmark servers in their own Bazel modules, one with a git_override of benelog/keratine, a Cargo Axum server, Go clients and Python drivers), tests/consumer/ (a separate module using local_path_override), site/ (the docs website) and scripts/. The README in this release predates it and still says there is no registry package and v0.1.0 is unpublished."
-    },
-    "verified_wasm": {
-      "description": "WebAssembly subset runtime in Rattle: binary decoder, validator, fuel-metered interpreter and a single-pass x86-64 baseline JIT, with AnTT specs and contracts for a few of its parts. An early research project: by its author's count 4 of 180 planned components carry functional proofs.",
-      "tags": [
-        "parsing",
-        "wasm",
-        "jit"
-      ],
-      "licence": "Apache-2.0",
-      "repo": "MuncleUscles/verified-wasm",
-      "tests": "no Bazel tests; upstream runs W3C .wast assertions, a red-team suite and a Rust conformance harness through Cargo and Python scripts outside Bazel",
-      "deps": [
-        "std"
-      ],
-      "mirror": true,
-      "mirror_pin": "f1d8333f6fa3469e280d08f4243965f6002454be (upstream main HEAD on 2026-12-22; MODULE.bazel declares 0.1.0 and no upstream tag matches it: the only tags, rattle-sdk-v1 and ffi-latest, mark SDK and prebuilt-library releases that hold no MODULE.bazel)",
-      "caveats": "Research preview by its author's own account: 4 of the 180 planned components carry functional proofs and the rest are unproved seed code, so read the README before relying on it. The library @verified_wasm//crates/verified_wasm_core is plain Rattle, proved = True against AnTT specs (//spec, //bricks/sockets, //jit_proofs, //lemmas, joined by rattle_logic), but its crate root declares no proof mark: it is neither #![total] nor #![never_panics]. It does no IO. Upstream's LICENSE holds only the Apache-2.0 notice (copyright line and the standard boilerplate pointing to apache.org), not the full licence text; it is mirrored as is. No upstream tag matches 0.1.0, so this mirror is main at the pinned commit. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 from the BCR (rules_shell is not used by any BUILD file), so a consumer resolves both, and keeps a local_path_override for rattle that Bazel ignores in a dependency. The archive also carries crates/verified_wasm_ffi, an unproved (proved = False) C-ABI shared library with unsafe extern C calls into crates/verified_wasm_ffi/wx_runner.c, a C runtime that maps JIT code with mmap/mprotect and installs a SIGSEGV handler; crates/verified_wasm_verdict, a self-check binary with an #[unconfined] main; and a Rust-dialect harness (Rust files under verified-wasm/ and verifier/diff_oracle/, built only by Cargo, outside Bazel) whose build.rs downloads upstream's prebuilt libverified_wasm.so with curl and whose benchmark binary overrides getrandom, plus Python verifier scripts, site files and small .wasm test inputs."
-    },
-    "roarproof": {
-      "description": "Roaring bitmaps (sets of u32) with array, bitset and run containers, set operations with SIMD kernels, a checked zero-copy View, and the portable file format. AnTT proofs that every set operation returns exactly what it does on a mathematical set, that containers keep their invariants, that files read back as written and are accepted exactly when the format's specification says so, and that encode_sorted writes the smallest file.",
-      "tags": [
-        "data-structures",
-        "bitmap",
-        "simd",
-        "serialisation"
-      ],
-      "licence": "Apache-2.0",
-      "repo": "jpg/roarproof",
-      "tests": "no Bazel tests of its own beyond the crate's proofs; upstream's benchmarks cross-read 30,000 random operation sequences against CRoaring, roaring-rs and Roaring for Go, feed damaged files to each reader, and read the format's official test files",
-      "deps": [
-        "std"
-      ],
-      "mirror": true,
-      "mirror_pin": "c983ab50133e7afd34761c18469929d1b9310820 (upstream main: the merge of jpg/roarproof#7, which declares roarproof 0.1.0; no upstream tag or release yet, and the author asked for a commit on main to be listed)",
-      "caveats": "Research software by its author's own account: Rattle is a research preview for x86-64 Linux, and the README says not to use it in production. The library @roarproof//:roarproof is plain Rattle and does no IO, but its crate root declares no proof mark (neither #![total] nor #![never_panics]): its contracts prove what each function returns, and by the README only new, len, is_empty and contains are also proved to finish. unsafe in the library: src/serial.rt's block writers use unchecked SIMD slice loads and stores inside functions with contracts, and src/kernels.rt has an AVX-512 asm fn (and_count_v4) that runs only in the manual roarproof.avx512 target; //:roarproof runs its Rattle reference instead. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 (both at Rattle's own versions) and keeps a local_path_override for rattle that Bazel ignores in a dependency; rules_rust, rules_go, gazelle, their toolchains, CRoaring and the benchmark data sets are dev dependencies, which a consumer never resolves or fetches. Build @roarproof//:roarproof rather than @roarproof//...: from a consumer the benchmark packages under experiments/bench fail to load, because their dev-only rules are not visible to a dependency. The archive also carries upstream's benchmark and profiling programs under experiments/ (Rust-dialect Rattle binaries and a rules_rust harness that read files and argv, C and Go harnesses), roaring-rs 0.12.0 vendored under experiments/roaring-rs with its own MIT and Apache-2.0 licence files, example programs that print to stdout, and infra/ scripts for the author's AWS dev box; none is part of the library target."
-    },
     "rattle_dataframe": {
       "description": "Typed DataFrame<T> and nullable columnar RecordBatch library with CSV, JSON Lines, Arrow IPC and Parquet I/O, lazy queries, joins, time windows and grouped statistics.",
       "tags": [
@@ -1869,6 +1823,78 @@
         "std"
       ],
       "caveats": "0.1.0 and 0.1.1 (the same library; 0.1.1 only moves the benchmarks to benches/ and the integration example under examples/) are not total: the public library crate is #![dialect(Rust)] and its target uses proved = False, so its behaviour is tested, not proved. AnTT checks 23 postconditions in the #![total] holdout sub-crate (train_index, fold_bounds, fold_for_row). In 0.1.0 only sample programs (integrations/train.rt, examples/forest.rt) use files and only the benchmarks read arguments. From 0.2.0 every file is plain Rattle, split into one crate per area, and the public learning target is proved: it and most sub-crates are #![never_panics], and holdout, counting and numeric are #![total]; the module as a whole is not total. Calls that meet a function's requirements stay in bounds, don't overflow and don't panic, but can panic if a caller-supplied estimator does. Contracts cover splits, transforms, linear predictions and most metrics, naming the exact f64 operations rather than any distance to a real-number result; fitted coefficients, k-means clusters, tree splits, nearest neighbours, roc_auc_score, log_loss, probabilities, the silhouette score, save/load round trips, that classes are balanced and groups stay together across folds, that each row is tested once over all folds, and the cell values of one-hot encodings have runtime tests only. Linear models do not centre features, so large, nearly constant columns such as timestamps can give Error::Singular even with a penalty; standardise first. 0.2.0 declares #![targets(\"x86_64-linux\")], asks for Drop on the caller's own model types, and keeps the public paths and saved model bytes of 0.1.1. The library does no IO in any version: models save to and load from bytes the caller holds."
+    },
+    "fang": {
+      "description": "An experimental HTTP/1 server framework: a bounded request parser that rejects ambiguous framing, exact and compiled method-and-path routing with captures and nested groups, ordered middleware, fixed-length and bounded chunked bodies, multipart and form input, JSON text helpers, CORS, a serial or worker-pool server with timeouts and cooperative stop, and opt-in WebSocket sessions.",
+      "tags": [
+        "network",
+        "http",
+        "web"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "hvckfy/Rattle-Fang",
+      "tests": "rattle_test //:protocol_test runs the crate's 163 #[test] functions, some over loopback sockets; upstream's consumer programs in tests/consumer (a separate Bazel module) run in its hosted CI",
+      "deps": [
+        "std"
+      ],
+      "author_approval": "https://github.com/hvckfy/Rattle-Fang/issues/312",
+      "caveats": "Experimental: Fang's own README says it is not production-ready, its API is not stable, and Rattle itself is a research preview. No crate-level proof mark: src/lib.rt is #![dialect(Rust)], so the fang crate is Rust dialect, unconfined by default, and its HTTP behaviour is tested, not specified; only five small #![dialect(Rattle)] submodules (chunk_size, content_length, buffered_body, cors/allow_origin, protocol/chunk_data) are #[total] with ensures contracts proved on every build, using the lemmas in proofs/ and specs/, with no axioms. It is an HTTP server, so it does network IO: it binds, accepts, reads and writes TCP sockets on worker threads (App::run listens on 127.0.0.1:8080; run_on and Server::bind listen on the address you pass). x86-64 Linux only: src/readiness.rt and src/server.rt call std::os::linux directly (epoll, eventfd, poll, listen, non-blocking recvfrom and sendto) with x86-64 struct layouts, and readiness.rt has one unsafe block, OwnedFd::from_raw_fd on a descriptor that epoll_create1 or eventfd2 has just returned. The fs badge comes from std::os::fd descriptor handles, not file access: the library opens no files and reads no environment (the env badge is the benchmark binaries' std::env::args). Built and proved against Rattle 3237c1496, the commit upstream pins, with Bazel 9.3.1; other Rattle commits are untested. Use the library as @fang//:fang; Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout. Not part of @fang//:fang: benchmarks/ (Rust-dialect Fang and Keratine benchmark servers in their own Bazel modules, one with a git_override of benelog/keratine, a Cargo Axum server, Go clients and Python drivers), tests/consumer/ (a separate module using local_path_override), site/ (the docs website) and scripts/. The README in this release predates it and still says there is no registry package and v0.1.0 is unpublished."
+    },
+    "verified_wasm": {
+      "description": "WebAssembly subset runtime in Rattle: binary decoder, validator, fuel-metered interpreter and a single-pass x86-64 baseline JIT, with AnTT specs and contracts for a few of its parts. An early research project: by its author's count 4 of 180 planned components carry functional proofs.",
+      "tags": [
+        "parsing",
+        "wasm",
+        "jit"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "MuncleUscles/verified-wasm",
+      "tests": "no Bazel tests; upstream runs W3C .wast assertions, a red-team suite and a Rust conformance harness through Cargo and Python scripts outside Bazel",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "f1d8333f6fa3469e280d08f4243965f6002454be (upstream main HEAD on 2026-12-22; MODULE.bazel declares 0.1.0 and no upstream tag matches it: the only tags, rattle-sdk-v1 and ffi-latest, mark SDK and prebuilt-library releases that hold no MODULE.bazel)",
+      "author_approval": "https://github.com/MuncleUscles/verified-wasm/issues/157#issuecomment-7980809865",
+      "caveats": "Research preview by its author's own account: 4 of the 180 planned components carry functional proofs and the rest are unproved seed code, so read the README before relying on it. The library @verified_wasm//crates/verified_wasm_core is plain Rattle, proved = True against AnTT specs (//spec, //bricks/sockets, //jit_proofs, //lemmas, joined by rattle_logic), but its crate root declares no proof mark: it is neither #![total] nor #![never_panics]. It does no IO. Upstream's LICENSE holds only the Apache-2.0 notice (copyright line and the standard boilerplate pointing to apache.org), not the full licence text; it is mirrored as is. No upstream tag matches 0.1.0, so this mirror is main at the pinned commit. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 from the BCR (rules_shell is not used by any BUILD file), so a consumer resolves both, and keeps a local_path_override for rattle that Bazel ignores in a dependency. The archive also carries crates/verified_wasm_ffi, an unproved (proved = False) C-ABI shared library with unsafe extern C calls into crates/verified_wasm_ffi/wx_runner.c, a C runtime that maps JIT code with mmap/mprotect and installs a SIGSEGV handler; crates/verified_wasm_verdict, a self-check binary with an #[unconfined] main; and a Rust-dialect harness (Rust files under verified-wasm/ and verifier/diff_oracle/, built only by Cargo, outside Bazel) whose build.rs downloads upstream's prebuilt libverified_wasm.so with curl and whose benchmark binary overrides getrandom, plus Python verifier scripts, site files and small .wasm test inputs."
+    },
+    "roarproof": {
+      "description": "Roaring bitmaps (sets of u32) with array, bitset and run containers, set operations with SIMD kernels, a checked zero-copy View, and the portable file format. AnTT proofs that every set operation returns exactly what it does on a mathematical set, that containers keep their invariants, that files read back as written and are accepted exactly when the format's specification says so, and that encode_sorted writes the smallest file.",
+      "tags": [
+        "data-structures",
+        "bitmap",
+        "simd",
+        "serialisation"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "jpg/roarproof",
+      "tests": "no Bazel tests of its own beyond the crate's proofs; upstream's benchmarks cross-read 30,000 random operation sequences against CRoaring, roaring-rs and Roaring for Go, feed damaged files to each reader, and read the format's official test files",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "c983ab50133e7afd34761c18469929d1b9310820 (upstream main: the merge of jpg/roarproof#7, which declares roarproof 0.1.0; no upstream tag or release yet, and the author asked for a commit on main to be listed)",
+      "author_approval": "https://github.com/jpg/roarproof/issues/5#issuecomment-7968603737",
+      "caveats": "Research software by its author's own account: Rattle is a research preview for x86-64 Linux, and the README says not to use it in production. The library @roarproof//:roarproof is plain Rattle and does no IO, but its crate root declares no proof mark (neither #![total] nor #![never_panics]): its contracts prove what each function returns, and by the README only new, len, is_empty and contains are also proved to finish. unsafe in the library: src/serial.rt's block writers use unchecked SIMD slice loads and stores inside functions with contracts, and src/kernels.rt has an AVX-512 asm fn (and_count_v4) that runs only in the manual roarproof.avx512 target; //:roarproof runs its Rattle reference instead. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 (both at Rattle's own versions) and keeps a local_path_override for rattle that Bazel ignores in a dependency; rules_rust, rules_go, gazelle, their toolchains, CRoaring and the benchmark data sets are dev dependencies, which a consumer never resolves or fetches. Build @roarproof//:roarproof rather than @roarproof//...: from a consumer the benchmark packages under experiments/bench fail to load, because their dev-only rules are not visible to a dependency. The archive also carries upstream's benchmark and profiling programs under experiments/ (Rust-dialect Rattle binaries and a rules_rust harness that read files and argv, C and Go harnesses), roaring-rs 0.12.0 vendored under experiments/roaring-rs with its own MIT and Apache-2.0 licence files, example programs that print to stdout, and infra/ scripts for the author's AWS dev box; none is part of the library target."
+    },
+    "rattle_linalg": {
+      "description": "The first proved kernel of a planned linear-algebra library: an exact 2 by 2 u8 matrix-vector product widened to u32 (widening_mul, dot, matvec), each proved to return the exact integer result against an AnTT specification.",
+      "tags": [
+        "math",
+        "linear-algebra"
+      ],
+      "licence": "MIT",
+      "repo": "0xR3da/rattle-linalg",
+      "tests": "6 #[test] functions; contracts proved on every build",
+      "deps": [
+        "core"
+      ],
+      "mirror": true,
+      "mirror_pin": "c109fdf972a0ebe0772e8427069ee416849c08c1 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "A standalone repack of upstream's native/ folder, which holds the module's MODULE.bazel. MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it; upstream's repository-root LICENSE (MIT) is added, byte-for-byte, since native/ has none; and MIRROR.patch is added. Every other file is upstream's native/, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). This archive is upstream's native/ folder only, plus the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. Early-stage by its author's own account: the library @rattle_linalg//dense:dense has three functions for one fixed size (2 by 2, u8), each #[total]; the crate declares no crate-level mark, and there is no floating-point code. Plain Rattle, depends only on Rattle's core, no IO. native/check.sh is upstream's developer script, which the Bazel build never runs."
     }
   }
 }

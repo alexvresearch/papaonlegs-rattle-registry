@@ -60,28 +60,34 @@ every push to `main` and on the owner's own pull requests, so a change to
 `tools/` that alters a verdict without changing a message is caught on the
 pull request that makes it.
 
-## Mirrors the author approved
+## Entries the author approved
 
-A mirror (`"mirror": true` in `site/catalog.json`) says where the bytes come
-from: upstream publishes no release asset, so this registry hosts a repack of a
-pinned commit. It does not say the author was asked. When the upstream author
-has explicitly said yes to the listing, the catalogue records where, and the
-site shows an **author approved** pill next to **mirrored** that links to it:
+Listing a module here does not mean its author was asked. When the upstream
+author has explicitly said yes to the listing, the catalogue records where,
+and the site shows an **author approved** pill that links to it. This holds
+for a mirror and for a module that points at the author's own release asset
+alike:
 
 ```json
-"mirror_approval": "https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>"
+"author_approval": "https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>"
 ```
 
-`tools/validate` (and its Python copy) accepts it only on a mirror, only as a
-link to one comment (`issues/<n>` or `pull/<n>`, nothing after the comment id),
-and only in a repository of the module's upstream owner, the owner in its
-catalogue `repo`. Each has a fixture in `tools/check/testdata`.
+The link is to one issue, pull request or comment:
+`https://github.com/<owner>/<repo>/(issues|pull)/<n>`, optionally followed by
+`#issuecomment-<id>` and nothing else. Link the comment where the author said
+yes; link the bare issue or pull request only when the author opened it
+themselves and it records their agreement. `tools/validate` (and its Python
+copy) accepts nothing after `<n>` but that one fragment, and only a link in a
+repository of the module's upstream owner, the owner in its catalogue `repo`.
+Each has a fixture in `tools/check/testdata`.
 
-What it means: the upstream author agreed to this listing, in the comment it
-links. What it does not mean: the author does not maintain the entry, has not
-reviewed the repack, and has not published a release; the archive is still
-this registry's, under the same checks as every other mirror. An explicit yes
-counts; a reaction, a thank-you, or merging a packaging pull request does not.
-`maintainers` in `metadata.json` stays empty unless the author asks to maintain
-the entry, and a module that moves to the author's own release asset stops
-being a mirror and drops the field.
+What it means: the upstream author agreed to this listing, where it links. What
+it does not mean: it does not make the author a maintainer of the entry, which
+only `maintainers` in `metadata.json` does, and that stays empty unless the
+author asks to maintain it. On a mirror (`"mirror": true`, shown as
+**mirrored**) the author has also not reviewed the repack or published a
+release: the archive is still hosted by this registry, under the same checks as
+every other mirror. An explicit yes counts; a reaction, a thank-you, or merging
+a packaging pull request does not. A mirror that moves to the author's own
+release asset keeps the field: it stops being a mirror, not an approved
+listing.
