@@ -265,6 +265,14 @@
       "env"
     ]
   },
+  "rattle_dataframe": {
+    "0.1.1": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "rattle_dns": {
     "0.1.0": [
       "io"
@@ -371,6 +379,19 @@
       "io"
     ]
   },
+  "rattle_machine_learning": {
+    "0.1.0": [
+      "dialect",
+      "fs",
+      "env"
+    ],
+    "0.1.1": [
+      "dialect"
+    ],
+    "0.2.0": [
+      "pure"
+    ]
+  },
   "rattle_mark": {
     "0.0.0-20261220": [
       "dialect",
@@ -425,6 +446,18 @@
       "dialect",
       "net",
       "io"
+    ]
+  },
+  "rattle_parallel": {
+    "0.1.0": [
+      "dialect",
+      "env"
+    ],
+    "0.1.1": [
+      "dialect"
+    ],
+    "0.2.0": [
+      "pure"
     ]
   },
   "rattle_parse": {

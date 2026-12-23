@@ -1780,6 +1780,50 @@
       },
       "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version in MODULE.bazel (its tags v0.1.0a2, v0.1.0a3 and v0.2.0a1 are Python package pre-releases, and no release asset holds a MODULE.bazel), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). x86-64 Linux with AVX2 only. Library crates @rattlecv//rattlecv, //vision, //tracker, //sort:ranking, //metrics and //pipeline; none declares a crate-level mark (functions carry their own marks and contracts), and they do no IO. Its MODULE.bazel depends on rules_rust 0.74.0 and repeats Rattle's nightly rust.toolchain settings and register_toolchains(\"@rust_toolchains//:all\"); rules_rust reads toolchain settings only from the root module, and see the pull request for the consumer check. Its .bazelrc sets @rules_rust//rust/toolchain/channel=nightly, which Bazel never reads for a dependency. The archive also carries cli/ and extra_cli/ (binaries that read stdin and write stdout, IO), python/ bindings, native/ (a C bridge and build script) and Chinese-language tutorials."
     },
+    "rattle_dataframe": {
+      "description": "Typed DataFrame<T> and nullable columnar RecordBatch library with CSV, JSON Lines, Arrow IPC and Parquet I/O, lazy queries, joins, time windows and grouped statistics.",
+      "tags": [
+        "parsing",
+        "serialisation",
+        "storage"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-dataframe",
+      "tests": "81 native test programs, 83 API/guide examples, PyArrow interop",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Not total: no crate mark. Every library source file is #![dialect(Rust)]. The library does IO: scans open files by path for reading (src/scan/files.rt), and the codecs read and write through caller-supplied Read, Seek and Write values. AnTT proves functional contracts for row access, select/filter_map/try_select, filter, left_join, partition_by_key, generic group_sum, rolling window positioning and Arrow/Parquet/LZ4 cursor reads. Codecs, lazy execution and the specialized group_sum_i64 are in the same default-proved target but have no functional contracts; they are tested. The examples and test programs are compiled with --unproved."
+    },
+    "rattle_parallel": {
+      "description": "Rayon-style data-parallel collections on a reusable CPU worker pool with ordered filter/map pipelines, reductions, scans, search, nested joins and stable sorting. From 0.2.0 plain Rattle with a proved public target.",
+      "tags": [
+        "parallel",
+        "collections"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-parallel",
+      "tests": "runtime suites vs sequential references + Rayon benchmarks",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Not total. 0.1.0 and 0.1.1 (the same library; 0.1.1 only moves the benchmarks to benches/): the public library crate is #![dialect(Rust)] and its target uses proved = False, so its behaviour is tested, not proved. AnTT proves the layout (bounds, search_stop, reverse_index; plain Rattle) and gather (flatten, flatten_into; also Rust dialect) sub-crates it calls. From 0.2.0 every file is plain Rattle and the public target is proved, with no crate mark: contracts describe maps, filters, chunks, windows, folds, reductions, scans, searches, join and the sorts (a stable sorted permutation), given an associative operator, a consistent predicate or a total order. Most operations also require callbacks that never panic, and filter, reduce and the scans require clones equal to their originals. A pipeline's collect is specified for the combined step, but map and filter have no contract linking that step to the callbacks passed in. sum, min, max, flat_map, try_for_each, for_each, for_each_range and the iterator adapters map, filter and filter_map have runtime tests only. 0.2.0 asks for Drop on the types and callbacks passed to it. sum, flat_map and the sorts start their own threads for each call that splits, and large sorts do so in more than one pass. Every version depends on @rattle//compiler/pool, which is internal to the Rattle compiler, so consumers need a full upstream Rattle checkout, not only the toolchain image; 0.2.0's proofs also use the compiler's own checked logic (@rattle//compiler:front_logic) and lemmas (@rattle//compiler/lemmas/goals:goal_lemmas), and declare no axioms. Because of that logic, a crate that depends on @rattle_parallel//:parallel 0.2.0 and is built with proofs must set logic = \"@rattle//compiler:front_logic\" on its own rattle_library or rattle_binary, as Rattle requires a crate's logic to include what its dependencies add; without it, the crate's contracts check fails with \"parallel.contracts wasn't made in this logic\". The library does no file or network IO; in 0.1.0 only the benchmarks read arguments."
+    },
+    "rattle_machine_learning": {
+      "description": "Classical machine learning with scikit-learn-style workflows: preprocessing, mixed columns, linear and ridge regression, k-NN, trees, random forests, k-means, cross-validation and model persistence. From 0.2.0 plain Rattle, proved #![never_panics].",
+      "tags": [
+        "machine-learning",
+        "statistics"
+      ],
+      "proof": "#![never_panics]",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-machine-learning",
+      "tests": "runtime suites + numerical comparisons against scikit-learn 1.8.0",
+      "deps": [
+        "std"
+      ],
+      "caveats": "0.1.0 and 0.1.1 (the same library; 0.1.1 only moves the benchmarks to benches/ and the integration example under examples/) are not total: the public library crate is #![dialect(Rust)] and its target uses proved = False, so its behaviour is tested, not proved. AnTT checks 23 postconditions in the #![total] holdout sub-crate (train_index, fold_bounds, fold_for_row). In 0.1.0 only sample programs (integrations/train.rt, examples/forest.rt) use files and only the benchmarks read arguments. From 0.2.0 every file is plain Rattle, split into one crate per area, and the public learning target is proved: it and most sub-crates are #![never_panics], and holdout, counting and numeric are #![total]; the module as a whole is not total. Calls that meet a function's requirements stay in bounds, don't overflow and don't panic, but can panic if a caller-supplied estimator does. Contracts cover splits, transforms, linear predictions and most metrics, naming the exact f64 operations rather than any distance to a real-number result; fitted coefficients, k-means clusters, tree splits, nearest neighbours, roc_auc_score, log_loss, probabilities, the silhouette score, save/load round trips, that classes are balanced and groups stay together across folds, that each row is tested once over all folds, and the cell values of one-hot encodings have runtime tests only. Linear models do not centre features, so large, nearly constant columns such as timestamps can give Error::Singular even with a penalty; standardise first. 0.2.0 declares #![targets(\"x86_64-linux\")], asks for Drop on the caller's own model types, and keeps the public paths and saved model bytes of 0.1.1. The library does no IO in any version: models save to and load from bytes the caller holds."
+    },
     "fang": {
       "description": "An experimental HTTP/1 server framework: a bounded request parser that rejects ambiguous framing, exact and compiled method-and-path routing with captures and nested groups, ordered middleware, fixed-length and bounded chunked bodies, multipart and form input, JSON text helpers, CORS, a serial or worker-pool server with timeouts and cooperative stop, and opt-in WebSocket sessions.",
       "tags": [
