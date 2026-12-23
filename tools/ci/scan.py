@@ -1507,7 +1507,8 @@ def jobs_for(root, artifacts):
 
 def catalog_parses(catalog):
     """tools/validate/src/scan.rt catalog_parses, for a catalogue already read."""
-    return isinstance(catalog, dict) and isinstance(catalog.get("modules"), dict)
+    mods = catalog.get("modules") if isinstance(catalog, dict) else None
+    return isinstance(mods, dict) and all(isinstance(entry, dict) for entry in mods.values())
 
 
 def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
@@ -1578,7 +1579,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
         out.append("  FAIL allowlist: " + p + "\n")
     if not catalog_ok:
         fail += 1
-        out.append("  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n")
+        out.append("  FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects\n")
     if not fixtures:
         for key in keys:
             if key not in used and not (" provenance-" in key and upstream is None):

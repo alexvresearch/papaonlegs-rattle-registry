@@ -72,10 +72,12 @@ MAX_DATA = 64 << 20
 # from a trusted tree.
 DATA_PATHS = ("modules/", "bazel_registry.json", "site/catalog.json", "security/")
 
-NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+# As in github_path and fetch_upstream.py, a leading dot is fine but
+# every owner and repository must include at least one non-dot character.
+NAME = r"\.*[A-Za-z0-9_+-][A-Za-z0-9._+-]*"
 ARTIFACT_URL = re.compile(r"https://github\.com/%s/%s/releases/download/[^/?#\s]+/[^/?#\s]+" % (NAME, NAME))
 HOMEPAGE = re.compile(r"https://github\.com/([^/]+)/([^/]+)(?:/tree/[^/]+/(.+))?$")
-SAFE_NAME = re.compile(NAME + r"$")
+SAFE_NAME = re.compile(NAME)
 IPV4 = re.compile(r"(?<![@\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 
 
@@ -147,7 +149,7 @@ def homepage_problems(root):
         if not isinstance(homepage, str):
             continue
         m = HOMEPAGE.match(homepage)
-        if m and not (SAFE_NAME.match(m.group(1)) and SAFE_NAME.match(m.group(2))):
+        if m and not (SAFE_NAME.fullmatch(m.group(1)) and SAFE_NAME.fullmatch(m.group(2))):
             bad.append("%s: homepage %r names a path outside the clone cache" % (module, homepage))
     return bad
 

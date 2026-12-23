@@ -1035,13 +1035,21 @@ pub fn mirror_pin_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -
         Some(all) => all,
         None => return shape,
     };
-    shape.known = true;
+    match modules {
+        Json::Object(_) => {}
+        _ => return shape,
+    }
     let entry = match modules.get(module) {
         Some(e) => e,
-        None => return shape,
+        None => {
+            // An omitted entry declares no mirrors. A malformed one tells
+            // us nothing about coverage and fails the catalogue check.
+            shape.known = true;
+            return shape;
+        }
     };
     match entry {
-        Json::Object(_) => {}
+        Json::Object(_) => shape.known = true,
         _ => return shape,
     }
     match member_text(entry, "repo") {
