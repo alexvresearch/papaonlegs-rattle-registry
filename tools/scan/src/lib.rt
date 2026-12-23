@@ -2456,8 +2456,7 @@ fn unshown(s: &[u8]) -> usize {
 /// bytes of hidden characters, literal percent signs and, for invalid UTF-8,
 /// all non-ASCII bytes. Distinct byte strings must stay distinct.
 pub fn as_text(bytes: &[u8]) -> String {
-    // A structural diagnostic already contains its module@version separator.
-    escaped(bytes, true, false)
+    escaped(bytes, true, true)
 }
 
 fn escaped(bytes: &[u8], label: bool, escape_at: bool) -> String {
