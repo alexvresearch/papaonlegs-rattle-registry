@@ -482,6 +482,17 @@ class Attribution(unittest.TestCase):
         item, = dc.failing_items("  FAIL m@9%20tar-link%3Ax: listed in metadata.json but has no directory\n")
         self.assertEqual((item["module"], item["type"]), ("m", "check"))
 
+        old, = dc.failing_items("  FAIL m@9 tar-link:x: listed in metadata.json but has no directory\n")
+        self.assertEqual((old["module"], old["type"]), ("m", "check"))
+
+    def test_structural_and_scan_labels_with_at_signs(self):
+        run = {"output": "  FAIL a%40b@1%402: no source.json\n" + dc.ESCAPED_REPORT
+               + "\n  unacknowledged a%40b@1%402 cap-net\n"}
+        groups, other = dc.attribute(run, None, ["a@b"])
+        self.assertEqual(other, [])
+        self.assertEqual(len(groups["a@b"]["problems"]), 1)
+        self.assertEqual(groups["a@b"]["disclosures"], [("1%402", "cap-net")])
+
     def test_quote_reported_paths_with_backticks(self):
         result = recorded("result-pull-3-merged.json")
         result["runs"][0]["output"] = (

@@ -73,9 +73,10 @@ impl Report {
         self.say(registry_scan::as_text(b).as_str());
     }
 
+    // Locations are preformatted so only the separator is a literal @.
     fn ok(&mut self, where_: &str, detail: &str) {
         self.say("  ok   ");
-        self.text(where_.as_bytes());
+        self.say(where_);
         self.say(": ");
         self.say(detail);
         self.say("\n");
@@ -84,7 +85,7 @@ impl Report {
 
     fn fail(&mut self, where_: &str, detail: &str) {
         self.say("  FAIL ");
-        self.text(where_.as_bytes());
+        self.say(where_);
         self.say(": ");
         self.say(detail);
         self.say("\n");
@@ -169,10 +170,7 @@ fn check_version(
     versions: &Vec<Vec<u8>>,
     artifacts: &Option<String>,
 ) {
-    let mut label = String::new();
-    label.push_str(module);
-    label.push_str("@");
-    label.push_str(version);
+    let label = registry_scan::scan_label(module.as_bytes(), version.as_bytes());
 
     let vdir = join(&join(&join(root, "modules"), module), version);
     let source_path = join(&vdir, "source.json");
@@ -215,7 +213,7 @@ fn check_version(
         Some(ref got) => {
             if !same_text(got.as_slice(), module) {
                 report.say("  FAIL ");
-                report.text(label.as_bytes());
+                report.say(label.as_str());
                 report.say(": MODULE.bazel declares name \"");
                 report.text(got.as_slice());
                 report.say("\", expected \"");
@@ -234,7 +232,7 @@ fn check_version(
         Some(ref got) => {
             if !same_text(got.as_slice(), version) {
                 report.say("  FAIL ");
-                report.text(label.as_bytes());
+                report.say(label.as_str());
                 report.say(": MODULE.bazel declares version \"");
                 report.text(got.as_slice());
                 report.say("\", expected \"");
@@ -268,13 +266,13 @@ fn check_version(
                     ) {
                         Verdict::Good => {
                             report.say("  ok   ");
-                            report.text(label.as_bytes());
+                            report.say(label.as_str());
                             report.say(": integrity matches, and the archive's MODULE.bazel is the recorded one\n");
                             report.checked = report.checked.saturating_add(1);
                         }
                         Verdict::IntegrityMismatch => {
                             report.say("  FAIL ");
-                            report.text(label.as_bytes());
+                            report.say(label.as_str());
                             report.say(": integrity mismatch\n           recorded ");
                             report.text(source.integrity.as_slice());
                             report.say("\n           actual   ");
@@ -473,12 +471,12 @@ fn main() -> io::Result<ExitCode> {
                     v
                 }
                 None => {
-                    report.fail(module.as_str(), "metadata.json is not valid JSON, or has no versions array");
+                    report.fail(registry_scan::as_text(module.as_bytes()).as_str(), "metadata.json is not valid JSON, or has no versions array");
                     Vec::new()
                 }
             },
             Err(_) => {
-                report.fail(module.as_str(), "missing metadata.json");
+                report.fail(registry_scan::as_text(module.as_bytes()).as_str(), "missing metadata.json");
                 Vec::new()
             }
         };
@@ -513,7 +511,7 @@ fn main() -> io::Result<ExitCode> {
         let shape = registry_check::mirror_patch_shape(catalog_bytes.as_slice(), module.as_str(), &versions);
         if shape.wrong_form {
             report.fail(
-                module.as_str(),
+                registry_scan::as_text(module.as_bytes()).as_str(),
                 "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version",
             );
         }
@@ -530,13 +528,13 @@ fn main() -> io::Result<ExitCode> {
         let approval = registry_check::author_approval_shape(catalog_bytes.as_slice(), module.as_str());
         if approval.bad_link {
             report.fail(
-                module.as_str(),
+                registry_scan::as_text(module.as_bytes()).as_str(),
                 "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>",
             );
         }
         if approval.wrong_owner {
             report.fail(
-                module.as_str(),
+                registry_scan::as_text(module.as_bytes()).as_str(),
                 "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)",
             );
         }

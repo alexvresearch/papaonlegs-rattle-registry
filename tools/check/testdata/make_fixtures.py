@@ -144,6 +144,13 @@ def cases():
         "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
     yield "listed-has-directory", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0", "2.0.0"]}'), \
         "  FAIL fx_a@2.0.0: listed in metadata.json but has no directory", std
+    def separated_labels(c):
+        c["registry"]["modules/a@b/metadata.json"] = b'{"versions": ["1@2", "3@4"]}'
+        c["registry"]["modules/a@b/1@2/MODULE.bazel"] = b""
+
+    yield "probe-label-separators", separated_labels, [
+        "  FAIL a%40b@3%404: listed in metadata.json but has no directory",
+        "  FAIL a%40b@1%402: no source.json"], []
     yield "source-present", drop(ENTRY + "source.json"), "  FAIL fx_a@1.0.0: no source.json", std
     yield "module-present", drop(ENTRY + "MODULE.bazel"), "  FAIL fx_a@1.0.0: no MODULE.bazel", std
     yield "source-fields", lambda c: c["registry"].__setitem__(ENTRY + "source.json", source(c["artifacts"][ART], url=None)), \
