@@ -499,10 +499,13 @@ fn plain_fields(h: &[u8], form: u8) -> bool {
 /// for some, and a backslash is a `/` on Windows.
 fn plain_bytes(text: &[u8]) -> bool {
     let mut ok: bool = text.len() > 0;
+    let mut prev: u8 = 0;
     for &c in text.iter() {
-        if c < 32 || c == 92 || c == 127 {
+        // A C1 control is encoded as C2 80 through C2 9F in UTF-8.
+        if c < 32 || c == 92 || c == 127 || (prev == 194 && c >= 128 && c <= 159) {
             ok = false;
         }
+        prev = c;
     }
     ok && is_text(text)
 }
@@ -699,7 +702,8 @@ pub fn walk(tar: &[u8]) -> Walk {
                 }
                 // Two blocks of zeros or more. With one or none the archive may
                 // have lost its end, and not every reader says so.
-                cut = tar.len() - pos < 1024 || tar.len() % 512 != 0;
+                cut = tar.len() - pos < 1024 || tar.len() % 512 != 0
+                    || !all_zero(sub(tar, pos + 512, pos.saturating_add(1024)));
                 pos = tar.len();
             } else if !checksum_ok(h) {
                 insert(&mut problems, "tar-bad-header".as_bytes());
@@ -2132,11 +2136,18 @@ pub fn scan_tar(
     // A regular file `<prefix>/MIRROR.patch`: the overlay a modified mirror
     // carries as a unified diff.
     let mut patch_file: bool = false;
+    // Report a non-ASCII prefix once, independently of each relative path.
+    if !ascii(prefix) {
+        add(&mut findings, "tar-name-non-ascii", cat(prefix, "/".as_bytes()).as_slice());
+    }
 
     for m in w.members.iter() {
         let name = m.name.as_slice();
         let kind = m.kind;
         if same(trim_slash(name), prefix) {
+            if kind == 49 || kind == 50 {
+                add(&mut findings, "tar-link", name);
+            }
             if kind != 53 {
                 add(&mut findings, "tar-outside-prefix", name);
             }
@@ -2155,7 +2166,7 @@ pub fn scan_tar(
         }
         // clash folds only ASCII. Flag other names for manual review of
         // collisions under Unicode case folding and normalization.
-        if !ascii(name) {
+        if !ascii(rel) {
             add(&mut findings, "tar-name-non-ascii", rs);
         }
         // A link gives a file a second name, so what the file is read as here
@@ -2624,13 +2635,20 @@ pub fn provenance(
 // The allowlist and the verdict
 // ---------------------------------------------------------------------------
 
-/// One allowlist key: `<module>@<version> <finding>`.
-pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> String {
-    let mut key = as_text(module);
+/// Escape the fields before adding separators. A bad byte in a finding
+/// must not change how the module and version are displayed.
+pub fn scan_label(module: &[u8], version: &[u8]) -> String {
+    let mut key = escaped(module, true, true);
     key.push_str("@");
-    key.push_str(as_text(version).as_str());
+    key.push_str(escaped(version, true, true).as_str());
+    key
+}
+
+/// One allowlist key, as printed in the report.
+pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> String {
+    let mut key = scan_label(module, version);
     key.push_str(" ");
-    key.push_str(as_text(finding).as_str());
+    key.push_str(escaped(finding, false, false).as_str());
     key
 }
 
@@ -2790,6 +2808,11 @@ fn unshown(s: &[u8]) -> usize {
 /// bytes of hidden characters, literal percent signs and, for invalid UTF-8,
 /// all non-ASCII bytes. Distinct byte strings must stay distinct.
 pub fn as_text(bytes: &[u8]) -> String {
+    // A structural diagnostic already contains its module@version separator.
+    escaped(bytes, true, false)
+}
+
+fn escaped(bytes: &[u8], label: bool, escape_at: bool) -> String {
     let valid = match String::from_utf8(bytes.to_vec()) {
         Ok(_) => true,
         Err(_) => false,
@@ -2800,7 +2823,8 @@ pub fn as_text(bytes: &[u8]) -> String {
     let mut left: usize = 0;
     for &c in bytes.iter() {
         if left == 0 {
-            left = if c == 37 || (c >= 128 && !valid) { 1 } else { unshown(rest_of(bytes, i)) };
+            let delimiter = (label && (c == 32 || c == 58)) || (escape_at && c == 64);
+            left = if delimiter || c == 37 || (c >= 128 && !valid) { 1 } else { unshown(rest_of(bytes, i)) };
         }
         if left > 0 {
             safe.push(37);

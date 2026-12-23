@@ -248,7 +248,8 @@ def plain_bytes(text):
     """UTF-8 without control characters or a backslash, and not empty. A name
     in a PAX record is UTF-8 to some readers and plain bytes to others, a NUL
     ends it for some, and a backslash is a `/` on Windows."""
-    return bool(text) and is_text(text) and not any(c < 32 or c in (92, 127) for c in text)
+    return bool(text) and is_text(text) and not any(
+        ord(c) < 32 or ord(c) == 92 or 127 <= ord(c) <= 159 for c in text.decode("utf-8"))
 
 
 def plain_path(path):
@@ -374,7 +375,7 @@ def walk(tar):
                 problems.append("tar-trailing")
             # Two blocks of zeros or more. With one or none the archive may have
             # lost its end, and not every reader says so.
-            if len(rest) < 1024 or len(rest) % 512:
+            if rest[512:1024] != b"\0" * 512 or len(rest) % 512:
                 problems.append("tar-odd-header:end")
             if records:
                 problems.append("tar-odd-header:names")
@@ -792,14 +793,14 @@ def unshown(c):
             or 0x200B <= c <= 0x200D or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069)
 
 
-def as_text(raw):
+def as_text(raw, separators=" :"):
     """Percent-encode hidden characters and literal percent signs. Invalid
     UTF-8 uses byte escapes for all non-ASCII bytes, as in tools/scan."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        return "".join("%%%02X" % b if b >= 128 or b == 37 or unshown(b) else chr(b) for b in raw)
-    return "".join("".join("%%%02X" % b for b in c.encode()) if c == "%" or unshown(ord(c)) else c
+        return "".join("%%%02X" % b if b >= 128 or b == 37 or chr(b) in separators or unshown(b) else chr(b) for b in raw)
+    return "".join("".join("%%%02X" % b for b in c.encode()) if c == "%" or c in separators or unshown(ord(c)) else c
                    for c in text)
 
 
@@ -1187,10 +1188,14 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         v.findings.add("tar-reader-disagree")
     lib_roots = []
     patch_file = False  # a regular file <prefix>/MIRROR.patch
+    if any(c >= 128 for c in pre):
+        v.findings.add(ident("tar-name-non-ascii", prefix + "/"))
     for m in members:
         name = m["name"]
         kind = m["kind"]
         if name.rstrip(b"/") == pre:
+            if kind in (ord("1"), ord("2")):
+                v.findings.add(ident("tar-link", name.decode("utf-8", "surrogateescape")))
             if kind != ord("5"):
                 v.findings.add(ident("tar-outside-prefix", name.decode("utf-8", "surrogateescape")))
             continue
@@ -1204,7 +1209,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             v.findings.add(ident("tar-unsafe-path", rs))
         # clash folds only ASCII. Flag other names for manual review of
         # collisions under Unicode case folding and normalization.
-        if any(c >= 128 for c in name):
+        if any(c >= 128 for c in rel):
             v.findings.add(ident("tar-name-non-ascii", rs))
         # A link gives a file a second name, so what the file is read as here
         # says nothing of how the link is used: every link is reported.
@@ -1437,9 +1442,13 @@ def compat_read(path):
         return None
 
 
+def scan_label(module, version):
+    return "%s@%s" % tuple(as_text(x.encode("utf-8", "surrogateescape"), " :@") for x in (module, version))
+
+
 def allow_key(module, version, finding):
-    """One allowlist key, `<module>@<version> <finding>`, as it is printed."""
-    return "%s@%s %s" % tuple(as_text(x.encode("utf-8", "surrogateescape")) for x in (module, version, finding))
+    """A finding's invalid bytes must not change its module label."""
+    return scan_label(module, version) + " " + as_text(finding.encode("utf-8", "surrogateescape"), "")
 
 
 def parse_allowlist(data):
@@ -1537,11 +1546,11 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     allowed_n = 0
     used = set()
     capmap = {}
-    out = []
+    out = ["Report uses percent-escaped names.\n"]
     allow = set(keys)
     all_keys = []
     for v in sorted(order, key=lambda x: (x.module.encode(), version_key(x.version))):
-        label = as_text(("%s@%s" % (v.module, v.version)).encode("utf-8", "surrogateescape"))
+        label = scan_label(v.module, v.version)
         caps = [c for c in CAP_ORDER if c in v.caps] or ["pure"]
         capmap.setdefault(v.module, {})[v.version] = caps
         out.append("scan %s: caps=%s unconfined=%d partial=%d\n" % (

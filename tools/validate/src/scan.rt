@@ -19,9 +19,9 @@ use std::string::String;
 use std::vec::Vec;
 
 use registry_scan::{
-    Claim, Scan, allow_key, as_text, cap_labels, catalog_claim, contains, diff_findings, failed,
+    Claim, Scan, allow_key, cap_labels, catalog_claim, contains, diff_findings, failed,
     merged, mirror_provenance, order, parse_allowlist, predecessor, provenance,
-    scan_artifact, verdict,
+    scan_artifact, scan_label, verdict,
 };
 
 /// What the shell was asked to scan.
@@ -183,16 +183,14 @@ pub fn run(
     let mut allowed_n: usize = 0;
     let mut used: Vec<String> = Vec::new();
     let mut all_keys: Vec<String> = Vec::new();
+    put(out, "Report uses percent-escaped names.\n");
     for &k in order(&mods, &vers).iter() {
         let (scan, ids, job) = match (scans.get(k), findings.get(k), jobs.get(k)) {
             (Some(s), Some(f), Some(j)) => (s, f, j),
             _ => continue,
         };
-        let mut label = job.module.clone();
-        label.push_str("@");
-        label.push_str(job.version.as_str());
         put(out, "scan ");
-        put(out, as_text(label.as_bytes()).as_str());
+        put(out, scan_label(job.module.as_bytes(), job.version.as_bytes()).as_str());
         put(out, ": caps=");
         let labels = cap_labels(scan.caps);
         if labels.len() == 0 {

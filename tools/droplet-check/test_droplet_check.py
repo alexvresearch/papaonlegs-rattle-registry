@@ -429,8 +429,44 @@ class Attribution(unittest.TestCase):
 
     def test_allowlist_stubs_decode_report_bytes_once(self):
         findings = [("1", "tar-link:a%250Ab"), ("1", "tar-link:a%0Ab"), ("1", "tar-link:a%FFb")]
-        entries = [json.loads(e) for e in dc.allowlist_stubs("m", findings)]
+        entries = [json.loads(e) for e in dc.allowlist_stubs("m", findings, escaped=True)]
         self.assertEqual([e["finding"] for e in entries], ["tar-link:a%0Ab", "tar-link:a\nb"])
+
+        entry, = dc.allowlist_stubs("fx%25", [("1%0A", "tar-link:a%250A")], escaped=True)
+        self.assertEqual(json.loads(entry), {"module": "fx%", "version": "1\n", "finding": "tar-link:a%0A", "reason": ""})
+
+    def test_escaped_module_belongs_to_touched_without_baseline(self):
+        out = dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n"
+        groups, on_main = dc.attribute({"output": out}, None, ["fx%"])
+        self.assertEqual(on_main, [])
+        self.assertEqual(groups["fx%25"]["disclosures"], [("1", "cap-net")])
+
+    def test_only_new_reports_decode_allowlist_fields(self):
+        for word, marker, expected in [("FAIL", "", "a%20b"), ("unacknowledged", "", "a%20b"),
+                                       ("unacknowledged", dc.ESCAPED_REPORT, "a b")]:
+            result = recorded("result-pull-3-merged.json")
+            result["runs"][0]["output"] = (marker + "\n  " + word + " rattle_parallel@1 hatch-axiom:a%20b.antt\n"
+                                           "FAILED — 1 problem(s)\n")
+            sections = dc.scoped_verdict(self.plan(), result)[-1]
+            self.assertIn('"finding": "hatch-axiom:%s.antt"' % expected, "\n".join(sections))
+
+    def test_structural_label_cannot_look_like_a_disclosure(self):
+        item, = dc.failing_items("  FAIL m@9%20tar-link%3Ax: listed in metadata.json but has no directory\n")
+        self.assertEqual((item["module"], item["type"]), ("m", "check"))
+
+    def test_quote_reported_paths_with_backticks(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (
+            "  unacknowledged rattle_parallel@1 tar-link:a` **x** `b\n"
+            "  unacknowledged rattle_parallel@1 binary:a``b\n"
+            "  note stale allowlist entry rattle_parallel@1 tar-link:b`\n"
+            "FAILED — 1 problem(s)\n")
+        state, _, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        text = "\n".join(sections)
+        self.assertIn("- ``rattle_parallel@1 tar-link:a` **x** `b``", text)
+        self.assertIn("```rattle_parallel@1 binary:a``b```", text)
+        self.assertIn("allowlist entry `` rattle_parallel@1 tar-link:b` `` matches no finding", text)
 
     def test_the_old_reading_of_pull_3_blamed_it_for_main(self):
         """Before: the stale head checked as it was, 34 lines on 9 modules, most of them main's."""
