@@ -444,6 +444,9 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
     if repository is None:
         return report.fail(label, "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +")
 
+    if not source[1].endswith((b".tar.gz", b".tgz")):  # registry_check::unpacks_as_tar_gz
+        return report.fail(label, "the file that url in source.json names must end in .tar.gz or .tgz: Bazel unpacks an archive by its name, and the checks read it as a gzipped tar")
+
     name, ver = module_decl(module_bytes)
     if name is None:
         return report.fail(label, "MODULE.bazel declares no name")

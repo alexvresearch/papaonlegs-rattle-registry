@@ -19,6 +19,9 @@ faith. For each entry, `tools/validate` checks that:
   `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`, in plain
   letters, digits and `-` `.` `_` `+`, so which repository hosts the archive can't
   be read in two ways;
+* that file's name ends in `.tar.gz` or `.tgz`: Bazel unpacks an archive by its
+  name, and one file can be a gzipped tar read from its start and a zip read from
+  its end;
 * the archive is hosted in this registry's own repository exactly when the
   catalogue says the version is a mirror (`mirror_pin` covers it); any other
   version is a release asset of the repository the catalogue names (`repo`),

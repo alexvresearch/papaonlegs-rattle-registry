@@ -107,6 +107,12 @@
       "rattle_message": "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +"
     },
     {
+      "id": "source-url-archive",
+      "checks": "the file that url names ends in .tar.gz or .tgz, so Bazel, which unpacks an archive by its name, reads it the way the checks do",
+      "fixture": "tools/check/testdata:source-url-archive",
+      "rattle_message": "the file that url in source.json names must end in .tar.gz or .tgz: Bazel unpacks an archive by its name, and the checks read it as a gzipped tar"
+    },
+    {
       "id": "declares-name",
       "checks": "the module(...) call declares a name (a bazel_dep's does not count)",
       "fixture": "tools/check/testdata:declares-name",

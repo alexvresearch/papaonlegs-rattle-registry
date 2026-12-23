@@ -48,8 +48,9 @@ It takes `MODULE.bazel` **out of the archive itself**, never from a copy supplie
 alongside, so an entry cannot begin life already drifted from the source it
 points at. **It refuses to record a version the module does not itself declare**,
 refuses a `--url` that is not exactly the link to a GitHub release asset, as
-above, and refuses to overwrite a `metadata.json` it cannot parse — the
-difference between creating a module and destroying one.
+above, or does not name a `.tar.gz` or `.tgz` file, and refuses to overwrite a
+`metadata.json` it cannot parse — the difference between creating a module and
+destroying one.
 
 Members of `metadata.json` that `publish` does not know about — `maintainers`,
 `repository`, `yanked_versions`, anything added later — are read and written back

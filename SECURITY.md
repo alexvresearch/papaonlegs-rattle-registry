@@ -27,9 +27,10 @@ The scan covers what that guarantee does not reach:
 
 All of that is about the archive that `url` names, so what a consumer builds has
 to be that archive as it is. `tools/validate` refuses an entry through which
-Bazel would change it: a `source.json` that holds anything but `url`,
-`integrity` and `strip_prefix` (such as `patches`, `overlay`, `mirror_urls` or
-`archive_type`), or a version's folder with any file but `MODULE.bazel` and
+Bazel would change it or read it in another way: a `source.json` that holds
+anything but `url`, `integrity` and `strip_prefix` (such as `patches`, `overlay`,
+`mirror_urls` or `archive_type`), an archive whose name does not end in `.tar.gz`
+or `.tgz`, or a version's folder with any file but `MODULE.bazel` and
 `source.json`.
 
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,

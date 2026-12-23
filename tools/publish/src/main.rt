@@ -78,6 +78,9 @@ fn why(e: &PrepareError) -> &'static str {
         PrepareError::UrlForm => {
             "--url must be exactly https://github.com/<owner>/<repo>/releases/download/<tag>/<file>, the link to one GitHub release asset"
         }
+        PrepareError::ArchiveName => {
+            "--url must name a file that ends in .tar.gz or .tgz: Bazel unpacks an archive by its name"
+        }
         PrepareError::NotGzip => "the artifact is not a gzip member",
         PrepareError::GunzipFailed => "the artifact would not decompress, or failed its own CRC",
         PrepareError::NoSolePrefix => {

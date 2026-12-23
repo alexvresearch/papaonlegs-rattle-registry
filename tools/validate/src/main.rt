@@ -256,6 +256,14 @@ fn check_version(
         }
     };
 
+    if !registry_check::unpacks_as_tar_gz(source.url.as_slice()) {
+        report.fail(
+            label.as_str(),
+            "the file that url in source.json names must end in .tar.gz or .tgz: Bazel unpacks an archive by its name, and the checks read it as a gzipped tar",
+        );
+        return;
+    }
+
     // What the archive's own MODULE.bazel must say.
     let (declared_name, declared_version) = module_decl(module_bytes.as_slice());
     match declared_name {

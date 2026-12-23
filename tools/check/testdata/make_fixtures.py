@@ -272,6 +272,16 @@ def cases():
         c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/Fx-0wner/.Fx_a-2.rt/tree/a+b/..c/D")
 
     yield "probe-source-url-plain", odd_but_plain, None, std
+
+    # Bazel picks the unpacker by the end of the name, and the checks always
+    # read a gzipped tar.
+    unpacker = "  FAIL fx_a@1.0.0: the file that url in source.json names must end in .tar.gz or .tgz: " \
+        "Bazel unpacks an archive by its name, and the checks read it as a gzipped tar"
+    yield "source-url-archive", with_url(good.replace(".tar.gz", ".zip")), unpacker, std
+    for i, bad in enumerate([".tar.gz.zip", ".jar", ".tar", ".gz", ".tar.xz", ".TAR.GZ", ".tar.gz.", "-tar.gz", "tgz", ""]):
+        yield "probe-source-url-archive-%d" % i, with_url(good.replace(".tar.gz", bad)), unpacker, std
+    yield "probe-source-url-archive-tgz", with_url(good.replace(".tar.gz", ".tgz")), None, std
+
     # The name a bazel_dep gives must not count: only the module(...) call does.
     yield "declares-name", put(ENTRY + "MODULE.bazel", b'module(\n    version = "1.0.0",\n)\n\nbazel_dep(name = "fx_a", version = "1.0.0")\n'), \
         "  FAIL fx_a@1.0.0: MODULE.bazel declares no name", std

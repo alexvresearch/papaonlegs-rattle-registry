@@ -484,6 +484,21 @@ pub fn release_repository(url: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// Does the name of the file that `url` links make Bazel unpack it as a gzipped
+/// tar, which is how the checks read it?
+///
+/// Bazel goes by the end of the name and never looks inside. One file can be a
+/// gzipped tar when read from its start and a zip when read from its end, so
+/// under a name in `.zip` a consumer could build a source no check has seen.
+pub fn unpacks_as_tar_gz(url: &[u8]) -> bool {
+    ends_with(url, ".tar.gz".as_bytes()) || ends_with(url, ".tgz".as_bytes())
+}
+
+/// Does `text` end in `end`?
+fn ends_with(text: &[u8], end: &[u8]) -> bool {
+    text.len() >= end.len() && matches_at(text, text.len() - end.len(), end)
+}
+
 /// Does `homepage` in a `metadata.json` link the module's own repository, the
 /// catalogue's `repo` (here in lower case, and empty if there is none)? It is
 /// exactly `https://github.com/<repo>`, or, for a module that is a folder of
@@ -543,6 +558,8 @@ fn lower_case(from: &[u8]) -> Vec<u8> {
 pub enum PrepareError {
     /// The url is not the link to one GitHub release asset.
     UrlForm,
+    /// Bazel would not unpack a file of that name as a gzipped tar.
+    ArchiveName,
     /// The artifact is not a gzip member.
     NotGzip,
     /// The artifact would not decompress.
@@ -636,6 +653,9 @@ pub fn prepare(
     match release_repository(url) {
         Some(_) => {}
         None => return Err(PrepareError::UrlForm),
+    }
+    if !unpacks_as_tar_gz(url) {
+        return Err(PrepareError::ArchiveName);
     }
     if !is_gzip(archive_gz) {
         return Err(PrepareError::NotGzip);
