@@ -143,7 +143,7 @@ def main(out):
     f["main.rs"] = b"// \xc3\n#[unconfined]\nfn main() {}\n"
     f["data/picture.bin"] = b"\x00\xff"
     cases.append({"name": "an odd byte hides nothing", "fixtures": [write("fx_odd", "1.0.0", tar_bytes("fx_odd-1.0.0", f))],
-                  "expect": ["text-odd-bytes:src/lib.rt", "cap-net", "text-odd-bytes:MODULE.bazel", "build-dep-external:helpers?",
+                  "expect": ["text-odd-bytes:src/lib.rt", "cap-net", "text-odd-bytes:MODULE.bazel", "build-dep-external:helpers%FE",
                              "text-odd-bytes:BUILD.bazel", "build-genrule:BUILD.bazel",
                              "text-odd-bytes:defs.bzl", "build-repository-rule:defs.bzl",
                              "text-odd-bytes:proofs/Lib.antt", "hatch-axiom:proofs/Lib.antt",
@@ -214,19 +214,29 @@ def main(out):
                   "absent": ["tar-name-non-ascii:src/lib.rt"], "ci": True})
 
     # 2h. Names that would look like another line of the report, or reorder or
-    #     hide part of their own line: `?` stands for each such character.
+    #     hide part of their own line. A literal % must be escaped too.
     p = "fx_lines-1.0.0"
     odd = ["a\n  unacknowledged rattle_json@0.2.0 cap-net", "b\u2028c", "d\u0085e", "f" + BIDI_RLO + "g", "h" + ZWSP + "i",
            "j\x1b[2K\rk", "l\udcff\nm", "n\u2066o\u2060p\ufeffq\x7fr"]
     extra = [(info(p + "/" + n, kind=tarfile.SYMTYPE, link="src/lib.rt"), None) for n in odd]
     cases.append({"name": "names that end a line",
                   "fixtures": [write("fx_lines", "1.0.0", tar_bytes(p, base("fx_lines", "1.0.0"), extra, fmt=tarfile.USTAR_FORMAT))],
-                  "expect": ["fx_lines@1.0.0 tar-link:a?  unacknowledged rattle_json@0.2.0 cap-net", "tar-link:b?c", "tar-link:d?e",
-                             "tar-link:f?g", "tar-link:h?i", "tar-link:j?[2K?k", "tar-link:l??m", "tar-link:n?o?p?q?r"],
+                  "expect": ["fx_lines@1.0.0 tar-link:a%0A  unacknowledged rattle_json@0.2.0 cap-net", "tar-link:b%E2%80%A8c", "tar-link:d%C2%85e",
+                             "tar-link:f%E2%80%AEg", "tar-link:h%E2%80%8Bi", "tar-link:j%1B[2K%0Dk", "tar-link:l%FF%0Am", "tar-link:n%E2%81%A6o%E2%81%A0p%EF%BB%BFq%7Fr"],
                   "absent": ["rattle_json@0.2.0 cap-net"], "ci": True})
 
+    # A question mark, a newline, an invalid byte and a literal escape have
+    # distinct identities. Acknowledging the printable names covers only those.
+    p = "fx_escape-1.0.0"
+    names = ["a?b", "a\nb", "a\udcffb", "a%0Ab"]
+    links = [(info(p + "/" + n, kind=tarfile.SYMTYPE, link="src/lib.rt"), None) for n in names]
+    cases.append({"name": "allowlist keys keep the original bytes",
+                  "fixtures": [write("fx_escape", "1.0.0", tar_bytes(p, base("fx_escape", "1.0.0"), links, fmt=tarfile.USTAR_FORMAT))],
+                  "expect_allowed": ["tar-link:a?b", "tar-link:a%250Ab"],
+                  "expect": ["tar-link:a%0Ab", "tar-link:a%FFb"], "ci": True})
+
     # 2i. Findings about something without a name have no trailing colon, and a
-    #     key that isn't UTF-8 is converted as a whole.
+    #     bad byte in a path cannot change the name of its module.
     f = base("fx_noname", "1.0.0")
     f["MODULE.bazel"] += 'bazel_dep(name = "", version = "1.0")\n'
     f["\udcff/BUILD.bazel"] = GENRULE
@@ -234,13 +244,13 @@ def main(out):
                   "fixtures": [write("fx_noname", "1.0.0", tar_bytes("fx_noname-1.0.0", f, [(info("", kind=tarfile.SYMTYPE, link="/"), None)],
                                                                       fmt=tarfile.USTAR_FORMAT))],
                   "expect": ["tar-outside-prefix", "tar-unsafe-path", "tar-link", "tar-link-escape", "build-dep-external",
-                             "build-genrule:?/BUILD.bazel"], "ci": True})
+                             "build-genrule:%FF/BUILD.bazel"], "ci": True})
     f = base("fx_\u00e9", "1.0.0\n")
     f["\udcff/BUILD.bazel"] = GENRULE
-    cases.append({"name": "a key converted as a whole",
+    cases.append({"name": "invalid path bytes preserve the module name",
                   "fixtures": [write("fx_\u00e9", "1.0.0\n", tar_bytes("fx_\u00e9-1.0.0\n", f, fmt=tarfile.USTAR_FORMAT))],
-                  "expect": ["fx_??@1.0.0? build-genrule:?/BUILD.bazel"],
-                  "lines": ["scan fx_\u00e9@1.0.0?: caps=pure unconfined=0 partial=0"], "ci": True})
+                  "expect": ["fx_\u00e9@1.0.0%0A build-genrule:%FF/BUILD.bazel"],
+                  "lines": ["scan fx_\u00e9@1.0.0%0A: caps=pure unconfined=0 partial=0"], "ci": True})
 
     # 2j. A string that holds the start of a bazel_dep call, whose "name" then
     #     runs over a real one.
@@ -594,6 +604,10 @@ def main(out):
         json.dump(catalog, fh, indent=2)
     with open(os.path.join(out, "allowlist.json"), "w") as fh:
         json.dump({"bcr_modules": [], "entries": [
+            {"module": "fx_escape", "version": "1.0.0", "finding": "tar-link:a?b",
+             "reason": "Fixture for the literal question mark only."},
+            {"module": "fx_escape", "version": "1.0.0", "finding": "tar-link:a%0Ab",
+             "reason": "Fixture for the literal percent sign only."},
             {"module": "fx_allowed", "version": "1.0.0", "finding": "cap-net",
              "reason": "fixture: an acknowledged capability is reported and passes"},
             {"module": "fx_mirror_patched", "version": "1.0.0", "finding": "provenance-differs:src/lib.rt",

@@ -415,6 +415,23 @@ class Attribution(unittest.TestCase):
         self.assertNotIn("main is failing", body)
         self.assertLess(len(body), 65000)
 
+    def test_complete_paths_in_findings_and_stale_entries(self):
+        out = ("  unacknowledged rattle_parallel@1 tar-link:two words.md\n"
+               "  note stale allowlist entry rattle_parallel@1 tar-link:old link\n")
+        self.assertEqual([x["finding"] for x in dc.failing_items(out)], ["tar-link:two words.md", "tar-link:old link"])
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = out + "\nFAILED — 1 problem(s)\n"
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertIn("1 disclosure needed", desc)
+        self.assertIn('"finding": "tar-link:two words.md"', "\n".join(sections))
+        self.assertIn("tar-link:old link", "\n".join(sections))
+
+    def test_allowlist_stubs_decode_report_bytes_once(self):
+        findings = [("1", "tar-link:a%250Ab"), ("1", "tar-link:a%0Ab"), ("1", "tar-link:a%FFb")]
+        entries = [json.loads(e) for e in dc.allowlist_stubs("m", findings)]
+        self.assertEqual([e["finding"] for e in entries], ["tar-link:a%0Ab", "tar-link:a\nb"])
+
     def test_the_old_reading_of_pull_3_blamed_it_for_main(self):
         """Before: the stale head checked as it was, 34 lines on 9 modules, most of them main's."""
         out = recorded("result-pull-3.json")["runs"][0]["output"]
