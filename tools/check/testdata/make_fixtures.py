@@ -322,7 +322,48 @@ def cases():
         "and a mirror_pin, any other has neither"
     pin_form = "  FAIL fx_a: mirror_pin in site/catalog.json must be text, or an object from at least one version to text, " \
         "and each text must name exactly one commit, as 40 lowercase hex digits"
+
+    # Only fx_a is on disk. The catalogue may still have descriptive entries,
+    # but a mirror declaration needs a module whose versions we can check.
+    def stale(**entry):
+        return put("site/catalog.json", json.dumps({"modules": {M: {"repo": REPO}, "old": entry}}).encode())
+
+    orphan = "  FAIL old: mirror data in site/catalog.json has no matching module directory"
+    yield "mirror-module", stale(mirror=True, mirror_pin={V: sha}), orphan, [], True
+    yield "probe-orphan-mirror-text", stale(mirror=True, mirror_pin=sha), orphan, std, True
+    yield "probe-orphan-fixture-scan", stale(mirror=True, mirror_pin=sha), None, \
+        ["--fixture", M, V, PREFIX, "@artifacts/" + ART]
+    yield "probe-orphan-mirror-only", stale(mirror=True), orphan, [], True
+    yield "probe-orphan-pin-only", stale(mirror_pin=None), orphan, [], True
+    yield "probe-orphan-patch-only", stale(mirror_patch={V: "x"}), orphan, [], True
+    yield "probe-orphan-no-mirror", stale(mirror=False, repo=REPO), None, []
+    yield "probe-orphan-superseded", put("site/catalog.json", b'{"modules":{"old":{"mirror":true},"old":{}}}'), None, []
+    yield "probe-orphan-repeated", put("site/catalog.json", b'{"modules":{"old":{},"old":{"mirror":true}}}'), orphan, [], True
+
     yield "mirror-pin-agrees", put("site/catalog.json", catalog_entry(mirror=True)), agree, std
+
+    # Missing or malformed metadata cannot say a pin, patch or version on
+    # disk is unlisted. The independent catalogue and URL checks still apply.
+    def mirror_metadata(data, **extra):
+        def f(c):
+            mirrored(**extra)(c)
+            path = "modules/%s/metadata.json" % M
+            if data is None:
+                drop(path)(c)
+            else:
+                put(path, data)(c)
+        return f
+
+    missing = "  FAIL fx_a: missing metadata.json"
+    malformed = "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings"
+    yield "probe-mirror-missing-metadata", mirror_metadata(None, mirror_pin={V: sha}, mirror_patch={V: ""}), missing, std, True
+    yield "probe-mirror-malformed-metadata", mirror_metadata(b"{"), malformed, [], True
+    yield "probe-mirror-bad-metadata-and-forms", mirror_metadata(b"{}", mirror_pin={V: "bad"}, mirror_patch={V: 5}), \
+        [malformed, pin_form, patch_form], [], True
+    yield "probe-mirror-empty-metadata", mirror_metadata(metadata(), mirror_pin={V: sha}), \
+        [agree, "  FAIL fx_a@1.0.0: mirror_pin in site/catalog.json names a version metadata.json does not list",
+         "  FAIL fx_a@1.0.0: not listed in metadata.json versions"], [], True
+
     def no_mirrored_versions(c):
         mirrored()(c)
         c["registry"]["modules/%s/metadata.json" % M] = metadata()
@@ -363,6 +404,7 @@ def cases():
     url = "  FAIL fx_a@1.0.0: its url in source.json and mirror_pin in site/catalog.json disagree: a version has a pin exactly " \
         "when its archive is hosted in this registry's own repository"
     yield "mirror-pin-url", hosted(catalog_entry()), url, std
+    yield "probe-mirror-url-missing-metadata", mirror_metadata(None, mirror_pin={"9.9.9": sha}), [missing, url], [], True
     yield "probe-mirror-pin-url-left-out", mirrored(mirror_pin={"9.9.9": sha}), url, std
     yield "probe-mirror-pin-url-elsewhere", hosted(catalog_entry(mirror=True, mirror_pin=sha), release()), url, std
     yield "probe-mirror-pin-url-elsewhere-object", hosted(catalog_entry(mirror=True, mirror_pin={"1.0.0": sha}), release()), url, std

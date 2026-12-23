@@ -72,10 +72,10 @@ MAX_DATA = 64 << 20
 # from a trusted tree.
 DATA_PATHS = ("modules/", "bazel_registry.json", "site/catalog.json", "security/")
 
-# As in github_path and fetch_upstream.py, a leading dot is fine but
-# every owner and repository must include at least one non-dot character.
+# As in both validators' github_path, leading dots are fine but each
+# component of the release URL must contain at least one non-dot character.
 NAME = r"\.*[A-Za-z0-9_+-][A-Za-z0-9._+-]*"
-ARTIFACT_URL = re.compile(r"https://github\.com/%s/%s/releases/download/[^/?#\s]+/[^/?#\s]+" % (NAME, NAME))
+ARTIFACT_URL = re.compile(rf"https://github\.com/{NAME}/{NAME}/releases/download/{NAME}/{NAME}")
 HOMEPAGE = re.compile(r"https://github\.com/([^/]+)/([^/]+)(?:/tree/[^/]+/(.+))?$")
 SAFE_NAME = re.compile(NAME)
 IPV4 = re.compile(r"(?<![@\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")

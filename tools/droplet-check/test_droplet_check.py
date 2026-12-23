@@ -927,6 +927,12 @@ class Remote(unittest.TestCase):
         self.assertFalse(remote.redirect_allowed("https://100.64.0.1/x"))
         self.assertFalse(remote.redirect_allowed("https://githubusercontent.com.evil.example/x"))
 
+    def test_release_tags_and_asset_names_must_be_plain(self):
+        base = "https://github.com/owner/.repo/releases/download/"
+        for part in ("", ".", "..", "...", "v1%2Frc", "%2e%2e", "a/b", "v1:rc", "a@b", "é", "x\n"):
+            for url in (base + part + "/a.tar.gz", base + "v1/" + part):
+                self.assertFalse(remote.artifact_url_allowed(url), url)
+
     def test_fetch_artifacts_caches_only_verified_bytes(self):
         root, out, cache = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
         good, url = b"artifact", "https://github.com/o/r/releases/download/v1/a.tar.gz"

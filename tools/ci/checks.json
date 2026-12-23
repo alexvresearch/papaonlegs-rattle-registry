@@ -185,8 +185,14 @@
       "rattle_message": "site/catalog.json must be valid JSON with a modules object whose entries are objects"
     },
     {
+      "id": "mirror-module",
+      "checks": "each catalogue entry declaring a mirror, mirror_pin or mirror_patch has a module directory",
+      "fixture": "tools/check/testdata:mirror-module",
+      "rattle_message": "mirror data in site/catalog.json has no matching module directory"
+    },
+    {
       "id": "mirror-pin-agrees",
-      "checks": "a module in site/catalog.json has both \"mirror\": true and a mirror_pin, or neither (\"mirror\": false counts as neither)",
+      "checks": "a module in site/catalog.json has both \"mirror\": true and a mirror_pin, or neither (\"mirror\": false counts as neither). A mirrored module must list at least one version",
       "fixture": "tools/check/testdata:mirror-pin-agrees",
       "rattle_message": "mirror and mirror_pin in site/catalog.json disagree: a module with a mirrored version has \"mirror\": true and a mirror_pin, any other has neither"
     },
