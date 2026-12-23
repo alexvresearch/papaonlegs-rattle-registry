@@ -58,7 +58,7 @@ finding identifies a rule in this table.
 | `<what>` | What is accepted | What a difference looks like |
 |---|---|---|
 | `magic` | One of the two usual marks, POSIX `ustar` or GNU tar's old one, and the same one in the whole archive | The mark decides whether a field is part of the name |
-| `number` | Octal digits, then spaces or NULs | A size that starts with a space is 0 to one reader and 1024 to another |
+| `number` | Octal digits, then spaces or NULs. The device major and minor fields may instead be all NULs | A size that starts with a space is 0 to one reader and 1024 to another |
 | `field` | A name in every header, zero padding in text fields and the last 12 bytes, and no prefix in the old GNU format | Bazel's reader looks there for another kind of header, with a shorter prefix |
 | `type` | Files, folders, links, and the records below | An old kind of file is a folder to some if its name ends in `/` |
 | `size` | 0 for folders and links | Some skip a folder's data, others find members in it |
