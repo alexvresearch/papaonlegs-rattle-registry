@@ -288,7 +288,7 @@ pub struct Member {
 #[derive(Drop)]
 pub struct Walk {
     pub members: Vec<Member>,
-    /// Problem ids: `tar-trailing`, `tar-bad-header`, `tar-reader-disagree`.
+    /// Problem ids: `tar-trailing`, `tar-bad-header`, `tar-odd-header:<what>`.
     pub problems: Vec<Vec<u8>>,
 }
 
@@ -404,6 +404,286 @@ fn all_zero(s: &[u8]) -> bool {
     zero
 }
 
+// ---------------------------------------------------------------------------
+// One plain form
+//
+// Programs that read tar files agree about plain archives and differ about odd
+// ones: which of two names counts, whether a folder's data is skipped, where a
+// number ends. One difference is enough to hide a file, because the scan then
+// reads one thing and Bazel unpacks another. So these rules don't try to know
+// what each reader does. An archive may use the small part of the format that
+// `git archive` and GNU tar write for ordinary files, which every reader takes
+// the same way. Anything else is a finding, `tar-odd-header:<what>`, whatever a
+// reader would make of it.
+//
+// In an archive without such a finding every byte is a header field checked
+// here, the data of a file that the scan reads, or zero: there is no place left
+// for a member that only another reader would find.
+// ---------------------------------------------------------------------------
+
+const POSIX: u8 = 1;
+const OLD_GNU: u8 = 2;
+
+/// Report `tar-odd-header:<what>`.
+fn odd(problems: &mut Vec<Vec<u8>>, what: &str) {
+    insert(problems, cat("tar-odd-header:".as_bytes(), what.as_bytes()).as_slice());
+}
+
+/// How the header says it is to be read: `POSIX` or `OLD_GNU`, or 0.
+fn form_of(h: &[u8]) -> u8 {
+    let m = sub(h, 257, 265);
+    if same(m, &[117, 115, 116, 97, 114, 0, 48, 48]) {
+        POSIX
+    } else if same(m, &[117, 115, 116, 97, 114, 32, 32, 0]) {
+        OLD_GNU
+    } else {
+        0
+    }
+}
+
+/// Octal digits, then NULs or spaces to the end of the field, one at least.
+/// Readers differ about the rest: tarfile takes ` 17`, `+17`, `1_7` and `0o17`
+/// for 17, GNU tar knows base 64 and base 256, and Bazel's reader takes a field
+/// that starts with a NUL for 0.
+fn plain_number(field: &[u8]) -> bool {
+    let mut some: bool = false;
+    let mut after: bool = false;
+    let mut ok: bool = true;
+    for &c in field.iter() {
+        if c == 0 || c == 32 {
+            after = true;
+        } else if after || c < 48 || c > 55 {
+            ok = false;
+        } else {
+            some = true;
+        }
+    }
+    ok && some && after
+}
+
+/// Nothing but NULs after the first NUL. A reader ends the text there, and may
+/// still look at what follows: that is how Bazel's reader recognises a form of
+/// header with a shorter prefix (see `plain_fields`).
+fn plain_text(field: &[u8]) -> bool {
+    all_zero(rest_of(field, cstr(field).len()))
+}
+
+/// Mode, owner, group, size, time and checksum; the device numbers may also be
+/// left empty.
+fn plain_numbers(h: &[u8]) -> bool {
+    let major = sub(h, 329, 337);
+    let minor = sub(h, 337, 345);
+    plain_number(sub(h, 100, 108))
+        && plain_number(sub(h, 108, 116))
+        && plain_number(sub(h, 116, 124))
+        && plain_number(sub(h, 124, 136))
+        && plain_number(sub(h, 136, 148))
+        && plain_number(sub(h, 148, 156))
+        && (plain_number(major) || all_zero(major))
+        && (plain_number(minor) || all_zero(minor))
+}
+
+/// Name, link target, owner's and group's name, prefix, and the last 12 bytes,
+/// which are zero. In the old GNU form the prefix is zero too: GNU tar keeps
+/// times and a map of holes there, and tarfile reads a prefix all the same. The
+/// name isn't empty, also if a record holds the real one: busybox takes a header
+/// without a name for the end of the archive, and then reads its data as a
+/// header.
+fn plain_fields(h: &[u8], form: u8) -> bool {
+    let prefix = sub(h, 345, 500);
+    at(h, 0) != 0
+        && plain_text(sub(h, 0, 100))
+        && plain_text(sub(h, 157, 257))
+        && plain_text(sub(h, 265, 297))
+        && plain_text(sub(h, 297, 329))
+        && plain_text(prefix)
+        && (form == POSIX || all_zero(prefix))
+        && all_zero(sub(h, 500, 512))
+}
+
+/// UTF-8 without control characters or a backslash, and not empty. A name in a
+/// PAX record is UTF-8 to some readers and plain bytes to others, a NUL ends it
+/// for some, and a backslash is a `/` on Windows.
+fn plain_bytes(text: &[u8]) -> bool {
+    let mut ok: bool = text.len() > 0;
+    for &c in text.iter() {
+        if c < 32 || c == 92 || c == 127 {
+            ok = false;
+        }
+    }
+    ok && is_text(text)
+}
+
+/// Every segment is a name: none is empty, `.` or `..`. Bazel tidies such a
+/// path up, so `src/./lib.rt` is a second src/lib.rt there.
+fn plain_path(path: &[u8]) -> bool {
+    let mut kinds: Vec<u8> = Vec::new();
+    push_kinds(&mut kinds, path);
+    let mut ok: bool = true;
+    for &k in kinds.iter() {
+        if k != 2 {
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// A member's name: a plain path, with one `/` at its end if the member is a
+/// folder and none if not. To Bazel's reader the `/` alone can make a folder.
+fn plain_name(name: &[u8], folder: bool) -> bool {
+    let slash = name.ends_with("/".as_bytes());
+    let path = if slash { sub(name, 0, name.len().saturating_sub(1)) } else { name };
+    plain_bytes(name) && plain_path(path) && slash == folder
+}
+
+/// Seconds since 1970, with a fraction or without.
+fn plain_time(text: &[u8]) -> bool {
+    let mut whole: usize = 0;
+    let mut part: usize = 0;
+    let mut dot: bool = false;
+    let mut ok: bool = true;
+    for &c in text.iter() {
+        if c == 46 && !dot {
+            dot = true;
+        } else if c < 48 || c > 57 {
+            ok = false;
+        } else if dot {
+            part = part.saturating_add(1);
+        } else {
+            whole = whole.saturating_add(1);
+        }
+    }
+    ok && whole > 0 && whole <= 11 && part <= 19 && (part > 0 || !dot)
+}
+
+/// PAX records for the member that follows: `<length> <key>=<value>\n`, nothing
+/// before, between or after them, each length without zeros in front, each key
+/// once and only these five, no empty value (which means "forget it" to some).
+/// So no `size` that isn't the header's, no `GNU.sparse.name`.
+fn plain_pax(data: &[u8]) -> bool {
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut at_: usize = 0;
+    'records: while at_ < data.len() {
+        let record = rest_of(data, at_);
+        let space = match find_from(record, " ".as_bytes(), 0) {
+            Some(s) => s,
+            None => return false,
+        };
+        let (n, ok) = decimal_field(sub(record, 0, space));
+        if !ok || n == 0 || n > data.len() - at_ || space.saturating_add(1) >= n {
+            return false;
+        }
+        if at(record, 0) == 48 || at(record, n - 1) != 10 {
+            return false;
+        }
+        let body = sub(record, space.saturating_add(1), n - 1);
+        let eq = match find_from(body, "=".as_bytes(), 0) {
+            Some(e) => e,
+            None => return false,
+        };
+        let key = sub(body, 0, eq);
+        let value = rest_of(body, eq.saturating_add(1));
+        let named = same(key, "path".as_bytes()) || same(key, "linkpath".as_bytes());
+        let timed = same(key, "mtime".as_bytes()) || same(key, "atime".as_bytes()) || same(key, "ctime".as_bytes());
+        if member(&seen, key) || !((named && plain_bytes(value)) || (timed && plain_time(value))) {
+            return false;
+        }
+        insert(&mut seen, key);
+        at_ = at_ + n;
+    }
+    seen.len() > 0
+}
+
+/// What `git archive` writes for all members: one record, `comment`, with a
+/// commit's id. Any other global record would count for every member in some
+/// readers and for none in others.
+fn plain_comment(data: &[u8]) -> bool {
+    let mut hex: bool = true;
+    let mut i: usize = 0;
+    for &c in data.iter() {
+        i = i.saturating_add(1);
+        if i > 11 && i < data.len() && !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) {
+            hex = false;
+        }
+    }
+    hex && data.ends_with("\n".as_bytes())
+        && ((data.len() == 52 && data.starts_with("52 comment=".as_bytes()))
+            || (data.len() == 76 && data.starts_with("76 comment=".as_bytes())))
+}
+
+/// GNU tar's record of a long name or link target: its own header name, the
+/// text, one NUL. Some readers end the text at the first NUL, others only cut
+/// NULs off its end.
+fn plain_long(h: &[u8], data: &[u8]) -> bool {
+    let text = cstr(data);
+    same(cstr(sub(h, 0, 100)).as_slice(), "././@LongLink".as_bytes())
+        && text.len() > 0
+        && data.len() == text.len().saturating_add(1)
+}
+
+/// A symbolic link's target: any number of `..`, then names. A `..` after a
+/// name goes up from wherever that name leads, which its text doesn't say if
+/// the name is a link itself.
+fn plain_target(target: &[u8]) -> bool {
+    let mut kinds: Vec<u8> = Vec::new();
+    push_kinds(&mut kinds, target);
+    let mut down: bool = false;
+    let mut ok: bool = true;
+    for &k in kinds.iter() {
+        if k == 2 {
+            down = true;
+        } else if k == 0 || down {
+            ok = false;
+        }
+    }
+    ok && plain_bytes(target)
+}
+
+/// A hard link names a file before it, letter for letter. A symbolic link has a
+/// plain target that doesn't start with the prefix: Bazel cuts that off there
+/// too, before 9.4.
+fn plain_links(members: &Vec<Member>, prefix: &[u8]) -> bool {
+    let mut files: Vec<Vec<u8>> = Vec::new();
+    let mut ok: bool = true;
+    for m in members.iter() {
+        let link = m.link.as_slice();
+        if m.kind == 48 {
+            files.push(owned(m.name.as_slice()));
+        } else if m.kind == 49 && !member(&files, link) {
+            ok = false;
+        } else if m.kind == 50 && (!plain_target(link) || same(link, prefix) || under(prefix, link)) {
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// Two members with one name, also if only case tells them apart (a Mac's disk
+/// doesn't), or a member below one that isn't a folder. Which one is left
+/// depends on the reader: Bazel makes symbolic links after everything else.
+fn clash(members: &Vec<Member>) -> bool {
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    for m in members.iter() {
+        names.push(lower(trim_slash(m.name.as_slice())));
+    }
+    let mut found: bool = false;
+    let mut i: usize = 0;
+    for a in names.iter() {
+        let mut j: usize = 0;
+        for m in members.iter() {
+            let b = item(&names, j);
+            if j != i && a.as_slice().starts_with(b) {
+                if a.len() == b.len() || (at(a.as_slice(), b.len()) == 47 && m.kind != 53) {
+                    found = true;
+                }
+            }
+            j = j.saturating_add(1);
+        }
+        i = i.saturating_add(1);
+    }
+    found
+}
+
 /// Walk every header of an uncompressed tar.
 pub fn walk(tar: &[u8]) -> Walk {
     let mut members: Vec<Member> = Vec::new();
@@ -411,7 +691,13 @@ pub fn walk(tar: &[u8]) -> Walk {
     let mut pos: usize = 0;
     let mut pname: Option<Vec<u8>> = None;
     let mut plink: Option<Vec<u8>> = None;
-    let mut ended: bool = false;
+    let mut form: u8 = 0;
+    // The records (PAX, long name, long link target) since the last member.
+    let mut pax: bool = false;
+    let mut long_name: bool = false;
+    let mut long_link: bool = false;
+    let mut cut: bool = true;
+    let mut broken: bool = false;
     'headers: while pos < tar.len() {
         if tar.len() - pos < 512 {
             insert(&mut problems, "tar-trailing".as_bytes());
@@ -422,12 +708,29 @@ pub fn walk(tar: &[u8]) -> Walk {
                 if !all_zero(rest_of(tar, pos)) {
                     insert(&mut problems, "tar-trailing".as_bytes());
                 }
-                ended = true;
+                // Two blocks of zeros or more. With one or none the archive may
+                // have lost its end, and not every reader says so.
+                cut = tar.len() - pos < 1024 || tar.len() % 512 != 0;
                 pos = tar.len();
             } else if !checksum_ok(h) {
                 insert(&mut problems, "tar-bad-header".as_bytes());
+                broken = true;
                 pos = tar.len();
             } else {
+                // The first header's form is the archive's: it decides how to
+                // read the rest of a header, and nothing writes both.
+                if form == 0 {
+                    form = form_of(h);
+                }
+                if form == 0 || form_of(h) != form {
+                    odd(&mut problems, "magic");
+                }
+                if !plain_numbers(h) {
+                    odd(&mut problems, "number");
+                }
+                if !plain_fields(h, form) {
+                    odd(&mut problems, "field");
+                }
                 let kind = at(h, 156);
                 let size = octal(sub(h, 124, 136));
                 let mode = octal(sub(h, 100, 108));
@@ -437,10 +740,29 @@ pub fn walk(tar: &[u8]) -> Walk {
                         let run = size.saturating_add(511) / 512 * 512;
                         if run > tar.len() - start {
                             insert(&mut problems, "tar-bad-header".as_bytes());
+                            broken = true;
                             pos = tar.len();
                         } else {
                             let data = sub(tar, start, start.saturating_add(size));
+                            // No reader shows what stands between a member's
+                            // data and the next block.
+                            if !all_zero(sub(tar, start.saturating_add(size), start.saturating_add(run))) {
+                                odd(&mut problems, "padding");
+                            }
+                            // One record of a kind before a member, and a member
+                            // after each: of two names some readers take the
+                            // first and some the last.
+                            if (kind == 120 && (pax || long_name || long_link))
+                                || (kind == 76 && (pax || long_name))
+                                || (kind == 75 && (pax || long_link))
+                            {
+                                odd(&mut problems, "names");
+                            }
                             if kind == 120 {
+                                pax = true;
+                                if form != POSIX || !plain_pax(data) {
+                                    odd(&mut problems, "pax");
+                                }
                                 match pax_value(data, "path".as_bytes()) {
                                     Some(p) => pname = Some(p),
                                     None => {}
@@ -450,11 +772,20 @@ pub fn walk(tar: &[u8]) -> Walk {
                                     None => {}
                                 }
                             } else if kind == 103 {
-                                // A global header names nothing.
-                            } else if kind == 76 {
-                                pname = Some(cstr(data));
-                            } else if kind == 75 {
-                                plink = Some(cstr(data));
+                                if pos != 0 || form != POSIX || !plain_comment(data) {
+                                    odd(&mut problems, "global");
+                                }
+                            } else if kind == 76 || kind == 75 {
+                                if form != OLD_GNU || !plain_long(h, data) {
+                                    odd(&mut problems, "longname");
+                                }
+                                if kind == 76 {
+                                    long_name = true;
+                                    pname = Some(cstr(data));
+                                } else {
+                                    long_link = true;
+                                    plink = Some(cstr(data));
+                                }
                             } else {
                                 let mut name = cstr(sub(h, 0, 100));
                                 if same(sub(h, 257, 262), "ustar".as_bytes()) {
@@ -474,6 +805,24 @@ pub fn walk(tar: &[u8]) -> Walk {
                                     Some(ref p) => owned(p.as_slice()),
                                     None => cstr(sub(h, 157, 257)),
                                 };
+                                // Files, folders and links. Readers differ about
+                                // the rest: a member of the oldest kind (type
+                                // NUL) is a folder to some if its name ends in
+                                // `/`, and a sparse file has more headers in its
+                                // data. Only a file has data: some readers skip a
+                                // folder's or a link's, others read it as headers
+                                // and find members there.
+                                if kind != 48 && kind != 49 && kind != 50 && kind != 53 {
+                                    odd(&mut problems, "type");
+                                } else if kind != 48 && size > 0 {
+                                    odd(&mut problems, "size");
+                                }
+                                if link.len() > 0 && kind != 49 && kind != 50 {
+                                    odd(&mut problems, "names");
+                                }
+                                if !plain_name(name.as_slice(), kind == 53) {
+                                    odd(&mut problems, "name");
+                                }
                                 members.push(Member {
                                     name: name,
                                     kind: kind,
@@ -484,19 +833,28 @@ pub fn walk(tar: &[u8]) -> Walk {
                                 });
                                 pname = None;
                                 plink = None;
+                                pax = false;
+                                long_name = false;
+                                long_link = false;
                             }
                             pos = start + run;
                         }
                     }
                     _ => {
                         insert(&mut problems, "tar-bad-header".as_bytes());
+                        broken = true;
                         pos = tar.len();
                     }
                 }
             }
         }
     }
-    let _ = ended;
+    if cut && !broken {
+        odd(&mut problems, "end");
+    }
+    if (pax || long_name || long_link) && !broken {
+        odd(&mut problems, "names");
+    }
     Walk {
         members: members,
         problems: problems,
@@ -1760,6 +2118,12 @@ pub fn scan_tar(
     let mut hatches: Vec<Vec<u8>> = Vec::new();
     for p in w.problems.iter() {
         insert(&mut findings, p.as_slice());
+    }
+    if clash(&w.members) {
+        odd(&mut findings, "twice");
+    }
+    if !plain_links(&w.members, prefix) {
+        odd(&mut findings, "link");
     }
     if !readers_agree(tar, &w) {
         insert(&mut findings, "tar-reader-disagree".as_bytes());
