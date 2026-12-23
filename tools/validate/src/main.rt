@@ -482,6 +482,8 @@ fn main() -> io::Result<ExitCode> {
     while m < modules.len() {
         let module = modules[m].clone();
         let meta_path = join(&join(modules_dir.as_str(), module.as_str()), "metadata.json");
+        // The metadata itself, once its versions could be read.
+        let mut metadata: Vec<u8> = Vec::new();
         let versions = match fs::read(meta_path.as_str()) {
             Ok(bytes) => match parse_versions(bytes.as_slice()) {
                 Some(v) => {
@@ -491,6 +493,7 @@ fn main() -> io::Result<ExitCode> {
                     report.bytes(decimal(v.len()).as_slice());
                     report.say(" version(s)\n");
                     report.checked = report.checked.saturating_add(1);
+                    metadata = bytes;
                     v
                 }
                 None => {
@@ -591,6 +594,15 @@ fn main() -> io::Result<ExitCode> {
             report.fail(
                 module.as_str(),
                 "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)",
+            );
+        }
+
+        // The site shows the catalogue's repo as upstream; the scan compares
+        // releases with the repository in homepage.
+        if !registry_check::homepage_agrees(metadata.as_slice(), pins.repo.as_slice()) {
+            report.fail(
+                module.as_str(),
+                "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<branch>/<folder>",
             );
         }
 

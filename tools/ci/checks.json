@@ -245,6 +245,12 @@
       "rattle_message": "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)"
     },
     {
+      "id": "homepage-repo",
+      "checks": "homepage in metadata.json, whose repository every release is compared with, links the catalogue's repo, which the site shows as upstream, or a folder in it",
+      "fixture": "tools/check/testdata:homepage-repo",
+      "rattle_message": "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<branch>/<folder>"
+    },
+    {
       "id": "scan-rules",
       "checks": "every artifact passes every scan rule below, or the finding is allowlisted",
       "fixture": "tools/check/testdata:scan-rules"

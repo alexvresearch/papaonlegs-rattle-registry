@@ -448,6 +448,41 @@ pub fn release_repository(url: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// Does `homepage` in a `metadata.json` link the module's own repository, the
+/// catalogue's `repo` (here in lower case, and empty if there is none)? It is
+/// exactly `https://github.com/<repo>`, or, for a module that is a folder of
+/// that repository, `https://github.com/<repo>/tree/<branch>/<folder>`, every
+/// part plain (`github_path`).
+///
+/// The scan compares each release with the repository in `homepage`, and the
+/// site shows `repo` as upstream. If the two could differ, a fork's code would
+/// pass for the upstream author's. Where the catalogue names no `repo`, the
+/// site shows `homepage` itself. Metadata that does not parse has nothing to
+/// check here.
+pub fn homepage_agrees(metadata: &[u8], repo: &[u8]) -> bool {
+    let tree = match read(metadata) {
+        Some(t) => t,
+        None => return true,
+    };
+    if repo.len() == 0 {
+        return true;
+    }
+    let homepage = match member_text(&tree, "homepage") {
+        Some(h) => h,
+        None => Vec::new(),
+    };
+    let parts = match github_path(homepage.as_slice()) {
+        Some(p) => p,
+        None => return false,
+    };
+    if parts.len() < 2 {
+        return false;
+    }
+    let folder = parts.len() >= 5 && constant_time_eq(parts[2].as_slice(), "tree".as_bytes());
+    let named = lower_case(joined(parts[0].as_slice(), parts[1].as_slice()).as_slice());
+    (parts.len() == 2 || folder) && constant_time_eq(named.as_slice(), repo)
+}
+
 /// A copy with its ASCII letters in lower case.
 fn lower_case(from: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();

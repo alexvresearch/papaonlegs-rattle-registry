@@ -184,6 +184,13 @@ modules/my_module/0.1.0/source.json</code></pre>
       your module&rsquo;s claim about itself, so copy it, don&rsquo;t upgrade it.
     </li>
     <li>
+      <strong><code>repo</code></strong> is your repository on GitHub, which your
+      module&rsquo;s page links as upstream. <code>homepage</code> in
+      <code>metadata.json</code> has to link the same one, or, if your module is a
+      folder in it, that folder:
+      <code>https://github.com/you/repo/tree/main/my-module</code>.
+    </li>
+    <li>
       <strong>Rust dialect</strong> (<code>#![dialect(Rust)]</code> or <code>.rs</code>
       files) is accepted in any module when disclosed: the scan shows a
       <code>dialect</code> badge on the version, a <code>cap-dialect</code> entry in

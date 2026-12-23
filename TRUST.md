@@ -19,6 +19,9 @@ faith. For each entry, `tools/validate` checks that:
   catalogue says the version is a mirror (`mirror_pin` covers it); any other
   version is a release asset of the repository the catalogue names (`repo`),
   which the site shows as upstream;
+* `homepage` in `metadata.json` links that same repository, or a folder in it:
+  the scan compares every release with the source there, so if the two could
+  differ, a fork's code would be shown as the upstream author's;
 * `MODULE.bazel` declares exactly that name and version, read from the
   `module(...)` call alone and not from a `bazel_dep` further down the file;
 * the version appears in the module's `metadata.json`, and every version listed

@@ -102,6 +102,16 @@ def release_repository(url):
     return b"/".join(parts[:2]).lower() if len(parts) == 6 and parts[2:4] == [b"releases", b"download"] else None
 
 
+def homepage_agrees(metadata, repo):
+    """registry_check::homepage_agrees: homepage is https://github.com/<repo>,
+    or .../tree/<branch>/<folder> in it, if the catalogue names a repo."""
+    tree = compat.json_or_none(metadata)
+    if tree is None or not repo:
+        return True
+    parts = github_path(_text(tree, "homepage") or b"")
+    return b"/".join(parts[:2]).lower() == repo and (len(parts) == 2 or len(parts) >= 5 and parts[2] == b"tree")
+
+
 def host_agrees(covered, version, repository):
     """registry_check::host_agrees: a version is a mirror exactly when this
     registry hosts its archive. `covered` is from mirror_pin_shape."""
@@ -550,6 +560,7 @@ def main(argv):
 
     for module in modules:
         data = read(modules_dir + "/" + module + "/metadata.json")
+        metadata = b""  # the metadata itself, once its versions could be read
         if data is None:
             report.fail(module, "missing metadata.json")
             versions = []
@@ -561,6 +572,7 @@ def main(argv):
             else:
                 report.say("  ok   %s: metadata lists %d version(s)\n" % (module, len(versions)))
                 report.checked += 1
+                metadata = data
         on_disk = subdirs(modules_dir + "/" + module)
         for v in versions:
             if v not in [d.encode() for d in on_disk]:
@@ -591,6 +603,8 @@ def main(argv):
             report.fail(module, "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>")
         if wrong_owner:
             report.fail(module, "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)")
+        if not homepage_agrees(metadata, repo):
+            report.fail(module, "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<branch>/<folder>")
         for v in on_disk:
             check_version(report, root, module, v, versions, covered, repo, artifacts)
 

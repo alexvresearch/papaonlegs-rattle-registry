@@ -10,7 +10,8 @@ bazel run //tools/publish:publish -- \
     --module your_module --version 0.4.0 \
     --url https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz \
     --artifact /tmp/a/your-module-0.4.0.tar.gz \
-    --registry $PWD
+    --registry $PWD \
+    --homepage https://github.com/you/your-module
 
 bazel run //tools/validate:validate -- . --artifacts /tmp/a --scan
 ```
@@ -26,8 +27,10 @@ python3 -I tools/ci/scan.py . --artifacts /tmp/a --capabilities-out security/cap
 
 Then add the module to `site/catalog.json` — a description, two to four
 `tags` saying what kind of library it is (the site's front page filters on
-them; reuse existing tags where they fit), and the `proof` mark its source
-declares — and open a pull request. The catalogue's own `_comment` and
+them; reuse existing tags where they fit), the `proof` mark its source
+declares, and its repository as `repo` — and open a pull request. `homepage` in
+`metadata.json` must link that repository, or, if the module is a folder of it,
+`https://github.com/<repo>/tree/<branch>/<folder>`. The catalogue's own `_comment` and
 [the add page](https://rattle.onle.gs/add/#catalog) say what each field means.
 
 Any module may use `#![dialect(Rust)]` if it says so: the scan's `dialect`

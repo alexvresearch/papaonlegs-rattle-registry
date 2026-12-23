@@ -68,8 +68,8 @@ def source(art, prefix=PREFIX, **over):
     return (json.dumps({k: v for k, v in s.items() if v is not None}, indent=4) + "\n").encode()
 
 
-def metadata(*versions):
-    return json.dumps({"homepage": "https://github.com/" + REPO, "versions": list(versions)}).encode()
+def metadata(*versions, homepage="https://github.com/" + REPO):
+    return json.dumps({"homepage": homepage, "versions": list(versions)}).encode()
 
 
 def add_version(c, version, url):
@@ -161,7 +161,7 @@ def cases():
         "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
     yield "metadata-json", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "weight": NaN}'), \
         "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
-    yield "listed-has-directory", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0", "2.0.0"]}'), \
+    yield "listed-has-directory", put("modules/%s/metadata.json" % M, metadata(V, "2.0.0")), \
         "  FAIL fx_a@2.0.0: listed in metadata.json but has no directory", std
     yield "source-present", drop(ENTRY + "source.json"), "  FAIL fx_a@1.0.0: no source.json", std
     yield "module-present", drop(ENTRY + "MODULE.bazel"), "  FAIL fx_a@1.0.0: no MODULE.bazel", std
@@ -227,6 +227,7 @@ def cases():
     def odd_but_plain(c):
         with_url("https://github.com/Fx-0wner/.Fx_a-2.rt/releases/download/..V1.0_rc-1+b/.fx_A-1.0.0+b..tgz")(c)
         c["registry"]["site/catalog.json"] = json.dumps({"modules": {M: {"repo": "fx-0wner/.fx_a-2.rt"}}}).encode()
+        c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/Fx-0wner/.Fx_a-2.rt/tree/a+b/..c/D")
 
     yield "probe-source-url-plain", odd_but_plain, None, std
     # The name a bazel_dep gives must not count: only the module(...) call does.
@@ -238,7 +239,7 @@ def cases():
         "  FAIL fx_a@1.0.0: MODULE.bazel declares no version", std
     yield "version-matches", put(ENTRY + "MODULE.bazel", module_bazel(version="9.9.9")), \
         '  FAIL fx_a@1.0.0: MODULE.bazel declares version "9.9.9", expected "1.0.0"', std
-    yield "version-listed", put("modules/%s/metadata.json" % M, b'{"versions": []}'), \
+    yield "version-listed", put("modules/%s/metadata.json" % M, metadata()), \
         "  FAIL fx_a@1.0.0: not listed in metadata.json versions", std
     yield "artifact-present", lambda c: c["artifacts"].pop(ART), \
         "  FAIL fx_a@1.0.0: artifact is not in the cache, so its integrity could not be checked", std
@@ -274,6 +275,47 @@ def cases():
         e = {"proof": "#![total]", "repo": REPO}
         e.update(extra)
         return json.dumps({"modules": {M: e}}).encode()
+
+    # homepage links the repository that the scan compares every release with,
+    # and the catalogue's repo is what the site shows as upstream. So they are
+    # the same one.
+    def linked(homepage, catalog=catalog_entry()):
+        def f(c):
+            c["registry"]["site/catalog.json"] = catalog
+            c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage=homepage)
+        return f
+
+    home = "  FAIL fx_a: homepage in metadata.json must be the https link to the repository that site/catalog.json names, " \
+        "github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<branch>/<folder>"
+    here = "https://github.com/" + REPO
+    yield "homepage-repo", linked("https://github.com/someone-else/fx_a"), home, std
+    for i, bad in enumerate([
+            "https://github.com/someone-else/fx_a/tree/main/fx_a",
+            here + "-fork",
+            here.replace("https://", "http://"),
+            here.replace("github.com", "www.github.com"),
+            here.replace("github.com", "github.com.evil.example"),
+            here + "/",
+            here + ".git",
+            here + "#readme",
+            here + "/tree/main",
+            here + "/tree/main/",
+            here + "/tree/main/fx_a/",
+            here + "/tree/main/../fx_a",
+            here + "/tree/main/fx%5Fa",
+            here + "/blob/main/fx_a",
+            "https://github.com/fx-owner",
+            "https://github.com/",
+            "https://fx.example/fx_a",
+            "", None, 7, [here]]):
+        yield "probe-homepage-%d" % i, linked(bad), home, std
+    yield "probe-homepage-missing", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"]}'), home, std
+    yield "probe-homepage-folder", linked(here + "/tree/main/rt/fx_a"), None, std
+    yield "probe-homepage-case", linked("https://github.com/FX-Owner/Fx_A"), None, std
+    yield "probe-homepage-repo-case", linked(here, catalog_entry(repo="FX-Owner/Fx_A")), None, std
+    # With no repo in the catalogue, the site shows homepage itself as upstream.
+    yield "probe-homepage-no-repo", linked("https://fx.example/fx_a", b'{"modules": {"fx_a": {}}}'), None, std
+    yield "probe-homepage-no-entry", linked("https://fx.example/fx_a", b'{"modules": {}}'), None, std
 
     # A mirror's archive is an asset of a release in this registry's own
     # repository.
@@ -341,7 +383,11 @@ def cases():
     yield "probe-mirror-pin-url-elsewhere-object", hosted(catalog_entry(mirror=True, mirror_pin={"1.0.0": sha}), release()), url, std
     yield "probe-mirror-pin-url-case", hosted(catalog_entry(), release("PapaOnLegs/Rattle-Registry")), url, std
     yield "probe-mirror-pin-url-no-entry", hosted(b'{"modules": {}}'), url, std
-    yield "probe-mirror-pin-url-look-alike", hosted(catalog_entry(repo=OWN + "-tools"), release(OWN + "-tools")), None, std
+    def look_alike(c):
+        hosted(catalog_entry(repo=OWN + "-tools"), release(OWN + "-tools"))(c)
+        c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/" + OWN + "-tools")
+
+    yield "probe-mirror-pin-url-look-alike", look_alike, None, std
     # Without --scan nothing else reads the catalogue, and an unreadable one
     # says nothing about which versions are mirrors.
     yield "probe-mirror-pin-url-no-catalog", hosted(b"{"), None, std[:2]
