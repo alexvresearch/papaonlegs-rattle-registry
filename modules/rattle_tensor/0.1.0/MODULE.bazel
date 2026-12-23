@@ -1,3 +1,0 @@
-module(name = "rattle_tensor", version = "0.1.0")
-
-bazel_dep(name = "rattle")
