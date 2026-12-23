@@ -19,6 +19,27 @@
       "io"
     ]
   },
+  "can.basilisk": {
+    "0.1.0": [
+      "dialect",
+      "io"
+    ]
+  },
+  "can.buzztail": {
+    "1.0.0": [
+      "pure"
+    ]
+  },
+  "can.hexbite": {
+    "1.0.0": [
+      "pure"
+    ]
+  },
+  "can.tincan": {
+    "1.0.0": [
+      "pure"
+    ]
+  },
   "coilback": {
     "0.1.2": [
       "dialect",
