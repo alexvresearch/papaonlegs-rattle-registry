@@ -637,6 +637,10 @@
     "0.1.1": [
       "dialect",
       "io"
+    ],
+    "0.2.0": [
+      "dialect",
+      "io"
     ]
   },
   "zstd_decoder": {
