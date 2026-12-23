@@ -621,6 +621,9 @@ fn plain_long(h: &[u8], data: &[u8]) -> bool {
 /// name goes up from wherever that name leads, which its text doesn't say if
 /// the name is a link itself.
 fn plain_target(target: &[u8]) -> bool {
+    if ascii_letter(at(target, 0)) && at(target, 1) == 58 {
+        return false;
+    }
     let mut kinds: Vec<u8> = Vec::new();
     push_kinds(&mut kinds, target);
     let mut down: bool = false;
