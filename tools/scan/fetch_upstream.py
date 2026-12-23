@@ -102,8 +102,15 @@ def mirror_pin(entry, version):
 
 def main(root, out, cache=None, github="https://github.com"):
     os.makedirs(out, exist_ok=True)
-    with open(os.path.join(root, "site", "catalog.json"), "rb") as f:
-        catalog = json.load(f).get("modules", {})
+    try:
+        with open(os.path.join(root, "site", "catalog.json"), "rb") as f:
+            tree = json.load(f)
+    except (OSError, ValueError):
+        tree = None
+    catalog = tree.get("modules") if isinstance(tree, dict) else None
+    if not isinstance(catalog, dict) or not all(isinstance(entry, dict) for entry in catalog.values()):
+        print("FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects")
+        return 1
     work = cache or tempfile.mkdtemp(prefix="upstream-")
     os.makedirs(work, exist_ok=True)
     clones = {}
@@ -114,12 +121,11 @@ def main(root, out, cache=None, github="https://github.com"):
             continue
         with open(os.path.join(mods, module, "metadata.json"), "rb") as f:
             homepage = json.load(f).get("homepage", "")
-        # Owner and repository become directories under the clone cache, so
-        # neither may be "." or "..": a homepage of https://github.com/../..
-        # would otherwise name (and rmtree) a directory outside it.
-        m = re.match(r"https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)"
-                     r"(?:/tree/[^/]+/(.+))?$", homepage)
-        if not m:
+        # Match github_path in both validators. Owner and repository become
+        # cache directories, so allow leading dots but never an all-dot part.
+        m = re.fullmatch(r"https://github\.com/([A-Za-z0-9._+-]+)/([A-Za-z0-9._+-]+)"
+                         r"(?:/tree/[^/]+/(.+))?", homepage)
+        if not m or not m[1].strip(".") or not m[2].strip("."):
             print("skip %s: homepage %r is not a GitHub repository" % (module, homepage))
             continue
         owner, repo, subtree = m.group(1), m.group(2), m.group(3)

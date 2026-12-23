@@ -439,7 +439,7 @@ class Attribution(unittest.TestCase):
         out = dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n"
         groups, on_main = dc.attribute({"output": out}, None, ["fx%"])
         self.assertEqual(on_main, [])
-        self.assertEqual(groups["fx%25"]["disclosures"], [("1", "cap-net")])
+        self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
 
         groups, on_main = dc.attribute({"output": out}, None, ["fx%25"])
         self.assertEqual(groups, {})
@@ -447,6 +447,17 @@ class Attribution(unittest.TestCase):
         groups, on_main = dc.attribute({"output": out.split("\n", 1)[1]}, None, ["fx%"])
         self.assertEqual(groups, {})
         self.assertEqual(len(on_main), 1)
+
+    def test_mix_raw_upstream_and_escaped_scan_names(self):
+        run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n",
+               "upstream": "FAIL fx%@1: first\nFAIL fx%25@1: second\n"}
+        groups, on_main = dc.attribute(run, None, ["fx%", "fx%25"])
+        self.assertEqual(on_main, [])
+        self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
+        self.assertEqual(groups["fx%"]["label"], "fx%25")
+        self.assertEqual(groups["fx%"]["problems"], ["provenance: fx%@1: first"])
+        self.assertEqual(groups["fx%25"]["problems"], ["provenance: fx%25@1: second"])
+        self.assertEqual(groups["fx%25"]["disclosures"], [])
 
     def test_invalid_name_requires_upstream_fix(self):
         result = recorded("result-pull-3-merged.json")
@@ -899,10 +910,14 @@ class Remote(unittest.TestCase):
     def test_artifact_urls_are_github_release_assets_only(self):
         ok = "https://github.com/papaonlegs/rattle-time/releases/download/v0.1.0/rattle-time-0.1.0.tar.gz"
         self.assertTrue(remote.artifact_url_allowed(ok))
+        self.assertTrue(remote.artifact_url_allowed(
+            "https://github.com/Fx-0wner/.Fx_a-2.rt/releases/download/..V1.0_rc-1+b/.fx_A-1.0.0+b..tgz"))
         for bad in ("http://github.com/a/b/releases/download/v1/x.tar.gz",
                     "https://100.101.102.103/x.tar.gz",
                     "https://github.com.evil.example/a/b/releases/download/v1/x.tar.gz",
                     "https://github.com/../b/releases/download/v1/x.tar.gz",
+                    "https://github.com/a/../releases/download/v1/x.tar.gz",
+                    "https://github.com/a/.../releases/download/v1/x.tar.gz",
                     "https://github.com/a/b/archive/refs/tags/v1.tar.gz",
                     "https://raw.githubusercontent.com/a/b/main/x.tar.gz",
                     "file:///root/.ssh/id_ed25519"):
@@ -939,8 +954,11 @@ class Remote(unittest.TestCase):
         write(root, "modules/a/metadata.json", json.dumps({"homepage": "https://github.com/../.."}))
         write(root, "modules/b/metadata.json", json.dumps({"homepage": "https://github.com/o/r"}))
         write(root, "modules/c/metadata.json", json.dumps({"homepage": "https://github.com/o/./tree/main/x"}))
+        write(root, "modules/d/metadata.json", json.dumps({"homepage": "https://github.com/Fx-0wner/.Fx_a-2.rt"}))
+        write(root, "modules/e/metadata.json", json.dumps({"homepage": "https://github.com/../up"}))
+        write(root, "modules/f/metadata.json", json.dumps({"homepage": "https://github.com/o/..."}))
         bad = remote.homepage_problems(root)
-        self.assertEqual([b.split(":")[0] for b in bad], ["a", "c"])
+        self.assertEqual([b.split(":")[0] for b in bad], ["a", "c", "e", "f"])
 
     def test_live_hooks_are_found(self):
         d = tempfile.mkdtemp()

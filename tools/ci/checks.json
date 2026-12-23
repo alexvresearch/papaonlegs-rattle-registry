@@ -180,9 +180,9 @@
     },
     {
       "id": "catalog-parses",
-      "checks": "site/catalog.json parses (as coilson reads it) with a modules object, scan or no scan; otherwise every check that reads it would be skipped",
+      "checks": "site/catalog.json parses as coilson reads it, with a modules object mapping module names to objects, with or without a scan",
       "fixture": "tools/check/testdata:catalog-parses",
-      "rattle_message": "site/catalog.json is missing, not valid JSON, or has no modules object"
+      "rattle_message": "site/catalog.json must be valid JSON with a modules object whose entries are objects"
     },
     {
       "id": "mirror-pin-agrees",

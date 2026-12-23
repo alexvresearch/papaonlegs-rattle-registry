@@ -28,14 +28,17 @@ def git(*args, cwd=None):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
 
 
-def registry(root, pin, versions=("1.0.0",)):
+def registry(root, pin, versions=("1.0.0",), repo="own/up"):
     for v in versions:
         os.makedirs(os.path.join(root, "modules", "fx_m", v), exist_ok=True)
     os.makedirs(os.path.join(root, "site"), exist_ok=True)
     with open(os.path.join(root, "modules", "fx_m", "metadata.json"), "w") as f:
-        json.dump({"homepage": "https://github.com/own/up", "versions": list(versions)}, f)
+        json.dump({"homepage": "https://github.com/" + repo, "versions": list(versions)}, f)
+    entry = {"repo": repo}
+    if pin is not None:
+        entry.update(mirror=True, mirror_pin=pin)
     with open(os.path.join(root, "site", "catalog.json"), "w") as f:
-        json.dump({"modules": {"fx_m": {"mirror": True, "mirror_pin": pin}}}, f)
+        json.dump({"modules": {"fx_m": entry}}, f)
 
 
 def run(script, root, out, cache, base):
@@ -83,6 +86,15 @@ def cases(script, t):
     rc, out, made = run(script, r, os.path.join(t, "out-good"), cache, url)
     check("a pin on a branch is archived", rc == 0 and made, out)
 
+    # Malformed entries cannot be interpreted as an author's release.
+    for title, modules in (("a non-object modules field", []), ("a null catalogue entry", {"fx_m": None})):
+        r = tempfile.mkdtemp(dir=t)
+        registry(r, good)
+        with open(os.path.join(r, "site", "catalog.json"), "w") as f:
+            json.dump({"modules": modules}, f)
+        rc, out, made = run(script, r, tempfile.mkdtemp(dir=t), cache, url)
+        check(title + " is refused before fetching", rc == 1 and not made and out.startswith("FAIL catalog:"), out)
+
     # Leave the fork commit in the cached clone, as a fetch by hash would.
     git("fetch", "-q", "origin", fork, cwd=os.path.join(cache, "own", "up"))
     r = os.path.join(t, "reg-fork")
@@ -102,12 +114,11 @@ def cases(script, t):
     with open(os.path.join(outer, "keep"), "w") as f:
         f.write("must survive\n")
     r = os.path.join(t, "reg-dots")
-    registry(r, good)
-    with open(os.path.join(r, "modules", "fx_m", "metadata.json"), "w") as f:
-        json.dump({"homepage": "https://github.com/../..", "versions": ["1.0.0"]}, f)
-    rc, out, made = run(script, r, os.path.join(t, "out-dots"), deep, url)
-    check("a homepage of https://github.com/../.. touches nothing outside the cache",
-          os.path.exists(os.path.join(outer, "keep")) and not made and "is not a GitHub repository" in out, out)
+    for repo in ("../..", "../up", "own/..", "./up", "own/.", "own/..."):
+        registry(r, good, repo=repo)
+        rc, out, made = run(script, r, os.path.join(t, "out-dots"), deep, url)
+        check("a homepage with %s is skipped before accessing a clone" % repo,
+              os.path.exists(os.path.join(outer, "keep")) and not made and "is not a GitHub repository" in out, out)
 
     # Upstream then tags releases of its own: 2.0.0 on main and, before it,
     # 1.5.0. A pin per version sends each version to the right commit.
@@ -128,6 +139,15 @@ def cases(script, t):
                 return tar.extractfile("upstream/lib.rt").read().decode().splitlines()[-1]
         except (OSError, KeyError):
             return None
+
+    # Exercise the repository in probe-source-url-plain without a prebuilt archive.
+    repo = "Fx-0wner/.Fx_a-2.rt"
+    git("clone", "-q", "--bare", work, os.path.join(base, repo + ".git"))
+    r, o = os.path.join(t, "reg-leading-dot"), os.path.join(t, "out-leading-dot")
+    registry(r, None, ("2.0.0",), repo)
+    rc, out, _ = run(script, r, o, cache, url)
+    check("a matching homepage with a leading dot resolves the release tag",
+          rc == 0 and lib(o, "2.0.0") == "// 2.0.0", out)
 
     r, o = os.path.join(t, "reg-mixed"), os.path.join(t, "out-mixed")
     registry(r, {"1.0.0": good + " (main)"}, ("1.0.0", "2.0.0"))

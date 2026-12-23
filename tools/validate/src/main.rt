@@ -480,7 +480,7 @@ fn main() -> io::Result<ExitCode> {
     // None of those checks can say anything about a catalogue that does not
     // parse, so it is a failure of its own. A scan reports it below.
     if !(do_scan && artifacts.is_some()) && !scan::catalog_parses(catalog_bytes.as_slice()) {
-        report.fail("catalog", "site/catalog.json is missing, not valid JSON, or has no modules object");
+        report.fail("catalog", "site/catalog.json must be valid JSON with a modules object whose entries are objects");
     }
 
     let modules_dir = join(root.as_str(), "modules");

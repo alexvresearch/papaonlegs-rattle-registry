@@ -20,7 +20,7 @@ use std::vec::Vec;
 
 use registry_scan::{
     Claim, Scan, allow_key, cap_labels, catalog_claim, contains, diff_findings, failed,
-    merged, mirror_provenance, order, parse_allowlist, predecessor, provenance,
+    merged, mirror_provenance, order, parse_allowlist, predecessor, provenance, release,
     scan_artifact, scan_label, verdict,
 };
 
@@ -62,14 +62,32 @@ fn decimal(n: usize) -> String {
     }
 }
 
-/// Does the catalogue parse, with a `modules` object?
+/// Does the catalogue parse, with a `modules` object mapping names to objects?
 pub fn catalog_parses(bytes: &[u8]) -> bool {
-    match coilson::read(bytes) {
-        Some(tree) => match tree.get("modules") {
-            Some(coilson::Json::Object(_)) => true,
-            _ => false,
-        },
-        None => false,
+    let tree = match coilson::read(bytes) {
+        Some(t) => t,
+        None => return false,
+    };
+    let modules = match tree.get("modules") {
+        Some(m) => m,
+        None => return false,
+    };
+    match modules {
+        coilson::Json::Object(entries) => {
+            for entry in entries.iter() {
+                // A non-object can be superseded by a later occurrence of
+                // the same key. Check the effective value in that case.
+                match &entry.1 {
+                    coilson::Json::Object(_) => {}
+                    _ => match modules.get(entry.0.as_str()) {
+                        Some(coilson::Json::Object(_)) => {}
+                        _ => return false,
+                    },
+                }
+            }
+            true
+        }
+        _ => false,
     }
 }
 
@@ -166,14 +184,28 @@ pub fn run(
     let mut findings: Vec<Vec<Vec<u8>>> = Vec::new();
     let mut i: usize = 0;
     for cur in scans.iter() {
-        let extra = match predecessor(&mods, &vers, i) {
+        let extra = match predecessor(&mods, &vers, i, false) {
             Some(p) => match scans.get(p) {
                 Some(prev) => diff_findings(prev, cur),
                 None => Vec::new(),
             },
             None => Vec::new(),
         };
-        findings.push(merged(&cur.findings, &extra));
+        // A prerelease must not hide a gain from users of the last release.
+        let stable = match vers.get(i) {
+            Some(v) => release(v.as_slice()),
+            None => false,
+        };
+        let prior = if stable { predecessor(&mods, &vers, i, true) } else { None };
+        let extra_stable = match prior {
+            Some(p) => match scans.get(p) {
+                Some(prev) => diff_findings(prev, cur),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        let all = merged(&extra, &extra_stable);
+        findings.push(merged(&cur.findings, &all));
         i = i.saturating_add(1);
     }
 
@@ -246,7 +278,7 @@ pub fn run(
         count_one(&mut fail);
     }
     if !catalog_ok {
-        put(out, "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n");
+        put(out, "  FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects\n");
         count_one(&mut fail);
     }
     if !fixtures {

@@ -68,8 +68,8 @@ def source(art, prefix=PREFIX, **over):
     return (json.dumps({k: v for k, v in s.items() if v is not None}, indent=4) + "\n").encode()
 
 
-def metadata(*versions):
-    return json.dumps({"homepage": "https://github.com/" + REPO, "versions": list(versions)}).encode()
+def metadata(*versions, homepage="https://github.com/" + REPO):
+    return json.dumps({"homepage": homepage, "versions": list(versions)}).encode()
 
 
 def add_version(c, version, url):
@@ -231,6 +231,7 @@ def cases():
     def odd_but_plain(c):
         with_url("https://github.com/Fx-0wner/.Fx_a-2.rt/releases/download/..V1.0_rc-1+b/.fx_A-1.0.0+b..tgz")(c)
         c["registry"]["site/catalog.json"] = json.dumps({"modules": {M: {"repo": "fx-0wner/.fx_a-2.rt"}}}).encode()
+        c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/Fx-0wner/.Fx_a-2.rt")
 
     yield "probe-source-url-plain", odd_but_plain, None, std
     # The name a bazel_dep gives must not count: only the module(...) call does.
@@ -266,7 +267,7 @@ def cases():
 
     # An unparseable catalogue would silently skip every check that reads it,
     # with a scan or without one.
-    no_catalog = "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object"
+    no_catalog = "  FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects"
     yield "catalog-parses", put("site/catalog.json", b'{"modules": {"fx_a": {"proof": "#![total]"}}, "weight": NaN}'), no_catalog, std
     yield "probe-catalog-bom", lambda c: c["registry"].__setitem__("site/catalog.json", b"\xef\xbb\xbf" + c["registry"]["site/catalog.json"]), \
         no_catalog, std
@@ -275,6 +276,11 @@ def cases():
         yield "probe-catalog-structure-%d" % i, put("site/catalog.json", bad), no_catalog, []
     yield "probe-catalog-structure-empty-path", lambda c: None, no_catalog, ["--catalog", ""]
     yield "probe-catalog-structure-missing", drop("site/catalog.json"), no_catalog, []
+    bad_entry = b'{"modules": {"fx_a": null}}'
+    yield "probe-catalog-null-entry", put("site/catalog.json", bad_entry), no_catalog, [], True
+    yield "probe-catalog-null-entry-scan", put("site/catalog.json", bad_entry), no_catalog, std, True
+    yield "probe-catalog-entry-last-object", put("site/catalog.json", b'{"modules": {"fx_a": null, "fx_a": {}}}'), None, std
+    yield "probe-catalog-entry-last-array", put("site/catalog.json", b'{"modules": {"fx_a": {}, "fx_a": []}}'), no_catalog, std, True
     yield "probe-catalog-scan-needs-artifacts", drop("site/catalog.json"), \
         [no_catalog, "  FAIL scan: --scan needs --artifacts: the scan reads every artifact"], ["--scan"]
     yield "probe-structure-clean", lambda c: None, None, []
@@ -366,6 +372,8 @@ def cases():
     # An unreadable catalogue is one failure: it says nothing about which
     # versions are mirrors, so none of them disagrees with it.
     yield "probe-mirror-pin-url-no-catalog", hosted(b"{"), no_catalog, std[:2], True
+    yield "probe-mirror-pin-url-modules-array", hosted(b'{"modules": []}'), no_catalog, std[:2], True
+    yield "probe-mirror-pin-url-null-entry", hosted(bad_entry), no_catalog, std, True
 
     # Two versions: 1.0.0 is a mirror, and 1.1.0 is the author's own release
     # unless `url` or `pin` says otherwise.

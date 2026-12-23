@@ -500,7 +500,15 @@ fn plain_fields(h: &[u8], form: u8) -> bool {
 fn plain_bytes(text: &[u8]) -> bool {
     let mut ok: bool = text.len() > 0;
     let mut prev: u8 = 0;
+    let mut start: bool = true;
+    let mut drive: bool = false;
     for &c in text.iter() {
+        // Stripping an enclosing directory can expose a drive prefix.
+        if drive && c == 58 {
+            ok = false;
+        }
+        drive = start && ascii_letter(c);
+        start = c == 47;
         // A C1 control is encoded as C2 80 through C2 9F in UTF-8.
         if c < 32 || c == 92 || c == 127 || (prev == 194 && c >= 128 && c <= 159) {
             ok = false;
@@ -621,9 +629,6 @@ fn plain_long(h: &[u8], data: &[u8]) -> bool {
 /// name goes up from wherever that name leads, which its text doesn't say if
 /// the name is a link itself.
 fn plain_target(target: &[u8]) -> bool {
-    if ascii_letter(at(target, 0)) && at(target, 1) == 58 {
-        return false;
-    }
     let mut kinds: Vec<u8> = Vec::new();
     push_kinds(&mut kinds, target);
     let mut down: bool = false;
@@ -820,7 +825,7 @@ pub fn walk(tar: &[u8]) -> Walk {
                                 } else if kind != 48 && size > 0 {
                                     odd(&mut problems, "size");
                                 }
-                                if link.len() > 0 && kind != 49 && kind != 50 {
+                                if kind != 49 && kind != 50 && (link.len() > 0 || !all_zero(sub(h, 157, 257))) {
                                     odd(&mut problems, "names");
                                 }
                                 if !plain_name(name.as_slice(), kind == 53) {
@@ -2513,15 +2518,28 @@ pub fn order(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>) -> Vec<usize> {
     out
 }
 
-/// The job holding the version just before job `i`'s, in the same module.
-pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize) -> Option<usize> {
+/// A hyphen before any build metadata starts a prerelease.
+pub fn release(v: &[u8]) -> bool {
+    for &c in v.iter() {
+        if c == b'+' {
+            return true;
+        }
+        if c == b'-' {
+            return false;
+        }
+    }
+    true
+}
+
+/// The highest lower version in this module, optionally skipping prereleases.
+pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize, releases_only: bool) -> Option<usize> {
     let mi = item(mods, i);
     let vi = item(vers, i);
     let mut best: Option<usize> = None;
     let mut j: usize = 0;
     for mj in mods.iter() {
         let vj = item(vers, j);
-        if same(mj.as_slice(), mi) && version_less(vj, vi) {
+        if same(mj.as_slice(), mi) && (!releases_only || release(vj)) && version_less(vj, vi) {
             let better = match best {
                 Some(b) => version_less(item(vers, b), vj),
                 None => true,

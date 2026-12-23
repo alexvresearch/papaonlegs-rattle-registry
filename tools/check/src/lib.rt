@@ -628,57 +628,137 @@ pub fn prepare(
     })
 }
 
-/// The digits in component `index`, without leading zeros. A missing
-/// component and a component with no digits both compare as zero.
-fn component(v: &[u8], index: usize) -> Vec<u8> {
-    let mut seen: usize = 0;
+/// The parts of a version as Bazel reads it: those of the release, and those of
+/// the pre-release, which the first `-` starts. A `+` ends both, and Bazel
+/// ignores what follows it.
+fn version_parts(version: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let mut release: Vec<Vec<u8>> = Vec::new();
+    let mut pre: Vec<Vec<u8>> = Vec::new();
+    let mut part: Vec<u8> = Vec::new();
+    let mut in_pre: bool = false;
+    let mut ended: bool = false;
+    for &c in version.iter() {
+        if ended || c == b'+' {
+            ended = true;
+        } else if c == b'.' || (c == b'-' && !in_pre) {
+            if in_pre {
+                pre.push(part);
+            } else {
+                release.push(part);
+            }
+            part = Vec::new();
+            if c == b'-' {
+                in_pre = true;
+            }
+        } else {
+            part.push(c);
+        }
+    }
+    if in_pre {
+        pre.push(part);
+    } else {
+        release.push(part);
+    }
+    (release, pre)
+}
+
+/// Does `a` come before `b` in the order of their bytes?
+fn text_less(a: &[u8], b: &[u8]) -> bool {
+    let mut decided: bool = false;
+    let mut less: bool = a.len() < b.len();
+    let mut i: usize = 0;
+    for &x in a.iter() {
+        match b.get(i) {
+            Some(y) => {
+                if !decided && x != *y {
+                    decided = true;
+                    less = x < *y;
+                }
+            }
+            None => {}
+        }
+        i = i.saturating_add(1);
+    }
+    less
+}
+
+/// Is `part` a number? If so, its digits without the leading zeros.
+fn number(part: &[u8]) -> Option<Vec<u8>> {
     let mut digits: Vec<u8> = Vec::new();
-    for &c in v.iter() {
-        if c == b'.' || c == b'-' {
-            seen = seen.saturating_add(1);
-        } else if seen == index && ascii_digit(c) && (digits.len() > 0 || c != b'0') {
+    let mut all: bool = part.len() > 0;
+    for &c in part.iter() {
+        if !ascii_digit(c) {
+            all = false;
+        }
+        if c != b'0' || digits.len() > 0 {
             digits.push(c);
         }
     }
-    digits
+    if all {
+        Some(digits)
+    } else {
+        None
+    }
 }
 
-/// Compare all significant digits without converting to a bounded integer.
-fn digits_less(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return a.len() < b.len();
-    }
-    let mut i: usize = 0;
-    while i < a.len() && i < b.len() {
-        if a[i] != b[i] {
-            return a[i] < b[i];
-        }
-        i += 1;
-    }
-    false
-}
-
-/// Does `a` sort before `b`, comparing dotted components numerically?
-///
-/// Numerically, so that 0.10.0 lands after 0.9.0 — which a plain byte-wise sort
-/// gets backwards, and which is the kind of thing nobody notices until a
-/// registry has ten minor versions.
-pub fn version_less(a: &[u8], b: &[u8]) -> bool {
-    let mut k: usize = 0;
-    let mut verdict: u8 = 0;
-    while k < 4 {
-        let x = component(a, k);
-        let y = component(b, k);
-        if verdict == 0 {
-            if digits_less(x.as_slice(), y.as_slice()) {
-                verdict = 1;
-            } else if digits_less(y.as_slice(), x.as_slice()) {
-                verdict = 2;
+/// Does one part of a version come before another? Numbers come before text and
+/// go by their value; text, and two ways to write one number, by their bytes.
+fn part_less(a: &[u8], b: &[u8]) -> bool {
+    match (number(a), number(b)) {
+        (Some(x), Some(y)) => {
+            if x.len() != y.len() {
+                x.len() < y.len()
+            } else if constant_time_eq(x.as_slice(), y.as_slice()) {
+                text_less(a, b)
+            } else {
+                text_less(x.as_slice(), y.as_slice())
             }
         }
-        k += 1;
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (None, None) => text_less(a, b),
     }
-    verdict == 1
+}
+
+/// Do the parts `a` come before the parts `b`? The first that differs decides,
+/// and if none does, the shorter list comes first.
+fn parts_less(a: &Vec<Vec<u8>>, b: &Vec<Vec<u8>>) -> bool {
+    let mut decided: bool = false;
+    let mut less: bool = a.len() < b.len();
+    let mut i: usize = 0;
+    for x in a.iter() {
+        match b.get(i) {
+            Some(y) => {
+                if !decided && !constant_time_eq(x.as_slice(), y.as_slice()) {
+                    decided = true;
+                    less = part_less(x.as_slice(), y.as_slice());
+                }
+            }
+            None => {}
+        }
+        i = i.saturating_add(1);
+    }
+    less
+}
+
+/// Is version `a` lower than `b`, in the order Bazel resolves them by?
+///
+/// Numbers go by value, so 0.10.0 comes after 0.9.0, which a sort by bytes gets
+/// backwards; and a pre-release comes before its release, so 1.0.0 comes after
+/// 1.0.0-rc1.
+pub fn version_less(a: &[u8], b: &[u8]) -> bool {
+    let (release_a, pre_a) = version_parts(a);
+    let (release_b, pre_b) = version_parts(b);
+    if parts_less(&release_a, &release_b) {
+        return true;
+    }
+    if parts_less(&release_b, &release_a) {
+        return false;
+    }
+    if pre_a.len() == 0 || pre_b.len() == 0 {
+        return pre_a.len() > 0;
+    }
+    parts_less(&pre_a, &pre_b)
 }
 
 /// `metadata.json` with `version` added, everything else preserved.
@@ -1035,13 +1115,21 @@ pub fn mirror_pin_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -
         Some(all) => all,
         None => return shape,
     };
-    shape.known = true;
+    match modules {
+        Json::Object(_) => {}
+        _ => return shape,
+    }
     let entry = match modules.get(module) {
         Some(e) => e,
-        None => return shape,
+        None => {
+            // An omitted entry declares no mirrors. A malformed one tells
+            // us nothing about coverage and fails the catalogue check.
+            shape.known = true;
+            return shape;
+        }
     };
     match entry {
-        Json::Object(_) => {}
+        Json::Object(_) => shape.known = true,
         _ => return shape,
     }
     match member_text(entry, "repo") {

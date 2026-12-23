@@ -4,16 +4,21 @@
     python3 -I tools/scan/testdata/test_fuzz_tar.py
 """
 
-from pathlib import Path
+from contextlib import redirect_stdout
 import importlib.util
+import io
+from pathlib import Path
 import subprocess
-from unittest import mock
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 FUZZ = Path(__file__).resolve().with_name("fuzz_tar.py")
 ROOT = FUZZ.parents[3]
+spec = importlib.util.spec_from_file_location("fuzz_tar", FUZZ)
+fuzz = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fuzz)
 
 # Reject every archive during selection. It must still reach the comparison.
 SCANNER = """from types import SimpleNamespace
@@ -21,9 +26,14 @@ compat = SimpleNamespace(gunzip=lambda raw: None)
 
 def Version(module, version):
     return SimpleNamespace(findings=set())
+"""
 
+REPORT = """import sys
 if __name__ == "__main__":
-    print("alternate scanner")
+    for i, arg in enumerate(sys.argv):
+        if arg == "--fixture":
+            print("scan fx@%s: caps=pure unconfined=0 partial=0" % sys.argv[i + 2])
+    print("PASS - 0 allowlisted finding(s), no unallowlisted finding")
 """
 
 
@@ -33,9 +43,12 @@ class FuzzTarTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
         self.scan = self.work / "alternate.py"
-        self.scan.write_text(SCANNER)
         self.rattle = self.work / "rattle"
-        self.rattle.write_text("#!/usr/bin/env python3\nprint('alternate scanner')\n")
+        self.scanners(REPORT)
+
+    def scanners(self, report):
+        self.scan.write_text(SCANNER + report)
+        self.rattle.write_text("#!/usr/bin/env python3\n" + report)
         self.rattle.chmod(0o700)
 
     def fuzz(self):
@@ -44,12 +57,91 @@ class FuzzTarTest(unittest.TestCase):
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     def test_extractor_signal_is_fatal_and_names_the_input(self):
-        spec = importlib.util.spec_from_file_location("fuzz_tar", FUZZ)
-        fuzz = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(fuzz)
         with mock.patch.object(fuzz.subprocess, "run", return_value=subprocess.CompletedProcess([], -9, stderr=b"")):
             with self.assertRaisesRegex(SystemExit, "signal 9.*input.tar.gz"):
                 fuzz.unpack("tar", "input.tar.gz", self.work)
+
+    def test_bazel_refusal_requires_an_extraction_error_naming_one_input(self):
+        box = fuzz.Bazel(str(self.work), "test")
+        names = ["0000000.tar.gz", "0000001.tar.gz"]
+        for text in [
+            b"ERROR: server crashed while processing 0000000.tar.gz",
+            b"Loading 0000000.tar.gz\nError in extract: no input specified",
+            b"Error in extract: archive /in/10000000.tar.gz is empty",
+            b"Error in extract: both 0000000.tar.gz and 0000001.tar.gz",
+        ]:
+            run = subprocess.CompletedProcess([], 7, stderr=text)
+            with self.subTest(text=text), mock.patch.object(box, "bazel", return_value=run):
+                with self.assertRaisesRegex(SystemExit, "bazel test exited with status 7.*Inputs retained"):
+                    list(box.unpack(names))
+
+        error = "Error in extract: archive /in/0000001.tar.gz is empty"
+        run = subprocess.CompletedProcess([], 7, stderr=("Loading 0000000.tar.gz\n" + error).encode())
+        with mock.patch.object(box, "bazel", return_value=run):
+            self.assertEqual(next(box.unpack(names)), (names[1], {}, error))
+
+    def test_empty_and_prefix_only_archives_reach_all_extractors(self):
+        fx = fuzz.load("make_fixtures", FUZZ.with_name("make_fixtures.py"))
+        empty = fx.gz(fx.END)
+        folder = fx.gz(fx.member(fuzz.P + "/", kind="5") + fx.END)
+        names = ["0000000.tar.gz", "0000001.tar.gz", "0000002.tar.gz"]
+        seen = []
+
+        def unpack(program, archive, into):
+            name = Path(archive).name
+            seen.append((program, name))
+            prefix = Path(into) / fuzz.P
+            if name == names[1]:
+                prefix.mkdir()
+            elif name == names[0] and program == "tar":
+                prefix.write_bytes(b"unexpected file at the prefix")
+            elif name == names[0]:
+                return "empty archive refused"
+            return ""
+
+        def bazel(box, action, *args):
+            if action == "query":
+                self.assertEqual((Path(box.dir) / "list.txt").read_text().splitlines(), names)
+                repo = Path(box.base) / "external/+ext+all"
+                # No output for the prefix-only input. An empty wrapper for
+                # the first empty input and a hidden child for the second.
+                (repo / names[0] / fuzz.P).mkdir(parents=True)
+                (repo / names[2] / fuzz.P).mkdir(parents=True)
+                (repo / names[2] / fuzz.P / "extra").write_bytes(b"unexpected child")
+            return subprocess.CompletedProcess([], 0)
+
+        out = io.StringIO()
+        argv = [str(FUZZ), str(ROOT), str(self.work), "--archives", "3", "--bazel", "test"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(fuzz.shutil, "which", return_value=None), \
+                mock.patch.object(fuzz.Maker, "archive", side_effect=[empty, folder, empty]), \
+                mock.patch.object(fuzz, "unpack", unpack), mock.patch.object(fuzz.Bazel, "bazel", bazel), redirect_stdout(out):
+            self.assertEqual(fuzz.main(), 1)
+        self.assertEqual(seen, [(p, n) for p in ("tar", "tarfile") for n in names])
+        self.assertIn("3 archives, 3 accepted", out.getvalue())
+        saved, = self.work.glob("fuzz-tar-*/differ")
+        self.assertEqual(sorted(p.name for p in saved.iterdir()),
+                         ["bazel-test-" + names[2], "tar-" + names[0], "tarfile-" + names[0]])
+
+    def test_matching_scanner_failures_keep_inputs(self):
+        for script, reason in [
+            ("    raise SystemExit(2)", "exited with status 2"),
+            ("    pass", "report missing or incomplete"),
+            ("    print('usage')\n    raise SystemExit(1)", "report missing or incomplete"),
+            ("    print('scan fx@0000000: caps=pure')\n    print('PASS - truncated')", "report missing or incomplete"),
+        ]:
+            with self.subTest(script=script):
+                self.scanners('if __name__ == "__main__":\n' + script + "\n")
+                result = self.fuzz()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(reason, result.stdout)
+                inputs = Path(result.stdout.split("Inputs retained at ")[1].splitlines()[0])
+                self.assertEqual(len(list(inputs.glob("*.tar.gz"))), 2)
+
+    def test_matching_scans_can_report_findings(self):
+        self.scanners(REPORT.replace("PASS - 0 allowlisted finding(s), no unallowlisted finding",
+                                     "FAILED - 1 unallowlisted finding(s)") + "    raise SystemExit(1)\n")
+        result = self.fuzz()
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_override_agrees_and_existing_files_survive(self):
         paths = [self.work / name for name in ("in/keep", "out/keep", "differ/keep", "catalog.json", "allowlist.json")]
@@ -63,7 +155,7 @@ class FuzzTarTest(unittest.TestCase):
         self.assertIn("3 archives, 0 accepted", result.stdout)
 
     def test_mismatch_keeps_each_batch_even_with_show_zero(self):
-        self.scan.write_text(SCANNER + "    print('extra line')\n")
+        self.scan.write_text(SCANNER + REPORT.replace('    print("PASS', '    print("extra line")\n    print("PASS'))
         result = self.fuzz()
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("extra line", result.stdout)
@@ -73,7 +165,7 @@ class FuzzTarTest(unittest.TestCase):
             archive = saved / ("scanners-%07d" % start) / ("%07d.tar.gz" % i)
             self.assertTrue(archive.read_bytes().startswith(b"\x1f\x8b"))
 
-        self.scan.write_text(SCANNER)
+        self.scan.write_text(SCANNER + REPORT)
         result = self.fuzz()
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(len(list(saved.glob("*/*.tar.gz"))), 3)

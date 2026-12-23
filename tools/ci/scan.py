@@ -248,6 +248,9 @@ def plain_bytes(text):
     """UTF-8 without control characters or a backslash, and not empty. A name
     in a PAX record is UTF-8 to some readers and plain bytes to others, a NUL
     ends it for some, and a backslash is a `/` on Windows."""
+    # Stripping an enclosing directory can expose a drive prefix.
+    if any(seg[:1].isalpha() and seg[1:2] == b":" for seg in text.split(b"/")):
+        return False
     return bool(text) and is_text(text) and not any(
         ord(c) < 32 or ord(c) == 92 or 127 <= ord(c) <= 159 for c in text.decode("utf-8"))
 
@@ -321,8 +324,6 @@ def plain_target(target):
     """A symbolic link's target: any number of `..`, then names. A `..` after a
     name goes up from wherever that name leads, which its text doesn't say if
     the name is a link itself."""
-    if target[:1].isalpha() and target[1:2] == b":":
-        return False
     kinds = [seg_kind(seg) for seg in target.split(b"/")]
     return plain_bytes(target) and 0 not in kinds and kinds == sorted(kinds)
 
@@ -457,7 +458,7 @@ def walk(tar):
             # others read it as headers and find members there.
             elif kind != FILE and size:
                 problems.append("tar-odd-header:size")
-            if link and kind not in (HARD, SOFT):
+            if (link or any(h[157:257])) and kind not in (HARD, SOFT):
                 problems.append("tar-odd-header:names")
             if not plain_name(name, kind == FOLDER):
                 problems.append("tar-odd-header:name")
@@ -1155,13 +1156,16 @@ def crate_root_mark(code):
 
 
 def version_key(v):
-    """registry_check::version_less compares the ASCII digits of four
-    components numerically. Compare by length and digits to avoid a cutoff."""
-    parts = []
-    for p in v.encode("utf-8", "surrogateescape").replace(b"-", b".").split(b".")[:4]:
-        digits = bytes(c for c in p if 48 <= c <= 57).lstrip(b"0")
-        parts.append((len(digits), digits))
-    return parts + [(0, b"")] * (4 - len(parts))
+    """registry_check::version_less, as a key to sort by: Bazel's order. Not
+    int(), which refuses very long numbers and takes digits that aren't ASCII."""
+    def part(p):
+        if p and not p.strip("0123456789"):
+            n = p.lstrip("0")
+            return 0, len(n), n, p
+        return 1, 0, "", p
+
+    release, dash, pre = v.partition("+")[0].partition("-")
+    return [part(p) for p in release.split(".")], not dash, [part(p) for p in pre.split(".")]
 
 
 class Version:
@@ -1363,19 +1367,23 @@ def mirror_provenance(entry, found):
 
 
 def diff_versions(versions):
-    """Each version against its `predecessor`: the highest version that sorts
-    strictly before it (the first of them, if several sort alike)."""
+    """Compare to the highest strictly lower version, keeping the first
+    of any ties. A release also compares to the last lower release."""
     ordered = sorted(((version_key(v.version), v) for v in versions), key=lambda pair: pair[0])
-    prev = first = last_key = None
+    prev = first = last_key = last_release = None
     for key, cur in ordered:
         if key != last_key:
+            if last_key is not None and last_key[1]:
+                last_release = first
             prev, first, last_key = first, cur, key
-        if prev is None:
-            continue
-        for c in cur.caps - prev.caps:
-            cur.findings.add("new-cap-" + c)
-        for h in cur.hatches - prev.hatches:
-            cur.findings.add("new-" + h)
+        for before in (prev, last_release if key[1] else None):
+            if before is None:
+                continue
+            for c in cur.caps - before.caps:
+                cur.findings.add("new-cap-" + c)
+            for h in cur.hatches - before.hatches:
+                cur.findings.add("new-" + h)
+
 
 # ---------------------------------------------------------------------------
 # Provenance (tools/scan/src/lib.rt `provenance`, tools/validate/src/scan.rt
@@ -1507,7 +1515,8 @@ def jobs_for(root, artifacts):
 
 def catalog_parses(catalog):
     """tools/validate/src/scan.rt catalog_parses, for a catalogue already read."""
-    return isinstance(catalog, dict) and isinstance(catalog.get("modules"), dict)
+    mods = catalog.get("modules") if isinstance(catalog, dict) else None
+    return isinstance(mods, dict) and all(isinstance(entry, dict) for entry in mods.values())
 
 
 def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
@@ -1578,7 +1587,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
         out.append("  FAIL allowlist: " + p + "\n")
     if not catalog_ok:
         fail += 1
-        out.append("  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n")
+        out.append("  FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects\n")
     if not fixtures:
         for key in keys:
             if key not in used and not (" provenance-" in key and upstream is None):

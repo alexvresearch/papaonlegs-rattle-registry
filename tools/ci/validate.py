@@ -128,9 +128,10 @@ def mirror_pin_shape(catalog, module, versions):
     keys, mirror_patch keys that are not mirrors, which versions are mirrors:
     True for all, a list, or None if there is no catalogue to ask, and the
     module's own repository in lower case)."""
-    if not isinstance(catalog, dict) or "modules" not in catalog:
+    mods = catalog.get("modules") if isinstance(catalog, dict) else None
+    if not isinstance(mods, dict) or (module in mods and not isinstance(mods[module], dict)):
         return False, False, [], [], None, b""
-    entry = catalog_entry(catalog, module)
+    entry = mods.get(module)
     if entry is None:
         return False, False, [], [], [], b""
     mirror, pinned, pin = entry.get("mirror", False), "mirror_pin" in entry, entry.get("mirror_pin")
@@ -551,7 +552,7 @@ def main(argv):
     # None of the per-module checks can say anything about a catalogue that does
     # not parse, so it is a failure of its own. A scan reports it below.
     if not (do_scan and artifacts is not None) and not scan.catalog_parses(catalog):
-        report.fail("catalog", "site/catalog.json is missing, not valid JSON, or has no modules object")
+        report.fail("catalog", "site/catalog.json must be valid JSON with a modules object whose entries are objects")
 
     modules_dir = root + "/modules"
     modules = subdirs(modules_dir)
