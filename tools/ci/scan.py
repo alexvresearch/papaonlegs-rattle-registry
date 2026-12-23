@@ -1156,13 +1156,16 @@ def crate_root_mark(code):
 
 
 def version_key(v):
-    """registry_check::version_less compares the ASCII digits of four
-    components numerically. Compare by length and digits to avoid a cutoff."""
-    parts = []
-    for p in v.encode("utf-8", "surrogateescape").replace(b"-", b".").split(b".")[:4]:
-        digits = bytes(c for c in p if 48 <= c <= 57).lstrip(b"0")
-        parts.append((len(digits), digits))
-    return parts + [(0, b"")] * (4 - len(parts))
+    """registry_check::version_less, as a key to sort by: Bazel's order. Not
+    int(), which refuses very long numbers and takes digits that aren't ASCII."""
+    def part(p):
+        if p and not p.strip("0123456789"):
+            n = p.lstrip("0")
+            return 0, len(n), n, p
+        return 1, 0, "", p
+
+    release, dash, pre = v.partition("+")[0].partition("-")
+    return [part(p) for p in release.split(".")], not dash, [part(p) for p in pre.split(".")]
 
 
 class Version:
@@ -1364,19 +1367,23 @@ def mirror_provenance(entry, found):
 
 
 def diff_versions(versions):
-    """Each version against its `predecessor`: the highest version that sorts
-    strictly before it (the first of them, if several sort alike)."""
+    """Compare to the highest strictly lower version, keeping the first
+    of any ties. A release also compares to the last lower release."""
     ordered = sorted(((version_key(v.version), v) for v in versions), key=lambda pair: pair[0])
-    prev = first = last_key = None
+    prev = first = last_key = last_release = None
     for key, cur in ordered:
         if key != last_key:
+            if last_key is not None and last_key[1]:
+                last_release = first
             prev, first, last_key = first, cur, key
-        if prev is None:
-            continue
-        for c in cur.caps - prev.caps:
-            cur.findings.add("new-cap-" + c)
-        for h in cur.hatches - prev.hatches:
-            cur.findings.add("new-" + h)
+        for before in (prev, last_release if key[1] else None):
+            if before is None:
+                continue
+            for c in cur.caps - before.caps:
+                cur.findings.add("new-cap-" + c)
+            for h in cur.hatches - before.hatches:
+                cur.findings.add("new-" + h)
+
 
 # ---------------------------------------------------------------------------
 # Provenance (tools/scan/src/lib.rt `provenance`, tools/validate/src/scan.rt

@@ -578,18 +578,21 @@ def main(out):
                              "fx_patch@1.0.1 claim-io-undisclosed"],
                   "absent": ["fx_patch@1.0.0 cap-net"], "ci": True})
 
-    # 5b. What "the previous version" is: the highest one that sorts strictly
-    #     lower, comparing every significant digit. 1.0.0-alpha
-    #     sorts like 1.0.0, which comes first, so 1.0.1 follows 1.0.0.
+    # The release is after its prereleases. Compare it with the last
+    # release too, even if the prerelease already had the capability.
     net = CLEAN_LIB + "\nuse std::net::TcpStream;\n"
     ver = lambda name, version, lib=CLEAN_LIB: write(name, version, tar_bytes("%s-%s" % (name, version), base(name, version, lib)))
     cases.append({"name": "the previous version",
                   "fixtures": [ver("fx_digits", "0.0.1500000000", net), ver("fx_digits", "0.0.200000000"),
                                ver("fx_close", "0.0.100000000000000000002", net),
                                ver("fx_close", "0.0.100000000000000000001"),
+                               ver("fx_rc", "1.0.0-rc.2", net), ver("fx_rc", "1.0.0-rc.1"),
+                               ver("fx_stable", "1.0.0", net), ver("fx_stable", "1.0.0-rc.1", net),
+                               ver("fx_stable", "0.9.0"),
                                ver("fx_alpha", "1.0.0"), ver("fx_alpha", "1.0.0-alpha", net), ver("fx_alpha", "1.0.1", net)],
                   "expect": ["fx_digits@0.0.1500000000 new-cap-net", "fx_alpha@1.0.1 new-cap-net",
-                             "fx_close@0.0.100000000000000000002 new-cap-net"],
+                             "fx_close@0.0.100000000000000000002 new-cap-net", "fx_rc@1.0.0-rc.2 new-cap-net",
+                             "fx_stable@1.0.0-rc.1 new-cap-net", "fx_stable@1.0.0 new-cap-net"],
                   "absent": ["fx_digits@0.0.200000000 new-cap-net"], "ci": True})
 
     # 6. An undisclosed #[unconfined] in a crate claiming #![total], plus a

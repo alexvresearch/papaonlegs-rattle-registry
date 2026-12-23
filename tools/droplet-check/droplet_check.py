@@ -512,28 +512,26 @@ def attribute(run, baseline, touched):
     main's failing items); the registry-wide group is under ""."""
     escaped = ESCAPED_REPORT in run.get("output", "").splitlines()
     mine = failing_items(run.get("output", ""), run.get("upstream", ""))
+    # Compare and group by the original module name. Retain the printed
+    # label for display and for decoding copyable allowlist entries.
+    for item in mine:
+        mod = item.get("module")
+        item["identity"] = (urllib.parse.unquote(mod, errors="surrogateescape")
+                            if mod is not None and escaped and item["type"] != "upstream" else mod)
     if baseline is not None:
         base = failing_items(baseline.get("output", ""), baseline.get("upstream", ""))
         main_keys = {i["key"] for i in base}
         pr = [i for i in mine if i["key"] not in main_keys]
         on_main = [i for i in base if i["type"] != "stale"]
     else:
-        # Decode exactly once for marked reports. The fetcher and
-        # older validators print the literal module name.
-        def belongs(item):
-            mod = item.get("module")
-            if mod is None:
-                return True
-            if escaped and item["type"] != "upstream":
-                mod = urllib.parse.unquote(mod, errors="surrogateescape")
-            return mod in touched
-
-        ours = [belongs(i) for i in mine]
+        ours = [i["identity"] is None or i["identity"] in touched for i in mine]
         pr = [i for i, o in zip(mine, ours) if o]
         on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
     groups = {}
     for i in pr:
-        g = groups.setdefault(i.get("module") or "", {"problems": [], "disclosures": [], "notes": []})
+        g = groups.setdefault(i["identity"] or "", {"problems": [], "disclosures": [], "notes": []})
+        if i["type"] != "upstream" and i["module"] is not None:
+            g["label"] = i["module"]
         if i["type"] == "stale":
             key = "%s@%s %s" % (i["module"], i["version"], i["finding"])
             g["notes"].append("allowlist entry %s matches no finding" % code_span(key))
@@ -635,9 +633,10 @@ def scoped_verdict(plan, result):
     sections = []
     for m in sorted(groups, key=lambda k: (k == "", k)):
         g = groups[m]
+        label = g.get("label", m.replace("%", "%25") if ESCAPED_REPORT in run["output"].splitlines() else m)
         if not (g["problems"] or g["disclosures"] or g["notes"]):
             continue
-        sections += ["", "#### %s" % (code_span(m) if m else "Registry-wide")]
+        sections += ["", "#### %s" % (code_span(label) if m else "Registry-wide")]
         if g["problems"]:
             sections += ["", "**Problems** (%d): these have to be fixed, or explained to a maintainer."
                          % len(g["problems"]), ""]
@@ -646,11 +645,11 @@ def scoped_verdict(plan, result):
             sections += ["", "**Disclosures needed** (%d): not a sign of anything wrong, but each has to be "
                          "acknowledged in `security/allowlist.json` with a reason a reviewer can check "
                          "([SECURITY.md](%s))." % (len(g["disclosures"]), SECURITY_MD), ""]
-            sections += ["- " + code_span("%s@%s %s" % (m, v, f)) for v, f in g["disclosures"]]
+            sections += ["- " + code_span("%s@%s %s" % (label, v, f)) for v, f in g["disclosures"]]
             if any(f.startswith("claim-") for _, f in g["disclosures"]):
                 sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
                              "`caveats` in `site/catalog.json` than by an allowlist entry."]
-            entries = allowlist_stubs(m, g["disclosures"], escaped=ESCAPED_REPORT in run["output"].splitlines())
+            entries = allowlist_stubs(label, g["disclosures"], escaped=ESCAPED_REPORT in run["output"].splitlines())
             if len(entries) < len(g["disclosures"]):
                 sections += ["", "Names with invalid UTF-8 must be fixed upstream. They have no JSON entry below."]
             if entries:
