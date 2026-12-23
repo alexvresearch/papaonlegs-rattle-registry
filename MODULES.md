@@ -5,6 +5,7 @@ The modules this registry serves. Each has a page at
 
 | Module | Versions | What |
 |---|---|---|
+| [`argsmith`](https://github.com/freakynit/argsmith) | 0.1.0 | command-line argument parser: flags, options, positionals, defaults, subcommands, typed values, generated help — Rust dialect, unproved beyond memory safety — **mirrored** |
 | [`rattle_crypto`](https://github.com/papaonlegs/rattle-crypto) | 0.1.0, 0.2.0, 0.3.0, 0.3.1 | SHA-256, HMAC-SHA256, base64 (both alphabets), constant-time compare — 0.1.0 and 0.2.0 Rust dialect; from 0.3.0 plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_tar`](https://github.com/papaonlegs/rattle-tar) | 0.1.0, 0.2.0, 0.2.1 | ustar reader: prefix split, pax_global_header, GNU `L` and PAX `x` long names — plain Rattle, `#![total]` + `#![never_panics]` |
 | [`rattle_gzip`](https://github.com/papaonlegs/rattle-gzip) | 0.1.0, 0.1.1 | gzip (RFC 1952) framing and CRC-32 around Rattle's verified DEFLATE decoder — plain Rattle, `#![total]` + `#![never_panics]` |

@@ -12,6 +12,24 @@
   ],
   "entries": [
     {
+      "module": "argsmith",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The usual local_path_override for rattle (path ../rattle), so the author can build against a checkout. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "argsmith",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt (the library), src/main.rt (the demo) and tests/run.rt (the smoke program) all declare #![dialect(Rust)]. Disclosed in catalog caveats."
+    },
+    {
+      "module": "argsmith",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "src/lib.rt: parse_env reads the program's own arguments with std::env::args and next_bytes, to parse them. No environment variable is read. Disclosed in catalog caveats."
+    },
+    {
       "module": "coilregex",
       "version": "0.1.0",
       "finding": "cap-dialect",
