@@ -431,9 +431,9 @@ def merge_data(main, head, base, changed, owner=False):
 # ---------------------------------------------------------------------------
 
 SECURITY_MD = "https://github.com/%s/blob/main/SECURITY.md#acknowledging-a-finding" % REPO
-FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S.*)$")
-CHECK_FAIL = re.compile(r"^  FAIL ([^\s:]+): (.*)$")
-STALE = re.compile(r"^  note stale allowlist entry ([^\s@]+)@(\S+) (\S.*)$")
+FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^ @:]+)@([^ :]+) (\S.*)$")
+CHECK_FAIL = re.compile(r"^  FAIL ([^ :]+): (.*)$")
+STALE = re.compile(r"^  note stale allowlist entry ([^ @:]+)@([^ :]+) (\S.*)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
 DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
@@ -495,6 +495,13 @@ def failing_items(output, upstream=""):
     return items
 
 
+def code_span(text):
+    """A Markdown code span that even runs of backticks cannot close."""
+    delim = "`" * (1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
+    pad = " " if text.startswith(("`", " ")) or text.endswith(("`", " ")) else ""
+    return delim + pad + text + pad + delim
+
+
 def attribute(run, baseline, touched):
     """Split the merged tree's failing lines into this pull request's and main's.
 
@@ -516,14 +523,14 @@ def attribute(run, baseline, touched):
     for i in pr:
         g = groups.setdefault(i.get("module") or "", {"problems": [], "disclosures": [], "notes": []})
         if i["type"] == "stale":
-            g["notes"].append("allowlist entry `%s@%s %s` matches no finding" % (i["module"], i["version"],
-                                                                                  i["finding"]))
+            key = "%s@%s %s" % (i["module"], i["version"], i["finding"])
+            g["notes"].append("allowlist entry %s matches no finding" % code_span(key))
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
             if kind == "disclosure":
                 g["disclosures"].append((i["version"], i["finding"]))
             else:
-                g["problems"].append("%s: `%s`" % (what, i["text"]))
+                g["problems"].append("%s: %s" % (what, code_span(i["text"])))
         elif i["type"] == "upstream":
             what = "mirror pin not on a ref" if "on no branch or tag" in i["text"] else "provenance"
             g["problems"].append("%s: %s" % (what, i["text"]))
@@ -540,10 +547,10 @@ def allowlist_stubs(module, disclosures):
         # The report escapes literal percent signs and hidden characters.
         # JSON needs the original string. Invalid bytes cannot be acknowledged.
         try:
-            raw = urllib.parse.unquote(finding, errors="strict")
+            mod, ver, raw = (urllib.parse.unquote(x, errors="strict") for x in (module, version, finding))
         except UnicodeDecodeError:
             continue
-        entries.append(json.dumps({"module": module, "version": version, "finding": raw, "reason": ""}, indent=2))
+        entries.append(json.dumps({"module": mod, "version": ver, "finding": raw, "reason": ""}, indent=2))
     return entries
 
 
@@ -614,7 +621,7 @@ def scoped_verdict(plan, result):
         g = groups[m]
         if not (g["problems"] or g["disclosures"] or g["notes"]):
             continue
-        sections += ["", "#### %s" % ("`%s`" % m if m else "Registry-wide")]
+        sections += ["", "#### %s" % (code_span(m) if m else "Registry-wide")]
         if g["problems"]:
             sections += ["", "**Problems** (%d): these have to be fixed, or explained to a maintainer."
                          % len(g["problems"]), ""]
@@ -623,7 +630,7 @@ def scoped_verdict(plan, result):
             sections += ["", "**Disclosures needed** (%d): not a sign of anything wrong, but each has to be "
                          "acknowledged in `security/allowlist.json` with a reason a reviewer can check "
                          "([SECURITY.md](%s))." % (len(g["disclosures"]), SECURITY_MD), ""]
-            sections += ["- `%s@%s %s`" % (m, v, f) for v, f in g["disclosures"]]
+            sections += ["- " + code_span("%s@%s %s" % (m, v, f)) for v, f in g["disclosures"]]
             if any(f.startswith("claim-") for _, f in g["disclosures"]):
                 sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
                              "`caveats` in `site/catalog.json` than by an allowlist entry."]

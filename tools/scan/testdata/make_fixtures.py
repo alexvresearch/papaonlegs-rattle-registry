@@ -298,12 +298,14 @@ def main(out):
     f["docs/a.txt"] = "use std::net::TcpStream;\n"
     f["testdata/lib.rt"] = "use std::net::TcpStream;\n"
     extra = [
+        (info(p, kind=tarfile.SYMTYPE, link="notes.txt"), None),
         (info(p + "/BUILD.bazel", kind=tarfile.SYMTYPE, link="notes.txt"), None),
         (info(p + "/src/lib.rt", kind=tarfile.LNKTYPE, link=p + "/docs/a.txt"), None),
         (info(p + "/net", kind=tarfile.SYMTYPE, link="testdata"), None),
     ]
     cases.append({"name": "files behind links", "fixtures": [write("fx_link", "1.0.0", tar_bytes(p, f, extra))],
-                  "expect": ["tar-link:BUILD.bazel", "tar-link:src/lib.rt", "tar-link:net"],
+                  "expect": ["tar-link:BUILD.bazel", "tar-link:src/lib.rt", "tar-link:net",
+                             "tar-link:" + p, "tar-outside-prefix:" + p],
                   "absent": ["tar-link-escape:BUILD.bazel", "tar-link-escape:src/lib.rt", "tar-link-escape:net"], "ci": True})
 
     # 3b. Content hidden after the archive's end, and a header that does not check.
