@@ -1796,6 +1796,21 @@
       "author_approval": "https://github.com/hvckfy/Rattle-Fang/issues/312",
       "caveats": "Experimental: Fang's own README says it is not production-ready, its API is not stable, and Rattle itself is a research preview. No crate-level proof mark: src/lib.rt is #![dialect(Rust)], so the fang crate is Rust dialect, unconfined by default, and its HTTP behaviour is tested, not specified; only five small #![dialect(Rattle)] submodules (chunk_size, content_length, buffered_body, cors/allow_origin, protocol/chunk_data) are #[total] with ensures contracts proved on every build, using the lemmas in proofs/ and specs/, with no axioms. It is an HTTP server, so it does network IO: it binds, accepts, reads and writes TCP sockets on worker threads (App::run listens on 127.0.0.1:8080; run_on and Server::bind listen on the address you pass). x86-64 Linux only: src/readiness.rt and src/server.rt call std::os::linux directly (epoll, eventfd, poll, listen, non-blocking recvfrom and sendto) with x86-64 struct layouts, and readiness.rt has one unsafe block, OwnedFd::from_raw_fd on a descriptor that epoll_create1 or eventfd2 has just returned. The fs badge comes from std::os::fd descriptor handles, not file access: the library opens no files and reads no environment (the env badge is the benchmark binaries' std::env::args). Built and proved against Rattle 3237c1496, the commit upstream pins, with Bazel 9.3.1; other Rattle commits are untested. Use the library as @fang//:fang; Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout. Not part of @fang//:fang: benchmarks/ (Rust-dialect Fang and Keratine benchmark servers in their own Bazel modules, one with a git_override of benelog/keratine, a Cargo Axum server, Go clients and Python drivers), tests/consumer/ (a separate module using local_path_override), site/ (the docs website) and scripts/. The README in this release predates it and still says there is no registry package and v0.1.0 is unpublished."
     },
+    "rattle_tensor": {
+      "description": "Arrays with any number of axes: broadcasting, matrix products, slices, folds, gradients with a tape, dense layers, losses and the Adam, momentum and descent optimizers.",
+      "tags": [
+        "machine-learning",
+        "math"
+      ],
+      "proof": "#![never_panics]",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-tensor",
+      "tests": "runtime suites, gradients against numeric differences, and benchmarks beside NumPy 2.3.5",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Early version, so names can still change. Every Rattle file is plain Rattle, with no Rust dialect, and the public tensor target is proved. It and most sub-crates are #![never_panics]; shapes, kernels, slopes and stretching are #![total]; the module as a whole is not total. 64-bit floats on the CPU only, and x86-64 Linux with AVX2 only. Contracts name the exact f64 operations behind each result and their order, not a distance to a real-number result. Tested but not proved: that the slope formula of each operation is its true derivative, that the optimizers get closer to a lowest point, that softmax shares add up to about one, and the range and spread of random, which is not for secrets. Gradients cover map, combine, matmul, sum, reshape and swap_axes, not yet slice, join, matmul_each, mean or the other folds. matmul_on, matmul_each, Tape::matmul, Tape::backward and dense start their own threads for large products when threads is above one, and large matrix products are slower than NumPy's."
+    },
     "verified_wasm": {
       "description": "WebAssembly subset runtime in Rattle: binary decoder, validator, fuel-metered interpreter and a single-pass x86-64 baseline JIT, with AnTT specs and contracts for a few of its parts. An early research project: by its author's count 4 of 180 planned components carry functional proofs.",
       "tags": [
@@ -1833,20 +1848,24 @@
       "author_approval": "https://github.com/jpg/roarproof/issues/5#issuecomment-7968603737",
       "caveats": "Research software by its author's own account: Rattle is a research preview for x86-64 Linux, and the README says not to use it in production. The library @roarproof//:roarproof is plain Rattle and does no IO, but its crate root declares no proof mark (neither #![total] nor #![never_panics]): its contracts prove what each function returns, and by the README only new, len, is_empty and contains are also proved to finish. unsafe in the library: src/serial.rt's block writers use unchecked SIMD slice loads and stores inside functions with contracts, and src/kernels.rt has an AVX-512 asm fn (and_count_v4) that runs only in the manual roarproof.avx512 target; //:roarproof runs its Rattle reference instead. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 (both at Rattle's own versions) and keeps a local_path_override for rattle that Bazel ignores in a dependency; rules_rust, rules_go, gazelle, their toolchains, CRoaring and the benchmark data sets are dev dependencies, which a consumer never resolves or fetches. Build @roarproof//:roarproof rather than @roarproof//...: from a consumer the benchmark packages under experiments/bench fail to load, because their dev-only rules are not visible to a dependency. The archive also carries upstream's benchmark and profiling programs under experiments/ (Rust-dialect Rattle binaries and a rules_rust harness that read files and argv, C and Go harnesses), roaring-rs 0.12.0 vendored under experiments/roaring-rs with its own MIT and Apache-2.0 licence files, example programs that print to stdout, and infra/ scripts for the author's AWS dev box; none is part of the library target."
     },
-    "rattle_tensor": {
-      "description": "Arrays with any number of axes: broadcasting, matrix products, slices, folds, gradients with a tape, dense layers, losses and the Adam, momentum and descent optimizers.",
+    "rattle_linalg": {
+      "description": "The first proved kernel of a planned linear-algebra library: an exact 2 by 2 u8 matrix-vector product widened to u32 (widening_mul, dot, matvec), each proved to return the exact integer result against an AnTT specification.",
       "tags": [
-        "machine-learning",
-        "math"
+        "math",
+        "linear-algebra"
       ],
-      "proof": "#![never_panics]",
-      "licence": "Apache-2.0",
-      "repo": "alexvresearch/rattle-tensor",
-      "tests": "runtime suites, gradients against numeric differences, and benchmarks beside NumPy 2.3.5",
+      "licence": "MIT",
+      "repo": "0xR3da/rattle-linalg",
+      "tests": "6 #[test] functions; contracts proved on every build",
       "deps": [
-        "std"
+        "core"
       ],
-      "caveats": "Early version, so names can still change. Every Rattle file is plain Rattle, with no Rust dialect, and the public tensor target is proved. It and most sub-crates are #![never_panics]; shapes, kernels, slopes and stretching are #![total]; the module as a whole is not total. 64-bit floats on the CPU only, and x86-64 Linux with AVX2 only. Contracts name the exact f64 operations behind each result and their order, not a distance to a real-number result. Tested but not proved: that the slope formula of each operation is its true derivative, that the optimizers get closer to a lowest point, that softmax shares add up to about one, and the range and spread of random, which is not for secrets. Gradients cover map, combine, matmul, sum, reshape and swap_axes, not yet slice, join, matmul_each, mean or the other folds. matmul_on, matmul_each, Tape::matmul, Tape::backward and dense start their own threads for large products when threads is above one, and large matrix products are slower than NumPy's."
+      "mirror": true,
+      "mirror_pin": "c109fdf972a0ebe0772e8427069ee416849c08c1 (native/, standalone repack of the module folder; upstream declares no version, so MODULE.bazel is patched only to declare 0.0.0-20261222, and the repository-root LICENSE is added; see MIRROR.patch)",
+      "mirror_patch": {
+        "0.0.0-20261222": "A standalone repack of upstream's native/ folder, which holds the module's MODULE.bazel. MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it; upstream's repository-root LICENSE (MIT) is added, byte-for-byte, since native/ has none; and MIRROR.patch is added. Every other file is upstream's native/, unchanged."
+      },
+      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). This archive is upstream's native/ folder only, plus the repository's root LICENSE: the Python reference models, docs and CI outside native/ are not included. Early-stage by its author's own account: the library @rattle_linalg//dense:dense has three functions for one fixed size (2 by 2, u8), each #[total]; the crate declares no crate-level mark, and there is no floating-point code. Plain Rattle, depends only on Rattle's core, no IO. native/check.sh is upstream's developer script, which the Bazel build never runs."
     }
   }
 }
