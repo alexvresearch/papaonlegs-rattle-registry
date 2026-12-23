@@ -40,11 +40,12 @@ build-time execution, claim mismatches) are problems to fix. The
 `rattle-validate (droplet)` comment on a pull request sorts them that way, per
 module.
 
-Names from an archive or from the registry's files are printed with `?` for
-every character that could end, hide or reorder a line (control characters,
-U+2028, U+2029, bidi controls, zero-width characters), and for the bytes of a
-name that isn't valid UTF-8, so a file's name can't pass for another line of the
-report. An allowlist entry gives the finding as it is printed.
+The report percent-encodes the bytes of control characters, U+2028, U+2029,
+bidi controls and zero-width characters so a name stays on one line. It also
+encodes literal percent signs and, for invalid UTF-8, every non-ASCII byte.
+This keeps different findings distinct. For example, a newline appears as %0A
+and the literal text %0A appears as %250A. Use the original name in JSON.
+Names with invalid UTF-8 must be fixed upstream.
 
 ### One plain form of archive
 

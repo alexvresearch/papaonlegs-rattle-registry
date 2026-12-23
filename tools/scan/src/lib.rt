@@ -2624,13 +2624,13 @@ pub fn provenance(
 // ---------------------------------------------------------------------------
 
 /// One allowlist key: `<module>@<version> <finding>`.
-pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> Vec<u8> {
-    let mut k = owned(module);
-    k.push(64);
-    push_all(&mut k, version);
-    k.push(32);
-    push_all(&mut k, finding);
-    k
+pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> String {
+    let mut key = as_text(module);
+    key.push_str("@");
+    key.push_str(as_text(version).as_str());
+    key.push_str(" ");
+    key.push_str(as_text(finding).as_str());
+    key
 }
 
 /// The parsed allowlist: its keys, the BCR modules it names, and whether its
@@ -2697,7 +2697,7 @@ pub fn parse_allowlist(bytes: &[u8]) -> Allowlist {
                 match (m, v, f, r) {
                     (Some(m), Some(v), Some(f), Some(r)) => {
                         if m.len() > 0 && v.len() > 0 && f.len() > 0 && trimmed_len(r.as_slice()) >= 10 {
-                            a.keys.push(as_text(allow_key(m.as_slice(), v.as_slice(), f.as_slice()).as_slice()));
+                            a.keys.push(allow_key(m.as_slice(), v.as_slice(), f.as_slice()));
                         } else {
                             a.malformed.push(i);
                         }
@@ -2761,7 +2761,7 @@ pub fn verdict(keys: &Vec<String>, allow: &Vec<String>) -> bool
 }
 
 /// How many bytes the character at the start of `s` has if it is one that is
-/// printed as `?`, and 0 for any other: a control character or another line end
+/// escaped, and 0 for any other: a control character or another line end
 /// (U+2028, U+2029), which would let a file's name look like a line of the
 /// report, or one that `text_tricks` reports (bidi controls, zero width).
 fn unshown(s: &[u8]) -> usize {
@@ -2785,30 +2785,29 @@ fn unshown(s: &[u8]) -> usize {
     }
 }
 
-/// Bytes as text that stays on one line: `?` for each character of `unshown`,
-/// and for every byte that isn't ASCII if the bytes aren't valid UTF-8. So a
-/// finding about a badly named file can still be printed and allowlisted, and
-/// its name can't look like another line of the report.
+/// One-line text for reports and allowlist comparisons. Percent-encode the
+/// bytes of hidden characters, literal percent signs and, for invalid UTF-8,
+/// all non-ASCII bytes. Distinct byte strings must stay distinct.
 pub fn as_text(bytes: &[u8]) -> String {
     let valid = match String::from_utf8(bytes.to_vec()) {
         Ok(_) => true,
         Err(_) => false,
     };
+    let hex = "0123456789ABCDEF".as_bytes();
     let mut safe: Vec<u8> = Vec::new();
     let mut i: usize = 0;
-    // The bytes left of a character that is already printed as `?`.
     let mut left: usize = 0;
     for &c in bytes.iter() {
+        if left == 0 {
+            left = if c == 37 || (c >= 128 && !valid) { 1 } else { unshown(rest_of(bytes, i)) };
+        }
         if left > 0 {
+            safe.push(37);
+            safe.push(at(hex, (c / 16) as usize));
+            safe.push(at(hex, (c % 16) as usize));
             left = left - 1;
         } else {
-            let n = if c >= 128 && !valid { 1 } else { unshown(rest_of(bytes, i)) };
-            if n > 0 {
-                safe.push(63);
-                left = n - 1;
-            } else {
-                safe.push(c);
-            }
+            safe.push(c);
         }
         i = i.saturating_add(1);
     }

@@ -787,21 +787,20 @@ def is_text(data):
 
 
 def unshown(c):
-    """A character that is printed as `?`: a control character or another line
-    end (U+2028, U+2029), which would let a file's name look like a line of the
-    report, or one that text_tricks reports (bidi controls, zero width)."""
+    """Controls, line ends and the invisible characters flagged by text_tricks."""
     return (c < 32 or 127 <= c < 160 or c in (0x2028, 0x2029, 0x2060, 0xFEFF)
             or 0x200B <= c <= 0x200D or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069)
 
 
 def as_text(raw):
-    """Bytes as tools/scan prints them: `?` for each character of `unshown`,
-    and for every byte that isn't ASCII if they aren't valid UTF-8."""
+    """Percent-encode hidden characters and literal percent signs. Invalid
+    UTF-8 uses byte escapes for all non-ASCII bytes, as in tools/scan."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        text = "".join(chr(c) if c < 128 else "?" for c in raw)
-    return "".join("?" if unshown(ord(c)) else c for c in text)
+        return "".join("%%%02X" % b if b >= 128 or b == 37 or unshown(b) else chr(b) for b in raw)
+    return "".join("".join("%%%02X" % b for b in c.encode()) if c == "%" or unshown(ord(c)) else c
+                   for c in text)
 
 
 def ident(rule, rest):
@@ -1362,11 +1361,13 @@ def mirror_provenance(entry, found):
 def diff_versions(versions):
     """Each version against its `predecessor`: the highest version that sorts
     strictly before it (the first of them, if several sort alike)."""
-    for cur in versions:
-        lower = [v for v in versions if version_key(v.version) < version_key(cur.version)]
-        if not lower:
+    ordered = sorted(((version_key(v.version), v) for v in versions), key=lambda pair: pair[0])
+    prev = first = last_key = None
+    for key, cur in ordered:
+        if key != last_key:
+            prev, first, last_key = first, cur, key
+        if prev is None:
             continue
-        prev = max(lower, key=lambda v: version_key(v.version))
         for c in cur.caps - prev.caps:
             cur.findings.add("new-cap-" + c)
         for h in cur.hatches - prev.hatches:
@@ -1438,7 +1439,7 @@ def compat_read(path):
 
 def allow_key(module, version, finding):
     """One allowlist key, `<module>@<version> <finding>`, as it is printed."""
-    return as_text(("%s@%s %s" % (module, version, finding)).encode("utf-8", "surrogateescape"))
+    return "%s@%s %s" % tuple(as_text(x.encode("utf-8", "surrogateescape")) for x in (module, version, finding))
 
 
 def parse_allowlist(data):

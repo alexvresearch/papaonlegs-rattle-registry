@@ -82,7 +82,7 @@ fn read_or_empty(path: &str) -> Option<Vec<u8>> {
 }
 
 /// Text with trailing line ends and spaces removed.
-fn trimmed(bytes: &[u8]) -> String {
+fn trimmed(bytes: &[u8]) -> Vec<u8> {
     let mut keep: Vec<u8> = Vec::new();
     let mut pending: Vec<u8> = Vec::new();
     for &c in bytes.iter() {
@@ -93,7 +93,7 @@ fn trimmed(bytes: &[u8]) -> String {
             keep.push(c);
         }
     }
-    as_text(keep.as_slice())
+    keep
 }
 
 fn count_one(n: &mut usize) {
@@ -213,11 +213,11 @@ pub fn run(
         put(out, "\n");
 
         for id in ids.iter() {
-            let key = as_text(allow_key(job.module.as_bytes(), job.version.as_bytes(), id.as_slice()).as_slice());
+            let key = allow_key(job.module.as_bytes(), job.version.as_bytes(), id.as_slice());
             all_keys.push(key.clone());
             let mut one: Vec<String> = Vec::new();
             one.push(key.clone());
-            // The line shows the key itself: what an allowlist entry has to say.
+            // The same reversible encoding is applied to the raw allowlist fields.
             if verdict(&one, &allow.keys) {
                 count_one(&mut allowed_n);
                 used.push(key.clone());
@@ -308,7 +308,7 @@ fn add_provenance(scan: &mut Scan, archive_gz: &[u8], job: &Job, dir: &str, clai
                 ours.as_slice(),
                 job.prefix.as_bytes(),
                 up.as_slice(),
-                trimmed(pre.as_slice()).as_bytes(),
+                trimmed(pre.as_slice()).as_slice(),
             );
             for f in found.iter() {
                 registry_scan::insert(&mut scan.findings, f.as_slice());

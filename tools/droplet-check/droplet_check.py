@@ -50,6 +50,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.parse
 
 REPO = "papaonlegs/rattle-registry"
 OWNER = "papaonlegs"
@@ -430,9 +431,9 @@ def merge_data(main, head, base, changed, owner=False):
 # ---------------------------------------------------------------------------
 
 SECURITY_MD = "https://github.com/%s/blob/main/SECURITY.md#acknowledging-a-finding" % REPO
-FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S+)$")
+FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S.*)$")
 CHECK_FAIL = re.compile(r"^  FAIL ([^\s:]+): (.*)$")
-STALE = re.compile(r"^  note stale allowlist entry ([^\s@]+)@(\S+) (\S+)$")
+STALE = re.compile(r"^  note stale allowlist entry ([^\s@]+)@(\S+) (\S.*)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
 DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
@@ -532,10 +533,18 @@ def attribute(run, baseline, touched):
     return groups, on_main
 
 
-def allowlist_stub(module, disclosures):
+def allowlist_stubs(module, disclosures):
     """The entries to paste into security/allowlist.json, with each reason left to write."""
-    return ",\n".join(json.dumps({"module": module, "version": v, "finding": f, "reason": ""}, indent=2)
-                      for v, f in disclosures)
+    entries = []
+    for version, finding in disclosures:
+        # The report escapes literal percent signs and hidden characters.
+        # JSON needs the original string. Invalid bytes cannot be acknowledged.
+        try:
+            raw = urllib.parse.unquote(finding, errors="strict")
+        except UnicodeDecodeError:
+            continue
+        entries.append(json.dumps({"module": module, "version": version, "finding": raw, "reason": ""}, indent=2))
+    return entries
 
 
 def plural(n, word):
@@ -618,11 +627,15 @@ def scoped_verdict(plan, result):
             if any(f.startswith("claim-") for _, f in g["disclosures"]):
                 sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
                              "`caveats` in `site/catalog.json` than by an allowlist entry."]
-            stub = allowlist_stub(m, g["disclosures"])
-            f = fence(stub)
-            sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
-                         "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
-                         "", f + "json", stub, f, "", "</details>"]
+            entries = allowlist_stubs(m, g["disclosures"])
+            if len(entries) < len(g["disclosures"]):
+                sections += ["", "Names with invalid UTF-8 must be fixed upstream. They have no JSON entry below."]
+            if entries:
+                stub = ",\n".join(entries)
+                f = fence(stub)
+                sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
+                             "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
+                             "", f + "json", stub, f, "", "</details>"]
         if g["notes"]:
             sections += [""] + ["- note: " + n for n in g["notes"]]
     if not sections:
