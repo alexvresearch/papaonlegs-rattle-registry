@@ -191,18 +191,11 @@ def pax_records(data):
 # ---------------------------------------------------------------------------
 # One plain form
 #
-# Programs that read tar files agree about plain archives and differ about odd
-# ones: which of two names counts, whether a folder's data is skipped, where a
-# number ends. One difference is enough to hide a file, because the scan then
-# reads one thing and Bazel unpacks another. So these rules don't try to know
-# what each reader does. An archive may use the small part of the format that
-# `git archive` and GNU tar write for ordinary files, which every reader takes
-# the same way. Anything else is a finding, `tar-odd-header:<what>`, whatever a
-# reader would make of it.
-#
-# In an archive without such a finding every byte is a header field checked
-# here, the data of a file that the scan reads, or zero: there is no place left
-# for a member that only another reader would find.
+# Tar readers can differ about which of two names counts, whether a folder's
+# data is skipped or where a number ends. To reduce those differences the
+# walk checks a subset of the formats used by `git archive` and GNU tar.
+# Check the other tar findings too. A bad header can stop the walk early
+# and even a well-formed GNU long link can cause `tar-reader-disagree`.
 # ---------------------------------------------------------------------------
 
 POSIX, OLD_GNU = 1, 2
@@ -347,16 +340,21 @@ def plain_links(members, prefix):
 
 
 def clash(members):
-    """Two members with one name, also if only case tells them apart (a Mac's
-    disk doesn't), or a member below one that isn't a folder. Which one is left
-    depends on the reader: Bazel makes symbolic links after everything else."""
+    """Reject duplicates (folding ASCII case) and children of non-directories.
+    A trailing slash makes a parent sort immediately before its first child.
+    This avoids copying and hashing each path prefix separately."""
     kinds = {}
     for m in members:
-        name = m["name"].rstrip(b"/").lower()
+        name = m["name"].rstrip(b"/").lower() + b"/"
         if name in kinds:
             return True
         kinds[name] = m["kind"]
-    return any(c == 47 and kinds.get(name[:i], FOLDER) != FOLDER for name in kinds for i, c in enumerate(name))
+    prev = None
+    for name in sorted(kinds):
+        if prev is not None and name.startswith(prev):
+            return True
+        prev = name if kinds[name] != FOLDER else None
+    return False
 
 
 def walk(tar):
@@ -408,6 +406,10 @@ def walk(tar):
         # No reader shows what stands between a member's data and the next block.
         if any(tar[start + size:start + run]):
             problems.append("tar-odd-header:padding")
+        # Records carry even a long link target in their data. The link
+        # field of the record's own header must be empty.
+        if kind in b"xgLK" and any(h[157:257]):
+            problems.append("tar-odd-header:names")
         # One record of a kind before a member, and a member after each: of two
         # names some readers take the first and some the last.
         if kind in b"xLK":
@@ -1201,8 +1203,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         rs = rel.rstrip(b"/").decode("utf-8", "surrogateescape")
         if not contained(name):
             v.findings.add(ident("tar-unsafe-path", rs))
-        # A disk that ignores case, as a Mac's does, takes some letters outside
-        # ASCII for plain ones, so the rules below may not know the file.
+        # clash folds only ASCII. Flag other names for manual review of
+        # collisions under Unicode case folding and normalization.
         if any(c >= 128 for c in name):
             v.findings.add(ident("tar-name-non-ascii", rs))
         # A link gives a file a second name, so what the file is read as here

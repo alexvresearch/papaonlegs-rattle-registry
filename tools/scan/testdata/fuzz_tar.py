@@ -14,21 +14,25 @@ or `artifact-`, but for those in HARMLESS. GNU tar, Python's tarfile, busybox an
 that is counted, but hides nothing. With --rattle, the Rattle scanner must print what scan.py prints about every
 archive, accepted or not.
 
---scan takes the scanner from another file. With one from before the plain form, this finds the tricks that the form is
-there for, which shows that it can find something. Archives that differ are kept in <work-dir>/differ, and the exit
-status is 1. Use a throwaway machine: a good run takes minutes, so CI has none.
+--scan selects the Python scanner for both archive selection and the --rattle comparison. With one from before the
+plain form, this finds the tricks that the form is there for, which shows that it can find something. Each run gets a
+new directory under <work-dir>. Differences cause exit status 1 and are kept in its differ/ directory. For a scanner
+disagreement the entire batch is kept, since findings can depend on earlier versions.
+Use a throwaway machine. A good run takes minutes, so CI has none.
 """
 
 import argparse
 import collections
 import gzip
 import importlib.util
+import itertools
 import os
 import random
 import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zlib
 
 sys.dont_write_bytecode = True
@@ -353,12 +357,21 @@ def main():
     ap.add_argument("--rattle")
     ap.add_argument("--scan")
     a = ap.parse_args()
-    root, work = a.root, a.work
+    if any(os.path.basename(v) != v for v in a.bazel):
+        ap.error("--bazel takes a version, not a path")
+    root = a.root
+    os.makedirs(a.work, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="fuzz-tar-", dir=a.work)
+    print("Run directory:", work, flush=True)
     for d in ("in", "out", "differ"):
-        shutil.rmtree(os.path.join(work, d), ignore_errors=True)
-        os.makedirs(os.path.join(work, d))
-    scan = load("scan", a.scan or root + "/tools/ci/scan.py")
+        os.mkdir(os.path.join(work, d))
+    scan_path = a.scan or root + "/tools/ci/scan.py"
+    scan = load("scan", scan_path)
     make = Maker(a.seed, load("make_fixtures", root + "/tools/scan/testdata/make_fixtures.py"))
+    if a.rattle:
+        for name, text in (("catalog.json", '{"modules": {}}'), ("allowlist.json", '{"entries": []}')):
+            with open(os.path.join(work, name), "w") as f:
+                f.write(text)
     bazels = {"bazel " + v: Bazel(work, v) for v in a.bazel}
     programs = ["tar", "tarfile"] + [t for t in ("busybox", "bsdtar") if shutil.which(t)] + list(bazels)
     counts, why, differ, refused = [collections.Counter() for _ in range(4)]
@@ -393,25 +406,30 @@ def main():
                     seen[p] += 1
                     if seen[p] <= a.show:
                         print(n, p, "refuses it: " + " ".join(error.split())[:200] if error else "DIFFERS at " + first_difference(want[n], tree), flush=True)
+                    if not error or seen[p] <= a.show:
                         shutil.copy(os.path.join(work, "in", n), os.path.join(work, "differ", p.replace(" ", "-") + "-" + n))
 
         if a.rattle:
-            for name, text in (("catalog.json", '{"modules": {}}'), ("allowlist.json", '{"entries": []}')):
-                with open(os.path.join(work, name), "w") as f:
-                    f.write(text)
             args = [root, "--catalog", work + "/catalog.json", "--allowlist", work + "/allowlist.json"]
             for n in names:
-                args += ["--fixture", "fx", n[:7], P, os.path.join(work, "in", n)]
-            r, p = [subprocess.run(c + args, stdout=subprocess.PIPE) for c in ([a.rattle], [sys.executable, "-I", root + "/tools/ci/validate.py"])]
+                args += ["--fixture", "fx", n.split(".")[0], P, os.path.join(work, "in", n)]
+            r, p = [subprocess.run(c + args, stdout=subprocess.PIPE) for c in ([a.rattle], [sys.executable, "-I", scan_path])]
             if (r.returncode, r.stdout) != (p.returncode, p.stdout):
                 differ["the Rattle scanner"] += 1
-                lines = [(x, y) for x, y in zip(r.stdout.splitlines(), p.stdout.splitlines()) if x != y]
-                print("%07d and after: the two scanners DIFFER: Rattle %r, Python %r" % ((start,) + (lines[0] if lines else (r.returncode, p.returncode))))
+                saved = os.path.join(work, "differ", "scanners-%07d" % start)
+                os.rename(os.path.join(work, "in"), saved)
+                os.mkdir(os.path.join(work, "in"))
+                lines = itertools.zip_longest(r.stdout.splitlines(True), p.stdout.splitlines(True))
+                x, y = next(((x, y) for x, y in lines if x != y), (r.returncode, p.returncode))
+                print("%s: the two scanners DIFFER: Rattle %r, Python %r" % (saved, x, y), flush=True)
+                continue
         for n in names:
             os.unlink(os.path.join(work, "in", n))
 
     for b in bazels.values():
         b.bazel("shutdown")
+    if not differ and not refused:
+        shutil.rmtree(work)
     print("%d archives, %d accepted; the others have: " % (counts["archives"], counts["accepted"]) + ", ".join("%s %d" % e for e in sorted(why.items())))
     for p in programs + ["the Rattle scanner"] * bool(a.rattle):
         print("%-20s %d differ, %d refused" % (p, differ[p], refused[p]))

@@ -21,12 +21,12 @@ The scan covers what that guarantee does not reach:
 | 2 | **The capability surface of the code**: `#![dialect(Rust)]` and `.rs` files, `unsafe`, `extern`/`asm fn`/intrinsics, `#[unconfined]` and `#[partial]` items, and which std IO modules are imported (`std::fs`, `net`, `process`, `env`, `os::*`, `io`), including through nested `use std::{...}` groups (a file whose groups would expand past four times its size plus 64 KiB is reported as `use-groups-large` instead) — summarised per version as `pure` / `io` / `fs` / `net` / `process` / `env` / `os` / `unsafe` / `dialect`, and checked against the proof mark and caveats in `site/catalog.json` | `#[unconfined]` is allowed; the question is whether the module *says* it does IO |
 | 3 | **Proof escape hatches**: `axiom` and `Prim.Axiom` in AnTT files; `axioms = [...]`, `unproved = [...]`, `unproved_tests = [...]`, `proved = False`, `proves_on_build = False` and `rattle_logic(...)` in Bazel files; foreign functions (`extern "C"`, `asm fn`), whose contracts become axioms | These are legitimate features; a verdict that rests on them trusts more than it appears to |
 | 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the previous version's | A patch release that quietly gains `net` is the classic attack |
-| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link (`tar-link`: a link gives a file a second name, so a `BUILD.bazel` that points to `notes.txt` would be scanned as a text file), above all none resolving outside the prefix (`tar-link-escape`); no file name with a character outside ASCII (`tar-name-non-ascii`: a disk that ignores case, as a Mac's does, takes a few of them for plain letters, so `ſrc/lib.rt` opens as `src/lib.rt`); no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions; a build or source file that starts like one is read all the same); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, only headers that every reader takes the same way (`tar-odd-header:<what>`, [below](#one-plain-form-of-archive)), and the registry's two tar readers agreeing about every member | An extractor, a build or a reviewer can be shown something different from what the scan read |
+| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link (`tar-link`: a link gives a file a second name, so a `BUILD.bazel` that points to `notes.txt` would be scanned as a text file), above all none resolving outside the prefix (`tar-link-escape`); no file name with a character outside ASCII (`tar-name-non-ascii`: a disk that ignores case, as a Mac's does, takes a few of them for plain letters, so `ſrc/lib.rt` opens as `src/lib.rt`); no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions; a build or source file that starts like one is read all the same); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, headers in the supported formats (`tar-odd-header:<what>`, [below](#one-plain-form-of-archive)), and agreement between the registry's two tar readers on the sequence of member names and data offsets | An extractor, a build or a reviewer can be shown something different from what the scan read |
 | 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones. A build or source file that isn't plain text (it holds a NUL, or a byte that isn't valid UTF-8) is reported as `text-odd-bytes` and read all the same; any other file that isn't text is left alone | The compiler sees different code from the reviewer |
 | 7 | **Provenance**: a first-party module's tarball must be exactly `git archive` of its `v<version>` tag in the repository its `metadata.json` names; a mirrored module's must be exactly the subtree of the commit in `mirror_pin` (`site/catalog.json`, also recorded in the `mirror-*` release notes), and that commit must be on one of upstream's branches or tags — GitHub serves fork and pull-request commits through the parent repository, so being fetchable proves nothing. A mirrored version that changes anything from its pin must say what in its `mirror_patch` entry (`site/catalog.json`, an object keyed by published version), which its page shows, and ship the diff as `MIRROR.patch`; a version with no entry is checked to carry no `MIRROR.patch` and to match its pin exactly (`claim-mirror-*`) | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
 
-What a file is read as goes by its name, in any case: a disk that ignores case,
-as a Mac's does, opens `build.bazel` when Bazel asks for `BUILD.bazel`.
+The scan ignores ASCII case when it classifies files by name. A
+case-insensitive disk can open `build.bazel` when Bazel asks for `BUILD.bazel`.
 
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 `build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan
@@ -48,34 +48,43 @@ report. An allowlist entry gives the finding as it is printed.
 
 ### One plain form of archive
 
-Programs that read tar files agree about plain archives and differ about odd
-ones. That is enough to hide a file: the scan reads one thing, and Bazel
-unpacks another. The scan doesn't try to know what each program does. It
-accepts the small part of the format that `git archive` and GNU tar write for
-ordinary files, and reports everything else as `tar-odd-header:<what>`:
+Tar readers can disagree about names and sizes, so Bazel can unpack files
+that the scan missed. To reduce that risk the scan checks a subset of the
+formats used by `git archive` and GNU tar. Each `tar-odd-header:<what>`
+finding identifies a rule in this table.
 
 | `<what>` | What is accepted | What a difference looks like |
 |---|---|---|
 | `magic` | One of the two usual marks, POSIX `ustar` or GNU tar's old one, and the same one in the whole archive | The mark decides whether a field is part of the name |
 | `number` | Octal digits, then spaces or NULs | A size that starts with a space is 0 to one reader and 1024 to another |
-| `field` | A name in every header; nothing after the end of a text, and nothing in fields that are not used | Bazel's reader looks there for another kind of header, with a shorter prefix |
+| `field` | A name in every header, zero padding in text fields and the last 12 bytes, and no prefix in the old GNU format | Bazel's reader looks there for another kind of header, with a shorter prefix |
 | `type` | Files, folders, links, and the records below | An old kind of file is a folder to some if its name ends in `/` |
 | `size` | 0 for folders and links | Some skip a folder's data, others find members in it |
 | `padding` | Zeros between a file's end and the next header | Nobody would see what else is there |
 | `pax` | `path`, `linkpath`, `mtime`, `atime` and `ctime`, each once and plainly written | With a `size` record some find members in a file's data; `GNU.sparse.name` renames a file |
 | `global` | Only the commit id that `git archive` writes | A global `path` renames every file, or none |
 | `longname` | GNU tar's records of long names, as it writes them | A name with a NUL in it ends there for some |
-| `names` | One record of a kind before a member, and a link's target only on a link | Of two names some take the first, others the last |
+| `names` | One record of each kind at most before a member, with the header's link field empty except on a hard or symbolic link | Of two names some take the first, others the last |
 | `name` | Path segments that are names: none empty, `.` or `..`; UTF-8 without control characters or `\`; a `/` at the end of folders only | `src/./lib.rt` is a second `src/lib.rt` to Bazel |
 | `link` | A hard link to a file that came before; a symbolic link with a relative target, `..` only at its start | `a/../..` leads somewhere else if `a` is a link |
-| `twice` | Each name once, whatever its case, and nothing below a link or a file | Of a link and a file with one name, GNU tar keeps the last and Bazel the link |
+| `twice` | Each name once after folding ASCII `A`–`Z` to `a`–`z`, and nothing below a link or a file under that comparison | Of a link and a file with one name, GNU tar keeps the last and Bazel the link |
 | `end` | Two blocks of zeros or more, and whole blocks | An archive that was cut short |
 
-In an archive without such a finding every byte is a checked header field, the
-content of a file that the scan reads, or zero, so there is no place for a
-member that only another program finds. Every version listed today passes. If
-yours doesn't, make the archive with `git archive`, or with GNU tar from a clean
-checkout: that is quicker than finding out what is odd in it.
+Names outside ASCII get a separate `tar-name-non-ascii` finding. For example,
+`É.txt` and `é.txt` each get that finding even though they do not trigger
+`twice`. Before allowlisting such a name, check it manually against the other
+paths for collisions under Unicode case folding and normalization.
+
+Read the other archive findings too. A failed checksum can stop the walk
+with `tar-bad-header` before it sees the remaining files. `tar-trailing`
+flags nonzero data after the end marker or an incomplete header block.
+`tar-reader-disagree` means the
+two registry readers saw different member names, counts or data offsets.
+For example, `rattle_tar` counts a GNU long link target record (`K`) as a
+member even when it meets the rules above. Tests compare sample archives
+across extractors. Passing these checks cannot guarantee that every extractor
+will see the same files. If your archive fails, try `git archive` or GNU tar
+from a clean checkout.
 
 ## How it runs
 

@@ -20,6 +20,7 @@
 #![total]
 #![targets("x86_64-linux")]
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::string::String;
 use std::vec::Vec;
 
@@ -268,9 +269,8 @@ pub fn insert(set: &mut Vec<Vec<u8>>, item: &[u8]) {
 //
 // `rattle_tar::entries` gives names and data; this walk reads the same headers
 // again for what that reader does not expose — mode bits, link targets
-// (including PAX `linkpath` and GNU `K` records) — and notices when the archive
-// does not end cleanly, so content hidden behind a header the reader refuses
-// cannot go unseen.
+// (including PAX `linkpath` and GNU `K` records). It reports a bad header
+// when the walk must stop before it can check the remaining members.
 // ---------------------------------------------------------------------------
 
 /// One member, as the walk saw it.
@@ -407,18 +407,11 @@ fn all_zero(s: &[u8]) -> bool {
 // ---------------------------------------------------------------------------
 // One plain form
 //
-// Programs that read tar files agree about plain archives and differ about odd
-// ones: which of two names counts, whether a folder's data is skipped, where a
-// number ends. One difference is enough to hide a file, because the scan then
-// reads one thing and Bazel unpacks another. So these rules don't try to know
-// what each reader does. An archive may use the small part of the format that
-// `git archive` and GNU tar write for ordinary files, which every reader takes
-// the same way. Anything else is a finding, `tar-odd-header:<what>`, whatever a
-// reader would make of it.
-//
-// In an archive without such a finding every byte is a header field checked
-// here, the data of a file that the scan reads, or zero: there is no place left
-// for a member that only another reader would find.
+// Tar readers can differ about which of two names counts, whether a folder's
+// data is skipped or where a number ends. To reduce those differences the
+// walk checks a subset of the formats used by `git archive` and GNU tar.
+// Check the other tar findings too. A bad header can stop the walk early
+// and even a well-formed GNU long link can cause `tar-reader-disagree`.
 // ---------------------------------------------------------------------------
 
 const POSIX: u8 = 1;
@@ -643,45 +636,41 @@ fn plain_target(target: &[u8]) -> bool {
 /// plain target that doesn't start with the prefix: Bazel cuts that off there
 /// too, before 9.4.
 fn plain_links(members: &Vec<Member>, prefix: &[u8]) -> bool {
-    let mut files: Vec<Vec<u8>> = Vec::new();
-    let mut ok: bool = true;
+    let mut files: BTreeSet<Vec<u8>> = BTreeSet::new();
     for m in members.iter() {
         let link = m.link.as_slice();
         if m.kind == 48 {
-            files.push(owned(m.name.as_slice()));
-        } else if m.kind == 49 && !member(&files, link) {
-            ok = false;
+            let _ = files.insert(owned(m.name.as_slice()));
+        } else if m.kind == 49 && !files.contains(link) {
+            return false;
         } else if m.kind == 50 && (!plain_target(link) || same(link, prefix) || under(prefix, link)) {
-            ok = false;
+            return false;
         }
     }
-    ok
+    true
 }
 
-/// Two members with one name, also if only case tells them apart (a Mac's disk
-/// doesn't), or a member below one that isn't a folder. Which one is left
-/// depends on the reader: Bazel makes symbolic links after everything else.
+/// Reject duplicate names (folding ASCII case) and children of non-directories.
+/// End every key with a slash so a parent sorts immediately before its first
+/// child, even with siblings like 'a.txt' between 'a' and 'a/b' in byte order.
+/// Only adjacent keys need comparing, regardless of the depth of the path.
 fn clash(members: &Vec<Member>) -> bool {
-    let mut names: Vec<Vec<u8>> = Vec::new();
+    let mut names: BTreeMap<Vec<u8>, bool> = BTreeMap::new();
     for m in members.iter() {
-        names.push(lower(trim_slash(m.name.as_slice())));
-    }
-    let mut found: bool = false;
-    let mut i: usize = 0;
-    for a in names.iter() {
-        let mut j: usize = 0;
-        for m in members.iter() {
-            let b = item(&names, j);
-            if j != i && a.as_slice().starts_with(b) {
-                if a.len() == b.len() || (at(a.as_slice(), b.len()) == 47 && m.kind != 53) {
-                    found = true;
-                }
-            }
-            j = j.saturating_add(1);
+        let mut key = lower(trim_slash(m.name.as_slice()));
+        key.push(47);
+        if names.insert(key, m.kind == 53).is_some() {
+            return true;
         }
-        i = i.saturating_add(1);
     }
-    found
+    let mut prev: Vec<u8> = Vec::new();
+    for (name, folder) in names.iter() {
+        if prev.len() > 0 && name.as_slice().starts_with(prev.as_slice()) {
+            return true;
+        }
+        prev = if *folder { Vec::new() } else { owned(name.as_slice()) };
+    }
+    false
 }
 
 /// Walk every header of an uncompressed tar.
@@ -748,6 +737,13 @@ pub fn walk(tar: &[u8]) -> Walk {
                             // data and the next block.
                             if !all_zero(sub(tar, start.saturating_add(size), start.saturating_add(run))) {
                                 odd(&mut problems, "padding");
+                            }
+                            // Records carry even a long link target in their
+                            // data. The record's own link field must be empty.
+                            if (kind == 120 || kind == 103 || kind == 76 || kind == 75)
+                                && !all_zero(sub(h, 157, 257))
+                            {
+                                odd(&mut problems, "names");
                             }
                             // One record of a kind before a member, and a member
                             // after each: of two names some readers take the
@@ -2156,8 +2152,8 @@ pub fn scan_tar(
         if !contained(name) {
             add(&mut findings, "tar-unsafe-path", rs);
         }
-        // A disk that ignores case, as a Mac's does, takes some letters outside
-        // ASCII for plain ones, so the rules below may not know the file.
+        // clash folds only ASCII. Flag other names for manual review of
+        // collisions under Unicode case folding and normalization.
         if !ascii(name) {
             add(&mut findings, "tar-name-non-ascii", rs);
         }

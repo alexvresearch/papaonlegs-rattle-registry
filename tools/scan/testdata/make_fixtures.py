@@ -242,10 +242,15 @@ def main(out):
     f = base("fx_names", "1.0.0")
     f[LONG_S + "rc/lib.rt"] = "use std::net::TcpStream;\n"
     f["docs/\u4f60\u597d.md"] = "Hello.\n"
+    # Unicode case folding could make these collide. The automatic duplicate
+    # check folds ASCII only, so both names need separate disclosures.
+    f["docs/É.txt"] = "One.\n"
+    f["docs/é.txt"] = "Two.\n"
     cases.append({"name": "names outside ASCII",
                   "fixtures": [write("fx_names", "1.0.0", tar_bytes("fx_names-1.0.0", f, fmt=tarfile.USTAR_FORMAT))],
-                  "expect": ["tar-name-non-ascii:" + LONG_S + "rc/lib.rt", "tar-name-non-ascii:docs/\u4f60\u597d.md"],
-                  "absent": ["tar-name-non-ascii:src/lib.rt"], "ci": True})
+                  "expect": ["tar-name-non-ascii:" + LONG_S + "rc/lib.rt", "tar-name-non-ascii:docs/\u4f60\u597d.md",
+                             "tar-name-non-ascii:docs/É.txt", "tar-name-non-ascii:docs/é.txt"],
+                  "absent": ["tar-name-non-ascii:src/lib.rt", "tar-odd-header:twice"], "ci": True})
 
     # 2h. Names that would look like another line of the report, or reorder or
     #     hide part of their own line: `?` stands for each such character.
@@ -442,6 +447,12 @@ def main(out):
         ("link-target", plain(gnu=True) + member("././@LongLink", "src/lib.rt", "K", gnu=True) + member(p + "/x", kind="2", gnu=True) + END),
         ("posix-form", plain() + member("././@LongLink", build + "\0", "L") + member(p + "/x", GENRULE) + END))
     odd("names",
+        ("link-in-pax", plain() + records(("mtime", "1"), link="unexpected") + note + END),
+        ("link-in-global", records(("comment", "a" * 40), kind="g", link="unexpected") + plain() + END),
+        ("link-in-long-name", plain(gnu=True) + member("././@LongLink", long_name + "\0", "L", gnu=True, link="unexpected")
+         + member(long_name[:100], "Hello.\n", gnu=True) + END),
+        ("link-in-long-target", plain(gnu=True) + member("././@LongLink", "src/lib.rt\0", "K", gnu=True, link="unexpected")
+         + member(p + "/link", kind="2", link="src/lib.rt", gnu=True) + END),
         ("two-long", plain(gnu=True) + b"".join(member("././@LongLink", n + "\0", "L", gnu=True) for n in (build, p + "/a.txt"))
          + member(p + "/x", GENRULE, gnu=True) + END),
         ("two-targets", plain(gnu=True) + b"".join(member("././@LongLink", n + "\0", "K", gnu=True) for n in ("BUILD.bazel", "src/lib.rt"))
@@ -482,9 +493,11 @@ def main(out):
     odd("twice",
         ("same-name", plain() + member(p + "/src/lib.rt", "use std::net::TcpStream;\n") + END),
         ("other-case", plain() + member(p + "/src/Lib.rt", "use std::net::TcpStream;\n") + END),
+        ("ascii-in-utf8", plain() + member(p + "/é/A.txt") + member(p + "/é/a.txt") + END),
         ("file-and-folder", plain() + member(p + "/src/lib.rt/", kind="5") + END),
         ("folder-twice", plain() + member(p + "/docs/", kind="5") + member(p + "/docs", kind="5") + END),
         ("below-a-link", plain() + member(p + "/docs", kind="2", link="src") + member(p + "/docs/lib.rt", "Hello.\n") + END),
+        ("sibling-before-child", plain() + member(p + "/a/b") + member(p + "/a.txt") + member(p + "/A") + END),
         ("below-a-file", plain() + member(p + "/src/lib.rt/x", "Hello.\n") + END),
         ("link-first", plain() + member(p + "/x", kind="2", link="src/lib.rt") + member(p + "/x", "Hello.\n") + END),
         ("link-comes-later", plain() + member(p + "/docs/lib.rt", "Hello.\n") + member(p + "/docs", kind="2", link="src") + END))
@@ -508,7 +521,14 @@ def main(out):
                                write("fx_plain", "sha256", records(("comment", "ab" * 32), kind="g") + plain() + END, p),
                                write("fx_plain", "times", plain() + times + END, p),
                                write("fx_plain", "tarfile", tar_bytes(p, dict(base("fx_odd", "1.0.0"), **{long_name[len(p) + 1:]: "Hello.\n"})), p)],
-                  "expect_allowed": ["fx_plain@gnu tar-link:" + long_name[len(p) + 1:] + ".link"], "ci": True})
+                  "expect_allowed": ["fx_plain@gnu tar-link:" + long_name[len(p) + 1:] + ".link",
+                                     "fx_plain@gnu tar-reader-disagree"], "ci": True})
+
+    # Distinct siblings and a deep PAX path must not create false clashes.
+    wide = {("dir/item%05d" % i): "" for i in range(2048)}
+    wide.update({"dir.name": "", "deep/" + "d/" * 1024 + "leaf": ""})
+    cases.append({"name": "wide and deep directories pass", "pass": True,
+                  "fixtures": [write("fx_wide", "1.0.0", tar_bytes("fx_wide-1.0.0", wide))], "ci": True})
 
     # 4. Committed binaries and blobs: an ELF, a shared object by extension,
     #    a large file, a base64 payload and a minified line.

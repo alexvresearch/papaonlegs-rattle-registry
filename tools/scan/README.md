@@ -15,14 +15,16 @@ python3 -I tools/scan/fetch_upstream.py . <dir>     # what --upstream reads
 It reads every archive in memory: `rattle_gzip` decompresses, `rattle_tar`
 lists the members, and a second header walk here reads what `rattle_tar` does
 not expose (mode bits, link targets, PAX `linkpath`, GNU `K` records). If the
-two readers disagree about any member, that is itself a finding. Nothing is
-extracted to disk.
+two readers disagree about the sequence of member names and data offsets,
+the scan reports `tar-reader-disagree`. For example, `rattle_tar` counts a
+GNU long link target record as an extra member. Nothing is extracted to disk.
 
 Other programs unpack the same archives, Bazel first of all, and they don't all
-read odd headers the same way. So the walk accepts only one plain form and
-reports the rest (`tar-odd-header:<what>`; the list is in
-[SECURITY.md](../../SECURITY.md#one-plain-form-of-archive), the reasons are in
-`src/lib.rt`).
+read odd headers the same way. The walk checks the format rules in
+[SECURITY.md](../../SECURITY.md#one-plain-form-of-archive) and reports each
+violation as `tar-odd-header:<what>`. A bad checksum can stop the walk early
+with `tar-bad-header` alone. The duplicate check folds ASCII letters only.
+Names outside ASCII get a separate finding for manual review.
 
 ## What is proved
 
