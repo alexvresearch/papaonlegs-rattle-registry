@@ -67,9 +67,15 @@ impl Report {
         }
     }
 
+    /// A name or value from the registry's files, on one line, so that it can't
+    /// look like another line of the report.
+    fn text(&mut self, b: &[u8]) {
+        self.say(registry_scan::as_text(b).as_str());
+    }
+
     fn ok(&mut self, where_: &str, detail: &str) {
         self.say("  ok   ");
-        self.say(where_);
+        self.text(where_.as_bytes());
         self.say(": ");
         self.say(detail);
         self.say("\n");
@@ -78,7 +84,7 @@ impl Report {
 
     fn fail(&mut self, where_: &str, detail: &str) {
         self.say("  FAIL ");
-        self.say(where_);
+        self.text(where_.as_bytes());
         self.say(": ");
         self.say(detail);
         self.say("\n");
@@ -270,11 +276,11 @@ fn check_version(
         Some(ref got) => {
             if !same_text(got.as_slice(), module) {
                 report.say("  FAIL ");
-                report.say(label.as_str());
+                report.text(label.as_bytes());
                 report.say(": MODULE.bazel declares name \"");
-                report.bytes(got.as_slice());
+                report.text(got.as_slice());
                 report.say("\", expected \"");
-                report.say(module);
+                report.text(module.as_bytes());
                 report.say("\"\n");
                 report.problems = report.problems.saturating_add(1);
                 return;
@@ -289,11 +295,11 @@ fn check_version(
         Some(ref got) => {
             if !same_text(got.as_slice(), version) {
                 report.say("  FAIL ");
-                report.say(label.as_str());
+                report.text(label.as_bytes());
                 report.say(": MODULE.bazel declares version \"");
-                report.bytes(got.as_slice());
+                report.text(got.as_slice());
                 report.say("\", expected \"");
-                report.say(version);
+                report.text(version.as_bytes());
                 report.say("\"\n");
                 report.problems = report.problems.saturating_add(1);
                 return;
@@ -338,17 +344,17 @@ fn check_version(
                     ) {
                         Verdict::Good => {
                             report.say("  ok   ");
-                            report.say(label.as_str());
+                            report.text(label.as_bytes());
                             report.say(": integrity matches, and the archive's MODULE.bazel is the recorded one\n");
                             report.checked = report.checked.saturating_add(1);
                         }
                         Verdict::IntegrityMismatch => {
                             report.say("  FAIL ");
-                            report.say(label.as_str());
+                            report.text(label.as_bytes());
                             report.say(": integrity mismatch\n           recorded ");
-                            report.bytes(source.integrity.as_slice());
+                            report.text(source.integrity.as_slice());
                             report.say("\n           actual   ");
-                            report.bytes(integrity_of(archive.as_slice()).as_slice());
+                            report.text(integrity_of(archive.as_slice()).as_slice());
                             report.say("\n");
                             report.problems = report.problems.saturating_add(1);
                         }
@@ -523,7 +529,7 @@ fn main() -> io::Result<ExitCode> {
     // None of those checks can say anything about a catalogue that does not
     // parse, so it is a failure of its own. A scan reports it below.
     if !(do_scan && artifacts.is_some()) && !scan::catalog_parses(catalog_bytes.as_slice()) {
-        report.fail("catalog", "site/catalog.json is missing, not valid JSON, or has no modules object");
+        report.fail("catalog", "site/catalog.json must be valid JSON with a modules object whose entries are objects");
     }
 
     let modules_dir = join(root.as_str(), "modules");
@@ -542,7 +548,7 @@ fn main() -> io::Result<ExitCode> {
             Ok(bytes) => match parse_versions(bytes.as_slice()) {
                 Some(v) => {
                     report.say("  ok   ");
-                    report.say(module.as_str());
+                    report.text(module.as_bytes());
                     report.say(": metadata lists ");
                     report.bytes(decimal(v.len()).as_slice());
                     report.say(" version(s)\n");
@@ -551,7 +557,7 @@ fn main() -> io::Result<ExitCode> {
                     v
                 }
                 None => {
-                    report.fail(module.as_str(), "metadata.json is not valid JSON, or has no versions array");
+                    report.fail(module.as_str(), "metadata.json must be valid JSON with a versions array of strings");
                     Vec::new()
                 }
             },
@@ -578,9 +584,9 @@ fn main() -> io::Result<ExitCode> {
             }
             if !present {
                 report.say("  FAIL ");
-                report.say(module.as_str());
+                report.text(module.as_bytes());
                 report.say("@");
-                report.bytes(versions[l].as_slice());
+                report.text(versions[l].as_slice());
                 report.say(": listed in metadata.json but has no directory\n");
                 report.problems = report.problems.saturating_add(1);
             }
@@ -604,17 +610,17 @@ fn main() -> io::Result<ExitCode> {
         }
         for k in pins.unknown.iter() {
             report.say("  FAIL ");
-            report.say(module.as_str());
+            report.text(module.as_bytes());
             report.say("@");
-            report.bytes(k.as_slice());
+            report.text(k.as_slice());
             report.say(": mirror_pin in site/catalog.json names a version metadata.json does not list\n");
             report.problems = report.problems.saturating_add(1);
         }
         for k in pins.unmirrored.iter() {
             report.say("  FAIL ");
-            report.say(module.as_str());
+            report.text(module.as_bytes());
             report.say("@");
-            report.bytes(k.as_slice());
+            report.text(k.as_slice());
             report.say(": mirror_patch in site/catalog.json names a version that is not a mirror\n");
             report.problems = report.problems.saturating_add(1);
         }
@@ -629,9 +635,9 @@ fn main() -> io::Result<ExitCode> {
         }
         for k in shape.unknown.iter() {
             report.say("  FAIL ");
-            report.say(module.as_str());
+            report.text(module.as_bytes());
             report.say("@");
-            report.bytes(k.as_slice());
+            report.text(k.as_slice());
             report.say(": mirror_patch in site/catalog.json names a version metadata.json does not list\n");
             report.problems = report.problems.saturating_add(1);
         }

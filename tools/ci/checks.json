@@ -54,9 +54,9 @@
     },
     {
       "id": "metadata-versions",
-      "checks": "metadata.json is JSON (as coilson reads it) with a versions array",
+      "checks": "metadata.json is JSON (as coilson reads it) with a versions array of strings",
       "fixture": "tools/check/testdata:metadata-versions",
-      "rattle_message": "metadata.json is not valid JSON, or has no versions array"
+      "rattle_message": "metadata.json must be valid JSON with a versions array of strings"
     },
     {
       "id": "listed-has-directory",
@@ -198,9 +198,9 @@
     },
     {
       "id": "catalog-parses",
-      "checks": "site/catalog.json parses (as coilson reads it) with a modules object, scan or no scan; otherwise every check that reads it would be skipped",
+      "checks": "site/catalog.json parses as coilson reads it, with a modules object mapping module names to objects, with or without a scan",
       "fixture": "tools/check/testdata:catalog-parses",
-      "rattle_message": "site/catalog.json is missing, not valid JSON, or has no modules object"
+      "rattle_message": "site/catalog.json must be valid JSON with a modules object whose entries are objects"
     },
     {
       "id": "mirror-pin-agrees",
@@ -228,7 +228,7 @@
     },
     {
       "id": "upstream-url",
-      "checks": "a version that is not a mirror is a release asset of the catalogue's repo, which the page shows as upstream; an entry with an object mirror_pin has to name its repo",
+      "checks": "an author release URL must match the catalogue's repo, ignoring ASCII case, when repo is a nonempty string. A module with both mirrors and author releases must supply repo",
       "fixture": "tools/check/testdata:upstream-url",
       "rattle_message": "this version is not a mirror, so its url in source.json must be a release asset of the module's own repository (repo in site/catalog.json)"
     },
@@ -349,7 +349,23 @@
     "provenance-unavailable",
     "tar-bad-header",
     "tar-exec-nonscript",
+    "tar-link",
     "tar-link-escape",
+    "tar-name-non-ascii",
+    "tar-odd-header:magic",
+    "tar-odd-header:number",
+    "tar-odd-header:field",
+    "tar-odd-header:type",
+    "tar-odd-header:size",
+    "tar-odd-header:padding",
+    "tar-odd-header:pax",
+    "tar-odd-header:global",
+    "tar-odd-header:longname",
+    "tar-odd-header:names",
+    "tar-odd-header:name",
+    "tar-odd-header:link",
+    "tar-odd-header:twice",
+    "tar-odd-header:end",
     "tar-outside-prefix",
     "tar-reader-disagree",
     "tar-setuid",
@@ -358,6 +374,7 @@
     "tar-unsafe-path",
     "text-bidi",
     "text-mixed-script",
+    "text-odd-bytes",
     "text-zero-width",
     "use-groups-large"
   ],
@@ -441,6 +458,7 @@
     "  FAIL allowlist: ",
     "  allowed ",
     "  unacknowledged ",
+    "Report uses percent-escaped names.\n",
     "  note stale allowlist entry ",
     " allowlisted finding(s), no unallowlisted finding\n",
     " partial=",

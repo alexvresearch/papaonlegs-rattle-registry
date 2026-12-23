@@ -50,6 +50,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.parse
 
 REPO = "papaonlegs/rattle-registry"
 OWNER = "papaonlegs"
@@ -430,12 +431,14 @@ def merge_data(main, head, base, changed, owner=False):
 # ---------------------------------------------------------------------------
 
 SECURITY_MD = "https://github.com/%s/blob/main/SECURITY.md#acknowledging-a-finding" % REPO
-FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S+)$")
-CHECK_FAIL = re.compile(r"^  FAIL ([^\s:]+): (.*)$")
-STALE = re.compile(r"^  note stale allowlist entry ([^\s@]+)@(\S+) (\S+)$")
+ESCAPED_REPORT = "Report uses percent-escaped names."
+FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^ @:]+)@([^ :]+) (\S.*)$")
+CHECK_FAIL = re.compile(r"^  FAIL ([^ :]+): (.*)$")
+STALE = re.compile(r"^  note stale allowlist entry ([^ @:]+)@([^ :]+) (\S.*)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
-DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path")
+DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
+               "tar-link", "tar-name-non-ascii")
 
 
 def classify(finding):
@@ -493,6 +496,13 @@ def failing_items(output, upstream=""):
     return items
 
 
+def code_span(text):
+    """A Markdown code span that even runs of backticks cannot close."""
+    delim = "`" * (1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
+    pad = " " if text.startswith(("`", " ")) or text.endswith(("`", " ")) else ""
+    return delim + pad + text + pad + delim
+
+
 def attribute(run, baseline, touched):
     """Split the merged tree's failing lines into this pull request's and main's.
 
@@ -500,28 +510,40 @@ def attribute(run, baseline, touched):
     prints it too. Without a baseline, the lines of the touched modules and the
     registry-wide lines are the pull request's. Returns ({module: group},
     main's failing items); the registry-wide group is under ""."""
+    escaped = ESCAPED_REPORT in run.get("output", "").splitlines()
     mine = failing_items(run.get("output", ""), run.get("upstream", ""))
+    # Compare and group by the original module name. Retain the printed
+    # label for display and for decoding copyable allowlist entries.
+    for item in mine:
+        mod = item.get("module")
+        item["identity"] = (urllib.parse.unquote(mod, errors="surrogateescape")
+                            if mod is not None and escaped and item["type"] != "upstream" else mod)
     if baseline is not None:
         base = failing_items(baseline.get("output", ""), baseline.get("upstream", ""))
         main_keys = {i["key"] for i in base}
         pr = [i for i in mine if i["key"] not in main_keys]
         on_main = [i for i in base if i["type"] != "stale"]
     else:
-        ours = [i.get("module") is None or i.get("module") in touched for i in mine]
+        ours = [i["identity"] is None or i["identity"] in touched for i in mine]
         pr = [i for i, o in zip(mine, ours) if o]
         on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
     groups = {}
     for i in pr:
-        g = groups.setdefault(i.get("module") or "", {"problems": [], "disclosures": [], "notes": []})
+        g = groups.setdefault(i["identity"] or "", {"problems": [], "disclosures": [], "notes": []})
+        if i["type"] != "upstream" and i["module"] is not None:
+            g["label"] = i["module"]
         if i["type"] == "stale":
-            g["notes"].append("allowlist entry `%s@%s %s` matches no finding" % (i["module"], i["version"],
-                                                                                  i["finding"]))
+            key = "%s@%s %s" % (i["module"], i["version"], i["finding"])
+            g["notes"].append("allowlist entry %s matches no finding" % code_span(key))
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
-            if kind == "disclosure":
+            if kind == "disclosure" and escaped and not allowlist_stubs(
+                    i["module"], [(i["version"], i["finding"])], escaped=True):
+                g["problems"].append("invalid UTF-8, fix upstream: " + code_span(i["text"]))
+            elif kind == "disclosure":
                 g["disclosures"].append((i["version"], i["finding"]))
             else:
-                g["problems"].append("%s: `%s`" % (what, i["text"]))
+                g["problems"].append("%s: %s" % (what, code_span(i["text"])))
         elif i["type"] == "upstream":
             what = "mirror pin not on a ref" if "on no branch or tag" in i["text"] else "provenance"
             g["problems"].append("%s: %s" % (what, i["text"]))
@@ -531,10 +553,19 @@ def attribute(run, baseline, touched):
     return groups, on_main
 
 
-def allowlist_stub(module, disclosures):
+def allowlist_stubs(module, disclosures, *, escaped):
     """The entries to paste into security/allowlist.json, with each reason left to write."""
-    return ",\n".join(json.dumps({"module": module, "version": v, "finding": f, "reason": ""}, indent=2)
-                      for v, f in disclosures)
+    entries = []
+    for version, finding in disclosures:
+        # The report escapes literal percent signs and hidden characters.
+        # JSON needs the original string. Invalid bytes cannot be acknowledged.
+        try:
+            mod, ver, raw = (urllib.parse.unquote(x, errors="strict") if escaped else x
+                             for x in (module, version, finding))
+        except UnicodeDecodeError:
+            continue
+        entries.append(json.dumps({"module": mod, "version": ver, "finding": raw, "reason": ""}, indent=2))
+    return entries
 
 
 def plural(n, word):
@@ -602,9 +633,10 @@ def scoped_verdict(plan, result):
     sections = []
     for m in sorted(groups, key=lambda k: (k == "", k)):
         g = groups[m]
+        label = g.get("label", m.replace("%", "%25") if ESCAPED_REPORT in run["output"].splitlines() else m)
         if not (g["problems"] or g["disclosures"] or g["notes"]):
             continue
-        sections += ["", "#### %s" % ("`%s`" % m if m else "Registry-wide")]
+        sections += ["", "#### %s" % (code_span(label) if m else "Registry-wide")]
         if g["problems"]:
             sections += ["", "**Problems** (%d): these have to be fixed, or explained to a maintainer."
                          % len(g["problems"]), ""]
@@ -613,15 +645,19 @@ def scoped_verdict(plan, result):
             sections += ["", "**Disclosures needed** (%d): not a sign of anything wrong, but each has to be "
                          "acknowledged in `security/allowlist.json` with a reason a reviewer can check "
                          "([SECURITY.md](%s))." % (len(g["disclosures"]), SECURITY_MD), ""]
-            sections += ["- `%s@%s %s`" % (m, v, f) for v, f in g["disclosures"]]
+            sections += ["- " + code_span("%s@%s %s" % (label, v, f)) for v, f in g["disclosures"]]
             if any(f.startswith("claim-") for _, f in g["disclosures"]):
                 sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
                              "`caveats` in `site/catalog.json` than by an allowlist entry."]
-            stub = allowlist_stub(m, g["disclosures"])
-            f = fence(stub)
-            sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
-                         "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
-                         "", f + "json", stub, f, "", "</details>"]
+            entries = allowlist_stubs(label, g["disclosures"], escaped=ESCAPED_REPORT in run["output"].splitlines())
+            if len(entries) < len(g["disclosures"]):
+                sections += ["", "Names with invalid UTF-8 must be fixed upstream. They have no JSON entry below."]
+            if entries:
+                stub = ",\n".join(entries)
+                f = fence(stub)
+                sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
+                             "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
+                             "", f + "json", stub, f, "", "</details>"]
         if g["notes"]:
             sections += [""] + ["- note: " + n for n in g["notes"]]
     if not sections:

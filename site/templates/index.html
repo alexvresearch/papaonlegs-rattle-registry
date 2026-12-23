@@ -35,7 +35,7 @@
     </div>
   </div>
   <p class="tagline">Bazel modules for <a href="https://github.com/anthropics/rattle">Rattle</a> — depend on a library, don&rsquo;t vendor a commit.</p>
-  <p class="unofficial-note"><strong>Unofficial.</strong> A community registry, not affiliated with or endorsed by Anthropic or the Rattle project. Modules here are published by their own authors; review what you depend on.</p>
+  <p class="unofficial-note"><strong>Unofficial.</strong> A community registry, not affiliated with or endorsed by Anthropic or the Rattle project. It lists author releases and registry mirrors. Review what you depend on.</p>
 
   <p class="intro">
     Rattle&rsquo;s own README lists this as an open question: it
@@ -128,9 +128,10 @@ common --registry=https://bcr.bazel.build</code></pre>
 
   <h2>Add your library</h2>
   <p>
-    Anyone can add a module. Nothing is gatekept on taste &mdash; the only
-    requirements are that the artifact is reachable at an immutable URL and that
-    its <code>MODULE.bazel</code> says what the entry claims it says.
+    Attach a source archive to a GitHub release and use the release asset&rsquo;s
+    download URL. Keep that file unchanged. Its <code>MODULE.bazel</code> must
+    declare the name and version you want to list. If you can&rsquo;t upload a
+    release asset, you can request a mirror of a pinned commit.
   </p>
   <div class="buttons">
     <a class="button" href="/add/">How to add a module</a>
@@ -146,11 +147,11 @@ common --registry=https://bcr.bazel.build</code></pre>
     &mdash; the recorded hash against the actual bytes, the declared name and
     version against the archive&rsquo;s own <code>MODULE.bazel</code>, that file
     byte-for-byte against the copy stored beside the entry, and the
-    malicious-code scan, including that the archive is exactly the source its tag
-    names.
+    malicious-code scan. The scan compares the files with the author&rsquo;s
+    version tag or the mirror&rsquo;s pinned commit.
   </p>
   <p class="note">
-    That last check is the one most registries skip. Bazel resolves against the
+    Why compare both copies of <code>MODULE.bazel</code>? Bazel resolves against the
     registry&rsquo;s copy of a <code>MODULE.bazel</code> and then builds the archive, so
     if the two disagree a consumer resolves one file and compiles another.
     Checking only that the file is <em>present</em> cannot see that; this catches a

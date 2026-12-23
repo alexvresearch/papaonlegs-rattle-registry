@@ -415,6 +415,87 @@ class Attribution(unittest.TestCase):
         self.assertNotIn("main is failing", body)
         self.assertLess(len(body), 65000)
 
+    def test_complete_paths_in_findings_and_stale_entries(self):
+        out = ("  unacknowledged rattle_parallel@1 tar-link:two words.md\n"
+               "  note stale allowlist entry rattle_parallel@1 tar-link:old link\n")
+        self.assertEqual([x["finding"] for x in dc.failing_items(out)], ["tar-link:two words.md", "tar-link:old link"])
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = out + "\nFAILED — 1 problem(s)\n"
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertIn("1 disclosure needed", desc)
+        self.assertIn('"finding": "tar-link:two words.md"', "\n".join(sections))
+        self.assertIn("tar-link:old link", "\n".join(sections))
+
+    def test_allowlist_stubs_decode_report_bytes_once(self):
+        findings = [("1", "tar-link:a%250Ab"), ("1", "tar-link:a%0Ab"), ("1", "tar-link:a%FFb")]
+        entries = [json.loads(e) for e in dc.allowlist_stubs("m", findings, escaped=True)]
+        self.assertEqual([e["finding"] for e in entries], ["tar-link:a%0Ab", "tar-link:a\nb"])
+
+        entry, = dc.allowlist_stubs("fx%25", [("1%0A", "tar-link:a%250A")], escaped=True)
+        self.assertEqual(json.loads(entry), {"module": "fx%", "version": "1\n", "finding": "tar-link:a%0A", "reason": ""})
+
+    def test_escaped_module_belongs_to_touched_without_baseline(self):
+        out = dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n"
+        groups, on_main = dc.attribute({"output": out}, None, ["fx%"])
+        self.assertEqual(on_main, [])
+        self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
+
+        groups, on_main = dc.attribute({"output": out}, None, ["fx%25"])
+        self.assertEqual(groups, {})
+        self.assertEqual(len(on_main), 1)
+        groups, on_main = dc.attribute({"output": out.split("\n", 1)[1]}, None, ["fx%"])
+        self.assertEqual(groups, {})
+        self.assertEqual(len(on_main), 1)
+
+    def test_mix_raw_upstream_and_escaped_scan_names(self):
+        run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n",
+               "upstream": "FAIL fx%@1: first\nFAIL fx%25@1: second\n"}
+        groups, on_main = dc.attribute(run, None, ["fx%", "fx%25"])
+        self.assertEqual(on_main, [])
+        self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
+        self.assertEqual(groups["fx%"]["label"], "fx%25")
+        self.assertEqual(groups["fx%"]["problems"], ["provenance: fx%@1: first"])
+        self.assertEqual(groups["fx%25"]["problems"], ["provenance: fx%25@1: second"])
+        self.assertEqual(groups["fx%25"]["disclosures"], [])
+
+    def test_invalid_name_requires_upstream_fix(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (dc.ESCAPED_REPORT + "\n"
+            "  unacknowledged rattle_parallel@1 tar-name-non-ascii:docs/%FF.md\nFAILED — 1 problem(s)\n")
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertIn("1 problem, 0 disclosures needed", desc)
+        self.assertIn("invalid UTF-8, fix upstream", "\n".join(sections))
+        self.assertNotIn("Entries to add", "\n".join(sections))
+
+    def test_only_new_reports_decode_allowlist_fields(self):
+        for word, marker, expected in [("FAIL", "", "a%20b"), ("unacknowledged", "", "a%20b"),
+                                       ("unacknowledged", dc.ESCAPED_REPORT, "a b")]:
+            result = recorded("result-pull-3-merged.json")
+            result["runs"][0]["output"] = (marker + "\n  " + word + " rattle_parallel@1 hatch-axiom:a%20b.antt\n"
+                                           "FAILED — 1 problem(s)\n")
+            sections = dc.scoped_verdict(self.plan(), result)[-1]
+            self.assertIn('"finding": "hatch-axiom:%s.antt"' % expected, "\n".join(sections))
+
+    def test_structural_label_cannot_look_like_a_disclosure(self):
+        item, = dc.failing_items("  FAIL m@9%20tar-link%3Ax: listed in metadata.json but has no directory\n")
+        self.assertEqual((item["module"], item["type"]), ("m", "check"))
+
+    def test_quote_reported_paths_with_backticks(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (
+            "  unacknowledged rattle_parallel@1 tar-link:a` **x** `b\n"
+            "  unacknowledged rattle_parallel@1 binary:a``b\n"
+            "  note stale allowlist entry rattle_parallel@1 tar-link:b`\n"
+            "FAILED — 1 problem(s)\n")
+        state, _, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        text = "\n".join(sections)
+        self.assertIn("- ``rattle_parallel@1 tar-link:a` **x** `b``", text)
+        self.assertIn("```rattle_parallel@1 binary:a``b```", text)
+        self.assertIn("allowlist entry `` rattle_parallel@1 tar-link:b` `` matches no finding", text)
+
     def test_the_old_reading_of_pull_3_blamed_it_for_main(self):
         """Before: the stale head checked as it was, 34 lines on 9 modules, most of them main's."""
         out = recorded("result-pull-3.json")["runs"][0]["output"]
@@ -459,9 +540,12 @@ class Attribution(unittest.TestCase):
 
     def test_classify(self):
         for f in ("cap-net", "cap-dialect", "claim-io-undisclosed", "claim-dialect-undisclosed", "hatch-axiom:p/L.antt",
-                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel"):
+                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel", "tar-link:CLAUDE.md",
+                  "tar-name-non-ascii:docs/a.md"):
             self.assertEqual(dc.classify(f), ("disclosure", None), f)
         for f, kind in (("provenance-differs:src/lib.rt", "provenance"), ("tar-link-escape:x", "archive or tar trick"),
+                        ("tar-reader-disagree", "archive or tar trick"),
+                        ("tar-odd-header:pax", "archive or tar trick"),
                         ("binary:x.so", "binary or opaque content"), ("blob:src/x.rt", "binary or opaque content"),
                         ("text-bidi:src/lib.rt", "text trick"), ("build-genrule:BUILD.bazel", "build-time execution"),
                         ("bazelrc-registry", "build-time execution"), ("claim-root-mark:src/lib.rt", "claim mismatch"),
@@ -826,10 +910,14 @@ class Remote(unittest.TestCase):
     def test_artifact_urls_are_github_release_assets_only(self):
         ok = "https://github.com/papaonlegs/rattle-time/releases/download/v0.1.0/rattle-time-0.1.0.tar.gz"
         self.assertTrue(remote.artifact_url_allowed(ok))
+        self.assertTrue(remote.artifact_url_allowed(
+            "https://github.com/Fx-0wner/.Fx_a-2.rt/releases/download/..V1.0_rc-1+b/.fx_A-1.0.0+b..tgz"))
         for bad in ("http://github.com/a/b/releases/download/v1/x.tar.gz",
                     "https://100.101.102.103/x.tar.gz",
                     "https://github.com.evil.example/a/b/releases/download/v1/x.tar.gz",
                     "https://github.com/../b/releases/download/v1/x.tar.gz",
+                    "https://github.com/a/../releases/download/v1/x.tar.gz",
+                    "https://github.com/a/.../releases/download/v1/x.tar.gz",
                     "https://github.com/a/b/archive/refs/tags/v1.tar.gz",
                     "https://raw.githubusercontent.com/a/b/main/x.tar.gz",
                     "file:///root/.ssh/id_ed25519"):
@@ -866,8 +954,11 @@ class Remote(unittest.TestCase):
         write(root, "modules/a/metadata.json", json.dumps({"homepage": "https://github.com/../.."}))
         write(root, "modules/b/metadata.json", json.dumps({"homepage": "https://github.com/o/r"}))
         write(root, "modules/c/metadata.json", json.dumps({"homepage": "https://github.com/o/./tree/main/x"}))
+        write(root, "modules/d/metadata.json", json.dumps({"homepage": "https://github.com/Fx-0wner/.Fx_a-2.rt"}))
+        write(root, "modules/e/metadata.json", json.dumps({"homepage": "https://github.com/../up"}))
+        write(root, "modules/f/metadata.json", json.dumps({"homepage": "https://github.com/o/..."}))
         bad = remote.homepage_problems(root)
-        self.assertEqual([b.split(":")[0] for b in bad], ["a", "c"])
+        self.assertEqual([b.split(":")[0] for b in bad], ["a", "c", "e", "f"])
 
     def test_live_hooks_are_found(self):
         d = tempfile.mkdtemp()

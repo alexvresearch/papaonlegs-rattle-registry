@@ -146,6 +146,7 @@ def cases():
     yield "registry-file", drop("bazel_registry.json"), "  FAIL registry: bazel_registry.json is missing", std
     yield "allowlist-present", drop("security/allowlist.json"), ["  FAIL allowlist: security/allowlist.json is missing",
                                                                  "  FAIL allowlist: security/allowlist.json is missing, not valid JSON, or has no entries array"], std
+    yield "probe-allowlist-empty-path", lambda c: None, "  FAIL allowlist: security/allowlist.json is missing", ["--allowlist", ""]
     yield "allowlist-shape", put("security/allowlist.json", b"[]"), "  FAIL allowlist: security/allowlist.json is not an object with an entries array", std
     yield "allowlist-entry", put("security/allowlist.json", b'{"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "   short   "}]}'), \
         "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason of ten or more bytes", std
@@ -159,9 +160,11 @@ def cases():
     yield "modules-present", no_modules, "  FAIL registry: modules/ has no module directories", std
     yield "metadata-present", drop("modules/%s/metadata.json" % M), "  FAIL fx_a: missing metadata.json", std
     yield "metadata-versions", put("modules/%s/metadata.json" % M, b'{"versions": "1.0.0"}'), \
-        "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
+        "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
+    yield "probe-mixed-version-types", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0", null]}'), \
+        "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
     yield "metadata-json", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "weight": NaN}'), \
-        "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
+        "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
     yield "listed-has-directory", put("modules/%s/metadata.json" % M, metadata(V, "2.0.0")), \
         "  FAIL fx_a@2.0.0: listed in metadata.json but has no directory", std
     yield "source-present", drop(ENTRY + "source.json"), "  FAIL fx_a@1.0.0: no source.json", std
@@ -269,7 +272,7 @@ def cases():
     def odd_but_plain(c):
         with_url("https://github.com/Fx-0wner/.Fx_a-2.rt/releases/download/..V1.0_rc-1+b/.fx_A-1.0.0+b..tgz")(c)
         c["registry"]["site/catalog.json"] = json.dumps({"modules": {M: {"repo": "fx-0wner/.fx_a-2.rt"}}}).encode()
-        c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/Fx-0wner/.Fx_a-2.rt/tree/a+b/..c/D")
+        c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/Fx-0wner/.Fx_a-2.rt")
 
     yield "probe-source-url-plain", odd_but_plain, None, std
 
@@ -315,14 +318,20 @@ def cases():
 
     # An unparseable catalogue would silently skip every check that reads it,
     # with a scan or without one.
-    no_catalog = "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object"
+    no_catalog = "  FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects"
     yield "catalog-parses", put("site/catalog.json", b'{"modules": {"fx_a": {"proof": "#![total]"}}, "weight": NaN}'), no_catalog, std
     yield "probe-catalog-bom", lambda c: c["registry"].__setitem__("site/catalog.json", b"\xef\xbb\xbf" + c["registry"]["site/catalog.json"]), \
         no_catalog, std
     yield "probe-catalog-missing", drop("site/catalog.json"), no_catalog, std
     for i, bad in enumerate([b"", b"{", b"[]", b"{}", b'{"modules": []}', b'{"modules": {}, "weight": NaN}']):
         yield "probe-catalog-structure-%d" % i, put("site/catalog.json", bad), no_catalog, []
+    yield "probe-catalog-structure-empty-path", lambda c: None, no_catalog, ["--catalog", ""]
     yield "probe-catalog-structure-missing", drop("site/catalog.json"), no_catalog, []
+    bad_entry = b'{"modules": {"fx_a": null}}'
+    yield "probe-catalog-null-entry", put("site/catalog.json", bad_entry), no_catalog, [], True
+    yield "probe-catalog-null-entry-scan", put("site/catalog.json", bad_entry), no_catalog, std, True
+    yield "probe-catalog-entry-last-object", put("site/catalog.json", b'{"modules": {"fx_a": null, "fx_a": {}}}'), None, std
+    yield "probe-catalog-entry-last-array", put("site/catalog.json", b'{"modules": {"fx_a": {}, "fx_a": []}}'), no_catalog, std, True
     yield "probe-catalog-scan-needs-artifacts", drop("site/catalog.json"), \
         [no_catalog, "  FAIL scan: --scan needs --artifacts: the scan reads every artifact"], ["--scan"]
     yield "probe-structure-clean", lambda c: None, None, []
@@ -370,6 +379,7 @@ def cases():
         yield "probe-homepage-%d" % i, linked(bad), home, std
     yield "probe-homepage-missing", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"]}'), home, std
     yield "probe-homepage-folder", linked(here + "/tree/main/rt/fx_a"), None, std
+    yield "probe-homepage-folder-plain", linked(here + "/tree/a+b/..c/D"), None, std
     yield "probe-homepage-case", linked("https://github.com/FX-Owner/Fx_A"), None, std
     yield "probe-homepage-repo-case", linked(here, catalog_entry(repo="FX-Owner/Fx_A")), None, std
     # With no repo in the catalogue, the site shows homepage itself as upstream.
@@ -445,6 +455,13 @@ def cases():
     pin_form = "  FAIL fx_a: mirror_pin in site/catalog.json must be text, or an object from at least one version to text, " \
         "and each text must name exactly one commit, as 40 lowercase hex digits"
     yield "mirror-pin-agrees", put("site/catalog.json", catalog_entry(mirror=True)), agree, std
+    def no_mirrored_versions(c):
+        mirrored()(c)
+        c["registry"]["modules/%s/metadata.json" % M] = metadata()
+        drop(ENTRY + "MODULE.bazel")(c)
+        drop(ENTRY + "source.json")(c)
+
+    yield "probe-mirror-pin-without-versions", no_mirrored_versions, agree, [], True
     yield "probe-mirror-pin-without-mirror", hosted(catalog_entry(mirror_pin=sha)), agree, std
     yield "probe-mirror-pin-mirror-false", mirrored(mirror=False), agree, std
     yield "probe-mirror-pin-mirror-text", mirrored(mirror="true"), agree, std
@@ -465,6 +482,8 @@ def cases():
     yield "mirror-pin-version", mirrored(mirror_pin={"1.0.0": sha, "9.9.9": other, "1.0": other}), \
         ["  FAIL fx_a@9.9.9: mirror_pin in site/catalog.json names a version metadata.json does not list",
          "  FAIL fx_a@1.0: mirror_pin in site/catalog.json names a version metadata.json does not list"], std
+    yield "probe-mirror-pin-newline", mirrored(mirror_pin={"1.0.0": sha, "x\ny\u2028z": other}), \
+        "  FAIL fx_a@x%0Ay%E2%80%A8z: mirror_pin in site/catalog.json names a version metadata.json does not list", std
     # Printed in the order the keys first appear, a repeated one once.
     yield "probe-mirror-pin-version-repeated", hosted(('{"modules": {"fx_a": {"mirror": true, "mirror_pin": {"1.0.0": "%s", '
                                                        '"9.9.9": "%s", "8.0": "%s", "9.9.9": "%s"}}}}' % (sha, sha, sha, other)).encode()), \
@@ -481,6 +500,7 @@ def cases():
     yield "probe-mirror-pin-url-elsewhere-object", hosted(catalog_entry(mirror=True, mirror_pin={"1.0.0": sha}), release()), url, std
     yield "probe-mirror-pin-url-case", hosted(catalog_entry(), release("PapaOnLegs/Rattle-Registry")), url, std
     yield "probe-mirror-pin-url-no-entry", hosted(b'{"modules": {}}'), url, std
+
     def look_alike(c):
         hosted(catalog_entry(repo=OWN + "-tools"), release(OWN + "-tools"))(c)
         c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/" + OWN + "-tools")
@@ -489,6 +509,8 @@ def cases():
     # An unreadable catalogue is one failure: it says nothing about which
     # versions are mirrors, so none of them disagrees with it.
     yield "probe-mirror-pin-url-no-catalog", hosted(b"{"), no_catalog, std[:2], True
+    yield "probe-mirror-pin-url-modules-array", hosted(b'{"modules": []}'), no_catalog, std[:2], True
+    yield "probe-mirror-pin-url-null-entry", hosted(bad_entry), no_catalog, std, True
 
     # Two versions: 1.0.0 is a mirror, and 1.1.0 is the author's own release
     # unless `url` or `pin` says otherwise.
@@ -592,7 +614,17 @@ def cases():
     yield "probe-bom", lambda c: c["registry"].__setitem__(ENTRY + "source.json", b"\xef\xbb\xbf" + source(c["artifacts"][ART])), \
         "  FAIL fx_a@1.0.0: source.json is not valid JSON, or lacks url or integrity", std
     yield "probe-lone-surrogate", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "note": "\\ud800"}'), \
-        "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
+        "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
+    # Names from the registry's files stay on their line of the report.
+    yield "probe-line-ends", put("modules/%s/metadata.json" % M, json.dumps(
+        {"versions": ["1.0.0", "9\n  ok   fx_a@9: fine", "8\u2028x"]}).encode()), \
+        ["  FAIL fx_a@9%0A%20%20ok%20%20%20fx_a@9%3A%20fine: listed in metadata.json but has no directory",
+         "  FAIL fx_a@8%E2%80%A8x: listed in metadata.json but has no directory"], std
+    yield "probe-label-separators", put("modules/%s/metadata.json" % M, json.dumps(
+        {"versions": ["1.0.0", "9 tar-link:x"]}).encode()), \
+        "  FAIL fx_a@9%20tar-link%3Ax: listed in metadata.json but has no directory", std
+    yield "probe-control-characters", put(ENTRY + "MODULE.bazel", b'module(\n    name = "fx_b\x1b[2K\r\xff",\n    version = "1.0.0",\n)\n'), \
+        '  FAIL fx_a@1.0.0: MODULE.bazel declares name "fx_b%1B[2K%0D%FF", expected "fx_a"', std
     yield "probe-duplicate-keys", lambda c: c["registry"].__setitem__(
         ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"integrity": "sha256:wrong",', 1)), None, std
     yield "probe-reason-bytes", put("security/allowlist.json", json.dumps(

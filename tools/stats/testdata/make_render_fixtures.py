@@ -3,6 +3,8 @@
 
     python3 tools/stats/testdata/make_render_fixtures.py OUT_DIR
 
+Choose a new or empty output directory for each run, e.g. `OUT_DIR=$(mktemp -d)`.
+
 Each database goes through the real pipeline: synthetic hosting-log entries
 (addresses from the documentation ranges, RFC 5737 and RFC 3849) are ingested
 by stats.ingest, the exclusions are applied, and all but one are then written
@@ -19,7 +21,6 @@ the comments on each fixture below say what they should be.
 
 import datetime as dt
 import json
-import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -51,9 +52,6 @@ def src(m, v):
 
 def build(path, entries, *, as_of, github=None, extra=(), export=True):
     raw = path.with_suffix(".raw.db") if export else path
-    for p in (raw, path):
-        if p.exists():
-            p.unlink()
     db = stats.connect(raw)
     for kind, pattern, reason in extra:
         stats.add_exclusion(db, kind, pattern, reason, "manual")
@@ -72,7 +70,7 @@ def build(path, entries, *, as_of, github=None, extra=(), export=True):
 
 def registry(root, modules):
     """A registry with these modules: {name: (catalogue entry, versions)}."""
-    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir()
     for name, (_, versions) in modules.items():
         for v in versions:
             d = root / "modules" / name / v
@@ -88,7 +86,12 @@ def registry(root, modules):
 
 
 def main(out: Path) -> None:
-    out.mkdir(parents=True, exist_ok=True)
+    # Check before creating any fixture, including the SQLite files.
+    try:
+        out.mkdir(parents=True)
+    except FileExistsError:
+        if out.is_symlink() or not out.is_dir() or any(out.iterdir()):
+            raise SystemExit(f"Cannot write fixtures to {out}. Choose a new or empty directory for each run.")
 
     # empty: ingested, nothing logged. Every module: known, 0 downloads.
     build(out / "empty.db", [], as_of="2026-12-30T12:00:00Z")
@@ -167,9 +170,6 @@ def main(out: Path) -> None:
     # wal: a WAL-mode database whose -wal still holds frames. The renderer
     # must refuse it rather than read a stale main file.
     wal = out / "wal.db"
-    for p in (wal, Path(str(wal) + "-wal"), Path(str(wal) + "-shm")):
-        if p.exists():
-            p.unlink()
     keep = sqlite3.connect(str(wal))
     keep.execute("PRAGMA journal_mode=WAL")
     keep.execute("PRAGMA wal_autocheckpoint=0")

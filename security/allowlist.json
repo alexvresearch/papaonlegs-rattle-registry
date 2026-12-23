@@ -3772,6 +3772,84 @@
       "version": "0.1.0",
       "finding": "hatch-ffi:src/kernels.rt",
       "reason": "Line 332: #[total] pub(crate) asm fn and_count_v4, AVX-512 machine code (vpandq/vpopcntq over two 1,024-word slices) written with RattleAssembly mnemonics and carrying requires/ensures contracts. It runs only in a build for processor x86-64-v4+vbmi2+vnni+vpopcntdq (the manual target //:roarproof.avx512); in //:roarproof its Rattle reference body, and_count, runs instead. No foreign call. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream c109fdf and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff (MODULE.bazel's version, and LICENSE added) with a header naming the upstream commit, the folder native/ and the registry-assigned version."
+    },
+    {
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:LICENSE",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's repository-root MIT LICENSE, checked byte-for-byte identical to LICENSE at c109fdf; native/, the folder this archive repacks, has none."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "tar-link:CLAUDE.md",
+      "reason": "CLAUDE.md is a symlink to AGENTS.md beside it, plain notes for coding agents. No build file and no Rattle source names either; infra/scripts/run-agent.sh, which no build target runs, tells an agent to read AGENTS.md."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "tar-link:CLAUDE.md",
+      "reason": "CLAUDE.md is a symlink to AGENTS.md beside it, plain notes for coding agents. No build file and no Rattle source names either."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "tar-name-non-ascii:docs/tutorial/01_初识Rattle与工程结构.md",
+      "reason": "Chapter 1 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "tar-name-non-ascii:docs/tutorial/02_从零学基础语法.md",
+      "reason": "Chapter 2 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "tar-name-non-ascii:docs/tutorial/03_所有权_借用与线性类型.md",
+      "reason": "Chapter 3 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "tar-name-non-ascii:docs/tutorial/04_运算符的静态证明义务.md",
+      "reason": "Chapter 4 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "tar-name-non-ascii:docs/tutorial/05_函数契约与类型不变量.md",
+      "reason": "Chapter 5 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "tar-name-non-ascii:docs/tutorial/06_AnTT速成_写懂规格与目标.md",
+      "reason": "Chapter 6 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "tar-name-non-ascii:docs/tutorial/07_循环不变量_手写证明与安全边界.md",
+      "reason": "Chapter 7 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "tar-name-non-ascii:docs/tutorial/08_综合实战_从max到精确矩形面积与IoU.md",
+      "reason": "Chapter 8 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
     }
   ]
 }

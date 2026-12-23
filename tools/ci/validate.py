@@ -40,6 +40,7 @@ def _load(name):
 
 
 compat = _load("compat")
+scan = _load("scan")
 
 
 # ---------------------------------------------------------------------------
@@ -77,9 +78,9 @@ def parse_versions(data):
     if not isinstance(tree, dict):
         return None
     items = tree.get("versions")
-    if not isinstance(items, list):
+    if not isinstance(items, list) or not all(isinstance(x, str) for x in items):
         return None
-    return [x.encode() for x in items if isinstance(x, str)]
+    return [x.encode() for x in items]
 
 
 COMMIT = re.compile(rb"(?<![0-9A-Za-z_])[0-9a-f]{40}(?![0-9A-Za-z_])")
@@ -145,13 +146,14 @@ def mirror_pin_shape(catalog, module, versions):
     keys, mirror_patch keys that are not mirrors, which versions are mirrors:
     True for all, a list, or None if there is no catalogue to ask, and the
     module's own repository in lower case)."""
-    if not isinstance(catalog, dict) or "modules" not in catalog:
+    mods = catalog.get("modules") if isinstance(catalog, dict) else None
+    if not isinstance(mods, dict) or (module in mods and not isinstance(mods[module], dict)):
         return False, False, [], [], None, b""
-    entry = catalog_entry(catalog, module)
+    entry = mods.get(module)
     if entry is None:
         return False, False, [], [], [], b""
     mirror, pinned, pin = entry.get("mirror", False), "mirror_pin" in entry, entry.get("mirror_pin")
-    disagree = mirror != pinned  # and so for anything that is neither true nor false
+    disagree = type(mirror) is not bool or mirror != pinned or (mirror and not versions)
     if isinstance(pin, dict):
         wrong = not pin or any(not one_commit(v) for v in pin.values())
         unknown = [k.encode() for k in pin if k.encode() not in versions]
@@ -369,12 +371,18 @@ class Report:
         self.out += s.encode() if isinstance(s, str) else s
 
     def ok(self, where, detail):
-        self.say("  ok   %s: %s\n" % (where, detail))
+        self.say("  ok   %s: %s\n" % (shown(where), detail))
         self.checked += 1
 
     def fail(self, where, detail):
-        self.say("  FAIL %s: %s\n" % (where, detail))
+        self.say("  FAIL %s: %s\n" % (shown(where), detail))
         self.problems += 1
+
+
+def shown(s):
+    """A name or value from the registry's files as main.rt's `text` prints
+    it: on one line, so that it can't look like another line of the report."""
+    return scan.as_text(s.encode() if isinstance(s, str) else s)
 
 
 def read(path):
@@ -451,15 +459,15 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
     if name is None:
         return report.fail(label, "MODULE.bazel declares no name")
     if name != module.encode():
-        report.say(b'  FAIL ' + label.encode() + b': MODULE.bazel declares name "' + name
-                   + b'", expected "' + module.encode() + b'"\n')
+        report.say('  FAIL ' + shown(label) + ': MODULE.bazel declares name "' + shown(name)
+                   + '", expected "' + shown(module) + '"\n')
         report.problems += 1
         return
     if ver is None:
         return report.fail(label, "MODULE.bazel declares no version")
     if ver != version.encode():
-        report.say(b'  FAIL ' + label.encode() + b': MODULE.bazel declares version "' + ver
-                   + b'", expected "' + version.encode() + b'"\n')
+        report.say('  FAIL ' + shown(label) + ': MODULE.bazel declares version "' + shown(ver)
+                   + '", expected "' + shown(version) + '"\n')
         report.problems += 1
         return
 
@@ -478,11 +486,11 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
         return report.fail(label, "artifact is not in the cache, so its integrity could not be checked")
     v = verify_artifact(archive, source, module_bytes)
     if v == GOOD:
-        report.say("  ok   %s: integrity matches, and the archive's MODULE.bazel is the recorded one\n" % label)
+        report.say("  ok   %s: integrity matches, and the archive's MODULE.bazel is the recorded one\n" % shown(label))
         report.checked += 1
     elif v == INTEGRITY_MISMATCH:
-        report.say(b"  FAIL " + label.encode() + b": integrity mismatch\n           recorded " + source[0]
-                   + b"\n           actual   " + integrity_of(archive) + b"\n")
+        report.say("  FAIL " + shown(label) + ": integrity mismatch\n           recorded " + shown(source[0])
+                   + "\n           actual   " + shown(integrity_of(archive)) + "\n")
         report.problems += 1
     elif v == NOT_GZIP:
         report.fail(label, "the artifact is not a gzip member")
@@ -542,10 +550,9 @@ def main(argv):
             i += 1
 
     report = Report()
-    allowlist_path = allowlist or root + "/security/allowlist.json"
-    catalog_path = catalog or root + "/site/catalog.json"
+    allowlist_path = allowlist if allowlist is not None else root + "/security/allowlist.json"
+    catalog_path = catalog if catalog is not None else root + "/site/catalog.json"
     known = subdirs(root + "/modules")
-    scan = _load("scan")
 
     if fixtures:
         out, failures, _ = scan.run(fixtures, known, catalog_path, allowlist_path, upstream, True)
@@ -578,7 +585,7 @@ def main(argv):
     # None of the per-module checks can say anything about a catalogue that does
     # not parse, so it is a failure of its own. A scan reports it below.
     if not (do_scan and artifacts is not None) and not scan.catalog_parses(catalog):
-        report.fail("catalog", "site/catalog.json is missing, not valid JSON, or has no modules object")
+        report.fail("catalog", "site/catalog.json must be valid JSON with a modules object whose entries are objects")
 
     modules_dir = root + "/modules"
     modules = subdirs(modules_dir)
@@ -594,16 +601,16 @@ def main(argv):
         else:
             versions = parse_versions(data)
             if versions is None:
-                report.fail(module, "metadata.json is not valid JSON, or has no versions array")
+                report.fail(module, "metadata.json must be valid JSON with a versions array of strings")
                 versions = []
             else:
-                report.say("  ok   %s: metadata lists %d version(s)\n" % (module, len(versions)))
+                report.say("  ok   %s: metadata lists %d version(s)\n" % (shown(module), len(versions)))
                 report.checked += 1
                 metadata = data
         on_disk = subdirs(modules_dir + "/" + module)
         for v in versions:
             if v not in [d.encode() for d in on_disk]:
-                report.say(b"  FAIL " + module.encode() + b"@" + v + b": listed in metadata.json but has no directory\n")
+                report.say("  FAIL " + shown(module) + "@" + shown(v) + ": listed in metadata.json but has no directory\n")
                 report.problems += 1
         disagree, wrong_form, unknown, unmirrored, covered, repo = mirror_pin_shape(catalog, module, versions)
         if disagree:
@@ -611,19 +618,19 @@ def main(argv):
         if wrong_form:
             report.fail(module, "mirror_pin in site/catalog.json must be text, or an object from at least one version to text, and each text must name exactly one commit, as 40 lowercase hex digits")
         for k in unknown:
-            report.say(b"  FAIL " + module.encode() + b"@" + k +
-                       b": mirror_pin in site/catalog.json names a version metadata.json does not list\n")
+            report.say("  FAIL " + shown(module) + "@" + shown(k) +
+                       ": mirror_pin in site/catalog.json names a version metadata.json does not list\n")
             report.problems += 1
         for k in unmirrored:
-            report.say(b"  FAIL " + module.encode() + b"@" + k +
-                       b": mirror_patch in site/catalog.json names a version that is not a mirror\n")
+            report.say("  FAIL " + shown(module) + "@" + shown(k) +
+                       ": mirror_patch in site/catalog.json names a version that is not a mirror\n")
             report.problems += 1
         wrong_form, unknown = mirror_patch_shape(catalog, module, versions)
         if wrong_form:
             report.fail(module, "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version")
         for k in unknown:
-            report.say(b"  FAIL " + module.encode() + b"@" + k +
-                       b": mirror_patch in site/catalog.json names a version metadata.json does not list\n")
+            report.say("  FAIL " + shown(module) + "@" + shown(k) +
+                       ": mirror_patch in site/catalog.json names a version metadata.json does not list\n")
             report.problems += 1
         bad_link, wrong_owner = author_approval_shape(catalog, module)
         if bad_link:

@@ -7,11 +7,10 @@ faith. For each entry, `tools/validate` checks that:
 * the registry has `bazel_registry.json`, a well-formed scan allowlist and a
   catalogue that parses, and each module's `metadata.json` parses and lists its
   versions;
-* a version's folder holds `MODULE.bazel` and `source.json` and nothing else;
-* `source.json` parses, carries `url` and `integrity`, and holds nothing else but
-  `strip_prefix`: Bazel would also obey `patches`, `overlay`, `mirror_urls`,
-  `archive_type` or `type`, any of which can change what a consumer builds, and no
-  check reads them;
+* a version's folder holds `MODULE.bazel` and `source.json` and nothing else.
+* `source.json` has just the string fields `url`, `integrity` and optionally
+  `strip_prefix`. Extra fields such as `patches`, `overlay`, `mirror_urls`,
+  `archive_type` or `type` could change what Bazel builds.
 * the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
   *worse* failure than a wrong one, because Bazel reports it as a download error
   and sends whoever hits it looking at their network;
@@ -19,16 +18,17 @@ faith. For each entry, `tools/validate` checks that:
   `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`, in plain
   letters, digits and `-` `.` `_` `+`, so which repository hosts the archive can't
   be read in two ways;
-* that file's name ends in `.tar.gz` or `.tgz`: Bazel unpacks an archive by its
-  name, and one file can be a gzipped tar read from its start and a zip read from
-  its end;
-* the archive is hosted in this registry's own repository exactly when the
-  catalogue says the version is a mirror (`mirror_pin` covers it); any other
-  version is a release asset of the repository the catalogue names (`repo`),
-  which the site shows as upstream;
-* `homepage` in `metadata.json` links that same repository, or a folder in it:
-  the scan compares every release with the source there, so if the two could
-  differ, a fork's code would be shown as the upstream author's;
+* the release asset's name ends in `.tar.gz` or `.tgz`. Bazel uses the
+  filename to choose how to unpack the archive.
+* the release URL names this registry's own repository exactly when
+  `mirror_pin` covers that version in `site/catalog.json`.
+  For every other version, the validator compares the URL's owner and repository
+  with the catalogue's `repo`, ignoring ASCII case, if `repo` is a nonempty
+  string. A module with both mirrors and author releases must supply `repo`.
+  A module with only author releases can omit it, in which case the validator
+  has no catalogue repository to compare with.
+* when the catalogue supplies `repo`, `homepage` in `metadata.json` links to
+  that GitHub repository or a folder in it. This check includes mirrors.
 * `MODULE.bazel` declares exactly that name and version, read from the
   `module(...)` call alone and not from a `bazel_dep` further down the file;
 * the version appears in the module's `metadata.json`, and every version listed
@@ -46,17 +46,22 @@ the file is *present* at `strip_prefix` cannot see that; this catches a single
 added space.
 
 ```bash
-bazel run //tools/validate:validate -- .                                 # structure only
-bazel run //tools/validate:validate -- . --artifacts /tmp/cache          # and every archive
-bazel run //tools/validate:validate -- . --artifacts /tmp/cache --scan   # and the scan
+bazel run //tools/validate:validate -- "$PWD"                                 # structure only
+bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache          # also check every archive
+bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache --scan   # also run the scan
 ```
 
-The scan checks provenance too when it is given the upstream sources
-([SECURITY.md](SECURITY.md#how-it-runs)); CI runs all of it. Without
-`--artifacts` it reports each entry as "integrity unchecked". With
-`--artifacts`, an artifact that is *missing* from the cache is a **failure**, not
-a skipped check — asking for integrity checking and then silently not doing it is
-how a validator comes to vouch for something it never looked at.
+Without `--artifacts`, the validator reports each entry as "integrity
+unchecked". With `--artifacts`, the cache must contain every listed archive
+under its URL filename. A missing file fails validation. CI also supplies
+the [upstream sources](SECURITY.md#how-it-runs) for the provenance scan.
+
+The site links to `repo` when given and falls back to `homepage` in
+`metadata.json`. The [provenance check](SECURITY.md) takes its repository
+and optional subdirectory from `homepage`. It compares files against the
+pinned commit for a mirror and the `v<version>` tag for an author release.
+Even a listing without `repo` needs a GitHub homepage for the upstream
+fetcher to obtain those files.
 
 **Where it runs.** `tools/validate` is written in Rattle. Rattle publishes no
 prebuilt toolchain and bootstrapping one takes hours, so a hosted CI runner
@@ -107,12 +112,12 @@ Each has a fixture in `tools/check/testdata`.
 What it means: the upstream author agreed to this listing, where it links. What
 it does not mean: it does not make the author a maintainer of the entry, which
 only `maintainers` in `metadata.json` does, and that stays empty unless the
-author asks to maintain it. On a mirror (`"mirror": true`, shown as
-**mirrored**) the author has also not reviewed the repack, and the mirrored
-version is not a release of theirs: its archive is still hosted by this
-registry, under the same checks as every other mirror. An explicit yes counts; a
-reaction, a thank-you, or merging a packaging pull request does not. When the
-author starts publishing release assets, new versions point at those, the
-versions already mirrored stay as they are (`mirror_pin` then names them, one by
-one), and the field stays: the new versions are not mirrors, but the listing is
-still an approved one.
+author asks to maintain it. A reaction, a thank-you or a merged packaging pull
+request does not establish approval. Even explicit approval of a listing says
+nothing about whether the author reviewed a repack. When the author starts
+publishing release assets, new versions point at those. Previously mirrored
+versions keep their archives and pins, and the listing keeps its approval.
+
+`"mirror": true` means at least one version is a mirror. The **mirrored**
+badge in the page header follows the last version listed in `metadata.json`.
+When the page has both kinds of version, the version table marks each mirror.

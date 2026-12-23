@@ -20,42 +20,107 @@ The scan covers what that guarantee does not reach:
 | 1 | **Build-time code execution**: `genrule`, `sh_binary`/`sh_test`, `ctx.actions.run`/`run_shell`, `repository_ctx.execute`/`download`, repository rules and module extensions, `local_path_override`/`local_repository`, `git_override`/`http_archive`, `register_toolchains`, a `bazel_dep` on a module in neither this registry nor the BCR, and `.bazelrc` flags such as `--action_env`, `--repo_env`, `--remote_*`, `--bes_*`, `--credential_helper`, `--override_module`, `--@…` and `--registry` pointing anywhere unexpected | Bazel runs these before or around compilation; no proof covers them |
 | 2 | **The capability surface of the code**: `#![dialect(Rust)]` and `.rs` files, `unsafe`, `extern`/`asm fn`/intrinsics, `#[unconfined]` and `#[partial]` items, and which std IO modules are imported (`std::fs`, `net`, `process`, `env`, `os::*`, `io`), including through nested `use std::{...}` groups (a file whose groups would expand past four times its size plus 64 KiB is reported as `use-groups-large` instead) — summarised per version as `pure` / `io` / `fs` / `net` / `process` / `env` / `os` / `unsafe` / `dialect`, and checked against the proof mark and caveats in `site/catalog.json` | `#[unconfined]` is allowed; the question is whether the module *says* it does IO |
 | 3 | **Proof escape hatches**: `axiom` and `Prim.Axiom` in AnTT files; `axioms = [...]`, `unproved = [...]`, `unproved_tests = [...]`, `proved = False`, `proves_on_build = False` and `rattle_logic(...)` in Bazel files; foreign functions (`extern "C"`, `asm fn`), whose contracts become axioms | These are legitimate features; a verdict that rests on them trusts more than it appears to |
-| 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the previous version's | A patch release that quietly gains `net` is the classic attack |
-| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link resolving outside the prefix; no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, and the registry's two tar readers agreeing about every member | An extractor, a build or a reviewer can be shown something different from what the scan read |
-| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones | The compiler sees different code from the reviewer |
-| 7 | **Provenance**: the tarball of an author's own release must be exactly `git archive` of its `v<version>` tag in the repository that `homepage` in its `metadata.json` links, which must be the one the site shows as upstream (`repo` in `site/catalog.json`); a mirrored version's must be exactly the subtree of the commit `mirror_pin` names (`site/catalog.json`, also recorded in the `mirror-*` release notes; one text for every version, or an object keyed by version when versions come from different commits or the author also publishes releases), and that commit must be on one of upstream's branches or tags — GitHub serves fork and pull-request commits through the parent repository, so being fetchable proves nothing. A mirrored version that changes anything from its pin must say what in its `mirror_patch` entry (`site/catalog.json`, an object keyed by published version), which its page shows, and ship the diff as `MIRROR.patch`; a version with no entry is checked to carry no `MIRROR.patch` and to match its pin exactly (`claim-mirror-*`) | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
+| 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the preceding version in release and prerelease order. A release also compares with the preceding release, skipping prereleases | A patch release that quietly gains `net` is the classic attack |
+| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link (`tar-link`: a link gives a file a second name, so a `BUILD.bazel` that points to `notes.txt` would be scanned as a text file), above all none resolving outside the prefix (`tar-link-escape`); no file name with a character outside ASCII (`tar-name-non-ascii`: a disk that ignores case, as a Mac's does, takes a few of them for plain letters, so `ſrc/lib.rt` opens as `src/lib.rt`); no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions; a build or source file that starts like one is read all the same); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, headers in the supported formats (`tar-odd-header:<what>`, [below](#one-plain-form-of-archive)), and agreement between the registry's two tar readers on the sequence of member names and data offsets | An extractor, a build or a reviewer can be shown something different from what the scan read |
+| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones. A build or source file that isn't plain text (it holds a NUL, or a byte that isn't valid UTF-8) is reported as `text-odd-bytes` and read all the same; any other file that isn't text is left alone | The compiler sees different code from the reviewer |
+| 7 | **Provenance** compares each archive file by file against `git archive` of the author's `v<version>` tag or the mirror's pinned commit. Both use the repository and optional subdirectory in `metadata.json`'s `homepage`. When `site/catalog.json` names a `repo`, the validator checks that `homepage` links that same GitHub repository or a folder in it. | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
 
-All of that is about the archive that `url` names, so what a consumer builds has
-to be that archive as it is. `tools/validate` refuses an entry through which
-Bazel would change it or read it in another way: a `source.json` that holds
-anything but `url`, `integrity` and `strip_prefix` (such as `patches`, `overlay`,
-`mirror_urls` or `archive_type`), an archive whose name does not end in `.tar.gz`
-or `.tgz`, or a version's folder with any file but `MODULE.bazel` and
-`source.json`.
+For a mirror, `mirror_pin` in `site/catalog.json` names the upstream commit,
+also recorded in the mirror release notes. A single string covers every
+version. An object covers only the versions it names. The commit must be
+reachable from an upstream branch or tag, since GitHub can also serve fork
+commits through the parent repository.
+
+A modified mirror must describe the change in its version's `mirror_patch`
+entry and ship the diff as `MIRROR.patch`. The module page shows the
+description. A mirror with a missing or blank patch entry must match its
+pin and contain no `MIRROR.patch` (`claim-mirror-*`).
+
+The scan checks the downloaded archive. To limit how Bazel can change or
+reinterpret it, `tools/validate` requires the release filename to end in
+`.tar.gz` or `.tgz`. Each version directory may contain only `MODULE.bazel`
+and `source.json`. The only fields allowed in `source.json` are `url`,
+`integrity` and optional `strip_prefix`, all strings. This excludes fields
+such as `patches`, `overlay`, `mirror_urls` and `archive_type`.
+
+The scan ignores ASCII case when it classifies files by name. A
+case-insensitive disk can open `build.bazel` when Bazel asks for `BUILD.bazel`.
 
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 `build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan
 unless it is allowlisted. The scan prints each one as `allowed` or
 `unacknowledged`, not as `FAIL`: a finding is something a reviewer has to look
 at, not a verdict that the module is malicious. Many are disclosures (a
-capability, a proof escape hatch, a `local_path_override`) that only need an
-allowlist entry with an honest reason; others (provenance, tar tricks,
-binaries, text tricks, build-time execution, claim mismatches) are problems to
-fix. The `rattle-validate (droplet)` comment on a pull request sorts them that
-way, per module.
+capability, a proof escape hatch, a `local_path_override`, a link that stays
+inside the module, a file name outside ASCII) that only need an allowlist entry
+with an honest reason; others (provenance, tar tricks, binaries, text tricks,
+build-time execution, claim mismatches) are problems to fix. The
+`rattle-validate (droplet)` comment on a pull request sorts them that way, per
+module.
+
+The report percent-encodes the bytes of control characters, U+2028, U+2029,
+bidi controls and zero-width characters so a name stays on one line. It also
+encodes literal percent signs and, for invalid UTF-8, every non-ASCII byte.
+This keeps different findings distinct. For example, a newline appears as %0A
+and the literal text %0A appears as %250A. Use the original name in JSON.
+Labels also escape spaces and colons. The scan escapes @ inside each label
+field so the separator remains unambiguous. Fix invalid UTF-8 upstream.
+
+### One plain form of archive
+
+Tar readers can disagree about names and sizes, so Bazel can unpack files
+that the scan missed. To reduce that risk the scan checks a subset of the
+formats used by `git archive` and GNU tar. Each `tar-odd-header:<what>`
+finding identifies a rule in this table.
+
+| `<what>` | What is accepted | What a difference looks like |
+|---|---|---|
+| `magic` | One of the two usual marks, POSIX `ustar` or GNU tar's old one, and the same one in the whole archive | The mark decides whether a field is part of the name |
+| `number` | Octal digits, then spaces or NULs | A size that starts with a space is 0 to one reader and 1024 to another |
+| `field` | A name in every header, zero padding in text fields and the last 12 bytes, and no prefix in the old GNU format | Bazel's reader looks there for another kind of header, with a shorter prefix |
+| `type` | Files, folders, links, and the records below | An old kind of file is a folder to some if its name ends in `/` |
+| `size` | 0 for folders and links | Some skip a folder's data, others find members in it |
+| `padding` | Zeros between a file's end and the next header | Nobody would see what else is there |
+| `pax` | `path`, `linkpath`, `mtime`, `atime` and `ctime`, each once and plainly written | With a `size` record some find members in a file's data; `GNU.sparse.name` renames a file |
+| `global` | Only the commit id that `git archive` writes | A global `path` renames every file, or none |
+| `longname` | GNU tar's records of long names, as it writes them | A name with a NUL in it ends there for some |
+| `names` | One record of each kind at most before a member, with the header's link field empty except on a hard or symbolic link | Of two names some take the first, others the last |
+| `name` | UTF-8 paths without control characters or `\`. Each segment must be nonempty, differ from `.` and `..`, and have no drive prefix such as `C:`. Only folders end in `/` | `src/./lib.rt` is a second `src/lib.rt` to Bazel |
+| `link` | A hard link names an earlier file. A symbolic link uses the same segment rules as files, except that leading `..` segments are allowed. The target cannot start with the complete strip prefix as a path component | Bazel before 9.4 may remove that prefix from a relative target |
+| `twice` | Each name once after folding ASCII `A`–`Z` to `a`–`z`, and nothing below a link or a file under that comparison | Of a link and a file with one name, GNU tar keeps the last and Bazel the link |
+| `end` | Two blocks of zeros or more, and whole blocks | An archive that was cut short |
+
+Names outside ASCII get a separate `tar-name-non-ascii` finding. For example,
+`É.txt` and `é.txt` each get that finding even though they do not trigger
+`twice`. Before allowlisting such a name, check it manually against the other
+paths for collisions under Unicode case folding and normalization.
+
+Read the other archive findings too. A failed checksum can stop the walk
+with `tar-bad-header` before it sees the remaining files. `tar-trailing`
+flags nonzero data after the end marker or an incomplete header block.
+`tar-reader-disagree` means the
+two registry readers saw different member names, counts or data offsets.
+For example, `rattle_tar` counts a GNU long link target record (`K`) as a
+member even when it meets the rules above. Tests compare sample archives
+across extractors. Passing these checks cannot guarantee that every extractor
+will see the same files. If your archive fails, try `git archive` or GNU tar
+from a clean checkout.
 
 ## How it runs
 
 * **`tools/scan`** (Rattle) is the scanner. Its rules, the capability diff and
   the verdict are a `#![total]` crate, read archives in memory with
   `rattle_gzip` and `rattle_tar`, and extract nothing. The IO shell is
-  `tools/validate --scan`:
+  `tools/validate --scan`. Run it from the registry checkout with a
+  [complete archive cache](PUBLISHING.md#validate-and-open-a-pull-request),
+  here at `/tmp/cache`.
 
   ```sh
-  bazel run //tools/validate:validate -- . --artifacts <dir> --scan
-  # with provenance:
-  python3 -I tools/scan/fetch_upstream.py . /tmp/upstream
-  bazel run //tools/validate:validate -- . --artifacts <dir> --scan --upstream /tmp/upstream
+  bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache --scan
+  # Include provenance
+  upstream=$(mktemp -d)
+  python3 -I tools/scan/fetch_upstream.py . "$upstream" &&
+      bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache --scan --upstream "$upstream"
   ```
 
   What is proved, and what is only tested, is in
