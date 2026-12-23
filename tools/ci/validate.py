@@ -627,6 +627,9 @@ def main(argv):
             report.fail(module, "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>")
         if wrong_owner:
             report.fail(module, "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)")
+        keys = [scan.version_key(v.decode()) for v in versions]
+        if any(not a < b for a, b in zip(keys, keys[1:])):
+            report.fail(module, "versions in metadata.json must be in Bazel's order, lowest first and each once: the site shows the last one as the newest")
         if not homepage_agrees(metadata, repo):
             report.fail(module, "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<branch>/<folder>")
         for v in on_disk:

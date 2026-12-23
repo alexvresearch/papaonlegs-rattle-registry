@@ -257,6 +257,12 @@
       "rattle_message": "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)"
     },
     {
+      "id": "versions-order",
+      "checks": "versions in metadata.json are in Bazel's order, lowest first and each once, since the site shows the last one as the newest",
+      "fixture": "tools/check/testdata:versions-order",
+      "rattle_message": "versions in metadata.json must be in Bazel's order, lowest first and each once: the site shows the last one as the newest"
+    },
+    {
       "id": "homepage-repo",
       "checks": "homepage in metadata.json, whose repository every release is compared with, links the catalogue's repo, which the site shows as upstream, or a folder in it",
       "fixture": "tools/check/testdata:homepage-repo",

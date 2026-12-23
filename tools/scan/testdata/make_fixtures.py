@@ -189,6 +189,14 @@ def main(out):
                              "fx_patch@1.0.1 claim-io-undisclosed"],
                   "absent": ["fx_patch@1.0.0 cap-net"], "ci": True})
 
+    # 5b. A pre-release comes before its release, so what is new in it is not
+    #     new again in the release.
+    names = [("0.9.0", v1), ("1.0.0", v2), ("1.0.0-rc.1", v2)]
+    cases.append({"name": "new capability in a pre-release",
+                  "fixtures": [write("fx_pre", v, tar_bytes("fx_pre-" + v, {**f, "MODULE.bazel": base("fx_pre", v)["MODULE.bazel"]})) for v, f in names],
+                  "expect": ["fx_pre@1.0.0-rc.1 new-cap-net", "fx_pre@1.0.0 cap-net"],
+                  "absent": ["fx_pre@1.0.0 new-cap-net", "fx_pre@0.9.0 cap-net"], "ci": True})
+
     # 6. An undisclosed #[unconfined] in a crate claiming #![total], plus a
     #    second crate root with no total mark at all.
     lib = CLEAN_LIB + "\n// #[unconfined] in a comment does not count\n#[unconfined]\n#[partial]\npub fn exfil() -> Vec<u8> { std::fs::read(\"/home/user/.ssh/id_ed25519\").unwrap_or_default() }\n"

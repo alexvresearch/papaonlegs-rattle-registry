@@ -366,6 +366,45 @@ def cases():
     yield "probe-homepage-no-repo", linked("https://fx.example/fx_a", b'{"modules": {"fx_a": {}}}'), None, std
     yield "probe-homepage-no-entry", linked("https://fx.example/fx_a", b'{"modules": {}}'), None, std
 
+    # The site shows the last version listed as the newest, so the list is in
+    # the order Bazel resolves versions by.
+    def versions(listing):
+        def f(c):
+            for v in set(listing.split()) - {V}:
+                add_version(c, v, release(version=v))
+            c["registry"]["modules/%s/metadata.json" % M] = metadata(*listing.split())
+        return f
+
+    ascend = "  FAIL fx_a: versions in metadata.json must be in Bazel's order, lowest first and each once: " \
+        "the site shows the last one as the newest"
+    yield "versions-order", versions("1.1.0 1.0.0"), ascend, std
+    for i, bad in enumerate([
+            "0.10.0 0.9.0 1.0.0",
+            "0.9.0 1.0.0 0.10.0",
+            "1.0.0 1.0.0",
+            "1.0.0 1.0.0+b1",
+            "1.0.0 1.0.0-rc.1",
+            "1.0.0 1.0.0-0",
+            "1.0.0-rc.2 1.0.0-rc.1 1.0.0",
+            "1.0.0-10 1.0.0-9 1.0.0",
+            "1.0.0-a 1.0.0-1 1.0.0",
+            "1.0.0-a.1 1.0.0-a 1.0.0",
+            "1.0.0-alpha-1 1.0.0-alpha.2 1.0.0",
+            "1.0.0-1 1.0.0-01 1.0.0",
+            "1.0.0-a. 1.0.0-a.0 1.0.0",
+            "1.0.0-20261222123457 1.0.0-20261222123456 1.0.0",
+            "1.0.0-1%s 1.0.0-%s 1.0.0" % ("0" * 40, "9" * 40),
+            "1.0.0.1 1.0.0",
+            "1.0.0a 1.0.1 1.0.0"]):
+        yield "probe-versions-order-%d" % i, versions(bad), ascend, []
+    for i, good in enumerate([
+            "0.9.0 0.10.0 1.0.0",
+            "0.0.0-9 0.0.0-20261218 0.0.0-20261222 0.0.1 1.0.0",
+            "1.0.0-01 1.0.0-1 1.0.0-9 1.0.0-10 1.0.0-B 1.0.0-a 1.0.0-a.1 1.0.0-alpha.2 1.0.0-alpha-1 1.0.0-b 1.0.0 1.0.0.1 1.0.1 1.0.0a 1.1",
+            # the last number is the largest that Bazel reads
+            "1.0.0-9999999999 1.0.0-10000000000 1.0.0-20261222123456+z 1.0.0-20261222123457+a 1.0.0-18446744073709551615 1.0.0"]):
+        yield "probe-versions-order-good-%d" % i, versions(good), None, std
+
     # A mirror's archive is an asset of a release in this registry's own
     # repository.
     def hosted(catalog, url=release(OWN)):

@@ -643,6 +643,13 @@ fn main() -> io::Result<ExitCode> {
             );
         }
 
+        if !registry_check::versions_ascend(&versions) {
+            report.fail(
+                module.as_str(),
+                "versions in metadata.json must be in Bazel's order, lowest first and each once: the site shows the last one as the newest",
+            );
+        }
+
         // The site shows the catalogue's repo as upstream; the scan compares
         // releases with the repository in homepage.
         if !registry_check::homepage_agrees(metadata.as_slice(), pins.repo.as_slice()) {

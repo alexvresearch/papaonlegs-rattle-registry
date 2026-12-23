@@ -699,57 +699,158 @@ pub fn prepare(
     })
 }
 
-/// The numeric value of the component of `v` at `index`, treating a missing or
-/// non-numeric component as 0.
-fn component(v: &[u8], index: usize) -> u64 {
-    let mut seen: usize = 0;
-    let mut value: u64 = 0;
-    let mut i: usize = 0;
-    while i < v.len() {
-        let c = v[i];
-        if c == b'.' || c == b'-' {
-            // Bounded so the counter cannot overflow; four components are read
-            // and anything past that cannot change the comparison.
-            if seen < 8 {
-                seen += 1;
-            }
-            if seen > index {
-                i = v.len();
+/// The parts of a version as Bazel reads it: those of the release, and those of
+/// the pre-release, which the first `-` starts. A `+` ends both, and Bazel
+/// ignores what follows it.
+fn version_parts(version: &[u8]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let mut release: Vec<Vec<u8>> = Vec::new();
+    let mut pre: Vec<Vec<u8>> = Vec::new();
+    let mut part: Vec<u8> = Vec::new();
+    let mut in_pre: bool = false;
+    let mut ended: bool = false;
+    for &c in version.iter() {
+        if ended || c == b'+' {
+            ended = true;
+        } else if c == b'.' || (c == b'-' && !in_pre) {
+            if in_pre {
+                pre.push(part);
             } else {
-                value = 0;
-                i += 1;
+                release.push(part);
+            }
+            part = Vec::new();
+            if c == b'-' {
+                in_pre = true;
             }
         } else {
-            if seen == index && c >= b'0' && c <= b'9' && value < 100000000 {
-                value = value * 10 + ((c - b'0') as u64);
-            }
-            i += 1;
+            part.push(c);
         }
     }
-    value
+    if in_pre {
+        pre.push(part);
+    } else {
+        release.push(part);
+    }
+    (release, pre)
 }
 
-/// Does `a` sort before `b`, comparing dotted components numerically?
-///
-/// Numerically, so that 0.10.0 lands after 0.9.0 — which a plain byte-wise sort
-/// gets backwards, and which is the kind of thing nobody notices until a
-/// registry has ten minor versions.
-pub fn version_less(a: &[u8], b: &[u8]) -> bool {
-    let mut k: usize = 0;
-    let mut verdict: u8 = 0;
-    while k < 4 {
-        let x = component(a, k);
-        let y = component(b, k);
-        if verdict == 0 {
-            if x < y {
-                verdict = 1;
-            } else if y < x {
-                verdict = 2;
+/// Does `a` come before `b` in the order of their bytes?
+fn text_less(a: &[u8], b: &[u8]) -> bool {
+    let mut decided: bool = false;
+    let mut less: bool = a.len() < b.len();
+    let mut i: usize = 0;
+    for &x in a.iter() {
+        match b.get(i) {
+            Some(y) => {
+                if !decided && x != *y {
+                    decided = true;
+                    less = x < *y;
+                }
+            }
+            None => {}
+        }
+        i = i.saturating_add(1);
+    }
+    less
+}
+
+/// Is `part` a number? If so, its digits without the leading zeros.
+fn number(part: &[u8]) -> Option<Vec<u8>> {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut all: bool = part.len() > 0;
+    for &c in part.iter() {
+        if !ascii_digit(c) {
+            all = false;
+        }
+        if c != b'0' || digits.len() > 0 {
+            digits.push(c);
+        }
+    }
+    if all {
+        Some(digits)
+    } else {
+        None
+    }
+}
+
+/// Does one part of a version come before another? Numbers come before text and
+/// go by their value; text, and two ways to write one number, by their bytes.
+fn part_less(a: &[u8], b: &[u8]) -> bool {
+    match (number(a), number(b)) {
+        (Some(x), Some(y)) => {
+            if x.len() != y.len() {
+                x.len() < y.len()
+            } else if constant_time_eq(x.as_slice(), y.as_slice()) {
+                text_less(a, b)
+            } else {
+                text_less(x.as_slice(), y.as_slice())
             }
         }
-        k += 1;
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (None, None) => text_less(a, b),
     }
-    verdict == 1
+}
+
+/// Do the parts `a` come before the parts `b`? The first that differs decides,
+/// and if none does, the shorter list comes first.
+fn parts_less(a: &Vec<Vec<u8>>, b: &Vec<Vec<u8>>) -> bool {
+    let mut decided: bool = false;
+    let mut less: bool = a.len() < b.len();
+    let mut i: usize = 0;
+    for x in a.iter() {
+        match b.get(i) {
+            Some(y) => {
+                if !decided && !constant_time_eq(x.as_slice(), y.as_slice()) {
+                    decided = true;
+                    less = part_less(x.as_slice(), y.as_slice());
+                }
+            }
+            None => {}
+        }
+        i = i.saturating_add(1);
+    }
+    less
+}
+
+/// Is version `a` lower than `b`, in the order Bazel resolves them by?
+///
+/// Numbers go by value, so 0.10.0 comes after 0.9.0, which a sort by bytes gets
+/// backwards; and a pre-release comes before its release, so 1.0.0 comes after
+/// 1.0.0-rc1.
+pub fn version_less(a: &[u8], b: &[u8]) -> bool {
+    let (release_a, pre_a) = version_parts(a);
+    let (release_b, pre_b) = version_parts(b);
+    if parts_less(&release_a, &release_b) {
+        return true;
+    }
+    if parts_less(&release_b, &release_a) {
+        return false;
+    }
+    if pre_a.len() == 0 || pre_b.len() == 0 {
+        return pre_a.len() > 0;
+    }
+    parts_less(&pre_a, &pre_b)
+}
+
+/// Is every version higher than the one before it?
+///
+/// The site shows the last one as the newest, and puts it in the lines it tells
+/// people to copy.
+pub fn versions_ascend(versions: &Vec<Vec<u8>>) -> bool {
+    let mut ascend: bool = true;
+    let mut before: Option<&Vec<u8>> = None;
+    for v in versions.iter() {
+        match before {
+            Some(b) => {
+                if !version_less(b.as_slice(), v.as_slice()) {
+                    ascend = false;
+                }
+            }
+            None => {}
+        }
+        before = Some(v);
+    }
+    ascend
 }
 
 /// `metadata.json` with `version` added, everything else preserved.
@@ -807,9 +908,9 @@ pub fn metadata_with_version(existing: &[u8], version: &[u8], homepage: &[u8]) -
     // same bytes is how a mirror is repaired.
     //
     // Inserted in place rather than appended and sorted. The existing list is
-    // already in order — this is the only thing that ever writes it — so one
-    // merge pass keeps it so, and a merge pass is a single bounded loop where an
-    // in-place sort is a swap under a decreasing index.
+    // already in order — tools/validate refuses any other — so one merge pass
+    // keeps it so, and a merge pass is a single bounded loop where an in-place
+    // sort is a swap under a decreasing index.
     let mut merged: Vec<Vec<u8>> = Vec::new();
     if listed(&versions, version) {
         let mut k: usize = 0;

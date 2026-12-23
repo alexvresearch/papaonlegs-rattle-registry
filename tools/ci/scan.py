@@ -884,13 +884,16 @@ def crate_root_mark(code):
 
 
 def version_key(v):
-    parts = []
-    for p in v.replace("-", ".").split(".")[:4]:
-        digits = "".join(ch for ch in p if ch.isdigit())
-        parts.append(int(digits) if digits else 0)
-    while len(parts) < 4:
-        parts.append(0)
-    return parts
+    """registry_check::version_less, as a key to sort by: Bazel's order. Not
+    int(), which refuses very long numbers and takes digits that aren't ASCII."""
+    def part(p):
+        if p and not p.strip("0123456789"):
+            n = p.lstrip("0")
+            return 0, len(n), n, p
+        return 1, 0, "", p
+
+    release, dash, pre = v.partition("+")[0].partition("-")
+    return [part(p) for p in release.split(".")], not dash, [part(p) for p in pre.split(".")]
 
 
 class Version:

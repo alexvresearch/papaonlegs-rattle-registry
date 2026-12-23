@@ -232,7 +232,7 @@ local_path_override(
     <li><div class="row-head"><span>The prefix</span></div><span class="desc">The archive must really contain <code>MODULE.bazel</code> at <code>strip_prefix</code>.</span></li>
     <li><div class="row-head"><span>No drift</span></div><span class="desc">The <code>MODULE.bazel</code> stored beside the entry must be byte-for-byte the one inside the archive.</span></li>
     <li><div class="row-head"><span>Nothing else</span></div><span class="desc">A version&rsquo;s folder holds only <code>MODULE.bazel</code> and <code>source.json</code>, and <code>source.json</code> only the three members shown above. Bazel would obey others, such as patches, an overlay or a second URL, and no check reads them.</span></li>
-    <li><div class="row-head"><span>The listing</span></div><span class="desc">Every version on disk is listed in <code>metadata.json</code>, and every version listed has a directory.</span></li>
+    <li><div class="row-head"><span>The listing</span></div><span class="desc">Every version on disk is listed in <code>metadata.json</code>, and every version listed has a directory. They are in Bazel&rsquo;s order, lowest first: the site shows the last one as the newest.</span></li>
     <li><div class="row-head"><span>The scan</span></div><span class="desc">Build-time code execution, capabilities against the proof mark you claim, proof escape hatches, tarball tricks and hidden text &mdash; see <a href="https://github.com/papaonlegs/rattle-registry/blob/main/SECURITY.md">SECURITY.md</a>.</span></li>
     <li><div class="row-head"><span>Provenance</span></div><span class="desc">The archive must be exactly <code>git archive</code> of your <code>v&lt;version&gt;</code> tag.</span></li>
   </ul>
