@@ -41,11 +41,14 @@ the file is *present* at `strip_prefix` cannot see that; this catches a single
 added space.
 
 ```bash
-bazel run //tools/validate:validate -- .                          # structure only
-bazel run //tools/validate:validate -- . --artifacts /tmp/cache   # everything
+bazel run //tools/validate:validate -- .                                 # structure only
+bazel run //tools/validate:validate -- . --artifacts /tmp/cache          # and every archive
+bazel run //tools/validate:validate -- . --artifacts /tmp/cache --scan   # and the scan
 ```
 
-Without `--artifacts` it reports each entry as "integrity unchecked". With
+The scan checks provenance too when it is given the upstream sources
+([SECURITY.md](SECURITY.md#how-it-runs)); CI runs all of it. Without
+`--artifacts` it reports each entry as "integrity unchecked". With
 `--artifacts`, an artifact that is *missing* from the cache is a **failure**, not
 a skipped check — asking for integrity checking and then silently not doing it is
 how a validator comes to vouch for something it never looked at.

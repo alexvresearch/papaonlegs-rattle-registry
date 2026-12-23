@@ -1085,8 +1085,8 @@ fn push_once(list: &mut Vec<Vec<u8>>, key: &[u8]) {
 
 /// Check `mirror` and `mirror_pin` for `module`, and that `mirror_patch`
 /// describes only versions that are mirrors. A catalogue that does not parse,
-/// or has no entry for the module, has nothing to check here; the scan
-/// reports an unparseable catalogue.
+/// or has no entry for the module, has nothing to check here; tools/validate
+/// reports an unparseable catalogue by itself.
 pub fn mirror_pin_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -> MirrorPinShape {
     let mut shape = MirrorPinShape {
         disagree: false,
@@ -1200,7 +1200,8 @@ pub struct MirrorPatchShape {
 /// what that version's mirror changed. A patch for a version that does not
 /// exist describes nothing, and is most likely a typo for one that does.
 /// A catalogue that does not parse, or has no entry for the module, has
-/// nothing to check here; the scan reports an unparseable catalogue.
+/// nothing to check here; tools/validate reports an unparseable catalogue by
+/// itself.
 pub fn mirror_patch_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -> MirrorPatchShape {
     let mut shape = MirrorPatchShape {
         wrong_form: false,

@@ -5,7 +5,8 @@
     python3 -I tools/check/testdata/run_fixtures.py <fixtures-dir> --rattle <validate-binary>
 
 A case with expected lines must exit non-zero and print each of them once, in
-that order; one without must pass. Exits 1 if any expectation fails.
+that order, and if it is marked `only`, no other failure; one without must pass.
+Exits 1 if any expectation fails.
 """
 
 import json
@@ -47,6 +48,10 @@ def main(argv):
             found = [line for line in out.splitlines() if line in case["expect"]]
             if not problems and found != case["expect"]:
                 problems.append("expected lines repeated or out of order: %r" % found)
+            others = [line for line in out.splitlines()
+                      if line.startswith(("  FAIL ", "  unacknowledged ")) and line not in case["expect"]]
+            if case["only"] and others:
+                problems.append("other failures: %r" % others)
         if problems:
             bad += 1
             print("FAIL  %s: %s" % (case["name"], "; ".join(problems)))

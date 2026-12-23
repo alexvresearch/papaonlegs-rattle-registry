@@ -572,6 +572,10 @@ def main(argv):
             report.checked += 1
 
     catalog = compat.json_or_none(read(catalog_path) or b"")
+    # None of the per-module checks can say anything about a catalogue that does
+    # not parse, so it is a failure of its own. A scan reports it below.
+    if not (do_scan and artifacts is not None) and not scan.catalog_parses(catalog):
+        report.fail("catalog", "site/catalog.json is missing, not valid JSON, or has no modules object")
 
     modules_dir = root + "/modules"
     modules = subdirs(modules_dir)

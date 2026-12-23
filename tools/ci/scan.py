@@ -1197,13 +1197,18 @@ def jobs_for(root, artifacts):
     return validate.scan_jobs(root, artifacts)
 
 
+def catalog_parses(catalog):
+    """tools/validate/src/scan.rt catalog_parses, for a catalogue already read."""
+    return isinstance(catalog, dict) and isinstance(catalog.get("modules"), dict)
+
+
 def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     """Scan `jobs` [(module, version, prefix, path)]. Returns (output bytes,
     number of unallowlisted findings, {module: {version: caps}})."""
     catalog = compat.json_or_none(compat_read(catalog_path) or b"")
     # A catalogue that does not parse would make every module look
     # uncatalogued and silently skip the claim checks, so it is a failure.
-    catalog_ok = isinstance(catalog, dict) and isinstance(catalog.get("modules"), dict)
+    catalog_ok = catalog_parses(catalog)
     keys, bcr, malformed, parsed = parse_allowlist(compat_read(allowlist_path))
     problems = []
     if not parsed:

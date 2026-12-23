@@ -507,11 +507,16 @@ fn main() -> io::Result<ExitCode> {
     }
 
     // Read once for the per-module catalogue checks; a missing catalogue
-    // reads as empty, which the scan reports.
+    // reads as empty.
     let catalog_bytes = match fs::read(catalog_path.as_str()) {
         Ok(b) => b,
         Err(_) => Vec::new(),
     };
+    // None of those checks can say anything about a catalogue that does not
+    // parse, so it is a failure of its own. A scan reports it below.
+    if !(do_scan && artifacts.is_some()) && !scan::catalog_parses(catalog_bytes.as_slice()) {
+        report.fail("catalog", "site/catalog.json is missing, not valid JSON, or has no modules object");
+    }
 
     let modules_dir = join(root.as_str(), "modules");
     let modules = subdirs(modules_dir.as_str());
