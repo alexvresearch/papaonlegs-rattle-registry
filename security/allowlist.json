@@ -908,24 +908,6 @@
     {
       "module": "rattle_queue",
       "version": "0.1.0",
-      "finding": "build-dep-external:rattle_bytes",
-      "reason": "bazel_dep(rattle_bytes, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator and failure tests only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
-    },
-    {
-      "module": "rattle_queue",
-      "version": "0.1.0",
-      "finding": "build-dep-external:rattle_cli",
-      "reason": "bazel_dep(rattle_cli, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
-    },
-    {
-      "module": "rattle_queue",
-      "version": "0.1.0",
-      "finding": "build-dep-external:rattle_parse",
-      "reason": "bazel_dep(rattle_parse, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
-    },
-    {
-      "module": "rattle_queue",
-      "version": "0.1.0",
       "finding": "build-local-path:MODULE.bazel",
       "reason": "local_path_override for the dev-only rattle_bytes, rattle_parse and rattle_cli (../rattle-bytes, ../rattle-parse, ../rattle-cli). Bazel ignores overrides in non-root modules, so they have no effect on a consumer."
     },
@@ -2486,12 +2468,6 @@
     {
       "module": "rattlestack_core",
       "version": "0.0.0-20261222",
-      "finding": "build-dep-external:rattlestack_core",
-      "reason": "From examples/standalone/MODULE.bazel, a separate example module (name consumer) that depends on rattlestack_core itself to show use from outside; it is not this module's MODULE.bazel and Bazel never reads it for a consumer."
-    },
-    {
-      "module": "rattlestack_core",
-      "version": "0.0.0-20261222",
       "finding": "build-local-path:examples/standalone/MODULE.bazel",
       "reason": "The standalone example module's local_path_override pointing rattlestack_core at ../.. (the repository root). Not part of this module's build; Bazel never reads it for a consumer."
     },
@@ -2518,12 +2494,6 @@
       "version": "0.0.0-20261221",
       "finding": "provenance-extra:MIRROR.patch",
       "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
-    },
-    {
-      "module": "rattle_gtpu",
-      "version": "0.0.0-20261221",
-      "finding": "build-dep-external:rattle_gtpu",
-      "reason": "From research/speed/rattle/MODULE.bazel, a separate benchmark module (gtpu_bench) that depends on rattle_gtpu itself via local_path_override /gtpu inside upstream's container; not this module's MODULE.bazel, and Bazel never reads it for a consumer."
     },
     {
       "module": "rattle_gtpu",
