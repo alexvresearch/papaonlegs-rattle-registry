@@ -439,7 +439,7 @@ class Attribution(unittest.TestCase):
         out = dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n"
         groups, on_main = dc.attribute({"output": out}, None, ["fx%"])
         self.assertEqual(on_main, [])
-        self.assertEqual(groups["fx%25"]["disclosures"], [("1", "cap-net")])
+        self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
 
         groups, on_main = dc.attribute({"output": out}, None, ["fx%25"])
         self.assertEqual(groups, {})
@@ -447,6 +447,17 @@ class Attribution(unittest.TestCase):
         groups, on_main = dc.attribute({"output": out.split("\n", 1)[1]}, None, ["fx%"])
         self.assertEqual(groups, {})
         self.assertEqual(len(on_main), 1)
+
+    def test_mix_raw_upstream_and_escaped_scan_names(self):
+        run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n",
+               "upstream": "FAIL fx%@1: first\nFAIL fx%25@1: second\n"}
+        groups, on_main = dc.attribute(run, None, ["fx%", "fx%25"])
+        self.assertEqual(on_main, [])
+        self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
+        self.assertEqual(groups["fx%"]["label"], "fx%25")
+        self.assertEqual(groups["fx%"]["problems"], ["provenance: fx%@1: first"])
+        self.assertEqual(groups["fx%25"]["problems"], ["provenance: fx%25@1: second"])
+        self.assertEqual(groups["fx%25"]["disclosures"], [])
 
     def test_invalid_name_requires_upstream_fix(self):
         result = recorded("result-pull-3-merged.json")

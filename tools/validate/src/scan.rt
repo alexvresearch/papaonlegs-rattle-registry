@@ -20,7 +20,7 @@ use std::vec::Vec;
 
 use registry_scan::{
     Claim, Scan, allow_key, cap_labels, catalog_claim, contains, diff_findings, failed,
-    merged, mirror_provenance, order, parse_allowlist, predecessor, provenance,
+    merged, mirror_provenance, order, parse_allowlist, predecessor, provenance, release,
     scan_artifact, scan_label, verdict,
 };
 
@@ -184,14 +184,28 @@ pub fn run(
     let mut findings: Vec<Vec<Vec<u8>>> = Vec::new();
     let mut i: usize = 0;
     for cur in scans.iter() {
-        let extra = match predecessor(&mods, &vers, i) {
+        let extra = match predecessor(&mods, &vers, i, false) {
             Some(p) => match scans.get(p) {
                 Some(prev) => diff_findings(prev, cur),
                 None => Vec::new(),
             },
             None => Vec::new(),
         };
-        findings.push(merged(&cur.findings, &extra));
+        // A prerelease must not hide a gain from users of the last release.
+        let stable = match vers.get(i) {
+            Some(v) => release(v.as_slice()),
+            None => false,
+        };
+        let prior = if stable { predecessor(&mods, &vers, i, true) } else { None };
+        let extra_stable = match prior {
+            Some(p) => match scans.get(p) {
+                Some(prev) => diff_findings(prev, cur),
+                None => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        let all = merged(&extra, &extra_stable);
+        findings.push(merged(&cur.findings, &all));
         i = i.saturating_add(1);
     }
 

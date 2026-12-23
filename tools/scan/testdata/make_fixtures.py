@@ -479,8 +479,12 @@ def main(out):
         ("left-over", plain() + records(("path", build)) + END),
         ("left-at-the-cut", plain() + records(("path", build))),
         ("link-of-a-file", plain() + records(("linkpath", "src/lib.rt")) + note + END),
+        ("empty-long-link", plain(gnu=True) + member("././@LongLink", "\0", "K", gnu=True)
+         + member(p + "/notes.txt", "Hello.", link="src/lib.rt", gnu=True) + END),
         ("target-of-a-file", plain() + member(p + "/notes.txt", "Hello.\n", link="src/lib.rt") + END))
     odd("name",
+        ("drive", plain() + member(p + "/C:/file", "Hello.") + END),
+        ("drive-relative", plain() + member(p + "/d:notes", "Hello.") + END),
         ("dot-at-the-end", plain() + member(p + "/sub/BUILD.bazel/.", GENRULE) + END),
         ("dot", plain() + member(p + "/src/./lib.rt", "use std::net::TcpStream;\n") + END),
         ("two-slashes", plain() + member(p + "/src//lib.rt", "use std::net::TcpStream;\n") + END),
@@ -502,6 +506,7 @@ def main(out):
         ("no-target", plain() + member(p + "/z", kind="2") + END),
         ("drive", plain() + member(p + "/z", kind="2", link="C:/outside") + END),
         ("drive-relative", plain() + member(p + "/z", kind="2", link="d:notes") + END),
+        ("nested-drive", plain() + member(p + "/sub/z", kind="2", link="../D:/notes") + END),
         ("absolute", plain() + member(p + "/z", kind="2", link="/etc/passwd") + END),
         ("backslash", plain() + member(p + "/z", kind="2", link="src\\lib.rt") + END),
         ("later-file", plain() + member(p + "/z", kind="1", link=p + "/notes.txt") + note + END),
@@ -573,18 +578,21 @@ def main(out):
                              "fx_patch@1.0.1 claim-io-undisclosed"],
                   "absent": ["fx_patch@1.0.0 cap-net"], "ci": True})
 
-    # 5b. What "the previous version" is: the highest one that sorts strictly
-    #     lower, comparing every significant digit. 1.0.0-alpha
-    #     sorts like 1.0.0, which comes first, so 1.0.1 follows 1.0.0.
+    # The release is after its prereleases. Compare it with the last
+    # release too, even if the prerelease already had the capability.
     net = CLEAN_LIB + "\nuse std::net::TcpStream;\n"
     ver = lambda name, version, lib=CLEAN_LIB: write(name, version, tar_bytes("%s-%s" % (name, version), base(name, version, lib)))
     cases.append({"name": "the previous version",
                   "fixtures": [ver("fx_digits", "0.0.1500000000", net), ver("fx_digits", "0.0.200000000"),
                                ver("fx_close", "0.0.100000000000000000002", net),
                                ver("fx_close", "0.0.100000000000000000001"),
+                               ver("fx_rc", "1.0.0-rc.2", net), ver("fx_rc", "1.0.0-rc.1"),
+                               ver("fx_stable", "1.0.0", net), ver("fx_stable", "1.0.0-rc.1", net),
+                               ver("fx_stable", "0.9.0"),
                                ver("fx_alpha", "1.0.0"), ver("fx_alpha", "1.0.0-alpha", net), ver("fx_alpha", "1.0.1", net)],
                   "expect": ["fx_digits@0.0.1500000000 new-cap-net", "fx_alpha@1.0.1 new-cap-net",
-                             "fx_close@0.0.100000000000000000002 new-cap-net"],
+                             "fx_close@0.0.100000000000000000002 new-cap-net", "fx_rc@1.0.0-rc.2 new-cap-net",
+                             "fx_stable@1.0.0-rc.1 new-cap-net", "fx_stable@1.0.0 new-cap-net"],
                   "absent": ["fx_digits@0.0.200000000 new-cap-net"], "ci": True})
 
     # 6. An undisclosed #[unconfined] in a crate claiming #![total], plus a

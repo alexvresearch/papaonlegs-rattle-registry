@@ -4,8 +4,8 @@ from Prim.Native.Nat use ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.registry_check.crate.given {𝓁} use
     after-given, integrity_of-given, integrity_well_formed-given, joined-given, listed-given,
     matches_at-given, module_decl-given, owned-given, parse_versions-given, quoted-given,
-  component-given, metadata_with_version-given, prepare-given, push_all-given,
-    version_less-given, range_copy-given, json_string-given,
+    metadata_with_version-given, prepare-given, push_all-given,
+    range_copy-given, json_string-given,
     starlark_string-given
 from native.List use length
 
@@ -77,18 +77,6 @@ joined = record {
   loop-i-measure = λ now. length now.args.prefix - now.i;
   loop-j = λ now. now.j ≤ length now.args.name.now;
   loop-j-measure = λ now. length now.args.name - now.j;
-}
-
-abbrev pub component : component-given
-component = record {
-  loop-i = λ now. (now.i ≤ length now.args.v.now) × (now.value ≤ 1000000009) × (now.seen ≤ 8);
-  loop-i-measure = λ now. length now.args.v - now.i;
-}
-
-abbrev pub version_less : version_less-given
-version_less = record {
-  loop-k = λ now. now.k ≤ 4;
-  loop-k-measure = λ now. 4 - now.k;
 }
 
 abbrev pub metadata_with_version : metadata_with_version-given
