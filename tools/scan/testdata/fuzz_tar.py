@@ -272,11 +272,18 @@ def disk_tree(top, start=b""):
     return tree
 
 
+def check_signal(program, run, inputs):
+    """Stop before cleanup so the current input or batch survives a crash."""
+    if run.returncode < 0:
+        raise SystemExit("%s terminated by signal %d. Inputs retained at %s" % (program, -run.returncode, inputs))
+
+
 def unpack(program, archive, into):
     """What went wrong, or nothing."""
     if program != "tarfile":
         cmd = {"tar": ["tar"], "busybox": ["busybox", "tar"], "bsdtar": ["bsdtar"]}[program] + ["xzf", archive, "-C", into]
         run = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        check_signal(program, run, archive)
         return "exit %d: %s" % (run.returncode, run.stderr.decode("utf-8", "replace")) if run.returncode else ""
     try:
         with tarfile.open(archive, "r:gz", encoding="utf-8", errors="surrogateescape") as t:
@@ -329,6 +336,7 @@ ext = module_extension(implementation = lambda ctx: unpack(name = "all", run = c
             self.write("list.txt", "\n".join(left))
             self.write("run.txt", str(self.runs))
             run = self.bazel("query", "--lockfile_mode=off", "@all//:all")
+            check_signal("bazel", run, os.path.join(os.path.dirname(self.dir), "in"))
             if run.returncode == 0:
                 break
             text = run.stderr.decode("utf-8", "replace")
@@ -414,6 +422,8 @@ def main():
             for n in names:
                 args += ["--fixture", "fx", n.split(".")[0], P, os.path.join(work, "in", n)]
             r, p = [subprocess.run(c + args, stdout=subprocess.PIPE) for c in ([a.rattle], [sys.executable, "-I", scan_path])]
+            check_signal("Rattle", r, os.path.join(work, "in"))
+            check_signal("Python", p, os.path.join(work, "in"))
             if (r.returncode, r.stdout) != (p.returncode, p.stdout):
                 differ["the Rattle scanner"] += 1
                 saved = os.path.join(work, "differ", "scanners-%07d" % start)

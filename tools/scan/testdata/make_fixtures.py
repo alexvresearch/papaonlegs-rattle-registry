@@ -500,6 +500,8 @@ def main(out):
         ("prefix-itself", plain() + member(p + "/z", kind="2", link=p) + END),
         ("dot", plain() + member(p + "/z", kind="2", link="./src/lib.rt") + END),
         ("no-target", plain() + member(p + "/z", kind="2") + END),
+        ("drive", plain() + member(p + "/z", kind="2", link="C:/outside") + END),
+        ("drive-relative", plain() + member(p + "/z", kind="2", link="d:notes") + END),
         ("absolute", plain() + member(p + "/z", kind="2", link="/etc/passwd") + END),
         ("backslash", plain() + member(p + "/z", kind="2", link="src\\lib.rt") + END),
         ("later-file", plain() + member(p + "/z", kind="1", link=p + "/notes.txt") + note + END),

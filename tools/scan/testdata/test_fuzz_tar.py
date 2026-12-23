@@ -5,7 +5,9 @@
 """
 
 from pathlib import Path
+import importlib.util
 import subprocess
+from unittest import mock
 import sys
 import tempfile
 import unittest
@@ -40,6 +42,14 @@ class FuzzTarTest(unittest.TestCase):
         return subprocess.run([sys.executable, "-I", FUZZ, ROOT, self.work, "--archives", "3", "--batch", "2",
                                "--show", "0", "--scan", self.scan, "--rattle", self.rattle],
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def test_extractor_signal_is_fatal_and_names_the_input(self):
+        spec = importlib.util.spec_from_file_location("fuzz_tar", FUZZ)
+        fuzz = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fuzz)
+        with mock.patch.object(fuzz.subprocess, "run", return_value=subprocess.CompletedProcess([], -9, stderr=b"")):
+            with self.assertRaisesRegex(SystemExit, "signal 9.*input.tar.gz"):
+                fuzz.unpack("tar", "input.tar.gz", self.work)
 
     def test_override_agrees_and_existing_files_survive(self):
         paths = [self.work / name for name in ("in/keep", "out/keep", "differ/keep", "catalog.json", "allowlist.json")]

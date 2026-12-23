@@ -74,10 +74,15 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     registry artifact (with provenance) and every fixture case, the two print
     byte-identical output (`tools/ci/differential.py`, which also covers
     `tools/check/testdata`);
-  * by `testdata/fuzz_tar.py`, for the plain form: it changes archives at random
-    and unpacks each one that the scan accepts with GNU tar, Python's tarfile,
-    busybox, bsdtar and Bazel. All of them have to find the files that the scan
-    read. Not run in CI; run it after a change to the walk.
+  * by the archive fuzzer, which runs GNU tar and Python tarfile, plus
+    BusyBox and bsdtar when installed. Each successful extraction must
+    match the scanner. The fuzzer counts refusals separately and fails on
+    a signal. Bazel and the Rattle comparison are opt-in. After a change
+    to the archive reader, run this from the repository root on a fresh
+    Linux box with the validator built.
+
+        python3 -I tools/scan/testdata/fuzz_tar.py . /tmp/fuzz-tar --bazel 9.3.1 --bazel 9.4.0 --rattle bazel-bin/tools/validate/validate
+
 * **The shell** (`tools/validate/src/scan.rt`) is not total and has no
   contracts beyond memory safety: it reads files, orders jobs, and prints.
 * **`seg_kind`**, which classifies one path segment as nothing, up or down, is

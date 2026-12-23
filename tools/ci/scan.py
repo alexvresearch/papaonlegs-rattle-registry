@@ -321,6 +321,8 @@ def plain_target(target):
     """A symbolic link's target: any number of `..`, then names. A `..` after a
     name goes up from wherever that name leads, which its text doesn't say if
     the name is a link itself."""
+    if target[:1].isalpha() and target[1:2] == b":":
+        return False
     kinds = [seg_kind(seg) for seg in target.split(b"/")]
     return plain_bytes(target) and 0 not in kinds and kinds == sorted(kinds)
 

@@ -68,7 +68,7 @@ finding identifies a rule in this table.
 | `longname` | GNU tar's records of long names, as it writes them | A name with a NUL in it ends there for some |
 | `names` | One record of each kind at most before a member, with the header's link field empty except on a hard or symbolic link | Of two names some take the first, others the last |
 | `name` | Path segments that are names: none empty, `.` or `..`; UTF-8 without control characters or `\`; a `/` at the end of folders only | `src/./lib.rt` is a second `src/lib.rt` to Bazel |
-| `link` | A hard link to an earlier file. A symbolic link must be relative, may use `..` only at its start and cannot start with the complete strip prefix as a path component | Bazel before 9.4 may remove that prefix from a relative target |
+| `link` | A hard link to an earlier file. A symbolic link must be relative without a drive letter, may use `..` only at its start and cannot start with the complete strip prefix as a path component | Bazel before 9.4 may remove that prefix from a relative target |
 | `twice` | Each name once after folding ASCII `A`–`Z` to `a`–`z`, and nothing below a link or a file under that comparison | Of a link and a file with one name, GNU tar keeps the last and Bazel the link |
 | `end` | Two blocks of zeros or more, and whole blocks | An archive that was cut short |
 
