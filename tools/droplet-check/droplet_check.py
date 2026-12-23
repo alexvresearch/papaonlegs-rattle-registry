@@ -56,10 +56,11 @@ OWNER = "papaonlegs"
 CONTEXT = "rattle-validate (droplet)"
 MARKER = "<!-- rattle-validate (droplet) -->"
 # An ssh target, or "burst" for a throwaway box that exists only while there is something to check.
-HOST = os.environ.get("DROPLET_CHECK_HOST", "root@ubuntu-c-16-nyc1")
+HOST = os.environ.get("DROPLET_CHECK_HOST", "burst")
 BURST_SIZE = os.environ.get("DROPLET_CHECK_BURST_SIZE", "m")
 BURST_TRIES = 3         # an error is retried every run, but each try on a burst box costs money, so after
 BURST_WAIT = 6 * 3600   # this many wait this long. --recheck clears it.
+UNREACHABLE = "build machine unreachable"
 REMOTE_BASE = "/root/registry-check"
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.path.expanduser("~/.local/share/rattle-registry")
@@ -549,7 +550,7 @@ def scoped_verdict(plan, result):
     notes += merge["notes"]
     blocks = []
     if result is None:
-        return "error", "droplet unreachable", notes, blocks, []
+        return "error", UNREACHABLE, notes, blocks, []
     if result.get("error"):
         return "error", "droplet run failed: " + result["error"], notes, blocks, []
     if result.get("refused"):
@@ -674,7 +675,7 @@ def verdict(plan, result):
     notes = list(plan["notes"])
     blocks = []
     if result is None:
-        return "error", "droplet unreachable", notes, blocks
+        return "error", UNREACHABLE, notes, blocks
     if result.get("error"):
         return "error", "droplet run failed: " + result["error"], notes, blocks
     if result.get("refused"):
@@ -971,7 +972,8 @@ def read_result(stdout, returncode, stderr):
 
 
 class Burst:
-    """A box from `burst`. It copies the job folder there, queues, and destroys idle boxes itself.
+    """A box from `burst`, new for each check and destroyed after it, so a verdict never depends on what
+    ran there before. burst copies the job folder there, and queues while another job has the box.
 
     The box has the Rattle toolchain at ~/work/rattle and a warm disk cache at ~/bazel-disk; the job
     runs as an ordinary user, and the box holds no credentials."""
@@ -1004,7 +1006,7 @@ class Burst:
             hashlib.sha256(script).hexdigest(), name, name, hashlib.sha256(bundle).hexdigest())
         try:
             # Long, because it may have to wait its turn. Killing burst stops the job on the box too.
-            p = subprocess.run(["burst", "run", "--size", self.size, "--", cmd], cwd=self.job,
+            p = subprocess.run(["burst", "run", "--fresh", "--size", self.size, "--", cmd], cwd=self.job,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=9000)
         finally:
             shutil.rmtree(self.job, ignore_errors=True)
@@ -1104,17 +1106,19 @@ def previous(db, target, sha):
 
 def cooling(db, target, sha, now=None):
     """Has this failed to run often enough, recently enough, to stop paying for another try yet?"""
-    r = db.execute("SELECT state, attempts, updated FROM checks WHERE target=? AND sha=?", (target, sha)).fetchone()
-    if r is None or r[0] != "error" or r[1] < BURST_TRIES:
+    r = db.execute("SELECT state, attempts, updated, description FROM checks WHERE target=? AND sha=?",
+                   (target, sha)).fetchone()
+    if r is None or r[0] != "error" or r[1] < BURST_TRIES or r[3] == UNREACHABLE:
         return False
     last = calendar.timegm(time.strptime(r[2], "%Y-%m-%dT%H:%M:%SZ"))
     return (time.time() if now is None else now) - last < BURST_WAIT
 
 
 def record(db, target, sha, state, desc):
+    """attempts counts the tries that reached a machine: an unreachable one started nothing and cost nothing."""
     prev = previous(db, target, sha)
     db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
-               (target, sha, state, desc, (prev[2] if prev else 0) + 1,
+               (target, sha, state, desc, (prev[2] if prev else 0) + (desc != UNREACHABLE),
                 time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     db.commit()
 
@@ -1237,11 +1241,11 @@ class Checker:
             self.log("%s %s failed to run %d times; waiting before the next try" % (target, sha[:7], prev[2]))
             return "waiting"
         if not self.droplet.reachable():
-            if not (prev and prev[1] == "droplet unreachable"):
-                self.status(sha, "error", "droplet unreachable")
-            record(self.db, target, sha, "error", "droplet unreachable")
+            if not (prev and prev[1] == UNREACHABLE):
+                self.status(sha, "error", UNREACHABLE)
+            record(self.db, target, sha, "error", UNREACHABLE)
             return "unreachable"
-        self.status(sha, "pending", "running the Rattle validator on the build droplet")
+        self.status(sha, "pending", "running the Rattle validator")
 
         baseline = None
         if plan.get("merge"):
@@ -1309,9 +1313,9 @@ class Checker:
                     if t2 not in results:
                         sha = i2 if t2 == "main" else i2["head"]["sha"]
                         prev = previous(self.db, t2, sha)
-                        if not (prev and prev[1] == "droplet unreachable"):
-                            self.status(sha, "error", "droplet unreachable")
-                        record(self.db, t2, sha, "error", "droplet unreachable")
+                        if not (prev and prev[1] == UNREACHABLE):
+                            self.status(sha, "error", UNREACHABLE)
+                        record(self.db, t2, sha, "error", UNREACHABLE)
                         results[t2] = "unreachable"
                 break
         return results

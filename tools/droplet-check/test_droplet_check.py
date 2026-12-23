@@ -204,11 +204,11 @@ class Verdicts(unittest.TestCase):
         self.assertIn("FAILED — 2 problem(s)", body)
 
     def test_unreachable_and_build_failures(self):
-        self.assertEqual(dc.verdict(self.plan(), None)[:2], ("error", "droplet unreachable"))
+        self.assertEqual(dc.verdict(self.plan(), None)[:2], ("error", dc.UNREACHABLE))
         r = {"builds": {"tools": {"ok": False, "log": "ERROR: x"}}}
         fork = dc.plan_pr(recorded("pull-3.json"), [], "m" * 40, "k", "k2")
         self.assertEqual(dc.scoped_verdict(fork, r)[0], "error")
-        self.assertEqual(dc.scoped_verdict(fork, None)[:2], ("error", "droplet unreachable"))
+        self.assertEqual(dc.scoped_verdict(fork, None)[:2], ("error", dc.UNREACHABLE))
         owner = dict(self.plan(), trust="owner", workspace="src-pr")
         self.assertEqual(dc.verdict(owner, r)[:2], ("failure", "this PR's tools/validate does not build"))
 
@@ -588,7 +588,7 @@ class EndToEnd(unittest.TestCase):
         down = FakeDroplet(self.result, up=False)
         self.assertEqual(self.checker(down).run(), {"main": "unreachable", "pr/3": "unreachable"})
         errors = [s for s in self.gh.statuses() if s[1] == "error"]
-        self.assertEqual(sorted(e[2] for e in errors), ["droplet unreachable"] * 2)
+        self.assertEqual(sorted(e[2] for e in errors), [dc.UNREACHABLE] * 2)
         self.checker(down).run()
         self.assertEqual(len([s for s in self.gh.statuses() if s[1] == "error"]), 2)  # not posted again
         self.assertEqual(self.checker(FakeDroplet(self.result)).run(), {"main": "failure", "pr/3": "failure"})
@@ -603,6 +603,20 @@ class EndToEnd(unittest.TestCase):
         self.assertFalse(dc.cooling(self.db, "main", self.main, now=time.time() + dc.BURST_WAIT + 5))
         broken.metered = False  # an always-on droplet costs nothing extra: keep trying, as before
         self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})
+
+    def test_unreachable_costs_nothing_so_it_never_starts_the_wait(self):
+        down = FakeDroplet(self.result, up=False)
+        down.metered = True
+        for _ in range(dc.BURST_TRIES + 2):
+            self.assertEqual(self.checker(down).run(only="main"), {"main": "unreachable"})
+        broken = FakeDroplet({"error": "no result"})
+        broken.metered = True
+        for _ in range(dc.BURST_TRIES):  # and the paid tries are still all there
+            self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})
+        self.assertEqual(self.checker(broken).run(only="main"), {"main": "waiting"})
+        self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")
+        self.assertEqual(self.checker(down).run(only="main"), {"main": "unreachable"})
+        self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})  # not another wait first
 
     def test_state_file_is_private(self):
         path = os.path.join(self.t, "state", "droplet-check.db")
@@ -710,7 +724,7 @@ class BurstBox(unittest.TestCase):
         self.t = tempfile.mkdtemp(prefix="burst-box-test-")
         stub = os.path.join(self.t, "bin", "burst")
         write(self.t, "bin/burst", """#!/bin/bash
-echo "$@" | head -1 | cut -c1-20 >> "$HOME/calls"
+echo "$@" | head -1 | cut -c1-30 >> "$HOME/calls"
 [ "$1" = ls ] && exit "${BURST_LS:-0}"
 exec bash -c "${@: -1}"
 """)
@@ -731,6 +745,8 @@ exec bash -c "${@: -1}"
                   b" 'toolchain': os.environ['DROPLET_CHECK_TOOLCHAIN']}))\n")
         r = self.box().run(script, b"bundle")
         self.assertEqual(r, {"base": self.t + "/registry-check", "toolchain": self.t + "/work/rattle/rattle"})
+        with open(os.path.join(self.t, "calls")) as f:
+            self.assertIn("run --fresh ", f.read())  # its own box, every time
         self.assertFalse(os.path.exists(self.job))
 
     def test_a_job_that_dies_is_an_error_not_a_verdict(self):
@@ -744,6 +760,30 @@ exec bash -c "${@: -1}"
             self.assertFalse(self.box().reachable())
         with unittest.mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
             self.assertFalse(self.box().reachable())
+
+    def refresh_site(self, site_exit):
+        """refresh-site.sh over a stand-in checkout, whose generator writes a page and exits with site_exit."""
+        co = os.path.join(self.t, "checkout")
+        write(co, "tools/stats/stats.py", "import sys\nif 'export-site' in sys.argv: open(sys.argv[-1], 'w').close()\n")
+        write(co, "site-stub", "#!/bin/bash\nmkdir -p $2 && echo page > $2/index.html\nexit %d\n" % site_exit)
+        write(self.t, "bin/bazel", "#!/bin/bash\nmkdir -p bazel-bin/tools/site && cp site-stub bazel-bin/tools/site/site"
+                                   " && chmod +x bazel-bin/tools/site/site\n")
+        os.chmod(os.path.join(self.t, "bin", "bazel"), 0o755)
+        for a in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+            subprocess.run(["git", "-C", co] + a, check=True)
+        out = os.path.join(self.t, "public")
+        p = subprocess.run(["bash", os.path.join(HERE, "..", "stats", "refresh-site.sh"), co, "--no-deploy"],
+                           env=dict(os.environ, OUT=out), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return p.returncode, os.path.exists(os.path.join(out, "index.html")), p.stdout.decode()
+
+    def test_a_site_that_renders_is_brought_back(self):
+        code, page, log = self.refresh_site(0)
+        self.assertEqual((code, page), (0, True), log)
+
+    def test_a_partly_rendered_site_is_never_used(self):
+        code, page, log = self.refresh_site(3)
+        self.assertNotEqual(code, 0, log)
+        self.assertFalse(page, log)
 
     def test_the_remote_half_takes_its_paths_from_the_environment(self):
         out = subprocess.run([sys.executable, "-c", "import remote; print(remote.DISK_CACHE, remote.TOOLCHAIN)"], cwd=HERE,
