@@ -3774,6 +3774,24 @@
       "reason": "Line 332: #[total] pub(crate) asm fn and_count_v4, AVX-512 machine code (vpandq/vpopcntq over two 1,024-word slices) written with RattleAssembly mnemonics and carrying requires/ensures contracts. It runs only in a build for processor x86-64-v4+vbmi2+vnni+vpopcntdq (the manual target //:roarproof.avx512); in //:roarproof its Rattle reference body, and_count, runs instead. No foreign call. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream c109fdf and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff (MODULE.bazel's version, and LICENSE added) with a header naming the upstream commit, the folder native/ and the registry-assigned version."
+    },
+    {
+      "module": "rattle_linalg",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:LICENSE",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's repository-root MIT LICENSE, checked byte-for-byte identical to LICENSE at c109fdf; native/, the folder this archive repacks, has none."
+    },
+    {
       "module": "roarproof",
       "version": "0.1.0",
       "finding": "tar-link:CLAUDE.md",
