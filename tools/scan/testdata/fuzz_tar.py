@@ -12,7 +12,8 @@ An archive is accepted if tools/ci/scan.py has no finding that puts its files in
 or `artifact-`, but for those in HARMLESS. GNU tar, Python's tarfile, busybox and bsdtar (if installed) and each
 --bazel (a version for bazelisk) then unpack it, and must find the files that the scan read. A program may refuse it:
 that is counted, but hides nothing. With --rattle, the Rattle scanner must print what scan.py prints about every
-archive, accepted or not.
+archive, accepted or not. Empty archives and archives with just the prefix folder are compared too.
+For hard links the comparison checks file contents only. A separate copy with the same bytes also passes.
 
 --scan selects the Python scanner for both archive selection and the --rattle comparison. With one from before the
 plain form, this finds the tricks that the form is there for, which shows that it can find something. Each run gets a
@@ -28,6 +29,7 @@ import importlib.util
 import itertools
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -268,7 +270,8 @@ def disk_tree(top, start=b""):
             tree.update(disk_tree(e.path, name + b"/"))
         else:
             os.chmod(e.path, 0o600)
-            tree[name] = ("file", open(e.path, "rb").read())
+            with open(e.path, "rb") as f:
+                tree[name] = ("file", f.read())
     return tree
 
 
@@ -276,6 +279,21 @@ def check_signal(program, run, inputs):
     """Stop before cleanup so the current input or batch survives a crash."""
     if run.returncode < 0:
         raise SystemExit("%s terminated by signal %d. Inputs retained at %s" % (program, -run.returncode, inputs))
+
+
+def check_report(program, run, inputs, names):
+    """Matching crashes, usage messages and incomplete scans must never count as agreement."""
+    check_signal(program, run, inputs)
+    if run.returncode not in (0, 1):
+        raise SystemExit("%s scanner exited with status %d. Inputs retained at %s" % (program, run.returncode, inputs))
+    lines = run.stdout.splitlines()
+    expected = [b"scan fx@" + n.split(".")[0].encode() + b": caps=" for n in names]
+    scanned = [line for line in lines if line.startswith(b"scan ")]
+    verdict = b"FAILED - " if run.returncode else b"PASS - "
+    if (len(scanned) != len(expected) or any(not row.startswith(key) for row, key in zip(scanned, expected))
+            or not lines or not lines[-1].startswith(verdict)):
+        raise SystemExit("%s scanner report missing or incomplete for status %d. Inputs retained at %s" %
+                         (program, run.returncode, inputs))
 
 
 def unpack(program, archive, into):
@@ -331,22 +349,35 @@ ext = module_extension(implementation = lambda ctx: unpack(name = "all", run = c
 
     def unpack(self, names):
         left = list(names)
+        inputs = os.path.join(os.path.dirname(self.dir), "in")
         while left:
             self.runs += 1
             self.write("list.txt", "\n".join(left))
             self.write("run.txt", str(self.runs))
             run = self.bazel("query", "--lockfile_mode=off", "@all//:all")
-            check_signal("bazel", run, os.path.join(os.path.dirname(self.dir), "in"))
+            check_signal("bazel", run, inputs)
             if run.returncode == 0:
                 break
             text = run.stderr.decode("utf-8", "replace")
-            bad = [n for n in left if n in text]  # it stops at the first archive that it refuses
+            # Bazel stops at the first refusal. A filename in a progress line
+            # or an unrelated query failure does not identify a refusal.
+            marker = "Error in extract:"
+            errors = "\n".join(line.partition(marker)[2] for line in text.splitlines() if marker in line)
+            bad = set(re.findall(r"[\w.-]+\.tar\.gz(?![\w.-])", errors)).intersection(left)
             if len(bad) != 1:
-                sys.exit("bazel %s: %s" % (self.version, text[-3000:]))
-            left.remove(bad[0])
-            yield bad[0], {}, text[text.find("Error in extract"):]
+                sys.exit("bazel %s exited with status %d. Inputs retained at %s\n%s" %
+                         (self.version, run.returncode, inputs, text[-3000:]))
+            name = bad.pop()
+            left.remove(name)
+            yield name, {}, marker + errors
+        # An empty extraction can leave no output directory. Check the
+        # repository itself exists before treating a missing child as empty.
+        repo = os.path.join(self.base, "external/+ext+all")
+        if left and not os.path.isdir(repo):
+            sys.exit("bazel %s: missing output repository %s" % (self.version, repo))
         for n in left:
-            yield n, disk_tree(os.path.join(self.base, "external/+ext+all", n).encode()), ""
+            path = os.path.join(repo, n)
+            yield n, disk_tree(path.encode()) if os.path.lexists(path) else {}, ""
 
 
 def first_difference(want, got):
@@ -365,6 +396,8 @@ def main():
     ap.add_argument("--rattle")
     ap.add_argument("--scan")
     a = ap.parse_args()
+    if a.archives < 1 or a.batch < 1:
+        ap.error("--archives and --batch must be positive")
     if any(os.path.basename(v) != v for v in a.bazel):
         ap.error("--bazel takes a version, not a path")
     root = a.root
@@ -396,9 +429,8 @@ def main():
             bad = [f for f in v.findings if f.startswith(("tar-", "artifact-")) and not f.startswith(HARMLESS)]
             why.update({f if f.startswith("tar-odd-header") else f.split(":")[0] for f in bad})
             name = "%07d.tar.gz" % i
-            tree = {} if bad else scan_tree(scan, tar)
-            if set(tree) - {P.encode()}:  # some programs refuse an archive without files
-                want[name] = tree
+            if not bad:
+                want[name] = scan_tree(scan, tar)
             if name in want or a.rattle:
                 names.append(name)
                 with open(os.path.join(work, "in", name), "wb") as f:
@@ -407,13 +439,20 @@ def main():
 
         for p in programs:
             for n, tree, error in bazels[p].unpack(want) if p in bazels else with_program(p, work, want):
-                for t in (tree, want[n]):
-                    t.pop(P.encode(), None)  # which Bazel makes, asked for or not
-                if error or tree != want[n]:
+                expected = want[n]
+                if p in bazels:
+                    # ctx.extract strips the prefix and can create the output
+                    # folder even for an empty archive. A file or link at that
+                    # path, or any child of the folder, still counts.
+                    if tree == {P.encode(): "folder"}:
+                        tree = {}
+                    if expected == {P.encode(): "folder"}:
+                        expected = {}
+                if error or tree != expected:
                     seen = refused if error else differ
                     seen[p] += 1
                     if seen[p] <= a.show:
-                        print(n, p, "refuses it: " + " ".join(error.split())[:200] if error else "DIFFERS at " + first_difference(want[n], tree), flush=True)
+                        print(n, p, "refuses it: " + " ".join(error.split())[:200] if error else "DIFFERS at " + first_difference(expected, tree), flush=True)
                     if not error or seen[p] <= a.show:
                         shutil.copy(os.path.join(work, "in", n), os.path.join(work, "differ", p.replace(" ", "-") + "-" + n))
 
@@ -422,8 +461,8 @@ def main():
             for n in names:
                 args += ["--fixture", "fx", n.split(".")[0], P, os.path.join(work, "in", n)]
             r, p = [subprocess.run(c + args, stdout=subprocess.PIPE) for c in ([a.rattle], [sys.executable, "-I", scan_path])]
-            check_signal("Rattle", r, os.path.join(work, "in"))
-            check_signal("Python", p, os.path.join(work, "in"))
+            check_report("Rattle", r, os.path.join(work, "in"), names)
+            check_report("Python", p, os.path.join(work, "in"), names)
             if (r.returncode, r.stdout) != (p.returncode, p.stdout):
                 differ["the Rattle scanner"] += 1
                 saved = os.path.join(work, "differ", "scanners-%07d" % start)
