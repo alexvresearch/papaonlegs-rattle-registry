@@ -1188,6 +1188,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         v.findings.add("tar-reader-disagree")
     lib_roots = []
     patch_file = False  # a regular file <prefix>/MIRROR.patch
+    if any(c >= 128 for c in pre):
+        v.findings.add(ident("tar-name-non-ascii", prefix + "/"))
     for m in members:
         name = m["name"]
         kind = m["kind"]
@@ -1207,7 +1209,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             v.findings.add(ident("tar-unsafe-path", rs))
         # clash folds only ASCII. Flag other names for manual review of
         # collisions under Unicode case folding and normalization.
-        if any(c >= 128 for c in name):
+        if any(c >= 128 for c in rel):
             v.findings.add(ident("tar-name-non-ascii", rs))
         # A link gives a file a second name, so what the file is read as here
         # says nothing of how the link is used: every link is reported.
@@ -1541,7 +1543,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     allowed_n = 0
     used = set()
     capmap = {}
-    out = []
+    out = ["Report uses percent-escaped names.\n"]
     allow = set(keys)
     all_keys = []
     for v in sorted(order, key=lambda x: (x.module.encode(), version_key(x.version))):

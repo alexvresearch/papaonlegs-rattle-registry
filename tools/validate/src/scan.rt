@@ -183,6 +183,7 @@ pub fn run(
     let mut allowed_n: usize = 0;
     let mut used: Vec<String> = Vec::new();
     let mut all_keys: Vec<String> = Vec::new();
+    put(out, "Report uses percent-escaped names.\n");
     for &k in order(&mods, &vers).iter() {
         let (scan, ids, job) = match (scans.get(k), findings.get(k), jobs.get(k)) {
             (Some(s), Some(f), Some(j)) => (s, f, j),

@@ -2135,6 +2135,10 @@ pub fn scan_tar(
     // A regular file `<prefix>/MIRROR.patch`: the overlay a modified mirror
     // carries as a unified diff.
     let mut patch_file: bool = false;
+    // Report a non-ASCII prefix once, independently of each relative path.
+    if !ascii(prefix) {
+        add(&mut findings, "tar-name-non-ascii", cat(prefix, "/".as_bytes()).as_slice());
+    }
 
     for m in w.members.iter() {
         let name = m.name.as_slice();
@@ -2161,7 +2165,7 @@ pub fn scan_tar(
         }
         // clash folds only ASCII. Flag other names for manual review of
         // collisions under Unicode case folding and normalization.
-        if !ascii(name) {
+        if !ascii(rel) {
             add(&mut findings, "tar-name-non-ascii", rs);
         }
         // A link gives a file a second name, so what the file is read as here

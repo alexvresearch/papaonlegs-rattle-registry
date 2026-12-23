@@ -386,6 +386,7 @@
     "  FAIL allowlist: ",
     "  allowed ",
     "  unacknowledged ",
+    "Report uses percent-escaped names.\n",
     "  note stale allowlist entry ",
     " allowlisted finding(s), no unallowlisted finding\n",
     " partial=",

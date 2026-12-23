@@ -431,6 +431,7 @@ def merge_data(main, head, base, changed, owner=False):
 # ---------------------------------------------------------------------------
 
 SECURITY_MD = "https://github.com/%s/blob/main/SECURITY.md#acknowledging-a-finding" % REPO
+ESCAPED_REPORT = "Report uses percent-escaped names."
 FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^ @:]+)@([^ :]+) (\S.*)$")
 CHECK_FAIL = re.compile(r"^  FAIL ([^ :]+): (.*)$")
 STALE = re.compile(r"^  note stale allowlist entry ([^ @:]+)@([^ :]+) (\S.*)$")
@@ -516,7 +517,15 @@ def attribute(run, baseline, touched):
         pr = [i for i in mine if i["key"] not in main_keys]
         on_main = [i for i in base if i["type"] != "stale"]
     else:
-        ours = [i.get("module") is None or i.get("module") in touched for i in mine]
+        # Upstream fetch diagnostics are always raw. Match both forms
+        # conservatively for older and truncated validator reports.
+        def belongs(item):
+            mod = item.get("module")
+            if mod is None or mod in touched:
+                return True
+            return item["type"] != "upstream" and urllib.parse.unquote(mod) in touched
+
+        ours = [belongs(i) for i in mine]
         pr = [i for i, o in zip(mine, ours) if o]
         on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
     groups = {}
@@ -540,14 +549,15 @@ def attribute(run, baseline, touched):
     return groups, on_main
 
 
-def allowlist_stubs(module, disclosures):
+def allowlist_stubs(module, disclosures, *, escaped):
     """The entries to paste into security/allowlist.json, with each reason left to write."""
     entries = []
     for version, finding in disclosures:
         # The report escapes literal percent signs and hidden characters.
         # JSON needs the original string. Invalid bytes cannot be acknowledged.
         try:
-            mod, ver, raw = (urllib.parse.unquote(x, errors="strict") for x in (module, version, finding))
+            mod, ver, raw = (urllib.parse.unquote(x, errors="strict") if escaped else x
+                             for x in (module, version, finding))
         except UnicodeDecodeError:
             continue
         entries.append(json.dumps({"module": mod, "version": ver, "finding": raw, "reason": ""}, indent=2))
@@ -634,7 +644,7 @@ def scoped_verdict(plan, result):
             if any(f.startswith("claim-") for _, f in g["disclosures"]):
                 sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
                              "`caveats` in `site/catalog.json` than by an allowlist entry."]
-            entries = allowlist_stubs(m, g["disclosures"])
+            entries = allowlist_stubs(m, g["disclosures"], escaped=ESCAPED_REPORT in run["output"].splitlines())
             if len(entries) < len(g["disclosures"]):
                 sections += ["", "Names with invalid UTF-8 must be fixed upstream. They have no JSON entry below."]
             if entries:
