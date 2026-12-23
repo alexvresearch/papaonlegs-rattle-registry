@@ -510,6 +510,7 @@ def attribute(run, baseline, touched):
     prints it too. Without a baseline, the lines of the touched modules and the
     registry-wide lines are the pull request's. Returns ({module: group},
     main's failing items); the registry-wide group is under ""."""
+    escaped = ESCAPED_REPORT in run.get("output", "").splitlines()
     mine = failing_items(run.get("output", ""), run.get("upstream", ""))
     if baseline is not None:
         base = failing_items(baseline.get("output", ""), baseline.get("upstream", ""))
@@ -517,13 +518,15 @@ def attribute(run, baseline, touched):
         pr = [i for i in mine if i["key"] not in main_keys]
         on_main = [i for i in base if i["type"] != "stale"]
     else:
-        # Upstream fetch diagnostics are always raw. Match both forms
-        # conservatively for older and truncated validator reports.
+        # Decode exactly once for marked reports. The fetcher and
+        # older validators print the literal module name.
         def belongs(item):
             mod = item.get("module")
-            if mod is None or mod in touched:
+            if mod is None:
                 return True
-            return item["type"] != "upstream" and urllib.parse.unquote(mod) in touched
+            if escaped and item["type"] != "upstream":
+                mod = urllib.parse.unquote(mod, errors="surrogateescape")
+            return mod in touched
 
         ours = [belongs(i) for i in mine]
         pr = [i for i, o in zip(mine, ours) if o]
@@ -536,7 +539,10 @@ def attribute(run, baseline, touched):
             g["notes"].append("allowlist entry %s matches no finding" % code_span(key))
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
-            if kind == "disclosure":
+            if kind == "disclosure" and escaped and not allowlist_stubs(
+                    i["module"], [(i["version"], i["finding"])], escaped=True):
+                g["problems"].append("invalid UTF-8, fix upstream: " + code_span(i["text"]))
+            elif kind == "disclosure":
                 g["disclosures"].append((i["version"], i["finding"]))
             else:
                 g["problems"].append("%s: %s" % (what, code_span(i["text"])))
