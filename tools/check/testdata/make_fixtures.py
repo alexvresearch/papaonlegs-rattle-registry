@@ -180,6 +180,11 @@ def cases():
         return lambda c: c["registry"].__setitem__(ENTRY + "source.json", source(c["artifacts"][ART], **over))
 
     folder = "  FAIL fx_a@1.0.0: a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else"
+    def extra_and_drift(c):
+        put(ENTRY + "extra", b"unlisted")(c)
+        flip(c)
+
+    yield "probe-entry-files-integrity", extra_and_drift, [folder, "  FAIL fx_a@1.0.0: integrity mismatch"], std
     yield "entry-files", put(ENTRY + "presubmit.yml", b"tasks: {}\n"), folder, std
     for i, extra in enumerate(["patches/fix.patch", "overlay/BUILD.bazel", "source.json~", "Source.json", ".hidden", "MODULE.bazel.lock"]):
         yield "probe-entry-files-%d" % i, put(ENTRY + extra, b"x\n"), folder, std
@@ -187,12 +192,12 @@ def cases():
     # A name that is not UTF-8.
     yield "probe-entry-files-bytes", put(ENTRY + "MODULE.bazel\udcff", b"x\n"), folder, std
 
-    members = "  FAIL fx_a@1.0.0: source.json must hold only url, integrity and strip_prefix, each as text: " \
-        "Bazel would obey any other member, and no check reads one"
+    members = "  FAIL fx_a@1.0.0: source.json permits only url, integrity and strip_prefix, each at most once and as text"
     evil = "https://evil.example/fx_a.tar.gz"
     yield "source-members", with_source(patches={"evil.patch": "sha256-" + "A" * 43 + "="}, patch_strip=1), members, std
     for i, over in enumerate([
             {"patch_strip": 0},
+            {"patches": {"fix.patch": "sha256-" + "A" * 43 + "="}},
             {"overlay": {"src/lib.rt": "sha256-" + "A" * 43 + "="}},
             {"mirror_urls": [evil]},
             {"archive_type": "zip"},
@@ -209,9 +214,12 @@ def cases():
     yield "probe-source-members-prefix-number", with_source(prefix=7), members, std
     yield "probe-source-members-prefix-null", lambda c: c["registry"].__setitem__(
         ENTRY + "source.json", source(c["artifacts"][ART]).replace(b'"%s"\n' % PREFIX.encode(), b"null\n")), members, std
-    # A repeated member counts as its last value, for Bazel too.
+    # Reject a repeated key even if the last value looks valid.
+    for i, first in enumerate([b'{}', b'"another"', b'[]']):
+        yield "probe-source-members-duplicate-%d" % i, lambda c, first=first: c["registry"].__setitem__(
+            ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"strip_prefix":' + first + b',', 1)), members, std
     yield "probe-source-members-repeated", lambda c: c["registry"].__setitem__(
-        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"strip_prefix": 7,', 1)), None, std
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"strip_prefix": 7,', 1)), members, std
     yield "probe-source-members-repeated-last", lambda c: c["registry"].__setitem__(
         ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"\n}", b',"strip_prefix": 7\n}', 1)), members, std
 
@@ -437,6 +445,12 @@ def cases():
         return hosted(catalog_entry(**dict({"mirror": True, "mirror_pin": "0" * 40}, **extra)))
 
     patch_form = "  FAIL fx_a: mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version"
+    def mirror_fork(c):
+        mirrored()(c)
+        c["registry"]["modules/%s/metadata.json" % M] = metadata(
+            V, homepage="https://github.com/someone-else/fx_a")
+
+    yield "probe-mirror-homepage-fork", mirror_fork, home, [], True
     yield "mirror-patch-form", mirrored(mirror_patch="A string for the whole module."), patch_form, std
     yield "mirror-patch-version", mirrored(mirror_patch={"1.0.0": "", "9.9.9": "x", "8.0": "y"}), \
         ["  FAIL fx_a@9.9.9: mirror_patch in site/catalog.json names a version metadata.json does not list",

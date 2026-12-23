@@ -67,8 +67,8 @@ def parse_source(data):
 
 def source_is_plain(data):
     """registry_check::source_is_plain: no member but the three the checks
-    read, each as text."""
-    tree = compat.json_or_none(data)
+    read, each as text and at most once."""
+    tree = compat.json_or_none(data, unique_root=True)
     return isinstance(tree, dict) and all(
         k in ("url", "integrity", "strip_prefix") and isinstance(v, str) for k, v in tree.items())
 
@@ -439,13 +439,14 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
     module_bytes = read(vdir + "/MODULE.bazel")
     if module_bytes is None:
         return report.fail(label, "no MODULE.bazel")
+    before = report.problems
     if not only_entry_files(vdir):
-        return report.fail(label, "a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else")
+        report.fail(label, "a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else")
     source = parse_source(source_bytes)
     if source is None:
         return report.fail(label, "source.json is not valid JSON, or lacks url or integrity")
     if not source_is_plain(source_bytes):
-        return report.fail(label, "source.json must hold only url, integrity and strip_prefix, each as text: Bazel would obey any other member, and no check reads one")
+        report.fail(label, "source.json permits only url, integrity and strip_prefix, each at most once and as text")
     if not integrity_well_formed(source[0]):
         return report.fail(label, "integrity is not a well-formed sha256-<base64> string")
     repository = release_repository(source[1])
@@ -453,7 +454,7 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
         return report.fail(label, "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +")
 
     if not source[1].endswith((b".tar.gz", b".tgz")):  # registry_check::unpacks_as_tar_gz
-        return report.fail(label, "the file that url in source.json names must end in .tar.gz or .tgz: Bazel unpacks an archive by its name, and the checks read it as a gzipped tar")
+        report.fail(label, "the file that url in source.json names must end in .tar.gz or .tgz: Bazel unpacks an archive by its name, and the checks read it as a gzipped tar")
 
     name, ver = module_decl(module_bytes)
     if name is None:
@@ -480,6 +481,8 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
         return report.fail(label, "this version is not a mirror, so its url in source.json must be a release asset of the module's own repository (repo in site/catalog.json)")
 
     if artifacts is None:
+        if report.problems != before:
+            return
         return report.ok(label, "structure fine (integrity unchecked: no --artifacts)")
     archive = read(artifacts + "/" + text_of(basename(source[1])))
     if archive is None:

@@ -548,7 +548,7 @@ def attribute(run, baseline, touched):
             what = "mirror pin not on a ref" if "on no branch or tag" in i["text"] else "provenance"
             g["problems"].append("%s: %s" % (what, i["text"]))
         else:
-            what = "integrity" if ("integrity" in i["text"] or "artifact" in i["text"]) else "structure"
+            what = "integrity" if ("integrity mismatch" in i["text"] or "integrity is not" in i["text"] or "artifact" in i["text"]) else "structure"
             g["problems"].append("%s: %s" % (what, i["text"]))
     return groups, on_main
 

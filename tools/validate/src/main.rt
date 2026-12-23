@@ -220,12 +220,12 @@ fn check_version(
         }
     };
 
+    let before = report.problems;
     if !only_entry_files(vdir.as_str()) {
         report.fail(
             label.as_str(),
             "a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else",
         );
-        return;
     }
 
     let source = match parse_source(source_bytes.as_slice()) {
@@ -238,9 +238,8 @@ fn check_version(
     if !registry_check::source_is_plain(source_bytes.as_slice()) {
         report.fail(
             label.as_str(),
-            "source.json must hold only url, integrity and strip_prefix, each as text: Bazel would obey any other member, and no check reads one",
+            "source.json permits only url, integrity and strip_prefix, each at most once and as text",
         );
-        return;
     }
 
     if !integrity_well_formed(source.integrity.as_slice()) {
@@ -267,7 +266,6 @@ fn check_version(
             label.as_str(),
             "the file that url in source.json names must end in .tar.gz or .tgz: Bazel unpacks an archive by its name, and the checks read it as a gzipped tar",
         );
-        return;
     }
 
     // What the archive's own MODULE.bazel must say.
@@ -387,7 +385,11 @@ fn check_version(
                 }
             }
         }
-        None => report.ok(label.as_str(), "structure fine (integrity unchecked: no --artifacts)"),
+        None => {
+            if report.problems == before {
+                report.ok(label.as_str(), "structure fine (integrity unchecked: no --artifacts)");
+            }
+        }
     }
 }
 

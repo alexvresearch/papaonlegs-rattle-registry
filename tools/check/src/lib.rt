@@ -109,6 +109,7 @@ pub fn source_is_plain(bytes: &[u8]) -> bool {
         None => return false,
     };
     let mut plain: bool = true;
+    let mut seen: Vec<Vec<u8>> = Vec::new();
     match &tree {
         Json::Object(members) => {
             for m in members.iter() {
@@ -116,13 +117,14 @@ pub fn source_is_plain(bytes: &[u8]) -> bool {
                 let known = constant_time_eq(key.as_bytes(), "url".as_bytes())
                     || constant_time_eq(key.as_bytes(), "integrity".as_bytes())
                     || constant_time_eq(key.as_bytes(), "strip_prefix".as_bytes());
-                // The value a reader gets is the last one with this key.
-                match tree.get(key) {
-                    Some(Json::String(_)) => {}
+                match &m.1 {
+                    Json::String(_) => {}
                     _ => plain = false,
                 }
-                if !known {
+                if !known || listed(&seen, key.as_bytes()) {
                     plain = false;
+                } else {
+                    seen.push(key.as_bytes().to_vec());
                 }
             }
         }
