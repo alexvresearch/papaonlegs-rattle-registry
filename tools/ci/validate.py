@@ -102,7 +102,8 @@ def _letter(c):
 
 def approval_owner(url):
     """registry_check::approval_owner: the owner in
-    https://github.com/<owner>/<repo>/(issues|pull)/<n>#issuecomment-<id>, or None."""
+    https://github.com/<owner>/<repo>/(issues|pull)/<n>, optionally followed by
+    #issuecomment-<id>, or None."""
     head = b"https://github.com/"
     if not url.startswith(head):
         return None
@@ -146,24 +147,23 @@ def approval_owner(url):
                 return None
         elif not _digit(c):
             return None
-    return bytes(owner) if state == 5 else None
+    return bytes(owner) if state == 5 or (state == 3 and number) else None
 
 
-def mirror_approval_shape(catalog, module):
-    """registry_check::mirror_approval_shape: (not_mirror, bad_link, wrong_owner)."""
+def author_approval_shape(catalog, module):
+    """registry_check::author_approval_shape: (bad_link, wrong_owner)."""
     tree = compat.json_or_none(catalog)
     mods = tree.get("modules") if isinstance(tree, dict) else None
     entry = mods.get(module) if isinstance(mods, dict) else None
-    if not isinstance(entry, dict) or "mirror_approval" not in entry:
-        return False, False, False
-    url = entry["mirror_approval"]
-    not_mirror = entry.get("mirror") is not True
+    if not isinstance(entry, dict) or "author_approval" not in entry:
+        return False, False
+    url = entry["author_approval"]
     owner = approval_owner(url.encode()) if isinstance(url, str) else None
     if owner is None:
-        return not_mirror, True, False
+        return True, False
     repo = _text(entry, "repo") or b""
     wrong_owner = b"/" not in repo or repo.split(b"/", 1)[0] != owner
-    return not_mirror, False, wrong_owner
+    return False, wrong_owner
 
 
 def _after(text, needle):
@@ -495,13 +495,11 @@ def main(argv):
             report.say(b"  FAIL " + module.encode() + b"@" + k +
                        b": mirror_patch in site/catalog.json names a version metadata.json does not list\n")
             report.problems += 1
-        not_mirror, bad_link, wrong_owner = mirror_approval_shape(catalog_bytes, module)
-        if not_mirror:
-            report.fail(module, "mirror_approval in site/catalog.json is only for a mirror, and this module is not one")
+        bad_link, wrong_owner = author_approval_shape(catalog_bytes, module)
         if bad_link:
-            report.fail(module, "mirror_approval in site/catalog.json must be the https link to one GitHub comment, github.com/<owner>/<repo>/issues/<n>#issuecomment-<id> (or pull/<n>)")
+            report.fail(module, "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>")
         if wrong_owner:
-            report.fail(module, "mirror_approval in site/catalog.json links a comment outside the upstream owner's repositories (the owner in repo)")
+            report.fail(module, "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)")
         for v in on_disk:
             check_version(report, root, module, v, versions, artifacts)
 
