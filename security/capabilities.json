@@ -596,6 +596,9 @@
   "rattlestack_core": {
     "0.0.0-20261222": [
       "pure"
+    ],
+    "0.3.0": [
+      "pure"
     ]
   },
   "roarproof": {

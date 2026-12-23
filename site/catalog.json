@@ -1377,21 +1377,23 @@
       "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream's MODULE.bazel declares no version (its tag v0.1.0 and rattle.toml say 0.1.0, but a registry version must be the one MODULE.bazel declares), and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The module name has a hyphen, so the repository is @rattle-semver and the library is @rattle-semver//:semver. The crate declares no crate-level mark. Plain Rattle, no IO. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
     },
     "rattlestack_core": {
-      "description": "Three small independent libraries: stack_math (IEEE reciprocal square roots for f32 and f64, and a two-step binary32 approximation), stack_bytes (16-bit words in wire order) and stack_spans (clipping half-open byte ranges and consuming complete frames, without wrapping at u32::MAX).",
+      "description": "Eleven libraries for byte order, bounded spans, 16-bit and 32-bit packet fields, length-prefixed frames, ASCII digits, UTF-8 scalars, byte queues, run-length encoding, reciprocal square roots, vectors and 2×2 matrices. A packet write that runs out of space preserves the cursor and buffer.",
       "tags": [
         "math",
         "encoding"
       ],
       "licence": "Apache-2.0; NOTICE",
       "repo": "rattle-stack/core",
-      "tests": "contracts proved on every build; deliberately wrong twins that must fail verification; a C sweep against reference square roots",
+      "tests": "Contracts checked during the build. Upstream includes negative controls and separate numerical tests in C.",
       "deps": [],
       "mirror": true,
-      "mirror_pin": "6fbc4f13e4c102bc24d9fb420192c6dad43412f0 (upstream main HEAD; upstream declares no version and has no tags or releases; MODULE.bazel patched only to declare 0.0.0-20261222, see MIRROR.patch)",
+      "mirror_pin": {
+        "0.0.0-20261222": "6fbc4f13e4c102bc24d9fb420192c6dad43412f0 (the registry added the version to MODULE.bazel, see MIRROR.patch)"
+      },
       "mirror_patch": {
         "0.0.0-20261222": "MODULE.bazel declares version 0.0.0-20261222, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
       },
-      "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Three library crates, @rattlestack_core//math:stack_math, //bytes:stack_bytes and //spans:stack_spans; none declares a crate-level mark, and their public functions are #[total] with contracts. Plain Rattle, no IO. NaN payloads from stack_math are unspecified. The archive also carries examples/, including a separate example module (examples/standalone/MODULE.bazel) that points rattlestack_core at ../.. with local_path_override, and math/tests (a C sweep and shell scripts)."
+      "caveats": "0.3.0 uses the author's full release archive. The older registry mirror has only the bytes, spans and math libraries. Its version comes from the commit date. Floating-point contracts describe a sequence of IEEE operations. The reference reciprocal square root rounds twice. The error measurement for the approximation and the accuracy measurements for vectors come from separate models. The proofs give no general error bound over real numbers. NaN payloads are unspecified. The standalone example uses a local path override for its own build."
     },
     "vial": {
       "description": "A small web framework in the style of Flask: routes with path parameters, requests and responses, HTML escaping, read-only request hooks and a blocking HTTP/1.1 server over std::net, with contracts on status codes, header safety and escaping.",
