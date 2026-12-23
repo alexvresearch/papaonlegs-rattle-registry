@@ -441,6 +441,23 @@ class Attribution(unittest.TestCase):
         self.assertEqual(on_main, [])
         self.assertEqual(groups["fx%25"]["disclosures"], [("1", "cap-net")])
 
+        groups, on_main = dc.attribute({"output": out}, None, ["fx%25"])
+        self.assertEqual(groups, {})
+        self.assertEqual(len(on_main), 1)
+        groups, on_main = dc.attribute({"output": out.split("\n", 1)[1]}, None, ["fx%"])
+        self.assertEqual(groups, {})
+        self.assertEqual(len(on_main), 1)
+
+    def test_invalid_name_requires_upstream_fix(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (dc.ESCAPED_REPORT + "\n"
+            "  unacknowledged rattle_parallel@1 tar-name-non-ascii:docs/%FF.md\nFAILED — 1 problem(s)\n")
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertIn("1 problem, 0 disclosures needed", desc)
+        self.assertIn("invalid UTF-8, fix upstream", "\n".join(sections))
+        self.assertNotIn("Entries to add", "\n".join(sections))
+
     def test_only_new_reports_decode_allowlist_fields(self):
         for word, marker, expected in [("FAIL", "", "a%20b"), ("unacknowledged", "", "a%20b"),
                                        ("unacknowledged", dc.ESCAPED_REPORT, "a b")]:

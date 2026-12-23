@@ -1155,16 +1155,13 @@ def crate_root_mark(code):
 
 
 def version_key(v):
-    """What registry_check::version_less compares: four components, each the
-    value of its ASCII digits, read until the value reaches 100000000."""
+    """registry_check::version_less compares the ASCII digits of four
+    components numerically. Compare by length and digits to avoid a cutoff."""
     parts = []
     for p in v.encode("utf-8", "surrogateescape").replace(b"-", b".").split(b".")[:4]:
-        value = 0
-        for c in p:
-            if 48 <= c <= 57 and value < 100000000:
-                value = value * 10 + (c - 48)
-        parts.append(value)
-    return parts + [0] * (4 - len(parts))
+        digits = bytes(c for c in p if 48 <= c <= 57).lstrip(b"0")
+        parts.append((len(digits), digits))
+    return parts + [(0, b"")] * (4 - len(parts))
 
 
 class Version:
