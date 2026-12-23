@@ -14,7 +14,7 @@
 
 use std::vec::Vec;
 
-use crate::{Mod, Version, decimal, escape, put, same};
+use crate::{Mod, Version, all_mirrored, decimal, escape, put, same};
 
 /// Days in the "recent" window and in the sparkline.
 pub const WINDOW: usize = 30;
@@ -488,7 +488,7 @@ pub fn row_downloads(m: &Mod) -> Vec<u8> {
         put(&mut out, " since ".as_bytes());
         put(&mut out, escape(day_label(m.stats.since_day).as_slice()).as_slice());
     }
-    if m.mirror_pin.len() > 0 && m.stats.known && m.stats.total > 0 {
+    if all_mirrored(m) && m.stats.known && m.stats.total > 0 {
         put(&mut out, " &middot; via our mirror".as_bytes());
     }
     put(&mut out, "</span>\n".as_bytes());
@@ -675,7 +675,7 @@ pub fn stats_block(m: &Mod) -> Vec<u8> {
     put(&mut out, "    <p class=\"note\">".as_bytes());
     put(&mut out, since_sentence(s.since_day).as_slice());
     put(&mut out, ". A download is Bazel fetching a version&rsquo;s <code>source.json</code> from this registry; per version in the table below.".as_bytes());
-    if m.mirror_pin.len() > 0 {
+    if all_mirrored(m) {
         put(&mut out, " <strong>Mirrored module:</strong> these count resolutions through this registry, whose tarball is our mirror copy, not downloads of the upstream project, which may be fetched far more elsewhere.".as_bytes());
     }
     put(&mut out, "</p>\n  </div>".as_bytes());

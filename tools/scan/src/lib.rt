@@ -26,7 +26,7 @@ use std::vec::Vec;
 use coilson::{Json, read};
 use rattle_gzip::{gunzip, is_gzip};
 use rattle_tar::entries;
-use registry_check::version_less;
+use registry_check::{pin_covers, version_less};
 
 // ---------------------------------------------------------------------------
 // Thresholds. Keep in step with tools/ci/scan.py.
@@ -1665,7 +1665,8 @@ pub fn antt_axiom(stripped: &[u8]) -> bool {
 pub struct Claim {
     pub proof: Vec<u8>,
     pub caveats: Vec<u8>,
-    /// `"mirror": true`: this registry hosts a repack of a pinned commit.
+    /// `"mirror": true`, and `mirror_pin` covers this version: this registry
+    /// hosts a repack of a pinned commit.
     pub mirror: bool,
     /// This version's entry in `mirror_patch`: what its mirror changed from
     /// the pin, in a sentence or two. Empty (or blank, or no entry for this
@@ -2378,9 +2379,16 @@ pub fn catalog_claim(catalog: &[u8], module: &str, version: &str) -> Option<Clai
         Some(c) => c,
         None => Vec::new(),
     };
-    let mirror = match entry.get("mirror") {
+    let flagged = match entry.get("mirror") {
         Some(Json::Bool(b)) => *b,
         _ => false,
+    };
+    // An object names the versions it covers; the others are the author's own
+    // releases. No pin at all is a structural failure in tools/validate, and
+    // reads here as every version.
+    let covered = match entry.get("mirror_pin") {
+        Some(pin) => pin_covers(pin, version),
+        None => true,
     };
     // Keyed by version. Any other shape (the old single string included) is
     // a structural failure in tools/validate, and reads here as no patch.
@@ -2394,7 +2402,7 @@ pub fn catalog_claim(catalog: &[u8], module: &str, version: &str) -> Option<Clai
     Some(Claim {
         proof: proof,
         caveats: caveats,
-        mirror: mirror,
+        mirror: flagged && covered,
         patch: patch,
     })
 }

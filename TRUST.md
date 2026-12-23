@@ -11,6 +11,14 @@ faith. For each entry, `tools/validate` checks that:
 * the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
   *worse* failure than a wrong one, because Bazel reports it as a download error
   and sends whoever hits it looking at their network;
+* the url is exactly
+  `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`, in plain
+  letters, digits and `-` `.` `_` `+`, so which repository hosts the archive can't
+  be read in two ways;
+* the archive is hosted in this registry's own repository exactly when the
+  catalogue says the version is a mirror (`mirror_pin` covers it); any other
+  version is a release asset of the repository the catalogue names (`repo`),
+  which the site shows as upstream;
 * `MODULE.bazel` declares exactly that name and version, read from the
   `module(...)` call alone and not from a `bazel_dep` further down the file;
 * the version appears in the module's `metadata.json`, and every version listed
@@ -85,9 +93,11 @@ What it means: the upstream author agreed to this listing, where it links. What
 it does not mean: it does not make the author a maintainer of the entry, which
 only `maintainers` in `metadata.json` does, and that stays empty unless the
 author asks to maintain it. On a mirror (`"mirror": true`, shown as
-**mirrored**) the author has also not reviewed the repack or published a
-release: the archive is still hosted by this registry, under the same checks as
-every other mirror. An explicit yes counts; a reaction, a thank-you, or merging
-a packaging pull request does not. A mirror that moves to the author's own
-release asset keeps the field: it stops being a mirror, not an approved
-listing.
+**mirrored**) the author has also not reviewed the repack, and the mirrored
+version is not a release of theirs: its archive is still hosted by this
+registry, under the same checks as every other mirror. An explicit yes counts; a
+reaction, a thank-you, or merging a packaging pull request does not. When the
+author starts publishing release assets, new versions point at those, the
+versions already mirrored stay as they are (`mirror_pin` then names them, one by
+one), and the field stays: the new versions are not mirrors, but the listing is
+still an approved one.

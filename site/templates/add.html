@@ -68,6 +68,13 @@ gh release create v0.1.0 my-module-0.1.0.tar.gz</code></pre>
     genuinely cannot publish an asset, say so in a request and the registry can
     mirror a pinned commit instead.
   </p>
+  <p class="note">
+    If this registry already mirrors your module, the mirrored versions stay and
+    your releases go beside them: turn its <code>mirror_pin</code> into an object
+    that names the mirrored versions, as
+    <a href="https://github.com/papaonlegs/rattle-registry/blob/main/PUBLISHING.md#if-this-registry-already-mirrors-your-module">PUBLISHING.md</a>
+    shows.
+  </p>
   <p>
     Your <code>MODULE.bazel</code> must declare the same name and version you are
     publishing. This is the most common way a registry entry goes quietly wrong,

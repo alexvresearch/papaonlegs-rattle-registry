@@ -25,6 +25,7 @@ import base64
 import hashlib
 import importlib.util
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -73,12 +74,83 @@ def parse_versions(data):
     return [x.encode() for x in items if isinstance(x, str)]
 
 
+COMMIT = re.compile(rb"(?<![0-9A-Za-z_])[0-9a-f]{40}(?![0-9A-Za-z_])")
+
+
+def one_commit(pin):
+    return isinstance(pin, str) and len(COMMIT.findall(pin.encode())) == 1
+
+
+GITHUB_PATH = re.compile(rb"https://github\.com((?:/[A-Za-z0-9._+-]+)+)")
+OWN_REPOSITORY = b"papaonlegs/rattle-registry"
+
+
+def github_path(url):
+    """registry_check::github_path: the parts of the path in
+    https://github.com/<part>/<part>/..., all plain and none only dots, or []
+    for anything else."""
+    m = GITHUB_PATH.fullmatch(url)
+    parts = m[1].split(b"/")[1:] if m else []
+    return parts if all(part.strip(b".") for part in parts) else []
+
+
+def release_repository(url):
+    """registry_check::release_repository: the `owner/repo` in
+    https://github.com/<owner>/<repo>/releases/download/<tag>/<file>, in lower
+    case, or None for anything else."""
+    parts = github_path(url)
+    return b"/".join(parts[:2]).lower() if len(parts) == 6 and parts[2:4] == [b"releases", b"download"] else None
+
+
+def host_agrees(covered, version, repository):
+    """registry_check::host_agrees: a version is a mirror exactly when this
+    registry hosts its archive. `covered` is from mirror_pin_shape."""
+    return covered is None or (repository == OWN_REPOSITORY) == (covered is True or version in covered)
+
+
+def release_agrees(covered, repo, version, repository):
+    """registry_check::release_agrees: a version that is not a mirror is a
+    release in the module's own repository, if the catalogue names one, which
+    it has to beside an object mirror_pin."""
+    return covered is True or version in (covered or []) or not (repo or covered) or repository == repo
+
+
+def catalog_entry(catalog, module):
+    """The module's entry in the catalogue, as main parsed it, or None."""
+    mods = catalog.get("modules") if isinstance(catalog, dict) else None
+    entry = mods.get(module) if isinstance(mods, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def mirror_pin_shape(catalog, module, versions):
+    """registry_check::mirror_pin_shape: (disagree, wrong_form, unknown pin
+    keys, mirror_patch keys that are not mirrors, which versions are mirrors:
+    True for all, a list, or None if there is no catalogue to ask, and the
+    module's own repository in lower case)."""
+    if not isinstance(catalog, dict) or "modules" not in catalog:
+        return False, False, [], [], None, b""
+    entry = catalog_entry(catalog, module)
+    if entry is None:
+        return False, False, [], [], [], b""
+    mirror, pinned, pin = entry.get("mirror", False), "mirror_pin" in entry, entry.get("mirror_pin")
+    disagree = mirror != pinned  # and so for anything that is neither true nor false
+    if isinstance(pin, dict):
+        wrong = not pin or any(not one_commit(v) for v in pin.values())
+        unknown = [k.encode() for k in pin if k.encode() not in versions]
+        covered = [k.encode() for k in pin]
+    else:
+        wrong, unknown = pinned and not one_commit(pin), []
+        covered = True if pinned else []
+    patch = entry.get("mirror_patch")
+    unmirrored = [k.encode() for k in (patch if isinstance(patch, dict) else {}) if k.encode() in versions
+                  and not (k in pin if isinstance(pin, dict) else pinned or mirror is True)]
+    return disagree, wrong, unknown, unmirrored, covered, (_text(entry, "repo") or b"").lower()
+
+
 def mirror_patch_shape(catalog, module, versions):
     """registry_check::mirror_patch_shape: (wrong_form, unknown keys)."""
-    tree = compat.json_or_none(catalog)
-    mods = tree.get("modules") if isinstance(tree, dict) else None
-    entry = mods.get(module) if isinstance(mods, dict) else None
-    if not isinstance(entry, dict) or "mirror_patch" not in entry:
+    entry = catalog_entry(catalog, module)
+    if entry is None or "mirror_patch" not in entry:
         return False, []
     patch = entry["mirror_patch"]
     if not isinstance(patch, dict):
@@ -152,10 +224,8 @@ def approval_owner(url):
 
 def author_approval_shape(catalog, module):
     """registry_check::author_approval_shape: (bad_link, wrong_owner)."""
-    tree = compat.json_or_none(catalog)
-    mods = tree.get("modules") if isinstance(tree, dict) else None
-    entry = mods.get(module) if isinstance(mods, dict) else None
-    if not isinstance(entry, dict) or "author_approval" not in entry:
+    entry = catalog_entry(catalog, module)
+    if entry is None or "author_approval" not in entry:
         return False, False
     url = entry["author_approval"]
     owner = approval_owner(url.encode()) if isinstance(url, str) else None
@@ -326,7 +396,7 @@ def text_of(b):
         return "<not utf-8>"
 
 
-def check_version(report, root, module, version, versions, artifacts):
+def check_version(report, root, module, version, versions, covered, repo, artifacts):
     label = "%s@%s" % (module, version)
     vdir = os.path.join(root, "modules", module, version)
     source_bytes = read(vdir + "/source.json")
@@ -340,6 +410,9 @@ def check_version(report, root, module, version, versions, artifacts):
         return report.fail(label, "source.json is not valid JSON, or lacks url or integrity")
     if not integrity_well_formed(source[0]):
         return report.fail(label, "integrity is not a well-formed sha256-<base64> string")
+    repository = release_repository(source[1])
+    if repository is None:
+        return report.fail(label, "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +")
 
     name, ver = module_decl(module_bytes)
     if name is None:
@@ -359,6 +432,11 @@ def check_version(report, root, module, version, versions, artifacts):
 
     if version.encode() not in versions:
         return report.fail(label, "not listed in metadata.json versions")
+
+    if not host_agrees(covered, version.encode(), repository):
+        return report.fail(label, "its url in source.json and mirror_pin in site/catalog.json disagree: a version has a pin exactly when its archive is hosted in this registry's own repository")
+    if not release_agrees(covered, repo, version.encode(), repository):
+        return report.fail(label, "this version is not a mirror, so its url in source.json must be a release asset of the module's own repository (repo in site/catalog.json)")
 
     if artifacts is None:
         return report.ok(label, "structure fine (integrity unchecked: no --artifacts)")
@@ -463,7 +541,7 @@ def main(argv):
             report.say("  ok   allowlist: %d entr(y/ies), each with a module, version, finding and reason\n" % entries)
             report.checked += 1
 
-    catalog_bytes = read(catalog_path) or b""
+    catalog = compat.json_or_none(read(catalog_path) or b"")
 
     modules_dir = root + "/modules"
     modules = subdirs(modules_dir)
@@ -488,20 +566,33 @@ def main(argv):
             if v not in [d.encode() for d in on_disk]:
                 report.say(b"  FAIL " + module.encode() + b"@" + v + b": listed in metadata.json but has no directory\n")
                 report.problems += 1
-        wrong_form, unknown = mirror_patch_shape(catalog_bytes, module, versions)
+        disagree, wrong_form, unknown, unmirrored, covered, repo = mirror_pin_shape(catalog, module, versions)
+        if disagree:
+            report.fail(module, 'mirror and mirror_pin in site/catalog.json disagree: a module with a mirrored version has "mirror": true and a mirror_pin, any other has neither')
+        if wrong_form:
+            report.fail(module, "mirror_pin in site/catalog.json must be text, or an object from at least one version to text, and each text must name exactly one commit, as 40 lowercase hex digits")
+        for k in unknown:
+            report.say(b"  FAIL " + module.encode() + b"@" + k +
+                       b": mirror_pin in site/catalog.json names a version metadata.json does not list\n")
+            report.problems += 1
+        for k in unmirrored:
+            report.say(b"  FAIL " + module.encode() + b"@" + k +
+                       b": mirror_patch in site/catalog.json names a version that is not a mirror\n")
+            report.problems += 1
+        wrong_form, unknown = mirror_patch_shape(catalog, module, versions)
         if wrong_form:
             report.fail(module, "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version")
         for k in unknown:
             report.say(b"  FAIL " + module.encode() + b"@" + k +
                        b": mirror_patch in site/catalog.json names a version metadata.json does not list\n")
             report.problems += 1
-        bad_link, wrong_owner = author_approval_shape(catalog_bytes, module)
+        bad_link, wrong_owner = author_approval_shape(catalog, module)
         if bad_link:
             report.fail(module, "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>")
         if wrong_owner:
             report.fail(module, "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)")
         for v in on_disk:
-            check_version(report, root, module, v, versions, artifacts)
+            check_version(report, root, module, v, versions, covered, repo, artifacts)
 
     if do_scan:
         if artifacts is not None:

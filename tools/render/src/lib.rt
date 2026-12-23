@@ -30,6 +30,11 @@ pub struct Version {
     /// The scan's capability summary for this version (`pure`, `fs`, `net`,
     /// ...), from `security/capabilities.json`. Empty when it was not scanned.
     pub caps: Vec<Vec<u8>>,
+    /// For a mirror, the upstream commit or tag this version's archive was cut
+    /// from, from the catalogue's `mirror_pin`: this registry hosts it because
+    /// upstream published no release asset for it. Empty for the author's own
+    /// release.
+    pub pin: Vec<u8>,
     /// For a mirror, what this version's archive changed from the pin, from
     /// the catalogue's `mirror_patch` entry for this version; the archive
     /// carries the full diff as `MIRROR.patch`. Empty (or blank) for a version
@@ -52,9 +57,6 @@ pub struct Mod {
     pub repo: Vec<u8>,
     pub tests: Vec<u8>,
     pub caveats: Vec<u8>,
-    /// Non-empty when this registry hosts the artifact because upstream
-    /// publishes none; the value is the upstream commit or tag it was cut from.
-    pub mirror_pin: Vec<u8>,
     /// For a module whose upstream author agreed to the listing, the link to
     /// the issue, pull request or comment where they said so (the catalogue's
     /// `author_approval`, which tools/validate checks). Empty otherwise. It
@@ -173,8 +175,40 @@ fn pill(out: &mut Vec<u8>, class: &[u8], text: &[u8]) {
     put(out, "</span>".as_bytes());
 }
 
-/// The badges for a module: its own proof claim, whether it is mirrored, and
-/// whether the upstream author approved the listing.
+/// Whether this version is a mirror, whose archive this registry hosts.
+pub fn is_mirrored(v: &Version) -> bool {
+    v.pin.len() > 0
+}
+
+/// How many of the versions are mirrors.
+fn mirrored_versions(m: &Mod) -> usize {
+    let mut n: usize = 0;
+    for v in m.versions.iter() {
+        if is_mirrored(v) {
+            n = n.saturating_add(1);
+        }
+    }
+    n
+}
+
+/// Whether the newest version is a mirror. This is what the pill on a module
+/// says, since the newest version is the one its row and `bazel_dep` line name.
+fn newest_mirrored(m: &Mod) -> bool {
+    if m.versions.len() > 0 {
+        is_mirrored(&m.versions[m.versions.len() - 1])
+    } else {
+        false
+    }
+}
+
+/// Whether every version is a mirror, so that every download counted is of one
+/// of this registry's copies.
+pub fn all_mirrored(m: &Mod) -> bool {
+    m.versions.len() > 0 && mirrored_versions(m) == m.versions.len()
+}
+
+/// The badges for a module: its own proof claim, whether its newest version is
+/// mirrored, and whether the upstream author approved the listing.
 pub fn badges(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     if same(m.proof.as_slice(), "#![total]".as_bytes()) {
@@ -186,7 +220,7 @@ pub fn badges(m: &Mod) -> Vec<u8> {
         out.push(b' ');
         pill(&mut out, "".as_bytes(), m.licence.as_slice());
     }
-    if m.mirror_pin.len() > 0 {
+    if newest_mirrored(m) {
         out.push(b' ');
         pill(&mut out, "mirror".as_bytes(), "mirrored".as_bytes());
     }
@@ -195,7 +229,7 @@ pub fn badges(m: &Mod) -> Vec<u8> {
         put(&mut out, " <a class=\"pill approved\" href=\"".as_bytes());
         put(&mut out, escape(m.author_approval.as_slice()).as_slice());
         put(&mut out, "\" title=\"The upstream author agreed to this listing; the link goes to where they said so.".as_bytes());
-        if m.mirror_pin.len() > 0 {
+        if newest_mirrored(m) {
             put(&mut out, " The archive is still hosted by this registry.".as_bytes());
         }
         put(&mut out, "\">author approved</a>".as_bytes());
@@ -397,16 +431,23 @@ pub fn dep_snippet(m: &Mod) -> Vec<u8> {
 /// One table row per version, newest first.
 ///
 /// Newest first because that is the one a reader wants, and a table that opens
-/// with 0.1.0 makes them scroll to find what to depend on.
+/// with 0.1.0 makes them scroll to find what to depend on. When only some
+/// versions are mirrors, their rows say so.
 pub fn version_rows(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
+    let mixed = mirrored_versions(m) < m.versions.len();
     let mut n = m.versions.len();
     while n > 0 {
         n -= 1;
         let v = &m.versions[n];
         put(&mut out, "      <tr><td><code>".as_bytes());
         put(&mut out, escape(v.version.as_slice()).as_slice());
-        put(&mut out, "</code></td><td><a href=\"".as_bytes());
+        put(&mut out, "</code>".as_bytes());
+        if mixed && is_mirrored(v) {
+            out.push(b' ');
+            pill(&mut out, "mirror".as_bytes(), "mirrored".as_bytes());
+        }
+        put(&mut out, "</td><td><a href=\"".as_bytes());
         put(&mut out, escape(v.url.as_slice()).as_slice());
         put(&mut out, "\">download</a></td><td class=\"caps\">".as_bytes());
         put(&mut out, cap_badges(&v.caps).as_slice());
@@ -478,9 +519,7 @@ pub fn facts(m: &Mod) -> Vec<u8> {
 
     fact(&mut out, "Tested by".as_bytes(), escape(m.tests.as_slice()).as_slice());
 
-    if m.mirror_pin.len() > 0 {
-        fact(&mut out, "Mirrored".as_bytes(), mirror_note(m).as_slice());
-    }
+    fact(&mut out, "Mirrored".as_bytes(), mirror_note(m).as_slice());
 
     out
 }
@@ -545,8 +584,27 @@ fn seg_is(segs: &Vec<Vec<u8>>, k: usize, want: &str) -> bool {
     }
 }
 
-/// The "Mirrored" fact. A mirror with no modified version says it is an
-/// unmodified repack, in the one sentence it always had. Otherwise it says
+/// Whether every version is a mirror cut from the same commit.
+fn one_pin(m: &Mod) -> bool {
+    let mut first: Vec<u8> = Vec::new();
+    let mut seen: bool = false;
+    let mut same_pin: bool = true;
+    for v in m.versions.iter() {
+        if !is_mirrored(v) || (seen && !same(v.pin.as_slice(), first.as_slice())) {
+            same_pin = false;
+        }
+        if !seen {
+            put(&mut first, v.pin.as_slice());
+            seen = true;
+        }
+    }
+    seen && same_pin
+}
+
+/// The "Mirrored" fact; empty, and so not shown, when no version is a mirror.
+/// When the versions differ, in their pins or in whether they are mirrors at
+/// all, `each_mirror` names every mirrored one. With one pin for all, a mirror
+/// with no modified version says it is an unmodified repack. Otherwise it says
 /// which versions are modified repacks and, for each, newest first, what
 /// changed (the catalogue's `mirror_patch` for that version) and where the
 /// full diff is: `MIRROR.patch` at the root of that version's archive, which
@@ -554,6 +612,16 @@ fn seg_is(segs: &Vec<Vec<u8>>, k: usize, want: &str) -> bool {
 /// release's notes, which describe each change.
 pub fn mirror_note(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
+    if mirrored_versions(m) == 0 {
+        return out;
+    }
+    if !one_pin(m) {
+        return each_mirror(m);
+    }
+    let pin = match m.versions.get(0) {
+        Some(v) => v.pin.as_slice(),
+        None => return out,
+    };
     let hosts = "This registry hosts the artifact, because upstream publishes no release asset. ";
     let mut patched: usize = 0;
     for v in m.versions.iter() {
@@ -564,7 +632,7 @@ pub fn mirror_note(m: &Mod) -> Vec<u8> {
     if patched == 0 {
         put(&mut out, hosts.as_bytes());
         put(&mut out, "It is an unmodified repack of <code>".as_bytes());
-        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, escape(pin).as_slice());
         put(&mut out, "</code>, licence and notices intact. A mirror is not an endorsement by the author.".as_bytes());
         return out;
     }
@@ -572,11 +640,11 @@ pub fn mirror_note(m: &Mod) -> Vec<u8> {
     put(&mut out, hosts.as_bytes());
     if patched == m.versions.len() {
         put(&mut out, "It is a <strong>modified repack</strong> of <code>".as_bytes());
-        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, escape(pin).as_slice());
         put(&mut out, "</code>, licence and notices intact.</p>\n".as_bytes());
     } else {
         put(&mut out, "Each version is a repack of <code>".as_bytes());
-        put(&mut out, escape(m.mirror_pin.as_slice()).as_slice());
+        put(&mut out, escape(pin).as_slice());
         put(&mut out, "</code>, licence and notices intact. The versions below are <strong>modified repacks</strong>; the others are unmodified.</p>\n".as_bytes());
     }
     // One paragraph per modified version, oldest first, then reversed so the
@@ -585,6 +653,44 @@ pub fn mirror_note(m: &Mod) -> Vec<u8> {
     for v in m.versions.iter() {
         if is_patched(v) {
             paras.push(version_changes(v));
+        }
+    }
+    paras.reverse();
+    for p in paras.iter() {
+        put(&mut out, p.as_slice());
+    }
+    put(&mut out, "    <p>A mirror is not an endorsement by the author.</p>".as_bytes());
+    out
+}
+
+/// The "Mirrored" fact when versions differ: which ones this registry hosts,
+/// and what each was cut from, newest first.
+fn each_mirror(m: &Mod) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "<p>This registry hosts the archives of the versions below, because upstream published no release asset for them.".as_bytes());
+    if mirrored_versions(m) < m.versions.len() {
+        put(&mut out, " Every other version is the author&rsquo;s own release asset.".as_bytes());
+    }
+    put(&mut out, "</p>\n".as_bytes());
+    let mut paras: Vec<Vec<u8>> = Vec::new();
+    for v in m.versions.iter() {
+        if is_mirrored(v) {
+            let mut p: Vec<u8> = Vec::new();
+            put(&mut p, "    <p><code>".as_bytes());
+            put(&mut p, escape(v.version.as_slice()).as_slice());
+            put(&mut p, "</code> is ".as_bytes());
+            if is_patched(v) {
+                put(&mut p, "a <strong>modified repack</strong>".as_bytes());
+            } else {
+                put(&mut p, "an unmodified repack".as_bytes());
+            }
+            put(&mut p, " of <code>".as_bytes());
+            put(&mut p, escape(v.pin.as_slice()).as_slice());
+            put(&mut p, "</code>, licence and notices intact.</p>\n".as_bytes());
+            if is_patched(v) {
+                put(&mut p, version_changes(v).as_slice());
+            }
+            paras.push(p);
         }
     }
     paras.reverse();

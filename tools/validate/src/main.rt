@@ -161,6 +161,7 @@ fn check_version(
     module: &str,
     version: &str,
     versions: &Vec<Vec<u8>>,
+    pins: &registry_check::MirrorPinShape,
     artifacts: &Option<String>,
 ) {
     let mut label = String::new();
@@ -202,6 +203,17 @@ fn check_version(
         );
         return;
     }
+
+    let repository = match registry_check::release_repository(source.url.as_slice()) {
+        Some(r) => r,
+        None => {
+            report.fail(
+                label.as_str(),
+                "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +",
+            );
+            return;
+        }
+    };
 
     // What the archive's own MODULE.bazel must say.
     let (declared_name, declared_version) = module_decl(module_bytes.as_slice());
@@ -246,6 +258,21 @@ fn check_version(
 
     if !listed(versions, version.as_bytes()) {
         report.fail(label.as_str(), "not listed in metadata.json versions");
+        return;
+    }
+
+    if !registry_check::host_agrees(pins, version.as_bytes(), repository.as_slice()) {
+        report.fail(
+            label.as_str(),
+            "its url in source.json and mirror_pin in site/catalog.json disagree: a version has a pin exactly when its archive is hosted in this registry's own repository",
+        );
+        return;
+    }
+    if !registry_check::release_agrees(pins, version.as_bytes(), repository.as_slice()) {
+        report.fail(
+            label.as_str(),
+            "this version is not a mirror, so its url in source.json must be a release asset of the module's own repository (repo in site/catalog.json)",
+        );
         return;
     }
 
@@ -438,7 +465,7 @@ fn main() -> io::Result<ExitCode> {
         Err(_) => report.fail("allowlist", "security/allowlist.json is missing"),
     }
 
-    // Read once for the per-module mirror_patch check; a missing catalogue
+    // Read once for the per-module catalogue checks; a missing catalogue
     // reads as empty, which the scan reports.
     let catalog_bytes = match fs::read(catalog_path.as_str()) {
         Ok(b) => b,
@@ -503,6 +530,38 @@ fn main() -> io::Result<ExitCode> {
             l += 1;
         }
 
+        // mirror and mirror_pin say which versions this registry hosts, and
+        // the commit each was cut from.
+        let pins = registry_check::mirror_pin_shape(catalog_bytes.as_slice(), module.as_str(), &versions);
+        if pins.disagree {
+            report.fail(
+                module.as_str(),
+                "mirror and mirror_pin in site/catalog.json disagree: a module with a mirrored version has \"mirror\": true and a mirror_pin, any other has neither",
+            );
+        }
+        if pins.wrong_form {
+            report.fail(
+                module.as_str(),
+                "mirror_pin in site/catalog.json must be text, or an object from at least one version to text, and each text must name exactly one commit, as 40 lowercase hex digits",
+            );
+        }
+        for k in pins.unknown.iter() {
+            report.say("  FAIL ");
+            report.say(module.as_str());
+            report.say("@");
+            report.bytes(k.as_slice());
+            report.say(": mirror_pin in site/catalog.json names a version metadata.json does not list\n");
+            report.problems = report.problems.saturating_add(1);
+        }
+        for k in pins.unmirrored.iter() {
+            report.say("  FAIL ");
+            report.say(module.as_str());
+            report.say("@");
+            report.bytes(k.as_slice());
+            report.say(": mirror_patch in site/catalog.json names a version that is not a mirror\n");
+            report.problems = report.problems.saturating_add(1);
+        }
+
         // mirror_patch is keyed by published version.
         let shape = registry_check::mirror_patch_shape(catalog_bytes.as_slice(), module.as_str(), &versions);
         if shape.wrong_form {
@@ -543,6 +602,7 @@ fn main() -> io::Result<ExitCode> {
                 module.as_str(),
                 on_disk[v].as_str(),
                 &versions,
+                &pins,
                 &artifacts,
             );
             v += 1;

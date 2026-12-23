@@ -8,9 +8,11 @@ then compares the artifact with it file by file, in memory.
 
 Where the pin comes from:
 
-  * first-party modules (no `mirror` in site/catalog.json): the tag
-    `v<version>` of the repository in the module's `metadata.json` homepage;
-  * mirrored modules: the commit in `mirror_pin` in site/catalog.json, which the
+  * the author's own releases (no `mirror` in site/catalog.json, or a version
+    that an object `mirror_pin` leaves out): the tag `v<version>` of the
+    repository in the module's `metadata.json` homepage;
+  * mirrored versions: the commit in `mirror_pin` in site/catalog.json, one
+    text for every version or an object from version to text, which the
     `mirror-*` release notes also record; for a monorepo folder (a homepage of
     the form .../tree/<ref>/<path>) only that subtree is archived.
 
@@ -78,6 +80,26 @@ def on_a_ref(d, sha):
     return bool(refs.strip())
 
 
+# The commit a mirror_pin names: the rule registry_check commits_named uses, so
+# what is compared here is what tools/validate accepted.
+COMMIT = re.compile(r"(?<![0-9A-Za-z_])[0-9a-f]{40}(?![0-9A-Za-z_])")
+
+
+def mirror_pin(entry, version):
+    """The text saying which commit `version` was mirrored from, or None if it
+    is not a mirror. `mirror_pin` is one text for every version, or an object
+    from version to text; a version the object leaves out is the author's own
+    release."""
+    if not entry.get("mirror"):
+        return None
+    pin = entry.get("mirror_pin")
+    if isinstance(pin, dict):
+        if version not in pin:
+            return None
+        pin = pin[version]
+    return pin if isinstance(pin, str) else ""
+
+
 def main(root, out, cache=None, github="https://github.com"):
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(root, "site", "catalog.json"), "rb") as f:
@@ -107,13 +129,15 @@ def main(root, out, cache=None, github="https://github.com"):
         for version in sorted(os.listdir(os.path.join(mods, module))):
             if not os.path.isdir(os.path.join(mods, module, version)):
                 continue
-            if entry.get("mirror"):
-                pin = re.search(r"\b[0-9a-f]{40}\b", entry.get("mirror_pin", ""))
-                if not pin:
-                    print("FAIL %s@%s: mirrored, but mirror_pin names no commit" % (module, version))
+            pin = mirror_pin(entry, version)
+            if pin is not None:
+                named = COMMIT.findall(pin)
+                if len(named) != 1:
+                    print("FAIL %s@%s: mirrored, but mirror_pin names %s" % (
+                        module, version, "%d commits" % len(named) if named else "no commit"))
                     status = 1
                     continue
-                sha, ref = pin.group(0), pin.group(0)
+                sha, ref = named[0], named[0]
             else:
                 ref = "v" + version
                 try:

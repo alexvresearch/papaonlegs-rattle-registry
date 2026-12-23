@@ -89,6 +89,12 @@
       "rattle_message": "integrity is not a well-formed sha256-<base64> string"
     },
     {
+      "id": "source-url",
+      "checks": "the url is exactly https://github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain characters and with no part that is empty or only dots, so which repository hosts the archive can't be read in two ways",
+      "fixture": "tools/check/testdata:source-url",
+      "rattle_message": "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +"
+    },
+    {
       "id": "declares-name",
       "checks": "the module(...) call declares a name (a bazel_dep's does not count)",
       "fixture": "tools/check/testdata:declares-name",
@@ -177,6 +183,42 @@
       "checks": "site/catalog.json parses (as coilson reads it) with a modules object; otherwise every claim check would be skipped",
       "fixture": "tools/check/testdata:catalog-parses",
       "rattle_message": "site/catalog.json is missing, not valid JSON, or has no modules object"
+    },
+    {
+      "id": "mirror-pin-agrees",
+      "checks": "a module in site/catalog.json has both \"mirror\": true and a mirror_pin, or neither (\"mirror\": false counts as neither)",
+      "fixture": "tools/check/testdata:mirror-pin-agrees",
+      "rattle_message": "mirror and mirror_pin in site/catalog.json disagree: a module with a mirrored version has \"mirror\": true and a mirror_pin, any other has neither"
+    },
+    {
+      "id": "mirror-pin-form",
+      "checks": "a mirror_pin is one text for every version, or an object from version to text for the versions this registry hosts, and each text names exactly one commit in full",
+      "fixture": "tools/check/testdata:mirror-pin-form",
+      "rattle_message": "mirror_pin in site/catalog.json must be text, or an object from at least one version to text, and each text must name exactly one commit, as 40 lowercase hex digits"
+    },
+    {
+      "id": "mirror-pin-version",
+      "checks": "every key of an object mirror_pin is a version metadata.json lists",
+      "fixture": "tools/check/testdata:mirror-pin-version",
+      "rattle_message": ": mirror_pin in site/catalog.json names a version metadata.json does not list\n"
+    },
+    {
+      "id": "mirror-pin-url",
+      "checks": "a version is covered by mirror_pin exactly when its source.json url is in this registry's own repository, so a mirror can't be shown as the author's release, or the other way round",
+      "fixture": "tools/check/testdata:mirror-pin-url",
+      "rattle_message": "its url in source.json and mirror_pin in site/catalog.json disagree: a version has a pin exactly when its archive is hosted in this registry's own repository"
+    },
+    {
+      "id": "upstream-url",
+      "checks": "a version that is not a mirror is a release asset of the catalogue's repo, which the page shows as upstream; an entry with an object mirror_pin has to name its repo",
+      "fixture": "tools/check/testdata:upstream-url",
+      "rattle_message": "this version is not a mirror, so its url in source.json must be a release asset of the module's own repository (repo in site/catalog.json)"
+    },
+    {
+      "id": "mirror-patch-mirrored",
+      "checks": "every mirror_patch key is a mirrored version, not the author's own release",
+      "fixture": "tools/check/testdata:mirror-patch-mirrored",
+      "rattle_message": ": mirror_patch in site/catalog.json names a version that is not a mirror\n"
     },
     {
       "id": "mirror-patch-form",

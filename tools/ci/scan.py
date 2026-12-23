@@ -1179,7 +1179,10 @@ def catalog_claim(catalog, module, version):
     if not isinstance(entry, dict):
         entry = {}
     claim = {k: entry[k] if isinstance(entry.get(k), str) else "" for k in ("proof", "caveats")}
-    claim["mirror"] = entry.get("mirror") is True
+    # An object mirror_pin names the versions it covers (registry_check
+    # pin_covers); the others are the author's own releases.
+    pin = entry.get("mirror_pin")
+    claim["mirror"] = entry.get("mirror") is True and (not isinstance(pin, dict) or version in pin)
     # Keyed by version; any other shape reads as no patch (tools/validate
     # fails it structurally).
     patches = entry.get("mirror_patch")

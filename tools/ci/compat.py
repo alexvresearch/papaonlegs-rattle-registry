@@ -158,7 +158,7 @@ def _value(t, i, depth):
     if i < len(t) and t[i] == 123:
         if depth == 0:
             raise JsonError("depth")
-        obj = {}  # duplicate names: the last wins, as Json::get does
+        obj = {}  # a repeated name keeps its first place and its last value, as in tools/check
         j = _skip(t, i + 1)
         if j < len(t) and t[j] == 125:
             return obj, j + 1
@@ -172,7 +172,6 @@ def _value(t, i, depth):
             if i >= len(t) or t[i] != 58:
                 raise JsonError("colon")
             v, i = _value(t, i + 1, depth - 1)
-            obj.pop(name, None)
             obj[name] = v
             i = _skip(t, i)
             if i < len(t) and t[i] == 44:

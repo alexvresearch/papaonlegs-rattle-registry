@@ -9,11 +9,17 @@ by stats.ingest, the exclusions are applied, and all but one are then written
 by export_site, exactly as refresh-site.sh does. `ipv6.db` is left as the
 ingest wrote it, IPs and all, to show the renderer ignores them.
 
+`mixed/` is a small registry with a database of its own, `mixed.db`: modules
+with mirrored versions, the author's own releases, or both. site_fixtures.sh
+adds the site's templates and renders it.
+
 The expected numbers are written into tools/render/tests/src/main.rt by hand;
 the comments on each fixture below say what they should be.
 """
 
 import datetime as dt
+import json
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -62,6 +68,23 @@ def build(path, entries, *, as_of, github=None, extra=(), export=True):
         raw.unlink()
     else:
         db.close()
+
+
+def registry(root, modules):
+    """A registry with these modules: {name: (catalogue entry, versions)}."""
+    shutil.rmtree(root, ignore_errors=True)
+    for name, (_, versions) in modules.items():
+        for v in versions:
+            d = root / "modules" / name / v
+            d.mkdir(parents=True)
+            (d / "MODULE.bazel").write_text(f'module(name = "{name}", version = "{v}")\n')
+            (d / "source.json").write_text(json.dumps({
+                "integrity": "sha256-" + "A" * 43 + "=", "strip_prefix": f"{name}-{v}",
+                "url": f"https://github.com/fx-owner/{name}/releases/download/v{v}/{name}-{v}.tar.gz"}))
+        (root / "modules" / name / "metadata.json").write_text(json.dumps({"versions": versions}))
+    (root / "site").mkdir()
+    (root / "site" / "catalog.json").write_text(json.dumps({"modules": {name: e for name, (e, _) in modules.items()}}))
+    (root / "bazel_registry.json").write_text("{}\n")
 
 
 def main(out: Path) -> None:
@@ -160,6 +183,27 @@ def main(out: Path) -> None:
     for p in (wal, Path(str(wal) + "-wal"), Path(str(wal) + "-shm")):
         if p.exists():
             p.unlink()
+
+    # mixed: which versions are mirrors, version by version.
+    #   fx_moved: 1.0.0 is a mirror, 1.1.0 the author's release (2 and 1 downloads)
+    #   fx_back: the other way round
+    #   fx_pins: both are mirrors, each with a pin of its own
+    #   fx_text: both are mirrors, with one pin (1 download)
+    #   fx_own: both are the author's
+    both = ["1.0.0", "1.1.0"]
+    registry(out / "mixed", {
+        "fx_moved": ({"mirror": True, "mirror_pin": {"1.0.0": "pin of fx_moved"}}, both),
+        "fx_back": ({"mirror": True, "mirror_pin": {"1.1.0": "pin of fx_back"}}, both),
+        "fx_pins": ({"mirror": True, "mirror_pin": {"1.0.0": "first pin", "1.1.0": "second pin"}}, both),
+        "fx_text": ({"mirror": True, "mirror_pin": "pin of fx_text"}, both),
+        "fx_own": ({}, both),
+    })
+    build(out / "mixed.db", [
+        entry("2026-12-28T10:00:00Z", src("fx_moved", "1.0.0")),
+        entry("2026-12-28T10:00:01Z", src("fx_moved", "1.0.0")),
+        entry("2026-12-28T10:00:02Z", src("fx_moved", "1.1.0")),
+        entry("2026-12-28T10:00:03Z", src("fx_text", "1.0.0")),
+    ], as_of="2026-12-28T12:00:00Z")
 
     # not a database at all
     (out / "garbage.db").write_bytes(b"this is not SQLite\n" * 40)
