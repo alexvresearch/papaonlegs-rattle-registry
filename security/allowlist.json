@@ -1740,6 +1740,18 @@
       "reason": "std::io only, in vow/src/text.rt: serve reads histories line by line from standard input, writes effects to standard output and a 'line N can't be read' message to standard error. No fs, net, process or env. The pure core (vow/src/lib.rt) does no IO. Disclosed in catalog caveats."
     },
     {
+      "module": "vow",
+      "version": "0.2.0",
+      "finding": "cap-dialect",
+      "reason": "Every .rt file is byte-identical to 0.1.1 (checked file by file; 0.2.0 changes only MODULE.bazel's version and the Python, docs and workflows). vow/src/text.rt is #![dialect(Rust)]: the stdin/stdout text host (serve, answer, unread) that turns lines into commands and effects into lines. The host.rt of template/ and of the nine examples/*/ programs are the same kind of Rust-dialect host for one process each. The core in vow/src/lib.rt (Process, run, recover) is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "Unchanged from 0.1.1 (vow/src/text.rt is byte-identical). std::io only, in vow/src/text.rt: serve reads histories line by line from standard input, writes effects to standard output and a 'line N can't be read' message to standard error. No fs, net, process or env in any .rt file. The pure core (vow/src/lib.rt) does no IO. Disclosed in catalog caveats."
+    },
+    {
       "module": "rattle_bloom",
       "version": "0.0.0-20261220",
       "finding": "provenance-differs:MODULE.bazel",
