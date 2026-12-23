@@ -1,0 +1,9 @@
+"""The native Rattle crates. check.sh points `rattle` at a local upstream checkout."""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. rattle_linalg declares no version upstream, so the
+# registry assigned 0.0.0-20261222 from the committer date (2026-12-22, UTC) of the mirrored commit c109fdf.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "rattle_linalg", version = "0.0.0-20261222")
+
+bazel_dep(name = "rattle")
