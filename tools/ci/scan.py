@@ -792,14 +792,14 @@ def unshown(c):
             or 0x200B <= c <= 0x200D or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069)
 
 
-def as_text(raw):
+def as_text(raw, separators=" :"):
     """Percent-encode hidden characters and literal percent signs. Invalid
     UTF-8 uses byte escapes for all non-ASCII bytes, as in tools/scan."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        return "".join("%%%02X" % b if b >= 128 or b == 37 or unshown(b) else chr(b) for b in raw)
-    return "".join("".join("%%%02X" % b for b in c.encode()) if c == "%" or unshown(ord(c)) else c
+        return "".join("%%%02X" % b if b >= 128 or b == 37 or chr(b) in separators or unshown(b) else chr(b) for b in raw)
+    return "".join("".join("%%%02X" % b for b in c.encode()) if c == "%" or c in separators or unshown(ord(c)) else c
                    for c in text)
 
 
@@ -1191,6 +1191,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         name = m["name"]
         kind = m["kind"]
         if name.rstrip(b"/") == pre:
+            if kind in (ord("1"), ord("2")):
+                v.findings.add(ident("tar-link", name.decode("utf-8", "surrogateescape")))
             if kind != ord("5"):
                 v.findings.add(ident("tar-outside-prefix", name.decode("utf-8", "surrogateescape")))
             continue
@@ -1437,9 +1439,13 @@ def compat_read(path):
         return None
 
 
+def scan_label(module, version):
+    return "%s@%s" % tuple(as_text(x.encode("utf-8", "surrogateescape"), " :@") for x in (module, version))
+
+
 def allow_key(module, version, finding):
-    """One allowlist key, `<module>@<version> <finding>`, as it is printed."""
-    return "%s@%s %s" % tuple(as_text(x.encode("utf-8", "surrogateescape")) for x in (module, version, finding))
+    """A finding's invalid bytes must not change its module label."""
+    return scan_label(module, version) + " " + as_text(finding.encode("utf-8", "surrogateescape"), "")
 
 
 def parse_allowlist(data):
@@ -1538,7 +1544,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     allow = set(keys)
     all_keys = []
     for v in sorted(order, key=lambda x: (x.module.encode(), version_key(x.version))):
-        label = as_text(("%s@%s" % (v.module, v.version)).encode("utf-8", "surrogateescape"))
+        label = scan_label(v.module, v.version)
         caps = [c for c in CAP_ORDER if c in v.caps] or ["pure"]
         capmap.setdefault(v.module, {})[v.version] = caps
         out.append("scan %s: caps=%s unconfined=%d partial=%d\n" % (

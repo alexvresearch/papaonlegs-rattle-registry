@@ -275,8 +275,11 @@ def cases():
     # Names from the registry's files stay on their line of the report.
     yield "probe-line-ends", put("modules/%s/metadata.json" % M, json.dumps(
         {"versions": ["1.0.0", "9\n  ok   fx_a@9: fine", "8\u2028x"]}).encode()), \
-        ["  FAIL fx_a@9%0A  ok   fx_a@9: fine: listed in metadata.json but has no directory",
+        ["  FAIL fx_a@9%0A%20%20ok%20%20%20fx_a@9%3A%20fine: listed in metadata.json but has no directory",
          "  FAIL fx_a@8%E2%80%A8x: listed in metadata.json but has no directory"], std
+    yield "probe-label-separators", put("modules/%s/metadata.json" % M, json.dumps(
+        {"versions": ["1.0.0", "9 tar-link:x"]}).encode()), \
+        "  FAIL fx_a@9%20tar-link%3Ax: listed in metadata.json but has no directory", std
     yield "probe-control-characters", put(ENTRY + "MODULE.bazel", b'module(\n    name = "fx_b\x1b[2K\r\xff",\n    version = "1.0.0",\n)\n'), \
         '  FAIL fx_a@1.0.0: MODULE.bazel declares name "fx_b%1B[2K%0D%FF", expected "fx_a"', std
     yield "probe-duplicate-keys", lambda c: c["registry"].__setitem__(

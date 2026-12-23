@@ -45,7 +45,8 @@ bidi controls and zero-width characters so a name stays on one line. It also
 encodes literal percent signs and, for invalid UTF-8, every non-ASCII byte.
 This keeps different findings distinct. For example, a newline appears as %0A
 and the literal text %0A appears as %250A. Use the original name in JSON.
-Names with invalid UTF-8 must be fixed upstream.
+Labels also escape spaces and colons. The scan escapes @ inside each label
+field so the separator remains unambiguous. Fix invalid UTF-8 upstream.
 
 ### One plain form of archive
 

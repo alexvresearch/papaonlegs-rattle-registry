@@ -2136,6 +2136,9 @@ pub fn scan_tar(
         let name = m.name.as_slice();
         let kind = m.kind;
         if same(trim_slash(name), prefix) {
+            if kind == 49 || kind == 50 {
+                add(&mut findings, "tar-link", name);
+            }
             if kind != 53 {
                 add(&mut findings, "tar-outside-prefix", name);
             }
@@ -2623,13 +2626,20 @@ pub fn provenance(
 // The allowlist and the verdict
 // ---------------------------------------------------------------------------
 
-/// One allowlist key: `<module>@<version> <finding>`.
-pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> String {
-    let mut key = as_text(module);
+/// Escape the fields before adding separators. A bad byte in a finding
+/// must not change how the module and version are displayed.
+pub fn scan_label(module: &[u8], version: &[u8]) -> String {
+    let mut key = escaped(module, true, true);
     key.push_str("@");
-    key.push_str(as_text(version).as_str());
+    key.push_str(escaped(version, true, true).as_str());
+    key
+}
+
+/// One allowlist key, as printed in the report.
+pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> String {
+    let mut key = scan_label(module, version);
     key.push_str(" ");
-    key.push_str(as_text(finding).as_str());
+    key.push_str(escaped(finding, false, false).as_str());
     key
 }
 
@@ -2789,6 +2799,11 @@ fn unshown(s: &[u8]) -> usize {
 /// bytes of hidden characters, literal percent signs and, for invalid UTF-8,
 /// all non-ASCII bytes. Distinct byte strings must stay distinct.
 pub fn as_text(bytes: &[u8]) -> String {
+    // A structural diagnostic already contains its module@version separator.
+    escaped(bytes, true, false)
+}
+
+fn escaped(bytes: &[u8], label: bool, escape_at: bool) -> String {
     let valid = match String::from_utf8(bytes.to_vec()) {
         Ok(_) => true,
         Err(_) => false,
@@ -2799,7 +2814,8 @@ pub fn as_text(bytes: &[u8]) -> String {
     let mut left: usize = 0;
     for &c in bytes.iter() {
         if left == 0 {
-            left = if c == 37 || (c >= 128 && !valid) { 1 } else { unshown(rest_of(bytes, i)) };
+            let delimiter = (label && (c == 32 || c == 58)) || (escape_at && c == 64);
+            left = if delimiter || c == 37 || (c >= 128 && !valid) { 1 } else { unshown(rest_of(bytes, i)) };
         }
         if left > 0 {
             safe.push(37);
