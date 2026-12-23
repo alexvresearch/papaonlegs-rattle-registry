@@ -39,11 +39,14 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
   `.bazelrc`, AnTT and source matchers, the binary, blob, minified-line, size,
   mode and text-trick checks, the header walk and the claim checks. Their
   totality is proved; that they find what they should is tested:
-  * by the fixture corpus in `testdata/` — fourteen cases, at least one per
+  * by the fixture corpus in `testdata/` — at least one case per
     finding id in `tools/ci/checks.json` (a genrule that curls, a repository rule that downloads and executes,
     `--action_env`/`--remote_cache`/foreign `--registry`, a Trojan Source
-    branch, a zero-width identifier, a Cyrillic homoglyph, a symlink and a hard
-    link escaping the prefix, `..` and absolute paths, setuid, a device node, an
+    branch, a zero-width identifier, a Cyrillic homoglyph, a build file, a
+    source file and a proof with one odd byte in a comment, two that start like
+    a binary, the same files under names in another case, under a name outside
+    ASCII and behind links, names that would end a line of the report, a
+    dependency behind a string, a symlink and a hard link escaping the prefix, `..` and absolute paths, setuid, a device node, an
     executable non-script, content after the end of the archive, a corrupt
     header, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
     line, a new `net` capability in a patch version, `fs`/`os`/`net`/`env`
@@ -56,8 +59,9 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     missing a file of its tag, an empty one, the two tar readers disagreeing,
     every remaining build, flag, capability and claim rule, a missing and a
     non-gzip artifact, and a clean and an allowlisted module that must pass). `run_fixtures.py` checks
-    each expected finding is reported, some near-misses are not (a link inside
-    the prefix; `axiom` in a comment), and the clean cases pass;
+    each expected finding is reported, some near-misses are not (`axiom` in a
+    comment; `tar-link-escape` for a link that stays inside the prefix, which is
+    only a `tar-link`), and the clean cases pass;
   * differentially against `tools/ci/scan.py`, the copy CI runs: on every
     registry artifact (with provenance) and every fixture case, the two print
     byte-identical output (`tools/ci/differential.py`, which also covers

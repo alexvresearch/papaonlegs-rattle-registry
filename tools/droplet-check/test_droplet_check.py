@@ -459,9 +459,11 @@ class Attribution(unittest.TestCase):
 
     def test_classify(self):
         for f in ("cap-net", "cap-dialect", "claim-io-undisclosed", "claim-dialect-undisclosed", "hatch-axiom:p/L.antt",
-                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel"):
+                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel", "tar-link:CLAUDE.md",
+                  "tar-name-non-ascii:docs/a.md"):
             self.assertEqual(dc.classify(f), ("disclosure", None), f)
         for f, kind in (("provenance-differs:src/lib.rt", "provenance"), ("tar-link-escape:x", "archive or tar trick"),
+                        ("tar-reader-disagree", "archive or tar trick"),
                         ("binary:x.so", "binary or opaque content"), ("blob:src/x.rt", "binary or opaque content"),
                         ("text-bidi:src/lib.rt", "text trick"), ("build-genrule:BUILD.bazel", "build-time execution"),
                         ("bazelrc-registry", "build-time execution"), ("claim-root-mark:src/lib.rt", "claim mismatch"),

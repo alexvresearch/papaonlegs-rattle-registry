@@ -157,6 +157,17 @@ def checksum_ok(h):
     return want == uns or want == sig
 
 
+def decimal_field(digits):
+    """A decimal length: its value, or None. The value has a limit, not the
+    number of digits: `000000000043` is 43 to every reader of tar files."""
+    n = 0
+    for c in digits:
+        if not 48 <= c <= 57 or n >= 100000000:
+            return None
+        n = n * 10 + (c - 48)
+    return n if digits else None
+
+
 def pax_records(data):
     """PAX records `<len> <key>=<value>\n`; strict decimal lengths."""
     out = {}
@@ -166,11 +177,8 @@ def pax_records(data):
         sp = record.find(b" ")
         if sp < 0:
             break
-        digits = record[:sp]
-        if not digits or any(c < 48 or c > 57 for c in digits) or len(digits) > 9:
-            break
-        n = int(digits)
-        if n == 0 or n > len(data) - at_ or sp + 1 >= n:
+        n = decimal_field(record[:sp])
+        if not n or n > len(data) - at_ or sp + 1 >= n:
             break
         body = record[sp + 1:n - 1]
         eq = body.find(b"=")
@@ -254,6 +262,11 @@ def readers_agree(tar, members):
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
+
+def under(prefix, path):
+    """`path` starts with `prefix` and a `/`. Nothing is under an empty prefix."""
+    return bool(prefix) and path.startswith(prefix + b"/")
+
 
 def contained(path):
     """No absolute path and no '..' segment."""
@@ -551,6 +564,31 @@ def is_text(data):
         return False
 
 
+def unshown(c):
+    """A character that is printed as `?`: a control character or another line
+    end (U+2028, U+2029), which would let a file's name look like a line of the
+    report, or one that text_tricks reports (bidi controls, zero width)."""
+    return (c < 32 or 127 <= c < 160 or c in (0x2028, 0x2029, 0x2060, 0xFEFF)
+            or 0x200B <= c <= 0x200D or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069)
+
+
+def as_text(raw):
+    """Bytes as tools/scan prints them: `?` for each character of `unshown`,
+    and for every byte that isn't ASCII if they aren't valid UTF-8."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = "".join(chr(c) if c < 128 else "?" for c in raw)
+    return "".join("?" if unshown(ord(c)) else c for c in text)
+
+
+def ident(rule, rest):
+    """A finding id, `<rule>:<rest>`, or `<rule>` when there is no rest. Until
+    it is printed it keeps its odd bytes (`surrogateescape`), so two ids stay
+    as distinct as they are in tools/scan."""
+    return rule + ":" + rest if rest else rule
+
+
 def binary_kind(rel, data):
     if data[:4] == b"\x7fELF":
         return True
@@ -573,22 +611,32 @@ def binary_kind(rel, data):
     return any(low.endswith(e.encode()) for e in BINARY_EXTS)
 
 
+# What a file is read as goes by its name in lower case: a disk that ignores
+# case, as a Mac's does, opens `build.bazel` where Bazel asks for BUILD.bazel.
 def is_code(rel):
-    b = basename(rel)
-    if b in (b"BUILD", b"BUILD.bazel", b"MODULE.bazel", b"WORKSPACE",
-             b"WORKSPACE.bazel") or b.endswith(b"bazelrc"):
-        return True
-    return any(b.endswith(e.encode()) for e in CODE_EXTS)
+    return is_starlark(rel) or is_bazelrc(rel) or any(rel.lower().endswith(e.encode()) for e in CODE_EXTS)
 
 
 def is_starlark(rel):
-    b = basename(rel)
-    return b in (b"BUILD", b"BUILD.bazel", b"MODULE.bazel", b"WORKSPACE",
-                 b"WORKSPACE.bazel") or b.endswith(b".bzl")
+    b = basename(rel).lower()
+    return b in (b"build", b"build.bazel", b"module.bazel", b"workspace",
+                 b"workspace.bazel") or b.endswith(b".bzl")
 
 
 def is_bazelrc(rel):
-    return basename(rel).endswith(b"bazelrc")
+    return rel.lower().endswith(b"bazelrc")
+
+
+def is_antt(rel):
+    return rel.lower().endswith(b".antt")
+
+
+def is_rust(rel):
+    return rel.lower().endswith(b".rs")
+
+
+def is_source(rel):
+    return is_rust(rel) or rel.lower().endswith(b".rt")
 
 
 def text_tricks(data):
@@ -612,16 +660,13 @@ def text_tricks(data):
         ascii_letter = any((65 <= c <= 90) or (97 <= c <= 122) for c in w)
         if not ascii_letter:
             continue
-        j = 0
-        while j < len(w):
-            c = w[j]
-            if 0xD0 <= c <= 0xD3:  # U+0400..U+04FF Cyrillic
+        for c, d in zip(w, w[1:]):
+            # A lead byte counts only with the byte that completes its letter:
+            # in a file that isn't UTF-8 it may be a letter of another encoding.
+            # U+0370..U+03FF Greek, U+0400..U+04FF Cyrillic.
+            if (c == 0xCD and 0xB0 <= d <= 0xBF) or (0xCE <= c <= 0xD3 and 0x80 <= d <= 0xBF):
                 found.add("text-mixed-script")
                 break
-            if (c == 0xCD and j + 1 < len(w) and w[j + 1] >= 0xB0) or c == 0xCE or c == 0xCF:
-                found.add("text-mixed-script")  # U+0370..U+03FF Greek
-                break
-            j += 1
     return found
 
 
@@ -724,7 +769,9 @@ def bazel_deps(sq):
             break
         if not is_ident(prev):
             out.append(sq[at + len(needle):end])
-        at = sq.find(needle, end)
+        # At the next byte, not after this name: a string may hold the start of
+        # a call, and its "name" then runs over a real one.
+        at = sq.find(needle, at + 1)
     return out
 
 
@@ -741,7 +788,7 @@ def bazelrc_findings(stripped):
             name = name[:eq]
         if name.startswith(b"no") and name[2:].decode("utf-8", "replace") in DANGEROUS_FLAGS:
             name = name[2:]
-        s = name.decode("utf-8", "replace")
+        s = name.decode("utf-8", "surrogateescape")
         if s == "registry":
             if val.decode("utf-8", "replace").rstrip("/") not in TRUSTED_REGISTRIES:
                 found.add("bazelrc-registry")
@@ -844,7 +891,7 @@ def expand_std_groups(sq):
 
 def capabilities(rel, data):
     caps = set()
-    if rel.endswith(b".rs"):
+    if is_rust(rel):
         caps.add("dialect")
     code, groups_large = expand_std_groups(squeeze(strip_rust(data)))
     ws = set(words(strip_rust(data)))
@@ -884,13 +931,16 @@ def crate_root_mark(code):
 
 
 def version_key(v):
+    """What registry_check::version_less compares: four components, each the
+    value of its ASCII digits, read until the value reaches 100000000."""
     parts = []
-    for p in v.replace("-", ".").split(".")[:4]:
-        digits = "".join(ch for ch in p if ch.isdigit())
-        parts.append(int(digits) if digits else 0)
-    while len(parts) < 4:
-        parts.append(0)
-    return parts
+    for p in v.encode("utf-8", "surrogateescape").replace(b"-", b".").split(b".")[:4]:
+        value = 0
+        for c in p:
+            if 48 <= c <= 57 and value < 100000000:
+                value = value * 10 + (c - 48)
+        parts.append(value)
+    return parts + [0] * (4 - len(parts))
 
 
 class Version:
@@ -917,91 +967,104 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         kind = m["kind"]
         if name.rstrip(b"/") == pre:
             if kind != ord("5"):
-                v.findings.add("tar-outside-prefix:" + name.decode("utf-8", "replace"))
+                v.findings.add(ident("tar-outside-prefix", name.decode("utf-8", "surrogateescape")))
             continue
-        if not name.startswith(pre + b"/"):
-            v.findings.add("tar-outside-prefix:" + name.decode("utf-8", "replace"))
+        if not under(pre, name):
+            v.findings.add(ident("tar-outside-prefix", name.decode("utf-8", "surrogateescape")))
             rel = name
         else:
             rel = name[len(pre) + 1:]
-        rs = rel.rstrip(b"/").decode("utf-8", "replace")
+        rs = rel.rstrip(b"/").decode("utf-8", "surrogateescape")
         if not contained(name):
-            v.findings.add("tar-unsafe-path:" + rs)
+            v.findings.add(ident("tar-unsafe-path", rs))
+        # A disk that ignores case, as a Mac's does, takes some letters outside
+        # ASCII for plain ones, so the rules below may not know the file.
+        if any(c >= 128 for c in name):
+            v.findings.add(ident("tar-name-non-ascii", rs))
+        # A link gives a file a second name, so what the file is read as here
+        # says nothing of how the link is used: every link is reported.
+        if kind in (ord("1"), ord("2")):
+            v.findings.add(ident("tar-link", rs))
         if kind == ord("2"):
             if not resolves_inside(dirname(rel.rstrip(b"/")), m["link"]):
-                v.findings.add("tar-link-escape:" + rs)
+                v.findings.add(ident("tar-link-escape", rs))
         elif kind == ord("1"):
             link = m["link"]
-            if not (link.startswith(pre + b"/") and contained(link)):
-                v.findings.add("tar-link-escape:" + rs)
+            if not (under(pre, link) and contained(link)):
+                v.findings.add(ident("tar-link-escape", rs))
         elif kind not in (0, ord("0"), ord("5"), ord("7")):
-            v.findings.add("tar-special:" + rs)
+            v.findings.add(ident("tar-special", rs))
         if m["mode"] & 0o7000:
-            v.findings.add("tar-setuid:" + rs)
+            v.findings.add(ident("tar-setuid", rs))
         if kind not in (0, ord("0"), ord("7")):
             continue
-        if name.startswith(pre + b"/") and rel == b"MIRROR.patch":
+        if under(pre, name) and rel == b"MIRROR.patch":
             patch_file = True
         data = m["data"]
         if m["mode"] & 0o111 and not data.startswith(b"#!"):
-            v.findings.add("tar-exec-nonscript:" + rs)
+            v.findings.add(ident("tar-exec-nonscript", rs))
         if len(data) > LARGE_FILE:
-            v.findings.add("file-large:" + rs)
+            v.findings.add(ident("file-large", rs))
         if binary_kind(rel, data):
-            v.findings.add("binary:" + rs)
-            continue
+            v.findings.add(ident("binary", rs))
+            # A build file may start with `MZ = 1`, so code is read all the same.
+            if not is_code(rel):
+                continue
         if not is_text(data):
-            continue
+            if not is_code(rel):
+                continue
+            # Bazel and Rattle may read past the odd byte, so the scan does too.
+            v.findings.add(ident("text-odd-bytes", rs))
         for t in text_tricks(data):
-            v.findings.add(t + ":" + rs)
+            v.findings.add(ident(t, rs))
         if blob(data):
-            v.findings.add("blob:" + rs)
+            v.findings.add(ident("blob", rs))
         if is_code(rel) and minified(data):
-            v.findings.add("minified:" + rs)
+            v.findings.add(ident("minified", rs))
         if is_starlark(rel):
             st = strip_hash_comments(data)
             sq = squeeze(st)
             for rule in find_calls(st):
-                v.findings.add(rule + ":" + rs)
+                v.findings.add(ident(rule, rs))
                 if rule.startswith("hatch-"):
                     v.hatches.add(rule)
             for dep in bazel_deps(sq):
-                d = dep.decode("utf-8", "replace")
+                d = dep.decode("utf-8", "surrogateescape")
                 if d != "rattle" and d not in known_modules and d not in bcr:
-                    v.findings.add("build-dep-external:" + d)
+                    v.findings.add(ident("build-dep-external", d))
             if list_value(sq, b"axioms"):
-                v.findings.add("hatch-axioms:" + rs)
+                v.findings.add(ident("hatch-axioms", rs))
                 v.hatches.add("hatch-axioms")
             if list_value(sq, b"unproved") or list_value(sq, b"unproved_tests"):
-                v.findings.add("hatch-unproved:" + rs)
+                v.findings.add(ident("hatch-unproved", rs))
                 v.hatches.add("hatch-unproved")
             if flag_false(sq, b"proved") or flag_false(sq, b"proves_on_build"):
-                v.findings.add("hatch-proved-false:" + rs)
+                v.findings.add(ident("hatch-proved-false", rs))
                 v.hatches.add("hatch-proved-false")
         if is_bazelrc(rel):
             for f in bazelrc_findings(strip_hash_comments(data)):
-                v.findings.add(f + ":" + rs)
-        if rel.endswith(b".antt"):
+                v.findings.add(ident(f, rs))
+        if is_antt(rel):
             st = strip_antt(data)
             ws = words(st.replace(b".", b" "))
             if b"axiom" in ws or b"Prim.Axiom" in squeeze(st):
-                v.findings.add("hatch-axiom:" + rs)
+                v.findings.add(ident("hatch-axiom", rs))
                 v.hatches.add("hatch-axiom")
-        if rel.endswith(b".rt") or rel.endswith(b".rs"):
+        if is_source(rel):
             caps, hatches, unc, par, groups_large = capabilities(rel, data)
             if groups_large:
-                v.findings.add("use-groups-large:" + rs)
+                v.findings.add(ident("use-groups-large", rs))
             for h in hatches:
-                v.findings.add(h + ":" + rs)
+                v.findings.add(ident(h, rs))
                 v.hatches.add(h)
             if shipped(rel):
                 v.caps.update(caps)
                 v.unconfined += unc
                 v.partial += par
-                b = basename(rel)
-                if (b == b"lib.rt" or b == b"lib.rs") and basename(dirname(rel)) == b"src":
+                b = basename(rel).lower()
+                if (b == b"lib.rt" or b == b"lib.rs") and basename(dirname(rel)).lower() == b"src":
                     mark = crate_root_mark(squeeze(strip_rust(data)))
-                    if rel.endswith(b".rs"):
+                    if is_rust(rel):
                         mark = "none"
                     lib_roots.append((rs, mark))
     for c in v.caps:
@@ -1036,7 +1099,7 @@ def claim_checks(v, entry, lib_roots):
         if not ok and "not total" in caveats:
             ok = True
         if not ok:
-            v.findings.add("claim-root-mark:" + rs)
+            v.findings.add(ident("claim-root-mark", rs))
     if v.caps & IO_CAPS and not says_io(caveats.encode()):
         v.findings.add("claim-io-undisclosed")
     if "unsafe" in v.caps and "unsafe" not in caveats:
@@ -1071,8 +1134,13 @@ def mirror_provenance(entry, found):
 
 
 def diff_versions(versions):
-    ordered = sorted(versions, key=lambda x: version_key(x.version))
-    for prev, cur in zip(ordered, ordered[1:]):
+    """Each version against its `predecessor`: the highest version that sorts
+    strictly before it (the first of them, if several sort alike)."""
+    for cur in versions:
+        lower = [v for v in versions if version_key(v.version) < version_key(cur.version)]
+        if not lower:
+            continue
+        prev = max(lower, key=lambda v: version_key(v.version))
         for c in cur.caps - prev.caps:
             cur.findings.add("new-cap-" + c)
         for h in cur.hatches - prev.hatches:
@@ -1088,7 +1156,7 @@ def files_under(tar, prefix):
     members, _ = walk(tar)
     out = []
     for m in members:
-        if m["kind"] in (0, 48, 55, 50) and prefix and m["name"].startswith(prefix + b"/"):
+        if m["kind"] in (0, 48, 55, 50) and under(prefix, m["name"]):
             rel = m["name"][len(prefix) + 1:]
             data = b"symlink -> " + m["link"] if m["kind"] == 50 else m["data"]
             out.append((rel, data))
@@ -1103,12 +1171,12 @@ def provenance(ours_tar, prefix, upstream_tar, upstream_prefix):
     found = set()
     for rel, data in ours:
         if rel not in last_theirs:
-            found.add("provenance-extra:" + rel.decode("utf-8", "replace"))
+            found.add(ident("provenance-extra", rel.decode("utf-8", "surrogateescape")))
         elif last_theirs[rel] != data:
-            found.add("provenance-differs:" + rel.decode("utf-8", "replace"))
+            found.add(ident("provenance-differs", rel.decode("utf-8", "surrogateescape")))
     for rel, _ in theirs:
         if rel not in last_ours:
-            found.add("provenance-missing:" + rel.decode("utf-8", "replace"))
+            found.add(ident("provenance-missing", rel.decode("utf-8", "surrogateescape")))
     if not ours:
         found.add("provenance-empty")
     return found
@@ -1142,6 +1210,11 @@ def compat_read(path):
         return None
 
 
+def allow_key(module, version, finding):
+    """One allowlist key, `<module>@<version> <finding>`, as it is printed."""
+    return as_text(("%s@%s %s" % (module, version, finding)).encode("utf-8", "surrogateescape"))
+
+
 def parse_allowlist(data):
     """(keys in file order, bcr, malformed indexes, parsed), as parse_allowlist."""
     tree = compat.json_or_none(data) if data is not None else None
@@ -1153,7 +1226,7 @@ def parse_allowlist(data):
         vals = [e.get(k) if isinstance(e, dict) else None for k in ("module", "version", "finding", "reason")]
         if all(isinstance(x, str) for x in vals) and all(vals[:3]) \
                 and len(vals[3].encode().strip(b" \t\n\r")) >= 10:
-            keys.append("%s@%s %s" % tuple(vals[:3]))
+            keys.append(allow_key(*vals[:3]))
         else:
             malformed.append(i)
     bcr = set()
@@ -1238,21 +1311,21 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     allow = set(keys)
     all_keys = []
     for v in sorted(order, key=lambda x: (x.module.encode(), version_key(x.version))):
-        label = "%s@%s" % (v.module, v.version)
+        label = as_text(("%s@%s" % (v.module, v.version)).encode("utf-8", "surrogateescape"))
         caps = [c for c in CAP_ORDER if c in v.caps] or ["pure"]
         capmap.setdefault(v.module, {})[v.version] = caps
         out.append("scan %s: caps=%s unconfined=%d partial=%d\n" % (
             label, ",".join(caps), v.unconfined, v.partial))
-        for fid in sorted(v.findings, key=lambda f: f.encode()):
-            key = "%s %s" % (label, fid)
+        for fid in sorted(v.findings, key=lambda f: f.encode("utf-8", "surrogateescape")):
+            key = allow_key(v.module, v.version, fid)
             all_keys.append(key)
             if key in allow:
                 used.add(key)
                 allowed_n += 1
-                out.append("  allowed %s %s\n" % (label, fid))
+                out.append("  allowed " + key + "\n")
             else:
                 fail += 1
-                out.append("  unacknowledged %s %s\n" % (label, fid))
+                out.append("  unacknowledged " + key + "\n")
     # The whole-registry verdict over every key, as scan.rt computes it.
     if all(k in allow for k in all_keys) != (fail == 0):
         out.append("  FAIL internal: per-finding and overall verdicts disagree\n")

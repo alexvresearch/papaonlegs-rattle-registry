@@ -435,7 +435,8 @@ CHECK_FAIL = re.compile(r"^  FAIL ([^\s:]+): (.*)$")
 STALE = re.compile(r"^  note stale allowlist entry ([^\s@]+)@(\S+) (\S+)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
-DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path")
+DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
+               "tar-link", "tar-name-non-ascii")
 
 
 def classify(finding):

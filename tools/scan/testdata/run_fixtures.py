@@ -5,9 +5,9 @@
     python3 -I tools/scan/testdata/run_fixtures.py <fixtures-dir> <registry-root> --rattle <validate-binary>
 
 Each case in cases.json lists findings that must be reported as unacknowledged (or, for
-the passing case, as allowed), findings that must not appear, and whether the
-Python copy in tools/ci covers it (`ci`; it now covers every case, provenance
-included). Exits 1 if any expectation fails.
+the passing case, as allowed), findings that must not appear, whole lines that
+must, and whether the Python copy in tools/ci covers it (`ci`; it now covers
+every case, provenance included). Exits 1 if any expectation fails.
 """
 
 import json
@@ -54,6 +54,9 @@ def main(argv):
         for want in case.get("expect_allowed", []):
             if not seen(want, allowed):
                 problems.append("not reported as allowed: " + want)
+        for want in case.get("lines", []):
+            if want not in out.splitlines():
+                problems.append("no line %r" % want)
         for want in case.get("absent", []):
             if seen(want, fails) or seen(want, allowed):
                 problems.append("false positive " + want)
