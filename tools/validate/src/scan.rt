@@ -63,7 +63,7 @@ fn decimal(n: usize) -> String {
 }
 
 /// Does the catalogue parse, with a `modules` object?
-fn catalog_parses(bytes: &[u8]) -> bool {
+pub fn catalog_parses(bytes: &[u8]) -> bool {
     match coilson::read(bytes) {
         Some(tree) => match tree.get("modules") {
             Some(coilson::Json::Object(_)) => true,

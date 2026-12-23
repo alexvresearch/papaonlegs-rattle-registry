@@ -180,7 +180,7 @@
     },
     {
       "id": "catalog-parses",
-      "checks": "site/catalog.json parses (as coilson reads it) with a modules object; otherwise every claim check would be skipped",
+      "checks": "site/catalog.json parses (as coilson reads it) with a modules object, scan or no scan; otherwise every check that reads it would be skipped",
       "fixture": "tools/check/testdata:catalog-parses",
       "rattle_message": "site/catalog.json is missing, not valid JSON, or has no modules object"
     },

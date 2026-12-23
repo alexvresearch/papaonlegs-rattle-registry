@@ -134,7 +134,7 @@ def mirror_pin_shape(catalog, module, versions):
     if entry is None:
         return False, False, [], [], [], b""
     mirror, pinned, pin = entry.get("mirror", False), "mirror_pin" in entry, entry.get("mirror_pin")
-    disagree = mirror != pinned  # and so for anything that is neither true nor false
+    disagree = type(mirror) is not bool or mirror != pinned or (mirror and not versions)
     if isinstance(pin, dict):
         wrong = not pin or any(not one_commit(v) for v in pin.values())
         unknown = [k.encode() for k in pin if k.encode() not in versions]
@@ -516,8 +516,8 @@ def main(argv):
             i += 1
 
     report = Report()
-    allowlist_path = allowlist or root + "/security/allowlist.json"
-    catalog_path = catalog or root + "/site/catalog.json"
+    allowlist_path = allowlist if allowlist is not None else root + "/security/allowlist.json"
+    catalog_path = catalog if catalog is not None else root + "/site/catalog.json"
     known = subdirs(root + "/modules")
 
     if fixtures:
@@ -548,6 +548,10 @@ def main(argv):
             report.checked += 1
 
     catalog = compat.json_or_none(read(catalog_path) or b"")
+    # None of the per-module checks can say anything about a catalogue that does
+    # not parse, so it is a failure of its own. A scan reports it below.
+    if not (do_scan and artifacts is not None) and not scan.catalog_parses(catalog):
+        report.fail("catalog", "site/catalog.json is missing, not valid JSON, or has no modules object")
 
     modules_dir = root + "/modules"
     modules = subdirs(modules_dir)

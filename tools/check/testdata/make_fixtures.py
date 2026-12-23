@@ -101,7 +101,8 @@ ENTRY = "modules/%s/%s/" % (M, V)
 
 
 def cases():
-    """(check id, mutate(case) -> None, expected line, args)."""
+    """(check id, mutate(case) -> None, expected line, args), and True if no
+    other failure may be printed."""
     def put(path, data):
         return lambda c: c["registry"].__setitem__(path, data)
 
@@ -145,6 +146,7 @@ def cases():
     yield "registry-file", drop("bazel_registry.json"), "  FAIL registry: bazel_registry.json is missing", std
     yield "allowlist-present", drop("security/allowlist.json"), ["  FAIL allowlist: security/allowlist.json is missing",
                                                                  "  FAIL allowlist: security/allowlist.json is missing, not valid JSON, or has no entries array"], std
+    yield "probe-allowlist-empty-path", lambda c: None, "  FAIL allowlist: security/allowlist.json is missing", ["--allowlist", ""]
     yield "allowlist-shape", put("security/allowlist.json", b"[]"), "  FAIL allowlist: security/allowlist.json is not an object with an entries array", std
     yield "allowlist-entry", put("security/allowlist.json", b'{"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "   short   "}]}'), \
         "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason of ten or more bytes", std
@@ -262,13 +264,21 @@ def cases():
     yield "provenance", tag_differs, "  unacknowledged fx_a@1.0.0 provenance-differs:src/lib.rt", std
     yield "provenance-available", lambda c: c["upstream"].clear(), "  unacknowledged fx_a@1.0.0 provenance-unavailable", std
 
-    # An unparseable catalogue would silently skip every claim check.
-    yield "catalog-parses", put("site/catalog.json", b'{"modules": {"fx_a": {"proof": "#![total]"}}, "weight": NaN}'), \
-        "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object", std
+    # An unparseable catalogue would silently skip every check that reads it,
+    # with a scan or without one.
+    no_catalog = "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object"
+    yield "catalog-parses", put("site/catalog.json", b'{"modules": {"fx_a": {"proof": "#![total]"}}, "weight": NaN}'), no_catalog, std
     yield "probe-catalog-bom", lambda c: c["registry"].__setitem__("site/catalog.json", b"\xef\xbb\xbf" + c["registry"]["site/catalog.json"]), \
-        "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object", std
-    yield "probe-catalog-missing", drop("site/catalog.json"), \
-        "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object", std
+        no_catalog, std
+    yield "probe-catalog-missing", drop("site/catalog.json"), no_catalog, std
+    for i, bad in enumerate([b"", b"{", b"[]", b"{}", b'{"modules": []}', b'{"modules": {}, "weight": NaN}']):
+        yield "probe-catalog-structure-%d" % i, put("site/catalog.json", bad), no_catalog, []
+    yield "probe-catalog-structure-empty-path", lambda c: None, no_catalog, ["--catalog", ""]
+    yield "probe-catalog-structure-missing", drop("site/catalog.json"), no_catalog, []
+    yield "probe-catalog-scan-needs-artifacts", drop("site/catalog.json"), \
+        [no_catalog, "  FAIL scan: --scan needs --artifacts: the scan reads every artifact"], ["--scan"]
+    yield "probe-structure-clean", lambda c: None, None, []
+    yield "probe-artifacts-clean", lambda c: None, None, std[:2]
 
     # mirror_patch is an object from published version to text. The old
     # one-string form is refused, and so is a key no version has.
@@ -307,6 +317,13 @@ def cases():
     pin_form = "  FAIL fx_a: mirror_pin in site/catalog.json must be text, or an object from at least one version to text, " \
         "and each text must name exactly one commit, as 40 lowercase hex digits"
     yield "mirror-pin-agrees", put("site/catalog.json", catalog_entry(mirror=True)), agree, std
+    def no_mirrored_versions(c):
+        mirrored()(c)
+        c["registry"]["modules/%s/metadata.json" % M] = metadata()
+        drop(ENTRY + "MODULE.bazel")(c)
+        drop(ENTRY + "source.json")(c)
+
+    yield "probe-mirror-pin-without-versions", no_mirrored_versions, agree, [], True
     yield "probe-mirror-pin-without-mirror", hosted(catalog_entry(mirror_pin=sha)), agree, std
     yield "probe-mirror-pin-mirror-false", mirrored(mirror=False), agree, std
     yield "probe-mirror-pin-mirror-text", mirrored(mirror="true"), agree, std
@@ -346,9 +363,9 @@ def cases():
     yield "probe-mirror-pin-url-case", hosted(catalog_entry(), release("PapaOnLegs/Rattle-Registry")), url, std
     yield "probe-mirror-pin-url-no-entry", hosted(b'{"modules": {}}'), url, std
     yield "probe-mirror-pin-url-look-alike", hosted(catalog_entry(repo=OWN + "-tools"), release(OWN + "-tools")), None, std
-    # Without --scan nothing else reads the catalogue, and an unreadable one
-    # says nothing about which versions are mirrors.
-    yield "probe-mirror-pin-url-no-catalog", hosted(b"{"), None, std[:2]
+    # An unreadable catalogue is one failure: it says nothing about which
+    # versions are mirrors, so none of them disagrees with it.
+    yield "probe-mirror-pin-url-no-catalog", hosted(b"{"), no_catalog, std[:2], True
 
     # Two versions: 1.0.0 is a mirror, and 1.1.0 is the author's own release
     # unless `url` or `pin` says otherwise.
@@ -487,7 +504,7 @@ def main(out):
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     index = []
-    for name, mutate, expect, args in cases():
+    for name, mutate, expect, args, *only in cases():
         c = base()
         mutate(c)
         d = os.path.join(out, name)
@@ -497,7 +514,7 @@ def main(out):
         for link, target in c["links"]:
             os.symlink(target, os.path.join(d, "registry", link))
         expect = [] if expect is None else [expect] if isinstance(expect, str) else expect
-        index.append({"name": name, "expect": expect, "args": args, "pass": not expect})
+        index.append({"name": name, "expect": expect, "args": args, "pass": not expect, "only": bool(only)})
     with open(os.path.join(out, "cases.json"), "w") as f:
         json.dump(index, f, indent=2)
     print("wrote %d cases to %s" % (len(index), out))
