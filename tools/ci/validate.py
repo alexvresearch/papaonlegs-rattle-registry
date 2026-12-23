@@ -64,6 +64,14 @@ def parse_source(data):
     return integrity, url, prefix if prefix is not None else b""
 
 
+def source_is_plain(data):
+    """registry_check::source_is_plain: no member but the three the checks
+    read, each as text."""
+    tree = compat.json_or_none(data)
+    return isinstance(tree, dict) and all(
+        k in ("url", "integrity", "strip_prefix") and isinstance(v, str) for k, v in tree.items())
+
+
 def parse_versions(data):
     tree = compat.json_or_none(data)
     if not isinstance(tree, dict):
@@ -395,6 +403,14 @@ def subdirs(path):
     return sorted(names, key=lambda n: n.encode())
 
 
+def only_entry_files(path):
+    """Does the folder of a version hold its two files and nothing else?"""
+    try:
+        return set(os.listdir(path)) <= {"MODULE.bazel", "source.json"}
+    except OSError:
+        return False
+
+
 def basename(url):
     return url.rsplit(b"/", 1)[-1]
 
@@ -415,9 +431,13 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
     module_bytes = read(vdir + "/MODULE.bazel")
     if module_bytes is None:
         return report.fail(label, "no MODULE.bazel")
+    if not only_entry_files(vdir):
+        return report.fail(label, "a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else")
     source = parse_source(source_bytes)
     if source is None:
         return report.fail(label, "source.json is not valid JSON, or lacks url or integrity")
+    if not source_is_plain(source_bytes):
+        return report.fail(label, "source.json must hold only url, integrity and strip_prefix, each as text: Bazel would obey any other member, and no check reads one")
     if not integrity_well_formed(source[0]):
         return report.fail(label, "integrity is not a well-formed sha256-<base64> string")
     repository = release_repository(source[1])

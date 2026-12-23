@@ -77,10 +77,22 @@
       "rattle_message": "no MODULE.bazel"
     },
     {
+      "id": "entry-files",
+      "checks": "a version's folder holds MODULE.bazel and source.json and nothing else",
+      "fixture": "tools/check/testdata:entry-files",
+      "rattle_message": "a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else"
+    },
+    {
       "id": "source-fields",
       "checks": "source.json is JSON with string url and integrity",
       "fixture": "tools/check/testdata:source-fields",
       "rattle_message": "source.json is not valid JSON, or lacks url or integrity"
+    },
+    {
+      "id": "source-members",
+      "checks": "source.json holds only url, integrity and strip_prefix, each as text, since Bazel would obey a patch, an overlay or a second url that no check reads",
+      "fixture": "tools/check/testdata:source-members",
+      "rattle_message": "source.json must hold only url, integrity and strip_prefix, each as text: Bazel would obey any other member, and no check reads one"
     },
     {
       "id": "integrity-format",

@@ -170,6 +170,47 @@ def cases():
     yield "integrity-format", lambda c: c["registry"].__setitem__(ENTRY + "source.json", source(c["artifacts"][ART], integrity=integrity(c["artifacts"][ART]).replace("sha256-", "sha256:"))), \
         "  FAIL fx_a@1.0.0: integrity is not a well-formed sha256-<base64> string", std
 
+    # The checks read two files of a version and three members of source.json.
+    # Anything else, Bazel could obey while every check passes.
+    def with_source(**over):
+        return lambda c: c["registry"].__setitem__(ENTRY + "source.json", source(c["artifacts"][ART], **over))
+
+    folder = "  FAIL fx_a@1.0.0: a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else"
+    yield "entry-files", put(ENTRY + "presubmit.yml", b"tasks: {}\n"), folder, std
+    for i, extra in enumerate(["patches/fix.patch", "overlay/BUILD.bazel", "source.json~", "Source.json", ".hidden", "MODULE.bazel.lock"]):
+        yield "probe-entry-files-%d" % i, put(ENTRY + extra, b"x\n"), folder, std
+    yield "probe-entry-files-link", lambda c: c["links"].append((ENTRY + "patches", "../../..")), folder, std
+    # A name that is not UTF-8.
+    yield "probe-entry-files-bytes", put(ENTRY + "MODULE.bazel\udcff", b"x\n"), folder, std
+
+    members = "  FAIL fx_a@1.0.0: source.json must hold only url, integrity and strip_prefix, each as text: " \
+        "Bazel would obey any other member, and no check reads one"
+    evil = "https://evil.example/fx_a.tar.gz"
+    yield "source-members", with_source(patches={"evil.patch": "sha256-" + "A" * 43 + "="}, patch_strip=1), members, std
+    for i, over in enumerate([
+            {"patch_strip": 0},
+            {"overlay": {"src/lib.rt": "sha256-" + "A" * 43 + "="}},
+            {"mirror_urls": [evil]},
+            {"archive_type": "zip"},
+            {"type": "archive"},
+            {"type": "git_repository", "remote": evil, "commit": "0" * 40},
+            {"type": "local_path", "path": "/tmp/fx_a"},
+            {"stripPrefix": PREFIX},
+            {"URL": evil},
+            {"": ""},
+            {"note": "x"}]):
+        yield "probe-source-members-%d" % i, with_source(**over), members, std
+    # A prefix that is not text reads as none here; Bazel would turn 7 into
+    # the folder "7".
+    yield "probe-source-members-prefix-number", with_source(prefix=7), members, std
+    yield "probe-source-members-prefix-null", lambda c: c["registry"].__setitem__(
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b'"%s"\n' % PREFIX.encode(), b"null\n")), members, std
+    # A repeated member counts as its last value, for Bazel too.
+    yield "probe-source-members-repeated", lambda c: c["registry"].__setitem__(
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"strip_prefix": 7,', 1)), None, std
+    yield "probe-source-members-repeated-last", lambda c: c["registry"].__setitem__(
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"\n}", b',"strip_prefix": 7\n}', 1)), members, std
+
     # A url has one form, the link to an asset of a GitHub release, so that
     # which repository it is in can't be read in two ways.
     def with_url(url):

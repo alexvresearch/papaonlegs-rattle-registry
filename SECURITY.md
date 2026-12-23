@@ -25,6 +25,13 @@ The scan covers what that guarantee does not reach:
 | 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones | The compiler sees different code from the reviewer |
 | 7 | **Provenance**: the tarball of an author's own release must be exactly `git archive` of its `v<version>` tag in the repository that `homepage` in its `metadata.json` links, which must be the one the site shows as upstream (`repo` in `site/catalog.json`); a mirrored version's must be exactly the subtree of the commit `mirror_pin` names (`site/catalog.json`, also recorded in the `mirror-*` release notes; one text for every version, or an object keyed by version when versions come from different commits or the author also publishes releases), and that commit must be on one of upstream's branches or tags — GitHub serves fork and pull-request commits through the parent repository, so being fetchable proves nothing. A mirrored version that changes anything from its pin must say what in its `mirror_patch` entry (`site/catalog.json`, an object keyed by published version), which its page shows, and ship the diff as `MIRROR.patch`; a version with no entry is checked to carry no `MIRROR.patch` and to match its pin exactly (`claim-mirror-*`) | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
 
+All of that is about the archive that `url` names, so what a consumer builds has
+to be that archive as it is. `tools/validate` refuses an entry through which
+Bazel would change it: a `source.json` that holds anything but `url`,
+`integrity` and `strip_prefix` (such as `patches`, `overlay`, `mirror_urls` or
+`archive_type`), or a version's folder with any file but `MODULE.bazel` and
+`source.json`.
+
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 `build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan
 unless it is allowlisted. The scan prints each one as `allowed` or

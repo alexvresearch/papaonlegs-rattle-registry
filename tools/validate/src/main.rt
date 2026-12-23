@@ -154,6 +154,32 @@ fn subdirs(path: &str) -> Vec<String> {
     names
 }
 
+/// Does the folder of a version hold its two files and nothing else? A name
+/// that is not text, or a folder that can't be listed, is something else.
+#[unconfined]
+fn only_entry_files(path: &str) -> bool {
+    let mut only = true;
+    match fs::read_dir(path) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(e) => match e.file_name().into_string() {
+                        Ok(name) => {
+                            if name.as_str() != "MODULE.bazel" && name.as_str() != "source.json" {
+                                only = false;
+                            }
+                        }
+                        Err(_) => only = false,
+                    },
+                    Err(_) => only = false,
+                }
+            }
+        }
+        Err(_) => only = false,
+    }
+    only
+}
+
 #[unconfined]
 fn check_version(
     report: &mut Report,
@@ -188,6 +214,14 @@ fn check_version(
         }
     };
 
+    if !only_entry_files(vdir.as_str()) {
+        report.fail(
+            label.as_str(),
+            "a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else",
+        );
+        return;
+    }
+
     let source = match parse_source(source_bytes.as_slice()) {
         Some(s) => s,
         None => {
@@ -195,6 +229,13 @@ fn check_version(
             return;
         }
     };
+    if !registry_check::source_is_plain(source_bytes.as_slice()) {
+        report.fail(
+            label.as_str(),
+            "source.json must hold only url, integrity and strip_prefix, each as text: Bazel would obey any other member, and no check reads one",
+        );
+        return;
+    }
 
     if !integrity_well_formed(source.integrity.as_slice()) {
         report.fail(

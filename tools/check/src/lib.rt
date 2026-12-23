@@ -95,6 +95,42 @@ pub fn parse_source(bytes: &[u8]) -> Option<Source> {
     })
 }
 
+/// Does a `source.json` hold only `url`, `integrity` and `strip_prefix`, each
+/// as text?
+///
+/// Those are the members the checks read, and Bazel obeys more: `patches` and
+/// `overlay` change the source once it is unpacked, `mirror_urls` adds places
+/// to get it from, `archive_type` says how to unpack it, and `type` can replace
+/// the archive with a git commit. Any of them could change what a consumer
+/// builds while every check passes.
+pub fn source_is_plain(bytes: &[u8]) -> bool {
+    let tree = match read(bytes) {
+        Some(t) => t,
+        None => return false,
+    };
+    let mut plain: bool = true;
+    match &tree {
+        Json::Object(members) => {
+            for m in members.iter() {
+                let key = m.0.as_str();
+                let known = constant_time_eq(key.as_bytes(), "url".as_bytes())
+                    || constant_time_eq(key.as_bytes(), "integrity".as_bytes())
+                    || constant_time_eq(key.as_bytes(), "strip_prefix".as_bytes());
+                // The value a reader gets is the last one with this key.
+                match tree.get(key) {
+                    Some(Json::String(_)) => {}
+                    _ => plain = false,
+                }
+                if !known {
+                    plain = false;
+                }
+            }
+        }
+        _ => plain = false,
+    }
+    plain
+}
+
 /// The versions a `metadata.json` lists.
 pub fn parse_versions(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     let tree = read(bytes)?;

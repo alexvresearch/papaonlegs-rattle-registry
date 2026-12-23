@@ -7,7 +7,11 @@ faith. For each entry, `tools/validate` checks that:
 * the registry has `bazel_registry.json`, a well-formed scan allowlist and a
   catalogue that parses, and each module's `metadata.json` parses and lists its
   versions;
-* `source.json` parses and carries `url` and `integrity`;
+* a version's folder holds `MODULE.bazel` and `source.json` and nothing else;
+* `source.json` parses, carries `url` and `integrity`, and holds nothing else but
+  `strip_prefix`: Bazel would also obey `patches`, `overlay`, `mirror_urls`,
+  `archive_type` or `type`, any of which can change what a consumer builds, and no
+  check reads them;
 * the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
   *worse* failure than a wrong one, because Bazel reports it as a download error
   and sends whoever hits it looking at their network;
