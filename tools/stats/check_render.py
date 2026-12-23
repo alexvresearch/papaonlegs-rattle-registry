@@ -89,10 +89,18 @@ def main() -> int:
         else:
             check('id="stat-country"' not in page, f"{name}: no top country shown when there is none")
         counted = re.findall(VERSION_ROW, page)
-        listed = json.loads((a.root / "modules" / name / "metadata.json").read_text())["versions"]
+        metadata = json.loads((a.root / "modules" / name / "metadata.json").read_text())
+        listed = metadata.get("versions") if isinstance(metadata, dict) else None
+        entry = catalog.get(name, {})
+        if not isinstance(listed, list) or not all(isinstance(v, str) for v in listed):
+            check(False, f"{name}: metadata.json needs a versions array of strings")
+            continue
+        if not isinstance(entry, dict):
+            check(False, f"{name}: the catalogue entry must be an object")
+            continue
         shown = [v for v, _, _ in counted]
         check(sorted(shown) == sorted(listed), f"{name}: the page's version table has {shown}, the registry lists {listed}")
-        marked, mirrors = sorted(v for v, mark, _ in counted if mark), marked_versions(catalog.get(name, {}), listed)
+        marked, mirrors = sorted(v for v, mark, _ in counted if mark), marked_versions(entry, listed)
         check(marked == mirrors, f"{name}: the page marks {marked} as mirrored, the catalogue says {mirrors}")
         for version, _, n in counted:
             check(int(n) == w["versions"].get(version, 0), f"{name} {version}: {n} on the page, {w['versions'].get(version, 0)} in SQL")

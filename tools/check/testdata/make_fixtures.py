@@ -158,9 +158,11 @@ def cases():
     yield "modules-present", no_modules, "  FAIL registry: modules/ has no module directories", std
     yield "metadata-present", drop("modules/%s/metadata.json" % M), "  FAIL fx_a: missing metadata.json", std
     yield "metadata-versions", put("modules/%s/metadata.json" % M, b'{"versions": "1.0.0"}'), \
-        "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
+        "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
+    yield "probe-mixed-version-types", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0", null]}'), \
+        "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
     yield "metadata-json", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "weight": NaN}'), \
-        "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
+        "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
     yield "listed-has-directory", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0", "2.0.0"]}'), \
         "  FAIL fx_a@2.0.0: listed in metadata.json but has no directory", std
     yield "source-present", drop(ENTRY + "source.json"), "  FAIL fx_a@1.0.0: no source.json", std
@@ -325,6 +327,8 @@ def cases():
     yield "mirror-pin-version", mirrored(mirror_pin={"1.0.0": sha, "9.9.9": other, "1.0": other}), \
         ["  FAIL fx_a@9.9.9: mirror_pin in site/catalog.json names a version metadata.json does not list",
          "  FAIL fx_a@1.0: mirror_pin in site/catalog.json names a version metadata.json does not list"], std
+    yield "probe-mirror-pin-newline", mirrored(mirror_pin={"1.0.0": sha, "x\ny\u2028z": other}), \
+        "  FAIL fx_a@x%0Ay%E2%80%A8z: mirror_pin in site/catalog.json names a version metadata.json does not list", std
     # Printed in the order the keys first appear, a repeated one once.
     yield "probe-mirror-pin-version-repeated", hosted(('{"modules": {"fx_a": {"mirror": true, "mirror_pin": {"1.0.0": "%s", '
                                                        '"9.9.9": "%s", "8.0": "%s", "9.9.9": "%s"}}}}' % (sha, sha, sha, other)).encode()), \
@@ -448,7 +452,7 @@ def cases():
     yield "probe-bom", lambda c: c["registry"].__setitem__(ENTRY + "source.json", b"\xef\xbb\xbf" + source(c["artifacts"][ART])), \
         "  FAIL fx_a@1.0.0: source.json is not valid JSON, or lacks url or integrity", std
     yield "probe-lone-surrogate", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "note": "\\ud800"}'), \
-        "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
+        "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
     # Names from the registry's files stay on their line of the report.
     yield "probe-line-ends", put("modules/%s/metadata.json" % M, json.dumps(
         {"versions": ["1.0.0", "9\n  ok   fx_a@9: fine", "8\u2028x"]}).encode()), \

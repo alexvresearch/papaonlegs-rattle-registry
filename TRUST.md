@@ -15,10 +15,13 @@ faith. For each entry, `tools/validate` checks that:
   `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`, in plain
   letters, digits and `-` `.` `_` `+`, so which repository hosts the archive can't
   be read in two ways;
-* the archive is hosted in this registry's own repository exactly when the
-  catalogue says the version is a mirror (`mirror_pin` covers it); any other
-  version is a release asset of the repository the catalogue names (`repo`),
-  which the site shows as upstream;
+* the release URL names this registry's own repository exactly when
+  `mirror_pin` covers that version in `site/catalog.json`.
+  For every other version, the validator compares the URL's owner and repository
+  with the catalogue's `repo`, ignoring ASCII case, if `repo` is a nonempty
+  string. A module with both mirrors and author releases must supply `repo`.
+  A module with only author releases can omit it, in which case the validator
+  has no catalogue repository to compare with.
 * `MODULE.bazel` declares exactly that name and version, read from the
   `module(...)` call alone and not from a `bazel_dep` further down the file;
 * the version appears in the module's `metadata.json`, and every version listed
@@ -34,14 +37,21 @@ the file is *present* at `strip_prefix` cannot see that; this catches a single
 added space.
 
 ```bash
-bazel run //tools/validate:validate -- .                          # structure only
-bazel run //tools/validate:validate -- . --artifacts /tmp/cache   # everything
+bazel run //tools/validate:validate -- "$PWD"                          # structure only
+bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache   # also check every archive
 ```
 
 Without `--artifacts` it reports each entry as "integrity unchecked". With
 `--artifacts`, an artifact that is *missing* from the cache is a **failure**, not
 a skipped check — asking for integrity checking and then silently not doing it is
 how a validator comes to vouch for something it never looked at.
+
+The site links to `repo` when given and falls back to `homepage` in
+`metadata.json`. The [provenance check](SECURITY.md) takes its repository
+and optional subdirectory from `homepage`. It compares files against the
+pinned commit for a mirror and the `v<version>` tag for an author release.
+Check that `repo` and `homepage` name the same repository when reviewing an
+entry. The validator does not compare these two fields.
 
 **Where it runs.** `tools/validate` is written in Rattle. Rattle publishes no
 prebuilt toolchain and bootstrapping one takes hours, so a hosted CI runner
@@ -92,12 +102,12 @@ Each has a fixture in `tools/check/testdata`.
 What it means: the upstream author agreed to this listing, where it links. What
 it does not mean: it does not make the author a maintainer of the entry, which
 only `maintainers` in `metadata.json` does, and that stays empty unless the
-author asks to maintain it. On a mirror (`"mirror": true`, shown as
-**mirrored**) the author has also not reviewed the repack, and the mirrored
-version is not a release of theirs: its archive is still hosted by this
-registry, under the same checks as every other mirror. An explicit yes counts; a
-reaction, a thank-you, or merging a packaging pull request does not. When the
-author starts publishing release assets, new versions point at those, the
-versions already mirrored stay as they are (`mirror_pin` then names them, one by
-one), and the field stays: the new versions are not mirrors, but the listing is
-still an approved one.
+author asks to maintain it. A reaction, a thank-you or a merged packaging pull
+request does not establish approval. Even explicit approval of a listing says
+nothing about whether the author reviewed a repack. When the author starts
+publishing release assets, new versions point at those. Previously mirrored
+versions keep their archives and pins, and the listing keeps its approval.
+
+`"mirror": true` means at least one version is a mirror. The **mirrored**
+badge in the page header follows the last version listed in `metadata.json`.
+When the page has both kinds of version, the version table marks each mirror.

@@ -70,9 +70,9 @@ def parse_versions(data):
     if not isinstance(tree, dict):
         return None
     items = tree.get("versions")
-    if not isinstance(items, list):
+    if not isinstance(items, list) or not all(isinstance(x, str) for x in items):
         return None
-    return [x.encode() for x in items if isinstance(x, str)]
+    return [x.encode() for x in items]
 
 
 COMMIT = re.compile(rb"(?<![0-9A-Za-z_])[0-9a-f]{40}(?![0-9A-Za-z_])")
@@ -562,7 +562,7 @@ def main(argv):
         else:
             versions = parse_versions(data)
             if versions is None:
-                report.fail(module, "metadata.json is not valid JSON, or has no versions array")
+                report.fail(module, "metadata.json must be valid JSON with a versions array of strings")
                 versions = []
             else:
                 report.say("  ok   %s: metadata lists %d version(s)\n" % (shown(module), len(versions)))
@@ -578,12 +578,12 @@ def main(argv):
         if wrong_form:
             report.fail(module, "mirror_pin in site/catalog.json must be text, or an object from at least one version to text, and each text must name exactly one commit, as 40 lowercase hex digits")
         for k in unknown:
-            report.say(b"  FAIL " + module.encode() + b"@" + k +
-                       b": mirror_pin in site/catalog.json names a version metadata.json does not list\n")
+            report.say("  FAIL " + shown(module) + "@" + shown(k) +
+                       ": mirror_pin in site/catalog.json names a version metadata.json does not list\n")
             report.problems += 1
         for k in unmirrored:
-            report.say(b"  FAIL " + module.encode() + b"@" + k +
-                       b": mirror_patch in site/catalog.json names a version that is not a mirror\n")
+            report.say("  FAIL " + shown(module) + "@" + shown(k) +
+                       ": mirror_patch in site/catalog.json names a version that is not a mirror\n")
             report.problems += 1
         wrong_form, unknown = mirror_patch_shape(catalog, module, versions)
         if wrong_form:

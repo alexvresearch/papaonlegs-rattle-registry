@@ -500,7 +500,7 @@ fn main() -> io::Result<ExitCode> {
                     v
                 }
                 None => {
-                    report.fail(module.as_str(), "metadata.json is not valid JSON, or has no versions array");
+                    report.fail(module.as_str(), "metadata.json must be valid JSON with a versions array of strings");
                     Vec::new()
                 }
             },
@@ -553,17 +553,17 @@ fn main() -> io::Result<ExitCode> {
         }
         for k in pins.unknown.iter() {
             report.say("  FAIL ");
-            report.say(module.as_str());
+            report.text(module.as_bytes());
             report.say("@");
-            report.bytes(k.as_slice());
+            report.text(k.as_slice());
             report.say(": mirror_pin in site/catalog.json names a version metadata.json does not list\n");
             report.problems = report.problems.saturating_add(1);
         }
         for k in pins.unmirrored.iter() {
             report.say("  FAIL ");
-            report.say(module.as_str());
+            report.text(module.as_bytes());
             report.say("@");
-            report.bytes(k.as_slice());
+            report.text(k.as_slice());
             report.say(": mirror_patch in site/catalog.json names a version that is not a mirror\n");
             report.problems = report.problems.saturating_add(1);
         }

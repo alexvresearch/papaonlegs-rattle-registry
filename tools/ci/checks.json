@@ -54,9 +54,9 @@
     },
     {
       "id": "metadata-versions",
-      "checks": "metadata.json is JSON (as coilson reads it) with a versions array",
+      "checks": "metadata.json is JSON (as coilson reads it) with a versions array of strings",
       "fixture": "tools/check/testdata:metadata-versions",
-      "rattle_message": "metadata.json is not valid JSON, or has no versions array"
+      "rattle_message": "metadata.json must be valid JSON with a versions array of strings"
     },
     {
       "id": "listed-has-directory",
@@ -210,7 +210,7 @@
     },
     {
       "id": "upstream-url",
-      "checks": "a version that is not a mirror is a release asset of the catalogue's repo, which the page shows as upstream; an entry with an object mirror_pin has to name its repo",
+      "checks": "an author release URL must match the catalogue's repo, ignoring ASCII case, when repo is a nonempty string. A module with both mirrors and author releases must supply repo",
       "fixture": "tools/check/testdata:upstream-url",
       "rattle_message": "this version is not a mirror, so its url in source.json must be a release asset of the module's own repository (repo in site/catalog.json)"
     },

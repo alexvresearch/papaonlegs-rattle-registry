@@ -70,6 +70,14 @@ class CheckRender(Base):
         self.assertEqual(code, 1, out)
         self.assertIn(line, out)
 
+    def test_mixed_version_types(self):
+        (self.root / "modules/fx_a/metadata.json").write_text(json.dumps({"versions": ["0.1.0", None]}))
+        self.disagrees("FAIL fx_a: metadata.json needs a versions array of strings")
+
+    def test_malformed_entry(self):
+        self.catalog({"fx_a": None})
+        self.disagrees("FAIL fx_a: the catalogue entry must be an object")
+
     def test_right_pages_agree(self):
         self.agrees()
 
