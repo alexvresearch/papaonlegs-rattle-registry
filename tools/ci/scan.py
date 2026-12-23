@@ -248,6 +248,9 @@ def plain_bytes(text):
     """UTF-8 without control characters or a backslash, and not empty. A name
     in a PAX record is UTF-8 to some readers and plain bytes to others, a NUL
     ends it for some, and a backslash is a `/` on Windows."""
+    # Stripping an enclosing directory can expose a drive prefix.
+    if any(seg[:1].isalpha() and seg[1:2] == b":" for seg in text.split(b"/")):
+        return False
     return bool(text) and is_text(text) and not any(
         ord(c) < 32 or ord(c) == 92 or 127 <= ord(c) <= 159 for c in text.decode("utf-8"))
 
@@ -321,8 +324,6 @@ def plain_target(target):
     """A symbolic link's target: any number of `..`, then names. A `..` after a
     name goes up from wherever that name leads, which its text doesn't say if
     the name is a link itself."""
-    if target[:1].isalpha() and target[1:2] == b":":
-        return False
     kinds = [seg_kind(seg) for seg in target.split(b"/")]
     return plain_bytes(target) and 0 not in kinds and kinds == sorted(kinds)
 
@@ -457,7 +458,7 @@ def walk(tar):
             # others read it as headers and find members there.
             elif kind != FILE and size:
                 problems.append("tar-odd-header:size")
-            if link and kind not in (HARD, SOFT):
+            if (link or any(h[157:257])) and kind not in (HARD, SOFT):
                 problems.append("tar-odd-header:names")
             if not plain_name(name, kind == FOLDER):
                 problems.append("tar-odd-header:name")

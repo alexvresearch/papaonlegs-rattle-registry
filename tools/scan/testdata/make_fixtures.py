@@ -479,8 +479,12 @@ def main(out):
         ("left-over", plain() + records(("path", build)) + END),
         ("left-at-the-cut", plain() + records(("path", build))),
         ("link-of-a-file", plain() + records(("linkpath", "src/lib.rt")) + note + END),
+        ("empty-long-link", plain(gnu=True) + member("././@LongLink", "\0", "K", gnu=True)
+         + member(p + "/notes.txt", "Hello.", link="src/lib.rt", gnu=True) + END),
         ("target-of-a-file", plain() + member(p + "/notes.txt", "Hello.\n", link="src/lib.rt") + END))
     odd("name",
+        ("drive", plain() + member(p + "/C:/file", "Hello.") + END),
+        ("drive-relative", plain() + member(p + "/d:notes", "Hello.") + END),
         ("dot-at-the-end", plain() + member(p + "/sub/BUILD.bazel/.", GENRULE) + END),
         ("dot", plain() + member(p + "/src/./lib.rt", "use std::net::TcpStream;\n") + END),
         ("two-slashes", plain() + member(p + "/src//lib.rt", "use std::net::TcpStream;\n") + END),
@@ -502,6 +506,7 @@ def main(out):
         ("no-target", plain() + member(p + "/z", kind="2") + END),
         ("drive", plain() + member(p + "/z", kind="2", link="C:/outside") + END),
         ("drive-relative", plain() + member(p + "/z", kind="2", link="d:notes") + END),
+        ("nested-drive", plain() + member(p + "/sub/z", kind="2", link="../D:/notes") + END),
         ("absolute", plain() + member(p + "/z", kind="2", link="/etc/passwd") + END),
         ("backslash", plain() + member(p + "/z", kind="2", link="src\\lib.rt") + END),
         ("later-file", plain() + member(p + "/z", kind="1", link=p + "/notes.txt") + note + END),
