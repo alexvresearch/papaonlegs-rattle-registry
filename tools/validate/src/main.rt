@@ -520,6 +520,21 @@ fn main() -> io::Result<ExitCode> {
             report.problems = report.problems.saturating_add(1);
         }
 
+        // author_approval links where the upstream author agreed to the listing.
+        let approval = registry_check::author_approval_shape(catalog_bytes.as_slice(), module.as_str());
+        if approval.bad_link {
+            report.fail(
+                module.as_str(),
+                "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>",
+            );
+        }
+        if approval.wrong_owner {
+            report.fail(
+                module.as_str(),
+                "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)",
+            );
+        }
+
         let mut v: usize = 0;
         while v < on_disk.len() {
             check_version(

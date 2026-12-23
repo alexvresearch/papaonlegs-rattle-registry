@@ -1536,6 +1536,2244 @@
       "reason": "Only bench/src/main.rt, the //bench:chacha20_bench binary: #[unconfined] fns (lines 18, 38, 64, 82, 168, 223) that time the tiers with std::time::Instant and println! the results. No std IO imports elsewhere; not part of the library targets. Disclosed in catalog caveats."
     },
     {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (absolute path /home/ryo/work/rattle/rattle, the author's own checkout). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "env::args in crates/jomodb-cli/src/main.rt (the REPL's optional --no-prompt flag and the database path) and env::args / env::temp_dir in crates/jomodb/src/test_helper.rt (the proved = False test driver). The library target @jomodb//crates/jomodb imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "The library is an on-disk database: crates/jomodb/src/disk.rt opens <dbfile>, <dbfile>.wal and <dbfile>.rebuild (std::fs File/OpenOptions), reads and writes them positionally through std::fs::logged, fsyncs them and the parent directory, renames .rebuild over the database file and removes .rebuild, every call under the proved Tier 1 call-shape claim. crates/jomodb-cli/src/main.rt checks whether the path exists (File::metadata_of); crates/jomodb/src/test_helper.rt (proved = False) creates, corrupts and removes test files under the temp dir. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "std::io in crates/jomodb/src/disk.rt (io::Result of the file calls above) and error.rt (wrapping io::Error into the Io error kind); crates/jomodb-cli/src/main.rt reads stdin and writes stdout/stderr, under the claimed fd 0/1/2 shapes; crates/jomodb/src/test_helper.rt prints results. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "The only unsafe in the archive is crates/jomodb/src/brand.rt line 140, unsafe impl Algebra for DbAlgebra { ghost compose = { specs.composition }; }: a ghost (proof-only) resource algebra, whose IsAlgebra obligation is proved in crates/jomodb/proofs/Algebra.antt (is_algebra : IsAlgebra composition). No unsafe block, no extern, no FFI. Disclosed in catalog caveats."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:crates/jomodb/BUILD.bazel",
+      "reason": "proved = False on rattle_binary jomodb_test_helper only, the in-crate test driver (src/test_helper.rt; its BUILD comment: 'Deliberately unproved (design/05)'). The library target @jomodb//crates/jomodb, in the same BUILD file, is built with proofs on."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "file-large:crates/jomodb/proofs/Algebra.antt",
+      "reason": "2,340,980-byte AnTT proof file (24,996 lines): the counted assertion algebra's IsAlgebra proof and its transition lemmas. Read: plain proof text, no base64 runs or control bytes; it is checked by the build with proofs on."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Algebra.antt",
+      "reason": "397 lines over 1000 bytes (longest 10,206): line 15 is a 4.9 kB import list of spec names, the rest are single proof terms (nested λ / grind only / elim cases over tx, k, prev, pinned, write_set, tx_view). Read: identifiers and proof syntax only, no base64 runs or control bytes."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Brand.antt",
+      "reason": "31 lines over 1000 bytes (longest 1,996), each one proof term applying valid_registry_master_view_pin_auth or a grind only step to long argument lists. Read: identifiers and proof syntax only, no hidden content."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Codec.antt",
+      "reason": "Line 76 (2,111 bytes) is one import line listing the crate's generated goal names (buffer_pool-impl-BufferPool-B-write_back_frame-returns-clause-occupancy-goal, ...). Read: identifiers only."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Tree.antt",
+      "reason": "Line 170 (1,184 bytes) is one case split whose branches are grind only (known, way, way2, no_dup_pin_mirror_keys_set). Read: proof syntax only."
+    },
+    {
+      "module": "jomodb",
+      "version": "0.1.0",
+      "finding": "minified:crates/jomodb/proofs/Tx.antt",
+      "reason": "Lines 502 (3,225 bytes) and 1314 (1,501 bytes) are single proof terms (a let rcases case split on ctx.remarked, and a write-set prefix decomposition). Read: proof syntax only, no hidden content."
+    },
+    {
+      "module": "rattle_amm",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 9dcbcf8 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_amm",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_amm",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_amm",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_amm//:rattle_amm is Rust dialect (src/pool.rt) apart from src/invariant.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:amm program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_amm",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:amm program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_amm//:rattle_amm, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 26c56ee and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_base32//:rattle_base32 is Rust dialect (src/codec.rt) apart from src/trunc.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:base32 program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_base32",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:base32 program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_base32//:rattle_base32, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_candles",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 2841c3b and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_candles",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_candles",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_candles",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_candles//:rattle_candles is Rust dialect (src/candles.rt) apart from src/window.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:candles program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_candles",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:candles program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_candles//:rattle_candles, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_cycles",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 96ce328 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_cycles",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_cycles",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_cycles",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_cycles//:rattle_cycles is Rust dialect (src/lifecycle.rt) apart from src/split.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:cycles program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_cycles",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:cycles program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_cycles//:rattle_cycles, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "vow/src/text.rt is #![dialect(Rust)]: the stdin/stdout text host (serve, answer, unread) that turns lines into commands and effects into lines. template/src/host.rt, the starting point tools/new.sh copies, is the same kind of Rust-dialect host for one example process. The core in vow/src/lib.rt (Process, run, recover) is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "std::io only, in vow/src/text.rt: serve reads histories line by line from standard input, writes effects to standard output and a 'line N can't be read' message to standard error. No fs, net, process or env. The pure core (vow/src/lib.rt) does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.2.0",
+      "finding": "cap-dialect",
+      "reason": "Every .rt file is byte-identical to 0.1.1 (checked file by file; 0.2.0 changes only MODULE.bazel's version and the Python, docs and workflows). vow/src/text.rt is #![dialect(Rust)]: the stdin/stdout text host (serve, answer, unread) that turns lines into commands and effects into lines. The host.rt of template/ and of the nine examples/*/ programs are the same kind of Rust-dialect host for one process each. The core in vow/src/lib.rt (Process, run, recover) is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "Unchanged from 0.1.1 (vow/src/text.rt is byte-identical). std::io only, in vow/src/text.rt: serve reads histories line by line from standard input, writes effects to standard output and a 'line N can't be read' message to standard error. No fs, net, process or env in any .rt file. The pure core (vow/src/lib.rt) does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_bloom",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream bdfe3de and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_bloom",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_finance",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 116fdde and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_finance",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_finance",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_finance",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_finance//:rattle_finance is Rust dialect (src/indicators.rt, src/savings.rt and src/spot.rt) apart from src/pricing.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:finance program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_finance",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:finance program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_finance//:rattle_finance, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_funding",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 707df1f and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_funding",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_funding",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_funding",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_funding//:rattle_funding is Rust dialect (src/rates.rt) apart from src/clamp.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:funding program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_funding",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:funding program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_funding//:rattle_funding, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_cidr",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 9d57743 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_cidr",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_grid",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream fcb6940 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_grid",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_grid",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_grid",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_grid//:rattle_grid is Rust dialect (src/levels.rt) apart from src/grid.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:grid program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_grid",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:grid program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_grid//:rattle_grid, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_cobs",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream a98582b and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_cobs",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_cron",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream bcb6127 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_cron",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_orderbook",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream f0eaf74 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_orderbook",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_orderbook",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_orderbook",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_orderbook//:rattle_orderbook is Rust dialect (src/engine.rt) apart from src/pricing.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:orderbook program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_orderbook",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:orderbook program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_orderbook//:rattle_orderbook, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_intervals",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream cf3c692 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_intervals",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_perps",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream aa803bf and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_perps",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_perps",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_perps",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_perps//:rattle_perps is Rust dialect (src/engine.rt) apart from src/margin.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:perps program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_perps",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:perps program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_perps//:rattle_perps, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_msgpack",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 36bc761 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_msgpack",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_vpvr",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261218\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 69c6960 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_vpvr",
+      "version": "0.0.0-20261218",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_vpvr",
+      "version": "0.0.0-20261218",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../anthropics-rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_vpvr",
+      "version": "0.0.0-20261218",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt opens with #![dialect(Rust)], so the library @rattle_vpvr//:rattle_vpvr is Rust dialect (src/profile.rt) apart from src/bins.rt, which is #![dialect(Rattle)] with #[total] contracts; cli/src/main.rt (#![dialect(Rust)]) and cli/src/commands.rt are the //cli:vpvr program; compat/lib.rs is a shim for stock rustc that Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_vpvr",
+      "version": "0.0.0-20261218",
+      "finding": "cap-env",
+      "reason": "cli/src/commands.rt only: the //cli:vpvr program reads its arguments with std::env::args (and exits with std::process::exit on bad input). Not part of the library target @rattle_vpvr//:rattle_vpvr, which imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_rendezvous",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream f62579c and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_rendezvous",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_pcap",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 239fdda and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_pcap",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_pcap",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "cli/src/main.rt: pcapinfo reads its arguments with std::env::args (line 10). Not part of the library @rattle_pcap//pcap. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pcap",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "cli/src/main.rt: pcapinfo's #[unconfined] main and reader (lines 7, 60) read the capture from stdin with std::io::Read and print. Not part of the library, which does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_ringbuf",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 7933970 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_ringbuf",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream fffa9ef and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "build-cc-deps:ffi/BUILD.bazel",
+      "reason": "cc_deps = [] on rattle_library ironwire_core (the comment says no library but libc), plus a cc_binary image from rules_cc that links the exports into libironwire_core.so; only built on request, never by a consumer of the library crates. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:server/BUILD.bazel",
+      "reason": "proved = False on rattle_binary //server:server, the experimental HTTP server (its BUILD comment: the socket loop and handlers are not covered by any proof; what they call on the bytes is). Not a library crate; disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:ffi/BUILD.bazel",
+      "reason": "proved = False on rattle_library //ffi:ironwire_core, the C-interface glue around the proven crates (BUILD comment: UNPROVEN, no verdict covers the joined library). No library crate depends on it; disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:ffi/native/BUILD.bazel",
+      "reason": "proved = False on rattle_binary //ffi/native:native, a driver that prints what the crates answer for framework/'s tests to compare with the shared library. Not a library crate."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:bench/rattle/BUILD.bazel",
+      "reason": "proved = False on rattle_binary //bench/rattle:bench, the benchmark driver (BUILD comment: driver code, outside any proof). Not a library crate."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:ffi/src/lib.rt",
+      "reason": "ffi/src/lib.rt: 16 #[unsafe(no_mangle)] pub extern \"C\" fn ironwire_* exports, each calling a proven crate function and copying the answer into a #[repr(C)] struct or the caller's buffer (file header: UNPROVEN glue, keeps no pointer). Part of //ffi:ironwire_core only. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:framework/ironwire-core/src/raw.rs",
+      "reason": "framework/ironwire-core/src/raw.rs: the unsafe extern \"C\" block declaring the same ironwire_* functions for the Cargo crate ironwire-core, which links libironwire_core.so. Cargo only; Bazel never builds framework/. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-unsafe",
+      "reason": "ffi/src/lib.rt (#[unsafe(no_mangle)] exports) and framework/ironwire-core/src/{lib,lifecycle,raw,routes,write}.rs (unsafe calls through raw.rs into the shared library, passing slices' pointer and length). None is in a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-dialect",
+      "reason": "Rust-dialect files only outside the library crates: framework/ (Cargo crates ironwire-core, ironwire-data, ironwire-test, ironwire-web and examples, incl. build.rs) and bench/rust (an httparse comparison, conformance, fuzz and load tool). Bazel builds none of them. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-net",
+      "reason": "server/src/main.rt and events.rt (TcpListener/TcpStream: the experimental server), framework/ironwire-web/src/{server,connection,config,extract}.rs (tokio TcpListener, socket addresses) and bench/rust/src/bin/{conform,fuzz,load}.rs (clients that send requests to a server under test). None is in a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-os",
+      "reason": "server/src/events.rt only: std::os::linux epoll_create1/epoll_ctl_*/epoll_wait and AsRawFd for the server's epoll mode. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-fs",
+      "reason": "server/src/main.rt (std::fs: reads its config file and serves static files behind the proven paths check) and server/src/events.rt (std::os::fd::AsRawFd, the socket fds it registers with epoll), ffi/native/src/main.rt and bench/rattle/src/main.rt (read input files), bench/rust/src/main.rs (reads inputs), framework/ironwire-core/build.rs (copies the prebuilt libironwire_core.so into OUT_DIR). None is in a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "std::env in server/src/main.rt (arguments), ffi/native and bench/rattle main.rt (arguments), bench/rust (arguments), framework/ironwire-core/build.rs (IRONWIRE_CORE_LIB_DIR, OUT_DIR), framework/ironwire-data/src/{config,testing}.rs and ironwire-web/src/{config,logging}.rs (configuration variables, TEST_DATABASE_URL, LOG_FORMAT). None is in a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-process",
+      "reason": "server/src/main.rt: std::process::exit(2) on bad arguments or config and exit(0) on shutdown. It spawns nothing. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "std::io and #[unconfined] functions in server/ (sockets, stderr logging), ffi/native/src/{main,calls}.rt and bench/rattle (stdout), framework/ironwire-web and ironwire-data (sockets, config errors, logging) and bench/rust. The library crates do no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "minified:crates/request/src/corpus.rt",
+      "reason": "Lines 51-52 and 67-68 (1.5 to 4.1 kB) are single test cases: check(complete_head(...)) and check(prefixes_partial(...)) on a request head with many X-A..X-Z headers or one long X-Long: vvvv... value, written with \\x0D\\x0A escapes. Read: test input only, no hidden content."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/all.rt opens with #![dialect(Rust)]: every public module of the library (src/all/*.rt) is Rust dialect. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "src/all/collection.rt: random_indices, random, random_n, random_key and random_keys (lines 413-476) and one test are #[unconfined] because they seed from std's RandomState (OS entropy); doc comment line 412 says so. The only std::io import is in the #[cfg(test)] module of src/all/rest.rt (line 1037), whose loopback mock servers read and write TcpStreams. No std::fs anywhere. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "src/all/rest.rt: RestClient is a blocking HTTPS REST client for the Discord API, and that is its purpose. The requests themselves go through libcurl in ffi/rest_curl.c (curl_easy_perform; HTTPS only, TLS peer and host verification on, no redirects, bounded body and headers, plain http only for 127.0.0.1/localhost/[::1] base URLs, which only the private for_test constructors allow). The std::net import that this finding keys on is the #[cfg(test)] module (lines 1029-1762), whose tests bind TcpListener on 127.0.0.1:0 as mock servers. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "src/all/rest.rt only: the unsafe extern \"C\" block (lines 59-80) declaring ffi/rest_curl.c's discord_rest_perform and discord_rest_result_* accessors, the unsafe calls to them in perform_once (lines 634-688), and from_raw_parts over the body and header bytes the C result owns until discord_rest_result_free (copy_ffi_string, line 712, copied into a String before the free). No other unsafe in the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:src/all/rest.rt",
+      "reason": "Lines 59-80: unsafe extern \"C\" block for the libcurl shim ffi/rest_curl.c (discord_rest_perform, which builds the request and runs curl_easy_perform, and the discord_rest_result_* getters and free). The crate is proved = False, so nothing is proved about these calls or anything else in it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "proved = False on rattle_library //:discord, the library itself, and on rattle_test //:discord_test. Upstream added it with the libcurl transport in 2be06c9, because the crate now calls foreign code. A build of @discord_rt//:discord type-checks and compiles but proves nothing, including the memory-safety proofs a48bad1 had. Disclosed in catalog caveats, which no longer say it is proved memory safe."
+    },
+    {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:BUILD.bazel",
+      "reason": "cc_deps = [\":rest_curl\"] on //:discord and //:discord_test: a rules_cc cc_library compiling ffi/rest_curl.c (-std=c11 -Wall -Wextra) and linking the system libcurl with linkopts -lcurl. Read: 607 lines of C that call only libcurl (curl_easy_*, curl_slist_*) and libc malloc/calloc/realloc/free/memcpy/memcmp/memset/strlen; no system, exec, getenv, file or socket calls of its own. It is compiled when a program links the crate, not when the library is built. It needs libcurl 7.85+ development headers on the build machine. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_toposort",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream bd43e98 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_toposort",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_graph",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream acd577c and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_graph",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff (MODULE.bazel's version, and LICENSE added) with a header naming the upstream commit, the folder native/ and the registry-assigned version."
+    },
+    {
+      "module": "rattle_graph",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:LICENSE",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's repository-root MIT LICENSE, checked byte-for-byte identical to LICENSE at acd577c; native/, the folder this archive repacks, has none."
+    },
+    {
+      "module": "rattle_bytes",
+      "version": "0.1.0",
+      "finding": "build-local-path:examples/consumer/MODULE.bazel",
+      "reason": "local_path_override(rattle_bytes, ../rattle-bytes) in the example consumer's own MODULE.bazel, used only when examples/consumer is built as a root module from a sibling checkout. Not read when rattle_bytes is a dependency."
+    },
+    {
+      "module": "rattle_cli",
+      "version": "0.1.0",
+      "finding": "build-local-path:examples/consumer/MODULE.bazel",
+      "reason": "local_path_override(rattle_cli, ../rattle-cli) in the example consumer's own MODULE.bazel, used only when examples/consumer is built as a root module from a sibling checkout. Not read when rattle_cli is a dependency."
+    },
+    {
+      "module": "rattle_cli",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/parser.rt (#![dialect(Rust)]) is part of the library @rattle_cli//:rattle_cli: schema validation, word traversal and result assembly over caller-supplied &[&str]/&[String]; read in full, it has no unsafe, no extern and no std IO import. tests/src/main.rt and examples/*/src/main.rt are Rust-dialect binaries outside the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "blob:tests/fixtures/parse.json",
+      "reason": "termstate's spec-test vectors (tests/fixtures/README.md: reproduced unchanged from linyiru/termstate c960166 under MIT). The run is a size-limit case (LIM-MSG, LIM-ATOMIC): msg= followed by a long run of the letter A in base64. Read: test data only, no code."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "blob:tests/fixtures/scan.json",
+      "reason": "termstate's spec-test vectors for the stream scanner (reproduced unchanged under MIT). The run is a size-limit case (LIM-SEQUENCE): an OSC 7501 sequence with x= followed by a long run of the letter a. Read: test data only, no code."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "text-bidi:tests/fixtures/parse.json",
+      "reason": "One U+202E in the expected output of the case 'bidi override is not refused by the parser' (body msg=YeKArmI=, which decodes to a U+202E b). The control character is the point of the test. Test data only."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-dialect",
+      "reason": "Six modules of the library crate (osc7501/src/decode.rs, encode.rs, model.rs, scan.rs, store.rs, text.rs) are Rust dialect, which Rattle proves memory safe only; also bench/src/main.rs, examples/status/src/main.rs, tests/driver and wasm/ (Cargo only). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-env",
+      "reason": "bench/src/main.rs reads the round count with std::env::args, and wasm/build.rs (a Cargo build script Bazel never runs) reads OUT_DIR. Not in the library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-fs",
+      "reason": "wasm/build.rs only: Cargo's build script rewrites OUT_DIR/lib.rs with std::fs. Bazel never runs it; the library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-process",
+      "reason": "wasm/build.rs only: Cargo's build script runs `bash ../tests/compat.sh OUT_DIR` with std::process::Command to produce the contract-free sources for the Wasm build. Bazel never runs it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "cap-unsafe",
+      "reason": "wasm/adapter.rs only: #[unsafe(no_mangle)] extern \"C\" functions (reserve, request, decode, ...) that export the codec to WebAssembly hosts in the Cargo build. Bazel never builds it; the library has no unsafe. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_osc7501",
+      "version": "0.9.0",
+      "finding": "hatch-ffi:wasm/adapter.rs",
+      "reason": "The Wasm adapter's extern \"C\" exports (lines 92-135), for the Cargo/rustc WebAssembly build only; no BUILD file references wasm/. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_varint",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 5940c5e and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_varint",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_parse",
+      "version": "0.1.0",
+      "finding": "build-local-path:examples/consumer/MODULE.bazel",
+      "reason": "local_path_override(rattle_parse, ../rattle-parse) in the example consumer's own MODULE.bazel, used only when examples/consumer is built as a root module from a sibling checkout. Not read when rattle_parse is a dependency."
+    },
+    {
+      "module": "hermes_kexparse",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream b4dfdcf and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "hermes_kexparse",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "hermes_kexparse",
+      "version": "0.0.0-20261222",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "hermes_kexparse",
+      "version": "0.0.0-20261222",
+      "finding": "blob:corpus/hostile.json",
+      "reason": "JSON array of upstream's 41 hostile test cases (name, what, hex), each hex string the bytes a client sends first: an SSH version line and a KEXINIT packet, well formed or broken (lengths, padding, banners of 255 and 256 bytes, packets of 35,000 bytes, quotes and control bytes). Decoded and read on 2026-12-22: test data only."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream e9629d0 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../../rattle-src/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axiom:crypto_axiom/src/Lib.antt",
+      "reason": "Two AnTT axioms: sha256 : List ℕ → List ℕ (uninterpreted) and sha256-is-32-bytes (its result has length 32), stating the contract of a foreign SHA-256 the bridge plans to call. At the pinned commit nothing in src/, specs/ or proofs/ references them (grep for Crypto and sha256 finds only this folder and BUILD files). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:BUILD.bazel",
+      "reason": "axioms = [\"Crypto.sha256\", \"Crypto.sha256-is-32-bytes\"] on rattle_logic bridge_logic, the library //:bridge and //:bridge_test: the two crypto_axiom/ axioms above may be assumed; at the pinned commit no proof uses them. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-axioms:crypto_axiom/BUILD.bazel",
+      "reason": "antt_library crypto_axiom declaring the same two axioms (Crypto.sha256, Crypto.sha256-is-32-bytes), registered as the Crypto logic folder; unused at the pinned commit. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-logic:BUILD.bazel",
+      "reason": "rattle_logic(name = bridge_logic) registers //crypto_axiom as the Crypto folder so that the library may name its two axioms; at the pinned commit no proof uses them. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "blob:attacks/keysets.jsonl",
+      "reason": "JSON Lines key-set cases of upstream's JWT attack corpus. The 256+ character base64url runs are public RSA JWK moduli (n, 342 characters), a base64 DER public key (k41) and JWS headers of 4096 and 4098 bytes padded with x (k70, k71). Decoded and read on 2026-12-22: test data only; attacks/README.md says every key is public."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "blob:attacks/tokens.jsonl",
+      "reason": "JSON Lines token cases of upstream's JWT attack corpus. Seven cases have base64url runs of 256+ characters, decoded and read on 2026-12-22: a 256-byte junk signature of 0x01 bytes (042), a public RSA JWK modulus (050, 051), JSON payloads nested 10,000 deep (127, 128) and 64 KiB payloads padded with A (222, 223). Test data only."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path /work/rattle/rattle, upstream's build container). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-dialect",
+      "reason": "The only shipped .rs file is bench/adapters/rust-jsonwebtoken/src/main.rs, ordinary Rust (serde_json, jsonwebtoken). It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-env",
+      "reason": "std::env::var(\"LARGE_DIR\") at line 69 of bench/adapters/rust-jsonwebtoken/src/main.rs, the directory holding the corpus's large tokens. It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-fs",
+      "reason": "std::fs::read_to_string at line 75 of bench/adapters/rust-jsonwebtoken/src/main.rs, reading a large token's file after checking that its canonical path is under LARGE_DIR. It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "stdin and stdout in bench/adapters/rust-jsonwebtoken/src/main.rs (use std::io at line 7): one JSON case per line in, one outcome per line out. It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "cap-unsafe",
+      "reason": "pub unsafe extern \"C\" fn clock_gettime at line 95 of bench/adapters/rust-jsonwebtoken/src/main.rs, which replaces libc's clock_gettime so the jsonwebtoken crate sees each case's fixed time, and otherwise calls the real syscall. It is a Cargo-built benchmark adapter (its own Cargo.toml and Dockerfile) that runs upstream's attack corpus against the jsonwebtoken crate for comparison; no BUILD file references it, the Bazel build never compiles it, and it is not part of the library target @provenjwt//:provenjwt. Disclosed in catalog caveats. The Rattle crates use no unsafe."
+    },
+    {
+      "module": "provenjwt",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:bench/adapters/rust-jsonwebtoken/src/main.rs",
+      "reason": "extern \"C\" { fn syscall(...) } at line 88 and the extern \"C\" clock_gettime at line 95: ordinary Rust FFI in a Cargo-built benchmark adapter that the Bazel build never compiles, so no Rattle proof rests on it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-semver",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 1901da7 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle-semver",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle-semver",
+      "version": "0.0.0-20261220",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../../rattle-src/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattlestack_core",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 6fbc4f1 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattlestack_core",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattlestack_core",
+      "version": "0.0.0-20261222",
+      "finding": "build-dep-external:rattlestack_core",
+      "reason": "From examples/standalone/MODULE.bazel, a separate example module (name consumer) that depends on rattlestack_core itself to show use from outside; it is not this module's MODULE.bazel and Bazel never reads it for a consumer."
+    },
+    {
+      "module": "rattlestack_core",
+      "version": "0.0.0-20261222",
+      "finding": "build-local-path:examples/standalone/MODULE.bazel",
+      "reason": "The standalone example module's local_path_override pointing rattlestack_core at ../.. (the repository root). Not part of this module's build; Bazel never reads it for a consumer."
+    },
+    {
+      "module": "vial",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "src/server.rt: use std::io::{self, Read, Write} (line 1); handle_connection (line 31) reads a request from a TcpStream and writes the response, both #[unconfined]. Serving HTTP is the library's purpose. Disclosed in catalog caveats (IO)."
+    },
+    {
+      "module": "vial",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "src/server.rt: use std::net::{TcpListener, TcpStream} (line 2); serve (line 54, #[unconfined]) binds the address it is given and accepts connections. Serving HTTP is the library's purpose; nothing else imports std::net. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 5b13548 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rattle_gtpu",
+      "reason": "From research/speed/rattle/MODULE.bazel, a separate benchmark module (gtpu_bench) that depends on rattle_gtpu itself via local_path_override /gtpu inside upstream's container; not this module's MODULE.bazel, and Bazel never reads it for a consumer."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:research/speed/rattle/MODULE.bazel",
+      "reason": "The benchmark module's local_path_overrides (/opt/rattle/rattle and /gtpu, paths inside upstream's Containerfile). Not part of this module's build; Bazel never reads it for a consumer."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-proved-false:research/speed/rattle/BUILD.bazel",
+      "reason": "proved = False on the gtpu_bench speed binary in the separate research module only; the library @rattle_gtpu//gtpu is proved (its BUILD comment: nothing there may be unproved)."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:research/bugs/head.rs",
+      "reason": "Bug experiment: a Rust staticlib exporting run_decoder as unsafe extern \"C\" for the C harness in research/bugs; generated mutants are appended to it by research/bugs/mutants.py. Research code, never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "research/bugs/head.rs and research/speed/rust/src/main.rs, Rust comparison code. The library is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "encode/src/main.rt reads the TEID and options from its arguments with std::env::args; the research speed programs read arguments. The library imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-fs",
+      "reason": "research/speed (rattle/src/main.rt and rust/src/main.rs) read packet files. Not part of the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "encode/src/main.rt and decode/src/main.rt (#[unconfined] stdin/stdout of the gtpuencode and gtpudecode binaries) and the research speed programs. The library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-net",
+      "reason": "research/speed/rattle/src/main.rt and research/speed/rust/src/main.rs send and receive over std::net::UdpSocket for the throughput benchmark. Not part of the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_gtpu",
+      "version": "0.0.0-20261221",
+      "finding": "cap-unsafe",
+      "reason": "research/bugs/head.rs only (see hatch-ffi). The library has no unsafe. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream defe558 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../ext/rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust, dev_dependency = True) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings. A dev-dependency extension use is ignored when rattle_transport is not the root module (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): ignored when rattle_transport is not the root module, so it registers nothing in a consumer (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, as Rattle's own .bazelrc does, for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_transport",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "transport/src/lib.rt imports std::io only to name io::Result<usize> and io::Result<()> in the Transport trait's poll_* signatures; the crate has no function bodies that read, write or open anything. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 13d8ddb and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../ext/rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust, dev_dependency = True) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings. A dev-dependency extension use is ignored when rattle_service is not the root module (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): ignored when rattle_service is not the root module, so it registers nothing in a consumer (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, as Rattle's own .bazelrc does, for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "cap-unsafe",
+      "reason": "Only service/src/shares.rt line 12: unsafe impl Algebra for Shares, the ghost algebra (no runtime representation) behind the concurrency ledger. Rattle requires every std::algebra::Algebra impl to be unsafe; its laws are proved in service/proofs/Shares.antt. No unsafe block, extern or intrinsic anywhere. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "build-sh:tests/layers/BUILD.bazel",
+      "reason": "sh_test layers_test runs tests/run.sh (exec \"$@\") on the //tests/layers:layers binary; a test in upstream's own tree, never built or run when rattle_service is a dependency."
+    },
+    {
+      "module": "rattle_service",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-proved-false:tests/layers/BUILD.bazel",
+      "reason": "proved = False on the //tests/layers:layers test binary only (o3, run by layers_test); the library //service:rattle_service keeps proofs on and was built with them on from a clean consumer."
+    },
+    {
+      "module": "coilback",
+      "version": "0.1.2",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 24, 42). It is not part of the library target @coilback//coilback, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilback",
+      "version": "0.1.2",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 24, 42). It is not part of the library target @coilback//coilback, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilcsv",
+      "version": "0.1.2",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 8, 49, 82). It is not part of the library target @coilcsv//coilcsv, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coilcsv",
+      "version": "0.1.2",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 8, 49, 82). It is not part of the library target @coilcsv//coilcsv, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coildate",
+      "version": "0.1.2",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 28, 61). It is not part of the library target @coildate//coildate, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coildate",
+      "version": "0.1.2",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 28, 61). It is not part of the library target @coildate//coildate, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coildiff",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 19, 36). It is not part of the library target @coildiff//coildiff, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "coildiff",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in upstream's cli/ helper (cli/src/main.rs), a Rust-dialect binary that upstream's tests/differential.py drives, reading stdin and writing stdout (std::io at lines 6, 19, 36). It is not part of the library target @coildiff//coildiff, which is plain #![total] Rattle with no std IO imports. Disclosed in catalog caveats."
+    },
+    {
+      "module": "pbwire_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's pbwire-rattle/MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream a6d46f8 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "pbwire_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:LICENSE",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's repository-root Apache-2.0 LICENSE, byte-identical to LICENSE at a6d46f8, added because the pbwire-rattle/ folder has no licence file."
+    },
+    {
+      "module": "pbwire_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and folder, the added LICENSE and the registry-assigned version."
+    },
+    {
+      "module": "pbwire_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "pbwire_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "The only .rs file is bench/src/main.rs, the Rust-dialect benchmark driver (rattle_binary //bench:bench, bench.o3, bench.unproved), which its own header says has no contracts. Not part of the library @pbwire_rattle//pbwire, plain #![total] Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "pbwire_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "std::env::args in bench/src/main.rs (line 33): the benchmark driver reads its ITER argument. The library @pbwire_rattle//pbwire imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "pbwire_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "bench/src/main.rs reads the corpus from stdin (std::io::Read, lines 16 and 50) and prints results and errors; the benchmark driver only. The library @pbwire_rattle//pbwire imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "pbwire_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-proved-false:bench/BUILD.bazel",
+      "reason": "rattle_binary bench.unproved sets proved = False: an optimised benchmark build that skips proofs, which upstream's comment says is only for running code before proofs check. Not a dependency of the library @pbwire_rattle//pbwire, whose build checks every proof. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 035478d and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on; checked on 2026-12-22 as the sandbox user, from clean consumers with and without rattle_http1 (a plain Rattle consumer, and one with its own rust.toolchain 1.86.0 and a rust_binary): bazel mod graph resolves rules_rust@0.74.0 either way and the only new node is rattle_http1 itself."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings (sha256-pinned static.rust-lang.org URLs), identical to rattle_sha2's. rules_rust reads toolchain tags only from the root module; checked on 2026-12-22 as the sandbox user, from clean consumers with and without rattle_http1 (a plain Rattle consumer, and one with its own rust.toolchain 1.86.0 and a rust_binary): the rust extension generates the same repositories either way and nothing new is downloaded."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") registers the rust extension's hub, which rules_rust's own MODULE.bazel already registers, so it adds no toolchain. Checked on 2026-12-22 as the sandbox user, from clean consumers with and without rattle_http1 (a plain Rattle consumer, and one with its own rust.toolchain 1.86.0 and a rust_binary): --toolchain_resolution_debug selects the same Rust toolchain for Rattle's antt with and without this module in both consumers, the external repositories fetched are the same, and the consumer's own rust_binary builds either way."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, copied from Rattle's own .bazelrc (NOTICE says so) for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in cli/src/main.rt: mod serving (std::io at line 1535, #[unconfined] #[partial] serve and main), the http1cli test driver that tests/*.py feed requests. Not part of the library crates, none of which imports std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "minified:rfc9112/kats/lemmas/Engines.antt",
+      "reason": "Lines 126 and 129 (2.1 and 1.1 kB) are two known-answer lemmas, kat-open-host-max and kat-open-host-over, whose host is a decimal byte list (client_open [97, 97, ...]) generated by tools/kats.py. Read: only digits, commas, brackets, the lemma names and client_open/client_new/Some/None."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "minified:rfc9112/kats/lemmas/Requests.antt",
+      "reason": "16 lines of 1.0 to 32.9 kB, each one known-answer lemma (kat-head-max, kat-line-over, kat-fields-max and the like) whose request is a decimal byte list at or just over a size limit, generated by tools/kats.py. Read: only digits, commas, brackets, the lemma names and parse_request/field/request/ReqComplete/GET."
+    },
+    {
+      "module": "rattle_http1",
+      "version": "0.0.0-20261221",
+      "finding": "minified:rfc9112/kats/lemmas/Responses.antt",
+      "reason": "Lines 120, 121, 124 and 133 (2.1 to 2.2 kB) are known-answer lemmas kat-status-line-max/-over/-over-http10 whose response is a decimal byte list, generated by tools/kats.py. Read: only digits, commas, brackets, the lemma names and parse_response/response/field/RespComplete/GET."
+    },
+    {
+      "module": "rattle_anvil_suite",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "Only rust/*/src/lib.rs (and rust/*/tests/*.rs), Cargo crates (Cargo.toml and Cargo.lock at the root) that mirror the five Rattle crates one to one for upstream's cargo test parity checks; no BUILD file references them and the Bazel build never compiles them. Read: plain computation, no std IO imports, no unsafe. The Rattle crates under crates/ are #![total]. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 3aa71ee and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "cap-dialect",
+      "reason": "Only bench/rust/bench.rs, a plain Rust program (std only), built with rustc -O for upstream's bench/run-benchmarks.mjs to compare timings with the Rattle, JavaScript and Python versions; no BUILD file references it and the Bazel build never compiles it. Not part of the libraries. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "std::env::args in bench/rust/bench.rs (line 231) and rattle/bench_harness/src/main.rt (lines 16-17), each reading the workload and phase names it is run with. Both are benchmark programs, not part of the libraries. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "std::io::stdin in the five harness binaries' rattle/*harness/src/main.rt and in bench/rust/bench.rs: each reads its input lines from stdin and prints results, for upstream's cross-language comparisons. None is part of the library targets, which import no std IO. Disclosed in catalog caveats (IO)."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/bench_harness/BUILD.bazel",
+      "reason": "rattle_binary bench_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/cost_harness/BUILD.bazel",
+      "reason": "rattle_binary cost_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/exec_harness/BUILD.bazel",
+      "reason": "rattle_binary exec_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/harness/BUILD.bazel",
+      "reason": "rattle_binary ledger_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:rattle/order_harness/BUILD.bazel",
+      "reason": "rattle_binary order_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pgwire",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream e858817 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_pgwire",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_pgwire",
+      "version": "0.0.0-20261220",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_pgwire",
+      "version": "0.0.0-20261220",
+      "finding": "build-local-path:tests/downstream/MODULE.bazel",
+      "reason": "local_path_overrides (rattle -> ../rattle/rattle, rattle_pgwire -> ../site) in upstream's downstream probe, a separate root module its CI copies next to the checkout; not read when rattle_pgwire is a dependency."
+    },
+    {
+      "module": "rattle_pgwire",
+      "version": "0.0.0-20261220",
+      "finding": "cap-io",
+      "reason": "Only cli/src/main.rt (use std::io): //cli:pg_cli reads one bounded request from stdin and writes the result to stdout, for tests/interop.py. Not part of the library //pg_wire:pg_wire, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 92cce81 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "build-genrule:tests/BUILD.bazel",
+      "reason": "genrule //tests:driver_source runs `python3 tests/dispatch.py` and appends tests/native_io.rt to write driver.rt for the testonly //tests:driver binary. Read dispatch.py: it builds tables of formats and operations and prints Rattle source for the test runners; it opens nothing. Only built for upstream's tests; building @rattle_float//:rattle_float never runs it."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "lib.rs and test_native.rs at the root are upstream's Cargo build of the same code (Rust dialect); no BUILD file uses them. The library target is plain Rattle (lib.rt, rattle_float.rt). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:tests/bid.rs",
+      "reason": "Differential test harness: extern \"C\" declarations of Intel BID library functions (built by tests/bid.sh), called with unsafe to compare decimal results. Test code only, not in any library target. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:tests/mpfr.rs",
+      "reason": "Differential test harness: extern \"C\" declarations of MPFR helpers (tests/mpfr.c, built by tests/mpfr.sh), called with unsafe to compare binary results. Test code only. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:tests/radix.rs",
+      "reason": "Differential test harness: extern \"C\" declarations of the C reference conversions in tests/radix.c, called with unsafe. Test code only. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_float",
+      "version": "0.0.0-20261221",
+      "finding": "hatch-ffi:tests/softfloat.rs",
+      "reason": "Differential test harness: extern \"C\" declarations of Berkeley SoftFloat functions (built by tests/softfloat.sh), called with unsafe. Test code only. Disclosed in catalog caveats."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream fd33f8a and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path .toolchain/rattle/rattle, where upstream's tools/setup.sh puts Rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "bazelrc-registry:.bazelrc",
+      "reason": "common --registry=https://raw.githubusercontent.com/bazelbuild/bazel-central-registry/main: the BCR's own GitHub repository, which the comment above it says is for networks that can't reach bcr.bazel.build. A dependency's .bazelrc has no effect on a consumer's build. Disclosed in catalog caveats."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-dialect",
+      "reason": "#![dialect(Rust)] in every library crate except the four kernel crates (actors, backend, backend-both, backend-upstream, certify, checker, frontend, json, protocol, semantics, stateright, util) and in the engine, engine-both, engine-upstream and history binaries: upstream's port of Stateright-TL and Stateright Frontends, whose search is ordinary code that the #![total] kernels re-check. Read; disclosed in catalog caveats (Rust dialect)."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "std::env::var only for configuration: SR_TIMEOUT_MS in protocol/src/lib.rt (line 80, deadline) and SR_REPLAY, SR_RECORD and SR_CACHE_ROWS in backend-both/src/lib.rt (lines 29-31, Options::from_env). Disclosed in catalog caveats."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-fs",
+      "reason": "backend-both/src/lib.rt: load (line 100) reads a recording with std::fs::read_to_string, and save (line 119) writes one with OpenOptions create_new, at the paths given by SR_REPLAY and SR_RECORD. Disclosed in catalog caveats."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "std::io in protocol/src/lib.rt (the stateright/1 line protocol on stdin and stdout), backend-both/src/lib.rt (writing a recording), checker/src/report.rt (WriteReporter over any Write) and history/src/main.rt (a stdin/stdout binary). Disclosed in catalog caveats (IO)."
+    },
+    {
+      "module": "stateright_rattle",
+      "version": "0.0.0-20261222",
+      "finding": "cap-process",
+      "reason": "std::process::exit only: in protocol/src/lib.rt line 90 (status 124 when SR_TIMEOUT_MS passes, from a timer thread) and in the engine, engine-both, engine-upstream and history binaries' main on error. No Command or spawning anywhere. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_random",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream c3115a9 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_random",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_random",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_random",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "Only pick/src/main.rt (use std::io; #[unconfined] fns at lines 217, 226, 232): //pick:pick reads fixed 131-byte requests on stdin and writes hex results to stdout, for tests/oracle.py. Not part of the library //rand_range:rand_range, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 8f2b103 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "cap-dialect",
+      "reason": "The library itself is Rust dialect: src/lib.rs and its modules (bits, checksum, decoder/*, exec, fse, tables), plus bench/main.rs, build.rs and fuzz/. Only src/huf4.rt is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "cap-env",
+      "reason": "build.rs reads OUT_DIR (Cargo build script, never run by Bazel) and bench/main.rs reads its arguments with std::env::args (the //:bench binary). The library imports nothing from std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "cap-fs",
+      "reason": "build.rs reads src/huf4.rt and writes OUT_DIR/huf4.rs with std::fs (Cargo only); bench/main.rs reads the files named in its arguments with std::fs::read. The library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_sha256",
+      "version": "0.0.0-20261219",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261219\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream bd319e6 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_sha256",
+      "version": "0.0.0-20261219",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_sha256",
+      "version": "0.0.0-20261219",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream ec71421 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "build-cc-deps:compare/rattle/BUILD.bazel",
+      "reason": "cc_deps = [] on the unproved //compare/rattle:rattle crate, which rattle_exports and a cc_binary (tags manual) turn into a shared object for the smoltcp comparison. Empty: no C code is linked. Not part of a library crate."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-proved-false:compare/rattle/BUILD.bazel",
+      "reason": "proved = False on //compare/rattle:rattle only, the comparison shim exporting the stack to C; the library crates are built with proofs on."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "cap-dialect",
+      "reason": "compare/src/**/*.rs and compare/stack/src/**/*.rs: the Rust Cargo programs (compare/Cargo.toml, depending on smoltcp 0.14.0) that compare the stack with smoltcp and Linux. No library crate is Rust dialect. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "cap-env",
+      "reason": "compare/ethernet and compare/whole main.rt read arguments with std::env; the Cargo comparison programs read RATTLE_SO, SMOLTCP and arguments. No library crate imports std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "cap-fs",
+      "reason": "compare/src/main.rs and compare/src/transport.rs read smoltcp's fuzz corpus with std::fs; the other compare/ files are counted because an extern \"C\" file uses the word open (Connection::open, the shim's open export), which is not a file system call. Not library crates. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "drivers/tap/src/lib.rt: the TAP driver's #[unconfined] read/write/poll functions (lines 43-134) on a TAP descriptor; plus the compare/ timing programs that print. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "cap-net",
+      "reason": "Only compare/: no file imports std::net; the scan counts net because extern \"C\" files there use the words connect, accept or bind (rattle_end_connect, rattle_end_accept and the comparison programs' calls to them), which are the stack's own TCP operations exported for the smoltcp comparison, not socket calls. No library crate is affected. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "cap-os",
+      "reason": "drivers/tap/src/lib.rt imports std::os::linux for the TAP descriptor (no ioctl: the caller attaches the device, per its doc comment line 5). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "cap-process",
+      "reason": "compare/stack/src/main.rs, the Cargo comparison program, runs the program named by $RATTLE_WHOLE (the compare/whole timing binary) with std::process::Command (line 444). Not a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "cap-unsafe",
+      "reason": "Only compare/: the unproved //compare/rattle shim's unsafe extern \"C\" exports and the Cargo programs that call them. No library crate has unsafe. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/buffers.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/endpoint.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/host.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/lib.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/stack.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/state.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/station.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/tcp.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/timer.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/rattle/src/transport.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/src/buffers.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/src/endpoint.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/src/main.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/src/state.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/src/tcp.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/src/timer.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/src/transport.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/stack/src/frames.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/stack/src/main.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "hatch-ffi:compare/stack/src/tests.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "boros",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261221\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream 09a130a and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "boros",
+      "version": "0.0.0-20261221",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "boros",
+      "version": "0.0.0-20261221",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path third_party/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "boros",
+      "version": "0.0.0-20261221",
+      "finding": "cap-dialect",
+      "reason": "rattle/nn/src/lib.rt (#![dialect(Rust)]), the user-facing tensor wrapper crate, which @boros//boros does not depend on; benchmark/src/main.rt and the Rust candle benchmarks under benchmark/. Disclosed in catalog caveats."
+    },
+    {
+      "module": "boros",
+      "version": "0.0.0-20261221",
+      "finding": "cap-env",
+      "reason": "benchmark/src/main.rt, benchmark/threads/src/main.rt and the candle benchmarks (benchmark/*/candle/src/main.rs) read their arguments with std::env::args. No library crate imports std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "boros",
+      "version": "0.0.0-20261221",
+      "finding": "cap-fs",
+      "reason": "rattle/nn/src/lib.rt saves and loads tensors with std::fs::File and OpenOptions; the candle benchmarks read data files. @boros//boros does not depend on nn. Disclosed in catalog caveats."
+    },
+    {
+      "module": "boros",
+      "version": "0.0.0-20261221",
+      "finding": "cap-io",
+      "reason": "rattle/nn/src/lib.rt (std::io Read/Write for tensor files), verify/src/main.rt (the #![never_panics] claim checker reads one request from stdin with io::read and answers with its exit status), benchmark/threads/src/main.rt (#[unconfined] main printing timings) and the candle benchmarks. @boros//boros does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261222\" in module() plus a four-line comment saying the registry made it on 2026-12-22. Diff checked against upstream ff63897 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel, the version Rattle itself uses, only for the toolchain configuration below; no BUILD file in the archive loads rules_rust. From the BCR; allowlisted for this version only, as #24 did for rattle_sha2, rather than added to bcr_modules. Consumer impact checked in the pull request."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust) with rust.toolchain(...) pinned to nightly/2026-08-15 with sha256s, matching Rattle 3237c14 (comment: 'Only the root configures rules_rust'). rules_rust ignores toolchain tags from non-root modules; consumer impact checked in the pull request."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\") for the toolchain above, repeating Rattle's own registration. Consumer impact (resolved rules_rust version, selected Rust toolchain, downloads) checked in the pull request."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": "The archive's .bazelrc sets --@rules_rust//rust/toolchain/channel=nightly for upstream's own builds; Bazel never reads a dependency's .bazelrc."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "cap-io",
+      "reason": "cli/src/main.rt and extra_cli/src/main.rt: the cvpipe and cvextra binaries' #[unconfined] functions read requests on stdin and write results on stdout. Not library crates, which do no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlecv",
+      "version": "0.0.0-20261222",
+      "finding": "text-mixed-script:docs/tutorial/05_函数契约与类型不变量.md",
+      "reason": "Chinese tutorial on contracts: the only mixed word is n（λ, Latin n with a full-width parenthesis and the Greek λ of a lambda in running text. Not a homoglyph. Documentation only."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt is #![dialect(Rust)], so the fang library crate (//:fang) is Rust dialect except five #![dialect(Rattle)] submodules (chunk_size, content_length, buffered_body, cors/allow_origin, protocol/chunk_data), each #[total] with an ensures contract. Also Rust dialect, outside //:fang: benchmarks/fang_server.rt and benchmarks/keratine/main.rt (benchmark servers in their own Bazel modules) and benchmarks/axum/src/main.rs (a Cargo Axum comparison server Bazel never builds). Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-net",
+      "reason": "Fang is an HTTP server framework: std::net TcpListener and TcpStream in src/lib.rt, app.rt, server.rt, pool.rt, body_reader.rt, stream.rt and websocket.rt bind, accept, read and write connections (App::run binds 127.0.0.1:8080; run_on and Server::bind bind the caller's address); protocol.rt and trusted_proxies.rt use IpAddr and SocketAddr only as values. benchmarks/axum/src/main.rs is a tokio server outside the library. No outbound connections from the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "std::io Read and Write on the server's TCP streams and io::Result throughout src/ (lib.rt, app.rt, server.rt, pool.rt, body_reader.rt, readiness.rt, stream.rt, websocket.rt). The library prints nothing and does not touch stdin, stdout or stderr; the benchmark servers under benchmarks/ read their own request bodies the same way. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "No filesystem access: the finding comes from std::os::fd (AsRawFd, and in src/readiness.rt OwnedFd, FromRawFd and RawFd) in readiness.rt, pool.rt and stream.rt, used to pass socket, epoll and eventfd descriptors to std::os::linux calls. There is no std::fs, File or OpenOptions anywhere in src/; upstream's docs/STATUS.md records file serving as blocked. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-os",
+      "reason": "std::os::linux in src/readiness.rt (epoll_create1, epoll_ctl add and modify, epoll_wait, eventfd2 and a write to it as a wake bell, recvfrom with MSG_DONTWAIT or MSG_PEEK, sendto with MSG_DONTWAIT|MSG_NOSIGNAL) and in src/server.rt (listen to set the backlog, poll on the listener), with x86-64 struct layouts encoded by hand. The scan credits only readiness.rt, because server.rt imports it as std::os::{fd::AsRawFd, linux}. Disclosed in catalog caveats (x86-64 Linux only)."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "One unsafe block, in src/readiness.rt fn owned (line 105): OwnedFd::from_raw_fd on the descriptor that linux::epoll_create1 or linux::eventfd2 has just returned, after checked() has rejected a negative answer, so nothing else owns it. No extern, asm fn or intrinsics anywhere in the archive. Disclosed in catalog caveats."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "std::env::args only, in benchmark binaries outside the library: benchmarks/fang_server.rt and benchmarks/keratine/main.rt (separate Bazel modules) parse fixed flags such as --workers=64 and --backlog=128, and benchmarks/axum/src/main.rs (Cargo) reads its port. The fang crate in src/ reads no environment or arguments."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-local-path:benchmarks/MODULE.bazel",
+      "reason": "benchmarks/ is a separate module (fang_benchmarks) that points fang at .. with local_path_override, to build the benchmarks/fang_server.rt comparison server. Bazel reads only the root MODULE.bazel of a dependency, so a consumer of fang never reads it; checked by building @fang//:fang from a clean consumer."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-local-path:tests/consumer/MODULE.bazel",
+      "reason": "tests/consumer/ is a separate module (fang_consumer) that points fang at ../.. with local_path_override, for upstream's downstream example and loopback programs. Bazel reads only the root MODULE.bazel of a dependency, so a consumer of fang never reads it; checked by building @fang//:fang from a clean consumer."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-remote-source:benchmarks/keratine/MODULE.bazel",
+      "reason": "benchmarks/keratine/ is a separate module (fang_keratine_benchmark) whose git_override fetches benelog/keratine at commit 5d84eab947e4fee822792d3d63e0abb3be192a91 and applies keratine-backlog.patch, to build a Keratine server to benchmark Fang against. Bazel reads only the root MODULE.bazel of a dependency, so a consumer of fang never reads it; checked by building @fang//:fang from a clean consumer."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-dep-external:keratine",
+      "reason": "bazel_dep(name = \"keratine\") in benchmarks/keratine/MODULE.bazel only, the separate benchmark module above, resolved there by its git_override. fang's root MODULE.bazel depends on rattle alone, so a consumer never resolves keratine; checked with a clean consumer build of @fang//:fang."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "bazelrc-flag:remote_download_outputs:.bazelrc",
+      "reason": ".bazelrc line 5, build --remote_download_outputs=all: only changes which remote outputs Bazel downloads when building upstream's own checkout; there is no --remote_executor/--remote_cache, and a dependency's .bazelrc has no effect on a consumer. The rest of the file sets the BCR registry, strict action env, no sandbox network, --define=checked=off and --jobs=8."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adler32.wasm",
+      "reason": "Small WebAssembly test module (175 bytes, exports memory and adler32); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/blake2s.wasm",
+      "reason": "Small WebAssembly test module (1507 bytes, a BLAKE2s workload exporting memory); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/fib_fact.wasm",
+      "reason": "Small WebAssembly test module (354 bytes, exports fib_iter, fib_rec, fact_iter and fact_rec; byte-identical to the FIB_WASM array in crates/verified_wasm_verdict/src/main.rt); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adversarial/highbit_leb128_5th_byte.wasm",
+      "reason": "Small WebAssembly test module (15 bytes: magic, version and a type section whose size LEB128 has an invalid high bit in its 5th byte, which the decoder must reject); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adversarial/overlong_leb128_6byte.wasm",
+      "reason": "Small WebAssembly test module (15 bytes: magic, version and an overlong 6-byte LEB128 section size, which the decoder must reject); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adversarial/stack_underflow.wasm",
+      "reason": "Small WebAssembly test module (26 bytes: one function whose body is i32.add on an empty stack, which the validator must reject); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:corpus/adversarial/traps.wasm",
+      "reason": "Small WebAssembly test module (398 bytes: exported functions that trap (division by zero, out-of-bounds memory and similar)); starts with the \\0asm magic and version 1, read with xxd. Test input data for upstream's Cargo harness and verifier scripts; nothing in the Bazel build reads or runs it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "binary:verifier/redteam/day0_baseline.tar.gz",
+      "reason": "gzip tar of 24 plain-text files, all mode 0644 (listed and extracted into an empty directory, never run): a snapshot of upstream's own sources (crates/verified_wasm_core/src/*.rt, the verdict main.rt, BUILD.bazel files, AnTT Lib/spec files, bricks/manifest.json, READMEs and skills/*.md), used by verifier/redteam/run_redteam.py as the baseline it restores between exploit attempts. Nothing in the Bazel build reads it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:crates/verified_wasm_ffi/BUILD.bazel",
+      "reason": "rattle_library verified_wasm_ffi_crate has cc_deps = [\":wx_runner\"], a cc_library compiling crates/verified_wasm_ffi/wx_runner.c with -O3 -march=x86-64-v3. Read: the JIT runtime (mmap RW, memcpy, mprotect RX, never W+X; a guarded linear-memory arena; a thread-local SIGSEGV handler with sigsetjmp/siglongjmp for out-of-bounds traps; a self-test that reads /proc/self/maps). No network, exec, environment or file access beyond /proc/self/maps. Not a dependency of the library verified_wasm_core. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel, the BCR module that provides sh_binary/sh_test; no BUILD or .bzl file in this version loads it. It comes from the Bazel Central Registry; allowlisted for this version only rather than added to bcr_modules. A consumer resolves it from the BCR; disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path .rattle-sdk, upstream's own SDK checkout, ignored by .gitignore). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "From .rs files only, all in upstream's Cargo workspace: verified-wasm/build.rs, verified-wasm/src/{lib,ffi,workloads,perf_counter,theseus_spine}.rs, verified-wasm/src/bin/{ratchet_runner,gen_corpus,bench_compare}.rs, verified-wasm/tests/conformance_and_traps.rs and verifier/diff_oracle/src/{main,brick_probes}.rs. No .rt file uses #![dialect(Rust)], and the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "crates/verified_wasm_ffi/src/lib.rt: the unsafe extern \"C\" block (lines 19-50) declaring the vw_* functions of wx_runner.c, and #[unsafe(no_mangle)] pub extern \"C\" exports of the C ABI; plus the Rust harness (ffi.rs dlopen/dlsym of libverified_wasm.so, lib.rs, perf_counter.rs, ratchet_runner.rs, bench_compare.rs). verified_wasm_core has no unsafe. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Rust harness only: verified-wasm/build.rs (writes the downloaded .so into OUT_DIR), src/bin/gen_corpus.rs (writes corpus .wasm files), src/bin/bench_compare.rs (reads Cachegrind output) and verifier/diff_oracle/src/{main,brick_probes}.rs (read .wast/.json, write JSON reports); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::fs. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Rust harness only: verified-wasm/build.rs (VERIFIED_WASM_LIB_PATH/LIB_DIR/NO_DOWNLOAD/RELEASE_BASE_URL and Cargo's variables), src/ffi.rs (library path), src/bin/ratchet_runner.rs and bench_compare.rs (argv, temp dir) and verifier/diff_oracle/src/main.rs (argv); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-process",
+      "reason": "Rust harness only: verified-wasm/build.rs runs curl -fsSL to download upstream's ffi-latest libverified_wasm.so and checks its SHA-256 (build.rs:162), and src/bin/bench_compare.rs runs setarch, valgrind and cargo for benchmarks; the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. No .rt file imports std::process. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "crates/verified_wasm_verdict/src/main.rt only: the verdict binary's #[unconfined] main (line 33) decodes, JIT-compiles and runs an embedded fib module and returns an exit code; it does no other IO. Not part of the library verified_wasm_core, which does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:crates/verified_wasm_ffi/src/lib.rt",
+      "reason": "Lines 19-50: unsafe extern \"C\" block declaring wx_runner.c's vw_arena_*/vw_wx_* (W^X JIT map, invoke, unmap, /proc/self/maps audit) and vw_c_read_config; their contracts are trusted, and the crate is proved = False. Not part of verified_wasm_core. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:verified-wasm/src/ffi.rs",
+      "reason": "Rust harness: function-pointer types (lines 30-42) for the C ABI of libverified_wasm.so, loaded with dlopen/dlsym in load_sym; the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:verified-wasm/src/bin/ratchet_runner.rs",
+      "reason": "Rust benchmark binary: line 50 defines #[no_mangle] extern \"C\" getrandom, a deterministic splitmix64 override of glibc's getrandom so HashMap seeding is identical across Cachegrind runs (doc comment lines 40-46 say so); the Rust harness under verified-wasm/ and verifier/diff_oracle/ (a Cargo workspace, Cargo.toml at the root), which has no BUILD file, so Bazel never builds or runs it and the library @verified_wasm//crates/verified_wasm_core does not include it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-logic:BUILD.bazel",
+      "reason": "rattle_logic //:verified_wasm_logic joins Rattle's own x86-model, word, decoding, lists and lemma libraries with upstream's AnTT libraries //spec, //bricks/sockets, //jit_proofs and //lemmas, which verified_wasm_core and verified_wasm_verdict use as logic for their contracts (crates/verified_wasm_core/specs/Contracts.antt). Those AnTT libraries are checked in the consumer build."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:crates/verified_wasm_ffi/BUILD.bazel",
+      "reason": "rattle_library verified_wasm_ffi_crate is proved = False: the C-ABI wrapper around verified_wasm_core with FFI into wx_runner.c. Not a dependency of the library verified_wasm_core, which is proved = True. Disclosed in catalog caveats."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "minified:crates/verified_wasm_verdict/src/main.rt",
+      "reason": "Line 30 (2126 bytes) is the FIB_WASM: [u8; 354] array literal on one line; its bytes are identical to corpus/fib_fact.wasm (sha256 checked), a small Wasm module the verdict binary decodes, compiles and runs. No hidden code."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "text-mixed-script:verifier/redteam/run_redteam.py",
+      "reason": "Lines 1025 and 1027: the word rеsult with a Cyrillic U+0435 is in a comment and a test description of red-team exploit 23, which checks that upstream's verifier rejects homoglyphs; the code itself writes the character as the escape \\u0435 (line 1030). Python test tooling, not built or run by Bazel."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-dep-external:gazelle",
+      "reason": "bazel_dep(gazelle, 0.47.0, dev_dependency = True): the BCR module whose go_deps extension pins Roaring for Go and its two dependencies by go.sum hash for the Go benchmark harness. dev_dependency = True in MODULE.bazel, so Bazel leaves it out of every project that depends on roarproof: checked on 2026-12-22 in a clean consumer (bazel mod graph and bazel mod dump_repo_mapping roarproof+), where roarproof's only edges are rattle, rules_cc and rules_shell. Allowlisted for this version only rather than added to bcr_modules."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_go",
+      "reason": "bazel_dep(rules_go, 0.59.0, dev_dependency = True): builds the Go benchmark harness experiments/bench/go. dev_dependency = True in MODULE.bazel, so Bazel leaves it out of every project that depends on roarproof: checked on 2026-12-22 in a clean consumer (bazel mod graph and bazel mod dump_repo_mapping roarproof+), where roarproof's only edges are rattle, rules_cc and rules_shell. Allowlisted for this version only rather than added to bcr_modules."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0, dev_dependency = True): builds the roaring-rs benchmark harness experiments/bench/rust. dev_dependency = True in MODULE.bazel, so Bazel leaves it out of every project that depends on roarproof: checked on 2026-12-22 in a clean consumer (bazel mod graph and bazel mod dump_repo_mapping roarproof+), where roarproof's only edges are rattle, rules_cc and rules_shell. rules_rust 0.74.0 still appears in a consumer's graph, but only as Rattle's own dependency, at the same version. Allowlisted for this version only rather than added to bcr_modules."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0), not a dev dependency: loaded only by experiments/bench/BUILD.bazel and experiments/kernels/BUILD.bazel for manual sh_binary targets. Rattle's own MODULE.bazel depends on rules_shell 0.8.0, so a consumer resolves the version already in its graph (checked with bazel mod graph on 2026-12-22). Allowlisted for this version only rather than added to bcr_modules."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-download:MODULE.bazel",
+      "reason": "go_sdk.download(version = \"1.24.4\") on the rules_go go_sdk extension, which is used with dev_dependency = True: it fetches a Go SDK only to build the Go benchmark harness, and never in a project that depends on roarproof (no Go repository was fetched in the 2026-12-22 consumer build)."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-download:experiments/bench/deps.bzl",
+      "reason": "Read: two repository rules. croaring_amalgamation calls ctx.download for CRoaring v5.7.1's roaring.c and roaring.h release assets, and real_datasets calls ctx.download_and_extract for RoaringBitmap/real-roaring-datasets at commit 929d808; every URL and SHA-256 is pinned in MODULE.bazel, and both are instantiated there with dev_dependency = True, so a consumer never fetches them. Benchmark inputs only."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "use_extension for rules_rust's rust and crate (roaring 0.12.0 from experiments/bench/rust/Cargo.lock), rules_go's go_sdk and gazelle's go_deps, and use_repo_rule for croaring_amalgamation and real_datasets from experiments/bench/deps.bzl: all for the benchmark harnesses, and every extension use and repository-rule call is dev_dependency = True. In the 2026-12-22 consumer build roarproof's repository mapping held only rattle, rules_cc and rules_shell, and the only Rust toolchain repository fetched was Rattle's own."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-genrule:experiments/bench/BUILD.bazel",
+      "reason": "Read, all tagged manual: croaring_sources copies CRoaring's roaring.c/roaring.h beside the harness; synthetic and scripts run the repository's own seeded generator c/gen.c; real_* run tools/zip_to_set.py (read: zipfile to a packed u32 set file, no network or exec) under python3 -I on the pinned data sets; hash_inputs_script copies tools/hash_inputs.sh (sha256sum of each input). Upstream's benchmark harness, tagged manual and not part of the library target @roarproof//:roarproof; its dev-only repositories are not even visible from a consumer."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-genrule:experiments/kernels/BUILD.bazel",
+      "reason": "Read, tagged manual: show_asm_exe copies show_asm.sh (grep/awk over a disassembly) and profile_kernels_asm runs objdump -d on the profile_kernels binary. Profiling aids for upstream's own reports, not part of the library target."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-genrule:experiments/mixed/BUILD.bazel",
+      "reason": "Read, tagged manual: profile_mixed_asm runs objdump -d on the profile_mixed binary. A profiling aid for upstream's own reports, not part of the library target."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle, upstream's checkout beside the repository). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): registers the Rust 1.92.0 toolchain for the roaring-rs benchmark harness only when roarproof is the root module. dev_dependency = True in MODULE.bazel, so Bazel leaves it out of every project that depends on roarproof: checked on 2026-12-22 in a clean consumer (bazel mod graph and bazel mod dump_repo_mapping roarproof+), where roarproof's only edges are rattle, rules_cc and rules_shell."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-repository-rule:experiments/bench/deps.bzl",
+      "reason": "Read: croaring_amalgamation and real_datasets, the two repository rules described under build-download for this file; they download only the SHA-256-pinned URLs MODULE.bazel passes them, write a one-line BUILD.bazel, and run nothing. Instantiated with dev_dependency = True, so never in a consumer."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-sh:experiments/bench/BUILD.bazel",
+      "reason": "sh_binary hash_inputs (tagged manual) runs tools/hash_inputs.sh, read: set -euo pipefail, then sha256sum of each benchmark input with the directory stripped. Upstream's benchmark harness, tagged manual and not part of the library target @roarproof//:roarproof; its dev-only repositories are not even visible from a consumer."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-sh:experiments/kernels/BUILD.bazel",
+      "reason": "sh_binary show_asm (tagged manual) runs show_asm.sh, read: grep and awk print the functions of a disassembly whose names match a pattern. A profiling aid, not part of the library target."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "Not from the library: src/*.rt (the crate root src/lib.rt and its modules) is plain Rattle. The Rust-dialect files are the benchmark and profiling programs experiments/bench/roarproof/src/main.rs, experiments/kernels/src/main.rs and experiments/mixed/src/main.rs (Rattle binaries in the Rust dialect that time roarproof's verified code), experiments/bench/rust/main.rs (a rules_rust harness for roaring-rs), and experiments/roaring-rs/, roaring-rs 0.12.0 vendored unchanged from crates.io for a Rattle dialect spike (rattle_library tagged manual, MIT OR Apache-2.0 with its own licence files). Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Not from the library: std::env::args in the benchmark and profiling binaries experiments/bench/roarproof/src/main.rs, experiments/kernels/src/main.rs and experiments/mixed/src/main.rs, and std::env::var(\"BENCH_CPU\") and args in experiments/bench/rust/main.rs. All tagged manual or outside the library target; src/*.rt imports no std::env. Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Not from the library: std::fs read/write of benchmark inputs and outputs (and /proc/self/status for RSS) in experiments/bench/roarproof/src/main.rs, experiments/mixed/src/main.rs and experiments/bench/rust/main.rs. src/*.rt imports no std::fs. Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "Not from the library: the #[unconfined] mains of the example programs experiments/readme, experiments/interop and experiments/examples (println!, and interop reads a file from stdin), the benchmark harnesses, and std::io in the vendored roaring-rs serialization modules. The library src/*.rt does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "In the library: src/serial.rt's block writers use Simd::from_slice_unchecked and copy_to_slice_unchecked inside functions with requires/ensures contracts in the proved crate, and src/kernels.rt has the asm fn and_count_v4 (see hatch-ffi:src/kernels.rt). Elsewhere: the vendored roaring-rs (bitmap_store.rs, array_store, inherent.rs) and experiments/bench/rust/main.rs (a counting GlobalAlloc over System and an extern sched_setaffinity), neither part of the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:experiments/bench/rust/main.rs",
+      "reason": "Lines 41-43: unsafe extern \"C\" { fn sched_setaffinity(...) }, called once to pin the roaring-rs benchmark to the CPU named by BENCH_CPU. A rules_rust harness tagged manual whose rules_rust is a dev dependency; not part of the library."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:src/kernels.rt",
+      "reason": "Line 332: #[total] pub(crate) asm fn and_count_v4, AVX-512 machine code (vpandq/vpopcntq over two 1,024-word slices) written with RattleAssembly mnemonics and carrying requires/ensures contracts. It runs only in a build for processor x86-64-v4+vbmi2+vnni+vpopcntdq (the manual target //:roarproof.avx512); in //:roarproof its Rattle reference body, and_count, runs instead. No foreign call. Disclosed in catalog caveats."
+    },
+    {
       "module": "rattle_linalg",
       "version": "0.0.0-20261222",
       "finding": "provenance-differs:MODULE.bazel",

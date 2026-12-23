@@ -1,0 +1,14 @@
+module(
+    name = "discord_rt",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rules_cc", version = "0.2.18")
+bazel_dep(name = "rattle")
+
+# Rattle is consumed from a local checkout of
+# https://github.com/anthropics/rattle (the rattle/ folder).
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

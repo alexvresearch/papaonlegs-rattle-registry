@@ -890,3 +890,180 @@ pub fn mirror_patch_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>)
     }
     shape
 }
+
+/// What is wrong with a module's `author_approval` in `site/catalog.json`.
+#[derive(Drop)]
+pub struct AuthorApprovalShape {
+    /// Not text, or not a link to one GitHub issue, pull request or comment:
+    /// `https://github.com/<owner>/<repo>/(issues|pull)/<n>`, optionally
+    /// followed by `#issuecomment-<id>`.
+    pub bad_link: bool,
+    /// A well-formed link whose owner is not the owner of the module's
+    /// upstream `repo`: the approval has to come from the upstream author.
+    pub wrong_owner: bool,
+}
+
+fn ascii_digit(c: u8) -> bool {
+    c >= b'0' && c <= b'9'
+}
+
+fn ascii_lower(c: u8) -> bool {
+    c >= b'a' && c <= b'z'
+}
+
+fn ascii_letter(c: u8) -> bool {
+    ascii_lower(c) || (c >= b'A' && c <= b'Z')
+}
+
+/// The owner named by a link to one GitHub issue, pull request or comment, or
+/// `None` if `url` is not exactly `https://github.com/<owner>/<repo>/(issues|pull)/<n>`,
+/// optionally followed by `#issuecomment-<id>`.
+///
+/// The owner is letters, digits and hyphens, as GitHub allows; the repo is
+/// those plus `.` and `_`, and not dots alone, so it cannot climb out of the
+/// owner's path; `<n>` and `<id>` are digits. Nothing may follow `<n>` but
+/// that one fragment, and nothing may follow `<id>`.
+pub fn approval_owner(url: &[u8]) -> Option<Vec<u8>> {
+    let head = "https://github.com/".as_bytes();
+    if !matches_at(url, 0, head) {
+        return None;
+    }
+    // 0 owner, 1 repo, 2 `issues` or `pull`, 3 number, 4 `issuecomment-`,
+    // 5 comment id.
+    let mut state: usize = 0;
+    let mut bad: bool = false;
+    let mut owner: Vec<u8> = Vec::new();
+    let mut repo: Vec<u8> = Vec::new();
+    let mut repo_not_dots: bool = false;
+    let mut kind: Vec<u8> = Vec::new();
+    let mut number: Vec<u8> = Vec::new();
+    let mut fragment: Vec<u8> = Vec::new();
+    let mut comment: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    for &c in url.iter() {
+        if i >= head.len() && !bad {
+            if state == 0 {
+                if c == b'/' && owner.len() > 0 {
+                    state = 1;
+                } else if ascii_letter(c) || ascii_digit(c) || c == b'-' {
+                    owner.push(c);
+                } else {
+                    bad = true;
+                }
+            } else if state == 1 {
+                if c == b'/' && repo_not_dots {
+                    state = 2;
+                } else if ascii_letter(c) || ascii_digit(c) || c == b'-' || c == b'_' {
+                    repo.push(c);
+                    repo_not_dots = true;
+                } else if c == b'.' {
+                    repo.push(c);
+                } else {
+                    bad = true;
+                }
+            } else if state == 2 {
+                if c == b'/'
+                    && (constant_time_eq(kind.as_slice(), "issues".as_bytes())
+                        || constant_time_eq(kind.as_slice(), "pull".as_bytes()))
+                {
+                    state = 3;
+                } else if ascii_lower(c) {
+                    kind.push(c);
+                } else {
+                    bad = true;
+                }
+            } else if state == 3 {
+                if c == b'#' && number.len() > 0 {
+                    state = 4;
+                } else if ascii_digit(c) {
+                    number.push(c);
+                } else {
+                    bad = true;
+                }
+            } else if state == 4 {
+                if ascii_digit(c) && constant_time_eq(fragment.as_slice(), "issuecomment-".as_bytes()) {
+                    comment.push(c);
+                    state = 5;
+                } else if ascii_lower(c) || c == b'-' {
+                    fragment.push(c);
+                } else {
+                    bad = true;
+                }
+            } else if ascii_digit(c) {
+                comment.push(c);
+            } else {
+                bad = true;
+            }
+        }
+        i = i.saturating_add(1);
+    }
+    // A bare issue or pull request ends in state 3 after its number; a
+    // comment link ends in state 5 after its id.
+    if bad || !(state == 5 || (state == 3 && number.len() > 0)) {
+        return None;
+    }
+    Some(owner)
+}
+
+/// Check `author_approval` for `module`: the link to where the upstream author
+/// agreed to this listing, whether or not the module is a mirror. It must link
+/// one issue, pull request or comment, in a repository of the module's
+/// upstream owner (the part of the catalogue's `repo` before its `/`). A
+/// catalogue that does not parse, or has no entry for the module, has nothing
+/// to check here.
+pub fn author_approval_shape(catalog: &[u8], module: &str) -> AuthorApprovalShape {
+    let mut shape = AuthorApprovalShape {
+        bad_link: false,
+        wrong_owner: false,
+    };
+    let tree = match read(catalog) {
+        Some(t) => t,
+        None => return shape,
+    };
+    let entry = match tree.get("modules") {
+        Some(all) => match all.get(module) {
+            Some(e) => e,
+            None => return shape,
+        },
+        None => return shape,
+    };
+    match entry {
+        Json::Object(_) => {}
+        _ => return shape,
+    }
+    let url = match entry.get("author_approval") {
+        None => return shape,
+        Some(Json::String(t)) => Some(owned(t.as_str().as_bytes())),
+        Some(_) => None,
+    };
+    let owner = match url {
+        Some(u) => match approval_owner(u.as_slice()) {
+            Some(o) => o,
+            None => {
+                shape.bad_link = true;
+                return shape;
+            }
+        },
+        None => {
+            shape.bad_link = true;
+            return shape;
+        }
+    };
+    let repo = match member_text(entry, "repo") {
+        Some(r) => r,
+        None => Vec::new(),
+    };
+    let mut upstream: Vec<u8> = Vec::new();
+    let mut slash: bool = false;
+    for &c in repo.iter() {
+        if c == b'/' {
+            slash = true;
+        } else if !slash {
+            upstream.push(c);
+        }
+    }
+    if !slash || !constant_time_eq(owner.as_slice(), upstream.as_slice()) {
+        shape.wrong_owner = true;
+    }
+    shape
+}

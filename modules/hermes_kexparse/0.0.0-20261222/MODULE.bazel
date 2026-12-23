@@ -1,0 +1,13 @@
+"""hermes-kexparse: a verified SSH banner and KEXINIT parser, built with Rattle."""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. hermes_kexparse declares no version upstream, so the
+# registry assigned 0.0.0-20261222 from the committer date (2026-12-22, UTC) of the mirrored commit b4dfdcf.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "hermes_kexparse", version = "0.0.0-20261222")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",  # Rattle pinned at commit 3237c14.
+)

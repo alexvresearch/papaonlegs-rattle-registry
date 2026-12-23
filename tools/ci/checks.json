@@ -191,6 +191,18 @@
       "rattle_message": ": mirror_patch in site/catalog.json names a version metadata.json does not list\n"
     },
     {
+      "id": "author-approval-link",
+      "checks": "a module's author_approval in site/catalog.json is exactly a link to one GitHub issue, pull request or comment: https://github.com/<owner>/<repo>/(issues|pull)/<n>, optionally followed by #issuecomment-<id>",
+      "fixture": "tools/check/testdata:author-approval-link",
+      "rattle_message": "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>"
+    },
+    {
+      "id": "author-approval-owner",
+      "checks": "the issue, pull request or comment author_approval links is in a repository of the module's upstream owner (the owner in the catalogue's repo)",
+      "fixture": "tools/check/testdata:author-approval-owner",
+      "rattle_message": "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)"
+    },
+    {
       "id": "scan-rules",
       "checks": "every artifact passes every scan rule below, or the finding is allowlisted",
       "fixture": "tools/check/testdata:scan-rules"
@@ -274,7 +286,8 @@
     "tar-unsafe-path",
     "text-bidi",
     "text-mixed-script",
-    "text-zero-width"
+    "text-zero-width",
+    "use-groups-large"
   ],
   "ci_only": [
     {

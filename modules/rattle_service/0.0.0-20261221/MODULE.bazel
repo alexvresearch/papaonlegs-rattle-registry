@@ -1,0 +1,36 @@
+"""rattle-service: a small service framework that knows no protocol, written and proved in Rattle."""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-22: the only
+# change to this file is the version argument below. rattle_service declares no version upstream, so the
+# registry assigned 0.0.0-20261221 from the committer date (2026-12-21, UTC) of the mirrored commit 13d8ddb.
+# It is not an upstream release. See MIRROR.patch.
+module(name = "rattle_service", version = "0.0.0-20261221")
+
+# A checkout of Rattle with its compiler built at build/rattle. Another place can be given with
+# --override_module=rattle=/path/to/rattle/rattle, or by a root module's own local_path_override.
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../ext/rattle/rattle",
+)
+
+# rules_rust reads only the root module's settings, so a module that uses this one needs these too. They are Rattle's
+# own, for its proof checker.
+bazel_dep(name = "rules_rust", version = "0.74.0")
+bazel_dep(name = "rules_shell", version = "0.8.0")
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust", dev_dependency = True)
+rust.toolchain(
+    edition = "2024",
+    extra_exec_rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
+    extra_rustc_flags = [
+        "-Copt-level=3",
+        "-Clink-arg=-fuse-ld=bfd",
+        "-Clink-arg=-Wl,--build-id=sha1",
+    ],
+    versions = ["nightly/2026-08-15"],
+)
+use_repo(rust, "rust_toolchains")
+register_toolchains(
+    "@rust_toolchains//:all",
+    dev_dependency = True,
+)

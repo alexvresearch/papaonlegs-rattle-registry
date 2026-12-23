@@ -118,6 +118,7 @@ fn module(name: &str, vs: &[&str], mirror: bool, f: &Facts) -> Mod {
         tests: Vec::new(),
         caveats: Vec::new(),
         mirror_pin: if mirror { bytes("v1") } else { Vec::new() },
+        author_approval: Vec::new(),
         homepage: Vec::new(),
         versions: versions,
         tags: Vec::new(),
@@ -338,7 +339,7 @@ fn pure_cases(r: &mut Run) {
     let xs = stats_for(&e, "x".as_bytes(), &versions(&["1"]));
     let xm = Mod {
         name: bytes("x"), description: Vec::new(), proof: Vec::new(), licence: Vec::new(), repo: Vec::new(),
-        tests: Vec::new(), caveats: Vec::new(), mirror_pin: Vec::new(), homepage: Vec::new(),
+        tests: Vec::new(), caveats: Vec::new(), mirror_pin: Vec::new(), author_approval: Vec::new(), homepage: Vec::new(),
         versions: versions(&["1"]), tags: Vec::new(), stats: xs,
     };
     let block = stats_block(&xm);
@@ -362,6 +363,7 @@ fn mirror(name: &str, pin: &str, vs: Vec<Version>) -> Mod {
     Mod {
         name: bytes(name), description: bytes("A module."), proof: bytes("#![total]"), licence: bytes("Apache-2.0"),
         repo: bytes("example/upstream"), tests: Vec::new(), caveats: Vec::new(), mirror_pin: bytes(pin),
+        author_approval: Vec::new(),
         homepage: Vec::new(), versions: vs, tags: Vec::new(), stats: stats,
     }
 }
@@ -388,8 +390,35 @@ fn mirror_cases(r: &mut Run) {
     r.check(!has(note.as_slice(), "<p"), "one plain sentence run, as before");
     r.check(has(page.as_slice(), "<dt>Mirrored</dt>"), "the facts list has the Mirrored entry");
     r.check(has(badges(&plain).as_slice(), ">mirrored<"), "still badged mirrored");
+    r.check(!has(badges(&plain).as_slice(), "author approved"), "no author-approved pill without author_approval");
     let blank = mirror("fx_blank", "v1", one("fx_blank", asset, " \n\t"));
     r.check(has(mirror_note(&blank).as_slice(), "unmodified repack"), "a blank mirror_patch entry is no patch");
+
+    r.section("pure: a mirror whose author approved the listing");
+    let mut ok = mirror("fx_ok", "v1", one("fx_ok", asset, ""));
+    ok.author_approval = bytes("https://github.com/example/upstream/issues/5#issuecomment-7");
+    let b = badges(&ok);
+    r.check(has(b.as_slice(), ">mirrored</span> <a class=\"pill approved\" href=\"https://github.com/example/upstream/issues/5#issuecomment-7\""), "pill links the comment, next to mirrored");
+    r.check(has(b.as_slice(), ">author approved</a>"), "says author approved");
+    r.check(has(b.as_slice(), "The archive is still hosted by this registry."), "a mirror's tooltip says the archive is still the registry's");
+    let mut odd = mirror("fx_odd", "v1", one("fx_odd", asset, ""));
+    odd.author_approval = bytes("https://github.com/x/y/issues/1#issuecomment-1\"><script>");
+    r.check(!has(badges(&odd).as_slice(), "<script>"), "the link is escaped");
+    let mut elsewhere = mirror("fx_elsewhere", "v1", one("fx_elsewhere", asset, ""));
+    elsewhere.author_approval = bytes("javascript:alert(1)");
+    r.check(!has(badges(&elsewhere).as_slice(), "author approved"), "only a GitHub link becomes a pill");
+
+    r.section("pure: a module on the author's own release whose author approved the listing");
+    let mut own = mirror("fx_own", "", one("fx_own", asset, ""));
+    own.author_approval = bytes("https://github.com/example/upstream/issues/5");
+    let ob = badges(&own);
+    r.check(!has(ob.as_slice(), ">mirrored<"), "not badged mirrored");
+    r.check(has(ob.as_slice(), "Apache-2.0</span> <a class=\"pill approved\" href=\"https://github.com/example/upstream/issues/5\""), "pill links the issue, after the licence");
+    r.check(has(ob.as_slice(), "title=\"The upstream author agreed to this listing; the link goes to where they said so.\">author approved</a>"), "tooltip without the mirror sentence");
+    r.check(!has(ob.as_slice(), "hosted by this registry"), "does not say the registry hosts the archive");
+    let mut own_odd = mirror("fx_own_odd", "", one("fx_own_odd", asset, ""));
+    own_odd.author_approval = bytes("javascript:alert(1)");
+    r.check(!has(badges(&own_odd).as_slice(), "author approved"), "only a GitHub link becomes a pill, mirror or not");
 
     r.section("pure: a patched mirror");
     let patched = mirror("fx_patched", "814532774a27b2a352b0b5467f7a15168a7f0cc6 (a <monorepo> folder)",
