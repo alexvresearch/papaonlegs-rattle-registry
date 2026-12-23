@@ -1832,6 +1832,21 @@
       "mirror_pin": "c983ab50133e7afd34761c18469929d1b9310820 (upstream main: the merge of jpg/roarproof#7, which declares roarproof 0.1.0; no upstream tag or release yet, and the author asked for a commit on main to be listed)",
       "author_approval": "https://github.com/jpg/roarproof/issues/5#issuecomment-7968603737",
       "caveats": "Research software by its author's own account: Rattle is a research preview for x86-64 Linux, and the README says not to use it in production. The library @roarproof//:roarproof is plain Rattle and does no IO, but its crate root declares no proof mark (neither #![total] nor #![never_panics]): its contracts prove what each function returns, and by the README only new, len, is_empty and contains are also proved to finish. unsafe in the library: src/serial.rt's block writers use unchecked SIMD slice loads and stores inside functions with contracts, and src/kernels.rt has an AVX-512 asm fn (and_count_v4) that runs only in the manual roarproof.avx512 target; //:roarproof runs its Rattle reference instead. Its MODULE.bazel depends on rules_cc 0.2.18 and rules_shell 0.8.0 (both at Rattle's own versions) and keeps a local_path_override for rattle that Bazel ignores in a dependency; rules_rust, rules_go, gazelle, their toolchains, CRoaring and the benchmark data sets are dev dependencies, which a consumer never resolves or fetches. Build @roarproof//:roarproof rather than @roarproof//...: from a consumer the benchmark packages under experiments/bench fail to load, because their dev-only rules are not visible to a dependency. The archive also carries upstream's benchmark and profiling programs under experiments/ (Rust-dialect Rattle binaries and a rules_rust harness that read files and argv, C and Go harnesses), roaring-rs 0.12.0 vendored under experiments/roaring-rs with its own MIT and Apache-2.0 licence files, example programs that print to stdout, and infra/ scripts for the author's AWS dev box; none is part of the library target."
+    },
+    "rattle_tensor": {
+      "description": "Arrays with any number of axes: broadcasting, matrix products, slices, folds, gradients with a tape, dense layers, losses and the Adam, momentum and descent optimizers.",
+      "tags": [
+        "machine-learning",
+        "math"
+      ],
+      "proof": "#![never_panics]",
+      "licence": "Apache-2.0",
+      "repo": "alexvresearch/rattle-tensor",
+      "tests": "runtime suites, gradients against numeric differences, and benchmarks beside NumPy 2.3.5",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Early version, so names can still change. Every file is plain Rattle and the public tensor target is proved. It and most sub-crates are #![never_panics]; shapes, kernels, slopes and stretching are #![total]; the module as a whole is not total. 64-bit floats on the CPU only, and x86-64 Linux with AVX2 only. Contracts name the exact f64 operations behind each result and their order, not a distance to a real-number result. Tested but not proved: that the slope formula of each operation is its true derivative, that the optimizers get closer to a lowest point, that softmax shares add up to about one, and the range and spread of random, which is not for secrets. Gradients cover map, combine, matmul, sum, reshape and swap_axes, not yet slice, join, matmul_each, mean or the other folds. matmul_on and matmul_each start their own threads for large products, and large matrix products are slower than NumPy's."
     }
   }
 }

@@ -1,0 +1,9 @@
+{
+    "homepage": "https://github.com/alexvresearch/rattle-tensor",
+    "maintainers": [{"name":"alexvresearch","github":"alexvresearch"}],
+    "repository": ["github:alexvresearch/rattle-tensor"],
+    "yanked_versions": {},
+    "versions": [
+        "0.1.0"
+    ]
+}
