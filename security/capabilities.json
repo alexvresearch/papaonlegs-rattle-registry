@@ -582,6 +582,11 @@
       "io"
     ]
   },
+  "rattle_search": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_service": {
     "0.0.0-20261221": [
       "unsafe"
