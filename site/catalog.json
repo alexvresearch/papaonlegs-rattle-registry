@@ -1384,6 +1384,7 @@
       ],
       "licence": "Apache-2.0; NOTICE",
       "repo": "rattle-stack/core",
+      "author_approval": "https://github.com/rattle-stack/core/issues/5#issuecomment-8020124285",
       "tests": "Contracts checked during the build. Upstream includes negative controls and separate numerical tests in C.",
       "deps": [],
       "mirror": true,
