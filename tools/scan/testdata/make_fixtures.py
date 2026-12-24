@@ -168,6 +168,16 @@ def main(out):
                              "claim-root-mark:src/LIB.RT", "hatch-axiom:proofs/Lib.AnTT", "bazelrc-flag:action_env:.BazelRC"],
                   "absent": ["claim-root-mark:src/lib.rt"], "ci": True})
 
+    #     Bazel loads .scl files as it does .bzl ones. A macro in one can't name
+    #     a native rule by itself, but it can be handed `native`.
+    f = base("fx_scl", "1.0.0")
+    f["BUILD.bazel"] += 'load(":defs.bzl", "stage")\n\nstage()\n'
+    f["defs.bzl"] = 'load("//:stage.scl", stage_with = "stage")\n\ndef stage():\n    stage_with(native)\n'
+    f["stage.scl"] = "def stage(native):\n    native." + GENRULE.replace("\n", "\n    ").rstrip(" ")
+    cases.append({"name": "a macro in an .scl file", "fixtures": [write("fx_scl", "1.0.0", tar_bytes("fx_scl-1.0.0", f))],
+                  "expect": ["build-genrule:stage.scl"], "absent": ["build-genrule:defs.bzl", "build-genrule:BUILD.bazel"],
+                  "ci": True})
+
     # 2d. A build file and a source file that start like an executable or a
     #     bzip2 file: reported, and still read. A file that is neither code nor
     #     text is only reported.

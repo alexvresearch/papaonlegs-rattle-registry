@@ -8,7 +8,7 @@ deliberately has no self-hosted runner. It runs on every pull request and every
 push to main, through tools/ci/validate.py, and covers every rule of the scan on
 every artifact:
 
-  1. build-time code execution in MODULE.bazel / BUILD / .bzl / .bazelrc
+  1. build-time code execution in MODULE.bazel / BUILD / .bzl / .scl / .bazelrc
   2. the capability greps (fs, net, process, env, os, io, unsafe, dialect),
      the proof-mark claims in site/catalog.json, and the version-to-version
      capability diff
@@ -570,7 +570,7 @@ def unshown(c):
             or 0x200B <= c <= 0x200F or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069)
 
 
-def as_text(raw, separators=" :"):
+def as_text(raw, separators):
     """Percent-encode hidden characters and literal percent signs. Invalid
     UTF-8 uses byte escapes for all non-ASCII bytes, as in tools/scan."""
     try:
@@ -619,7 +619,7 @@ def is_code(rel):
 def is_starlark(rel):
     b = basename(rel).lower()
     return b in (b"build", b"build.bazel", b"module.bazel", b"workspace",
-                 b"workspace.bazel") or b.endswith(b".bzl")
+                 b"workspace.bazel") or b.endswith((b".bzl", b".scl"))
 
 
 def is_bazelrc(rel):
