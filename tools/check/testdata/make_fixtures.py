@@ -523,6 +523,9 @@ def cases():
     # Probes for the differential (tools/ci/differential.py): inputs where
     # Python's own json, gzip or os.walk would answer differently from
     # coilson, rattle_gzip or read_dir. They pin down the Rattle behaviour.
+    yield "probe-url-nul", lambda c: c["registry"].__setitem__(
+        ENTRY + "source.json", source(c["artifacts"][ART], url="https://example.invalid/a\0b.tar.gz")), \
+        "  FAIL fx_a@1.0.0: artifact is not in the cache, so its integrity could not be checked", std
     yield "probe-bom", lambda c: c["registry"].__setitem__(ENTRY + "source.json", b"\xef\xbb\xbf" + source(c["artifacts"][ART])), \
         "  FAIL fx_a@1.0.0: source.json is not valid JSON, or lacks url or integrity", std
     yield "probe-lone-surrogate", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "note": "\\ud800"}'), \

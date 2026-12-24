@@ -379,8 +379,9 @@ ext = module_extension(implementation = lambda ctx: unpack(name = "all", run = c
     def check_version(self):
         run = self.bazel("version", "--gnu_format")
         expected = "bazel " + self.version
-        actual = run.stdout.decode("utf-8", "replace").strip()
-        if run.returncode or actual != expected:
+        # Bazelisk puts a line with its own version first.
+        actual = [l for l in run.stdout.decode("utf-8", "replace").splitlines() if not l.startswith("Bazelisk ")]
+        if run.returncode or actual != [expected]:
             raise SystemExit("Expected %s, got %r (exit %d). %s" %
                              (expected, actual, run.returncode, run.stderr.decode("utf-8", "replace")[-500:]))
 

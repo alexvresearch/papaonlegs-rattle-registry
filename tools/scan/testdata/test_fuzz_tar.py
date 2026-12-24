@@ -87,9 +87,15 @@ class FuzzTarTest(unittest.TestCase):
 
     def test_bazel_version_must_match(self):
         box = fuzz.Bazel(str(self.work), "9.4.0")
-        for status, text in [(0, b"bazel 9.3.1\n"), (1, b"bazel 9.4.0\n")]:
+        for status, text in [(0, b"bazel 9.3.1\n"), (1, b"bazel 9.4.0\n"), (0, b""), (0, b"Bazelisk v1.31.0\n"),
+                             (0, b"Bazelisk v1.31.0\nbazel 9.3.1\n"), (0, b"bazel 9.3.1\nbazel 9.4.0\n")]:
             result = subprocess.CompletedProcess([], status, stdout=text, stderr=b"")
-            with mock.patch.object(box, "bazel", return_value=result), self.assertRaisesRegex(SystemExit, "Expected bazel"):
+            with self.subTest(status=status, text=text), mock.patch.object(box, "bazel", return_value=result):
+                with self.assertRaisesRegex(SystemExit, "Expected bazel"):
+                    box.check_version()
+        for text in (b"bazel 9.4.0\n", b"Bazelisk v1.31.0\nbazel 9.4.0\n"):
+            result = subprocess.CompletedProcess([], 0, stdout=text, stderr=b"")
+            with self.subTest(text=text), mock.patch.object(box, "bazel", return_value=result):
                 box.check_version()
 
     def test_forward_and_missing_hard_links(self):
