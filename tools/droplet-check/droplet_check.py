@@ -433,7 +433,7 @@ def merge_data(main, head, base, changed, owner=False):
 SECURITY_MD = "https://github.com/%s/blob/main/SECURITY.md#acknowledging-a-finding" % REPO
 ESCAPED_REPORT = "Report uses percent-escaped names."
 FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^ @:]+)@([^ :]+) (\S.*)$")
-CHECK_FAIL = re.compile(r"^  FAIL ([^ :]+): (.*)$")
+CHECK_FAIL = re.compile(r"^  FAIL (.+?): (.*)$")
 STALE = re.compile(r"^  note stale allowlist entry ([^ @:]+)@([^ :]+) (\S.*)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
@@ -469,7 +469,10 @@ def failing_items(output, upstream=""):
             items[-1]["text"] += "; " + line.strip()
             items[-1]["key"] += "\n" + line.strip()
             continue
-        m = FINDING.match(line)
+        # Before "unacknowledged", a finding and a structural error
+        # shared the FAIL prefix. Prefer a diagnostic after a colon and
+        # space over suggesting a bogus disclosure for an old label.
+        m = None if line.startswith("  FAIL ") and ": " in line else FINDING.match(line)
         if m:
             _, mod, ver, fid = m.groups()
             items.append({"type": "finding", "module": mod, "version": ver, "finding": fid,
@@ -630,10 +633,11 @@ def scoped_verdict(plan, result):
     if main_failing:
         desc += "; main is failing, not this PR"
 
+    escaped = ESCAPED_REPORT in run["output"].splitlines()
     sections = []
     for m in sorted(groups, key=lambda k: (k == "", k)):
         g = groups[m]
-        label = g.get("label", m.replace("%", "%25") if ESCAPED_REPORT in run["output"].splitlines() else m)
+        label = g.get("label", m.replace("%", "%25") if escaped else m)
         if not (g["problems"] or g["disclosures"] or g["notes"]):
             continue
         sections += ["", "#### %s" % (code_span(label) if m else "Registry-wide")]
@@ -649,7 +653,7 @@ def scoped_verdict(plan, result):
             if any(f.startswith("claim-") for _, f in g["disclosures"]):
                 sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
                              "`caveats` in `site/catalog.json` than by an allowlist entry."]
-            entries = allowlist_stubs(label, g["disclosures"], escaped=ESCAPED_REPORT in run["output"].splitlines())
+            entries = allowlist_stubs(label, g["disclosures"], escaped=escaped)
             if len(entries) < len(g["disclosures"]):
                 sections += ["", "Names with invalid UTF-8 must be fixed upstream. They have no JSON entry below."]
             if entries:

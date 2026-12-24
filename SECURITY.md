@@ -45,7 +45,7 @@ bidi controls and zero-width characters so a name stays on one line. It also
 encodes literal percent signs and, for invalid UTF-8, every non-ASCII byte.
 This keeps different findings distinct. For example, a newline appears as %0A
 and the literal text %0A appears as %250A. Use the original name in JSON.
-Labels also escape spaces and colons. The scan escapes @ inside each label
+Labels also escape spaces and colons. Both validators escape @ inside each label
 field so the separator remains unambiguous. Fix invalid UTF-8 upstream.
 
 ### One plain form of archive
@@ -58,7 +58,7 @@ finding identifies a rule in this table.
 | `<what>` | What is accepted | What a difference looks like |
 |---|---|---|
 | `magic` | One of the two usual marks, POSIX `ustar` or GNU tar's old one, and the same one in the whole archive | The mark decides whether a field is part of the name |
-| `number` | Octal digits, then spaces or NULs | A size that starts with a space is 0 to one reader and 1024 to another |
+| `number` | Octal digits, then spaces or NULs. The device major and minor fields may instead be all NULs | A size that starts with a space is 0 to one reader and 1024 to another |
 | `field` | A name in every header, zero padding in text fields and the last 12 bytes, and no prefix in the old GNU format | Bazel's reader looks there for another kind of header, with a shorter prefix |
 | `type` | Files, folders, links, and the records below | An old kind of file is a folder to some if its name ends in `/` |
 | `size` | 0 for folders and links | Some skip a folder's data, others find members in it |
