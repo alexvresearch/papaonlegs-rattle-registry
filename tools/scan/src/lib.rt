@@ -487,7 +487,9 @@ fn plain_fields(h: &[u8], form: u8) -> bool {
 /// The name in the first header, which are the archive's first bytes. A program
 /// that looks for compression by itself, as bsdtar does, looks there again after
 /// gzip: with the right bytes it unpacks another archive that stands in the data.
-/// A name in plain text can start no compressed file but bzip2's.
+/// A name in plain text can start no compressed file but bzip2's, because only
+/// zeros may follow it (`plain_fields`): lzip's mark, for one, is text, a zero
+/// and more.
 fn plain_start(h: &[u8]) -> bool {
     let name = cstr(sub(h, 0, 100));
     let n = name.as_slice();
@@ -681,41 +683,41 @@ fn plain_links(members: &Vec<Member>, prefix: &[u8]) -> bool {
     true
 }
 
-fn segments(path: &[u8]) -> Vec<Vec<u8>> {
-    let mut all: Vec<Vec<u8>> = Vec::new();
-    let mut seg: Vec<u8> = Vec::new();
+/// The first segment of a path.
+fn segment(path: &[u8]) -> &[u8] {
+    let mut n: usize = 0;
+    let mut open: bool = true;
     for &c in path.iter() {
         if c == 47 {
-            all.push(seg);
-            seg = Vec::new();
-        } else {
-            seg.push(c);
+            open = false;
+        }
+        if open {
+            n = n.saturating_add(1);
         }
     }
-    all.push(seg);
-    all
+    sub(path, 0, n)
 }
 
 /// The folders that two paths have in common are written the same in both. A
-/// disk that ignores case makes one folder of `src/` and `SRC/`.
+/// disk that ignores case makes one folder of `src/` and `SRC/`. Only the first
+/// segment that differs matters: it must differ by more than case.
 fn same_folders(a: &[u8], b: &[u8]) -> bool {
-    let other = segments(b);
     let mut i: usize = 0;
-    for x in segments(a).iter() {
-        match other.get(i) {
-            Some(y) => {
-                if !same(lower(x.as_slice()).as_slice(), lower(y.as_slice()).as_slice()) {
-                    return true;
-                }
-                if !same(x.as_slice(), y.as_slice()) {
-                    return false;
-                }
+    let mut start: usize = 0;
+    let mut open: bool = true;
+    for &c in a.iter() {
+        if open && i < b.len() && at(b, i) == c {
+            i = i.saturating_add(1);
+            if c == 47 {
+                start = i;
             }
-            None => return true,
+        } else {
+            open = false;
         }
-        i = i.saturating_add(1);
     }
-    true
+    let x = segment(rest_of(a, start));
+    let y = segment(rest_of(b, start));
+    same(x, y) || !same(lower(x).as_slice(), lower(y).as_slice())
 }
 
 /// Reject duplicate names (compared as `lower` gives them), children of

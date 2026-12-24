@@ -254,7 +254,8 @@ def plain_start(h):
     program that looks for compression by itself, as bsdtar does, looks there
     again after gzip: with the right bytes it unpacks another archive that
     stands in the data. A name in plain text can start no compressed file but
-    bzip2's."""
+    bzip2's, because only zeros may follow it (`plain_fields`): lzip's mark, for
+    one, is text, a zero and more."""
     name = cstr(h[0:100])
     return plain_bytes(name) and not (name[:3] == b"BZh" and name[4:10] == b"1AY&SY")
 
@@ -373,13 +374,9 @@ def plain_links(members, prefix):
 
 def same_folders(a, b):
     """The folders that two paths have in common are written the same in both.
-    A disk that ignores case makes one folder of `src/` and `SRC/`."""
-    for x, y in zip(a.split(b"/"), b.split(b"/")):
-        if folded(x) != folded(y):
-            return True
-        if x != y:
-            return False
-    return True
+    A disk that ignores case makes one folder of `src/` and `SRC/`. Only the
+    first segment that differs matters: it must differ by more than case."""
+    return next((folded(x) != folded(y) for x, y in zip(a.split(b"/"), b.split(b"/")) if x != y), True)
 
 
 def clash(members):

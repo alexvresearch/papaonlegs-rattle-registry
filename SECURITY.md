@@ -86,7 +86,7 @@ finding identifies a rule in this table.
 |---|---|---|
 | `magic` | One of the two usual marks, POSIX `ustar` or GNU tar's old one, and the same one in the whole archive | The mark decides whether a field is part of the name |
 | `number` | Octal digits, then spaces or NULs. The device major and minor fields may instead be all NULs | A size that starts with a space is 0 to one reader and 1024 to another |
-| `field` | A name in every header, plain text in the first one, zero padding in text fields and the last 12 bytes, and no prefix in the old GNU format | Bazel's reader looks there for another kind of header, with a shorter prefix. bsdtar looks at the first bytes for another compressed file |
+| `field` | A name in every header, plain text in the first one that is not bzip2's mark, zero padding in text fields and the last 12 bytes, and no prefix in the old GNU format | Bazel's reader looks there for another kind of header, with a shorter prefix. bsdtar looks at the first bytes for another compressed file |
 | `type` | Files, folders, links, and the records below | An old kind of file is a folder to some if its name ends in `/` |
 | `size` | 0 for folders and links | Some skip a folder's data, others find members in it |
 | `padding` | Zeros between a file's end and the next header | Nobody would see what else is there |
@@ -95,7 +95,7 @@ finding identifies a rule in this table.
 | `longname` | GNU tar's records of long names, as it writes them | A name with a NUL in it ends there for some |
 | `names` | One record of each kind at most before a member and a member after each, not `x` together with GNU tar's, and a link target only on a hard or symbolic link | Of two names some take the first, others the last |
 | `name` | UTF-8 paths without control characters or `\`. Each segment must be nonempty, differ from `.` and `..`, have no drive prefix such as `C:`, not start with `._` and be at most 255 bytes long, the path 4095. Only folders end in `/` | `src/./lib.rt` is a second `src/lib.rt` to Bazel. A Mac's tar unpacks `._x` into `x` |
-| `link` | A hard link names an earlier file. A symbolic link uses the same segment rules as files, except that leading `..` segments are allowed. The target cannot start with the complete strip prefix as a path component | Bazel before 9.4 may remove that prefix from a relative target |
+| `link` | A hard link names an earlier file. A symbolic link uses the same segment rules as files, except that leading `..` segments and names that start with `._` are allowed. The target cannot start with the complete strip prefix as a path component | Bazel before 9.4 may remove that prefix from a relative target |
 | `twice` | Each name once after folding ASCII `A`–`Z` to `a`–`z`, `ſ` to `s` and the Kelvin sign to `k`, nothing below a link or a file, and each folder written the same way everywhere, under that comparison | Of a link and a file with one name, GNU tar keeps the last and Bazel the link |
 | `end` | Two blocks of zeros or more, and whole blocks | An archive that was cut short |
 

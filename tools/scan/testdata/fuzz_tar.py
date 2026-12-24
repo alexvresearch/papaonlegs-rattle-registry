@@ -9,11 +9,13 @@ changed in one to three places: a header's field, a record, a member's place, da
 padding, the end, the gzip header. Checksums are put right again.
 
 An archive is accepted if tools/ci/scan.py has no finding that puts its files in doubt: none that starts with `tar-`
-or `artifact-`, but for those in HARMLESS. GNU tar, Python's tarfile, busybox and bsdtar (if installed) and each
---bazel (a version for bazelisk) then unpack it, and must find the files that the scan read. Each program must
-first unpack a known good archive. Later refusals are counted. With --rattle, the Rattle scanner must print what
-scan.py prints about every archive, accepted or not. Empty archives and archives with just the prefix folder are
-compared too.
+or `artifact-`, but for those in HARMLESS, and `tar-reader-disagree` where GNU tar's record of a long link target
+explains it. GNU tar, Python's tarfile, busybox and bsdtar (if installed) and each --bazel (a version for bazelisk)
+then unpack it, and must find the files that the scan read. Each program must first unpack a known good archive.
+Later refusals are counted, but if a program had unpacked something else by then, that is a difference. (Bazel leaves
+nothing to look at.) Each program and scanner has a time limit, except tarfile, which runs in this process. With
+--rattle, the Rattle scanner must print what scan.py prints about every archive, accepted or not. Empty archives and
+archives with just the prefix folder are compared too.
 For hard links the comparison checks file contents only. A separate copy with the same bytes also passes.
 
 --scan selects the Python scanner for both archive selection and the --rattle comparison. With one from before the
@@ -50,6 +52,8 @@ FIELDS = {"name": (0, 100), "mode": (100, 108), "uid": (108, 116), "gid": (116, 
 NUMBERS = ("mode", "uid", "gid", "size", "mtime", "major", "minor")
 SEGMENTS = ["a", "b", "A", "src", "docs", "lib.rt", "BUILD.bazel", "a.txt", "n" * 40, "m" * 97, "\u00e9", " ", "x ", "a.", "-rf",
             "*", "cc:d", "#", "%s", "~", "'", "PaxHeaders", "@LongLink", "..."]
+# What compressed files start with. Some programs look for these again after gzip.
+MARKS = (b"\x1f\x8b\x08\x04", b"BZh91AY&SY", b"\xfd7zXZ\0", b"\x28\xb5\x2f\xfd", b"LZIP\0\x14", b"LRZI\0\x06", b"]\0\0\x01\0", b"\x1f\x9d")
 KEYS = ["path", "linkpath", "size", "mtime", "atime", "ctime", "comment", "uid", "gid", "uname", "hdrcharset", "GNU.sparse.name",
         "GNU.sparse.major", "GNU.sparse.minor", "GNU.sparse.realsize", "GNU.sparse.size", "GNU.sparse.map",
         "GNU.sparse.numblocks", "SCHILY.realsize", "SCHILY.archtype", "LIBARCHIVE.creationtime"]
@@ -167,7 +171,7 @@ class Maker:
         p = self.r.choice((self.path(), self.target("a/b/c/d")))
         return self.r.choice((p, p + "/", p + "/.", p + "/..", p + "//", "/" + p, "./" + p, "", P, P + "/", p.replace("/", "//", 1),
                               p.replace("/", "/./", 1), p.replace("/", "/a/../", 1), p + "\0x", p + "\0", p + "\\x", p + "\n", p.upper(),
-                              p + "\udcff", "../" + p))
+                              p + "\udcff", "../" + p, "._" + p, p.replace("/", "/._", 1), p + "/" + "n" * self.r.choice((255, 256))))
 
     def odd_field(self, chunk):
         r, f = self.r, self.r.choice(list(FIELDS))
@@ -179,6 +183,8 @@ class Maker:
             text = r.choice((b"ustar\x0000", b"ustar  \0", b"", b"ustar\0\0\0", b"ustar 00", b"ustar\x0001", b"ustar  0"))
         elif f == "last":
             text = r.choice((b"\0" * 8 + b"tar\0", b"x", b"\0" * 11 + b"1"))
+        elif f == "name" and r.random() < .3:
+            text = r.choice(MARKS) + b"abcd"
         elif f == "prefix" and r.random() < .3:
             text = r.choice(((P + "/a").encode().ljust(131, b"\0") + b"00000000000 00000000000 ", (P + "/" + "a" * 150).encode()))
         else:
@@ -344,12 +350,13 @@ def check_report(program, run, inputs, names):
 
 
 def unpack(program, archive, into):
-    """What went wrong, or nothing."""
+    """What went wrong, or nothing. After `exit 0` the program had something to say and may have skipped a member, as
+    busybox does below a folder that its owner can't write to."""
     if program != "tarfile":
         cmd = {"tar": ["tar"], "busybox": ["busybox", "tar"], "bsdtar": ["bsdtar"]}[program] + ["xzf", archive, "-C", into]
         run = patient(cmd, archive, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         check_signal(program, run, archive)
-        return "exit %d: %s" % (run.returncode, run.stderr.decode("utf-8", "replace")) if run.returncode else ""
+        return "exit %d: %s" % (run.returncode, run.stderr.decode("utf-8", "replace")) if run.returncode or run.stderr else ""
     try:
         with tarfile.open(archive, "r:gz", encoding="utf-8", errors="surrogateescape") as t:
             t.extractall(into, filter="tar")  # which changes no plain name, and writes nowhere else
@@ -459,7 +466,7 @@ def check_extractors(programs, work, bazels):
     expected = {P.encode(): "folder", member.name.encode(): ("file", data)}
     for p in programs:
         (_, tree, error), = with_program(p, work, [name], bazels)
-        if error or tree != expected:
+        if tree != expected or error and not error.startswith("exit 0:"):
             raise SystemExit("%s failed to unpack %s: %s" % (p, path, error or first_difference(expected, tree)))
     os.unlink(path)
 
@@ -534,6 +541,8 @@ def main():
                         tree = {}
                     if expected == {P.encode(): "folder"}:
                         expected = {}
+                if error.startswith("exit 0:") and tree == expected:
+                    error = ""
                 if error and left_behind(want[n], tree):
                     # It says that it failed, but it has unpacked something else by then.
                     tree, error = left_behind(want[n], tree), ""
@@ -550,7 +559,7 @@ def main():
             args = [root, "--catalog", work + "/catalog.json", "--allowlist", work + "/allowlist.json"]
             for n in names:
                 args += ["--fixture", "fx", n.split(".")[0], P, os.path.join(work, "in", n)]
-            r, p = [subprocess.run(c + args, stdout=subprocess.PIPE) for c in ([a.rattle], [sys.executable, "-I", scan_path])]
+            r, p = [patient(c + args, work + "/in", times=10, stdout=subprocess.PIPE) for c in ([a.rattle], [sys.executable, "-I", scan_path])]
             check_report("Rattle", r, os.path.join(work, "in"), names)
             check_report("Python", p, os.path.join(work, "in"), names)
             if (r.returncode, r.stdout) != (p.returncode, p.stdout):
