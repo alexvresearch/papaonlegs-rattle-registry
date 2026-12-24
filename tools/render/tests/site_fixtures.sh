@@ -38,6 +38,24 @@ for db in empty partial many newmodule ipv6; do
   ok "$db: all three orders list each module once"
 done
 
+# A small registry with mirrored versions, the author's own releases, and both
+# in one module: check_render.py checks which rows are marked, and each mirrored
+# version is shown with its own pin.
+cp -r "$FX/mixed" "$WORK/registry"
+cp -r "$ROOT/site/templates" "$WORK/registry/site/templates"
+"$SITE" "$WORK/registry" "$WORK/mixed" "$FX/mixed.db" > /dev/null || no "mixed: the generator failed"
+python3 "$ROOT/tools/stats/check_render.py" --db "$FX/mixed.db" --root "$WORK/registry" "$WORK/mixed" > "$WORK/mixed.log" \
+  && ok "mixed: $(tail -1 "$WORK/mixed.log")" || { cat "$WORK/mixed.log"; no "mixed: pages disagree with the registry"; }
+shows() {
+  n=$(grep -o ' repack of <code>[^<]*' "$WORK/mixed/m/$1/index.html" | sed 's/.*>//' | tr '\n' ';')
+  [ "$n" = "$2" ] && ok "mixed: $1 shows ${2:-no pin}" || no "mixed: $1 shows '$n', not '$2'"
+}
+shows fx_moved "pin of fx_moved;"
+shows fx_back "pin of fx_back;"
+shows fx_pins "second pin;first pin;"
+shows fx_text "pin of fx_text;"
+shows fx_own ""
+
 # Refused: a WAL with frames, and garbage. The generator must fail, not render
 # a site with no numbers.
 for db in wal-frames garbage; do

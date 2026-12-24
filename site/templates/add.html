@@ -31,13 +31,12 @@
       <button class="theme-toggle" type="button">Dark</button>
     </div>
   </div>
-  <p class="tagline">Three steps, and only the first one is really work.</p>
+  <p class="tagline">Publish a release, prepare the registry entry and open a pull request.</p>
 
   <p class="intro">
-    Nothing here is gatekept on taste. The requirements are only that your
-    artifact sits at an immutable URL and that its <code>MODULE.bazel</code> says
-    what the entry claims it says &mdash; both of which the publisher checks for
-    you and refuses to record if they do not hold.
+    Use a new version and leave published files in place. The publisher checks
+    the release URL&rsquo;s format and the name and version in the archive&rsquo;s
+    <code>MODULE.bazel</code>. The validator checks the entry against the catalogue.
   </p>
 
   <div class="box">
@@ -85,22 +84,23 @@ gh release create v0.1.0 my-module-0.1.0.tar.gz</code></pre>
     job &mdash; a verified Rattle HTTP client, indexed here too &mdash; but any
     downloader will do:
   </p>
-<pre><code>curl -fsSL -o /tmp/a/my-module-0.1.0.tar.gz \
+<pre><code>mkdir -p /tmp/a
+curl -fsSL -o /tmp/a/my-module-0.1.0.tar.gz \
     https://github.com/you/my-module/releases/download/v0.1.0/my-module-0.1.0.tar.gz
 
 bazel run //tools/publish:publish -- \
     --module my_module --version 0.1.0 \
     --url https://github.com/you/my-module/releases/download/v0.1.0/my-module-0.1.0.tar.gz \
     --artifact /tmp/a/my-module-0.1.0.tar.gz \
-    --registry $PWD \
+    --registry "$PWD" \
     --homepage https://github.com/you/my-module</code></pre>
   <p>
-    It downloads nothing and trusts nothing: it hashes the bytes you give it,
-    opens the archive, takes <code>MODULE.bazel</code> <em>out of it</em> rather
-    than from anything you paste, and checks the declared name and version match.
-    Then verify:
+    The publisher hashes the local archive and takes <code>MODULE.bazel</code>
+    from it. For a first listing, pass <code>--homepage</code> as above.
+    For later versions the publisher keeps the existing <code>homepage</code>
+    in <code>metadata.json</code>. Check that it names the repository and any
+    subdirectory to use for provenance.
   </p>
-<pre><code>bazel run //tools/validate:validate -- . --artifacts /tmp/a</code></pre>
 
   <div class="box">
     <h3>No Rattle toolchain to hand?</h3>
@@ -118,8 +118,8 @@ bazel run //tools/publish:publish -- \
     </p>
   </div>
 
-  <h2>3. Open a pull request</h2>
-  <p>Your change should be exactly three files, plus your entry in <code>site/catalog.json</code> (step 4):</p>
+  <h2>3. Check the registry files</h2>
+  <p>The publisher writes three files under <code>modules/</code>.</p>
 <pre><code>modules/my_module/metadata.json
 modules/my_module/0.1.0/MODULE.bazel      # copied out of the archive, verbatim
 modules/my_module/0.1.0/source.json</code></pre>
@@ -133,21 +133,28 @@ modules/my_module/0.1.0/source.json</code></pre>
     To compute the integrity by hand &mdash; note it is <em>standard</em> padded
     base64, not the URL-safe alphabet:
   </p>
-<pre><code>curl -fsSL "$url" | sha256sum | cut -d' ' -f1 | xxd -r -p | base64 -w0</code></pre>
+<pre><code>sha256sum /tmp/a/my-module-0.1.0.tar.gz | cut -d' ' -f1 | xxd -r -p | base64 -w0</code></pre>
   <p class="note">
     Getting <code>strip_prefix</code> wrong is the other common mistake: it passes
     every hash check and then fails at the consumer as an unhelpful
     &ldquo;module not found&rdquo;. It is the single top-level directory inside
-    your tarball &mdash; <code>tar -tzf my-module-0.1.0.tar.gz | head -1</code>.
+    your tarball &mdash; <code>tar -tzf /tmp/a/my-module-0.1.0.tar.gz | head -1</code>.
   </p>
 
-  <h2 id="catalog">4. Describe it, and tag it</h2>
+  <h2 id="catalog">4. Update the catalogue and open a pull request</h2>
   <p>
-    The registry files say where your module is; <code>site/catalog.json</code>
-    says what it is, for the site. Add an entry under <code>"modules"</code>, keyed
-    by the module name. Every field is optional &mdash; a module with no entry
-    still appears, just without a description or tags &mdash; but a module without
-    tags cannot be found by filtering, so do add some.
+    Before validation, add or update your entry under <code>"modules"</code> in
+    <code>site/catalog.json</code>, keyed by the module name. Include the GitHub
+    owner and repository in <code>repo</code>. The validator checks author
+    release URLs against this field when supplied. Use tags to help people find
+    your module in the filters.
+  </p>
+  <p class="note">
+    If the registry already mirrors your module, keep <code>"mirror": true</code>.
+    List every mirrored version in a <code>mirror_pin</code> object, keep its
+    <code>mirror_patch</code> notes and leave your new release out of both.
+    A module with both mirrors and author releases must supply <code>repo</code>.
+    See the <a href="https://github.com/papaonlegs/rattle-registry/blob/main/PUBLISHING.md#if-this-registry-already-mirrors-your-module">example in PUBLISHING.md</a>.
   </p>
 <pre><code>"my_module": {
   "description": "One or two sentences: what it is for, and what it does that std does not.",
@@ -184,6 +191,15 @@ modules/my_module/0.1.0/source.json</code></pre>
       <code>caveats</code> say it is Rust dialect.
     </li>
   </ul>
+  <p>Check the structure of your entry from the registry checkout.</p>
+<pre><code>bazel run //tools/validate:validate -- "$PWD"</code></pre>
+  <p>
+    For the full scan and capability badges, follow
+    <a href="https://github.com/papaonlegs/rattle-registry/blob/main/PUBLISHING.md#validate-and-open-a-pull-request">PUBLISHING.md</a>.
+    The <code>--artifacts</code> directory needs every listed archive.
+    The download in step 2 supplies only yours. Include the updated catalogue
+    and capability badges with the registry files in your pull request.
+  </p>
   <p class="note">
     Nothing on the site is typed into HTML: the page for your module, its row on
     the front page and its tag and proof filters are all generated from
@@ -219,7 +235,7 @@ local_path_override(
     <li><div class="row-head"><span>No drift</span></div><span class="desc">The <code>MODULE.bazel</code> stored beside the entry must be byte-for-byte the one inside the archive.</span></li>
     <li><div class="row-head"><span>The listing</span></div><span class="desc">Every version on disk is listed in <code>metadata.json</code>, and every version listed has a directory.</span></li>
     <li><div class="row-head"><span>The scan</span></div><span class="desc">Build-time code execution, capabilities against the proof mark you claim, proof escape hatches, tarball tricks and hidden text &mdash; see <a href="https://github.com/papaonlegs/rattle-registry/blob/main/SECURITY.md">SECURITY.md</a>.</span></li>
-    <li><div class="row-head"><span>Provenance</span></div><span class="desc">The archive must be exactly <code>git archive</code> of your <code>v&lt;version&gt;</code> tag.</span></li>
+    <li><div class="row-head"><span>Provenance</span></div><span class="desc">The scan compares files with the <code>v&lt;version&gt;</code> tag for an author release or the pinned commit for a mirror. The repository and any subdirectory come from <code>homepage</code>.</span></li>
   </ul>
   <p class="note">All of these run on every entry, on every push and pull request.</p>
 

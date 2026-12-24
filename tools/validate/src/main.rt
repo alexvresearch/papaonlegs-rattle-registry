@@ -36,7 +36,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use registry_check::{
-    Verdict, integrity_of, integrity_well_formed, listed, module_decl, parse_source,
+    Verdict, integrity_of, integrity_well_formed, module_decl, parse_source,
     parse_versions,
 };
 
@@ -167,7 +167,8 @@ fn check_version(
     root: &str,
     module: &str,
     version: &str,
-    versions: &Vec<Vec<u8>>,
+    versions: &Option<Vec<Vec<u8>>>,
+    pins: &registry_check::MirrorPinShape,
     artifacts: &Option<String>,
 ) {
     let label = registry_scan::scan_label(module.as_bytes(), version.as_bytes());
@@ -206,6 +207,17 @@ fn check_version(
         );
         return;
     }
+
+    let repository = match registry_check::release_repository(source.url.as_slice()) {
+        Some(r) => r,
+        None => {
+            report.fail(
+                label.as_str(),
+                "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +",
+            );
+            return;
+        }
+    };
 
     // What the archive's own MODULE.bazel must say.
     let (declared_name, declared_version) = module_decl(module_bytes.as_slice());
@@ -248,8 +260,23 @@ fn check_version(
         }
     }
 
-    if !listed(versions, version.as_bytes()) {
+    if registry_check::unlisted(versions, version.as_bytes()) {
         report.fail(label.as_str(), "not listed in metadata.json versions");
+        return;
+    }
+
+    if !registry_check::host_agrees(pins, version.as_bytes(), repository.as_slice()) {
+        report.fail(
+            label.as_str(),
+            "its url in source.json and mirror_pin in site/catalog.json disagree: a version has a pin exactly when its archive is hosted in this registry's own repository",
+        );
+        return;
+    }
+    if !registry_check::release_agrees(pins, version.as_bytes(), repository.as_slice()) {
+        report.fail(
+            label.as_str(),
+            "this version is not a mirror, so its url in source.json must be a release asset of the module's own repository (repo in site/catalog.json)",
+        );
         return;
     }
 
@@ -309,7 +336,11 @@ fn check_version(
                 }
             }
         }
-        None => report.ok(label.as_str(), "structure fine (integrity unchecked: no --artifacts)"),
+        None => {
+            if versions.is_some() {
+                report.ok(label.as_str(), "structure fine (integrity unchecked: no --artifacts)");
+            }
+        }
     }
 }
 
@@ -385,14 +416,11 @@ fn main() -> io::Result<ExitCode> {
         Some(p) => p,
         None => join(&join(root.as_str(), "site"), "catalog.json"),
     };
+    let modules_dir = join(root.as_str(), "modules");
+    let modules = subdirs(modules_dir.as_str());
     let mut known: Vec<Vec<u8>> = Vec::new();
-    {
-        let names = subdirs(join(root.as_str(), "modules").as_str());
-        let mut k: usize = 0;
-        while k < names.len() {
-            known.push(names[k].as_bytes().to_vec());
-            k += 1;
-        }
+    for name in modules.iter() {
+        known.push(name.as_bytes().to_vec());
     }
 
     // Fixture mode: scan only the given archives, for tools/scan/testdata.
@@ -442,17 +470,23 @@ fn main() -> io::Result<ExitCode> {
         Err(_) => report.fail("allowlist", "security/allowlist.json is missing"),
     }
 
-    // Read once for the per-module mirror_patch check; a missing catalogue
-    // reads as empty, which the scan reports.
+    // Read once for the per-module catalogue checks; a missing catalogue
+    // reads as empty.
     let catalog_bytes = match fs::read(catalog_path.as_str()) {
         Ok(b) => b,
         Err(_) => Vec::new(),
     };
+    // None of those checks can say anything about a catalogue that does not
+    // parse, so it is a failure of its own. A scan reports it below.
+    if !(do_scan && artifacts.is_some()) && !scan::catalog_parses(catalog_bytes.as_slice()) {
+        report.fail("catalog", "site/catalog.json must be valid JSON with a modules object whose entries are objects");
+    }
 
-    let modules_dir = join(root.as_str(), "modules");
-    let modules = subdirs(modules_dir.as_str());
     if modules.len() == 0 {
         report.fail("registry", "modules/ has no module directories");
+    }
+    for name in registry_check::orphan_mirrors(catalog_bytes.as_slice(), &known).iter() {
+        report.fail(registry_scan::as_text(name.as_slice()).as_str(), "mirror data in site/catalog.json has no matching module directory");
     }
 
     let mut m: usize = 0;
@@ -468,16 +502,16 @@ fn main() -> io::Result<ExitCode> {
                     report.bytes(decimal(v.len()).as_slice());
                     report.say(" version(s)\n");
                     report.checked = report.checked.saturating_add(1);
-                    v
+                    Some(v)
                 }
                 None => {
-                    report.fail(registry_scan::as_text(module.as_bytes()).as_str(), "metadata.json is not valid JSON, or has no versions array");
-                    Vec::new()
+                    report.fail(registry_scan::as_text(module.as_bytes()).as_str(), "metadata.json must be valid JSON with a versions array of strings");
+                    None
                 }
             },
             Err(_) => {
                 report.fail(registry_scan::as_text(module.as_bytes()).as_str(), "missing metadata.json");
-                Vec::new()
+                None
             }
         };
 
@@ -486,25 +520,58 @@ fn main() -> io::Result<ExitCode> {
         // A version listed in metadata but with no directory resolves to a 404
         // for a consumer who asks for it, so it is a problem here and not a
         // curiosity.
-        let mut l: usize = 0;
-        while l < versions.len() {
-            let mut present = false;
-            let mut d: usize = 0;
-            while d < on_disk.len() {
-                if same_text(versions[l].as_slice(), on_disk[d].as_str()) {
-                    present = true;
+        match &versions {
+            Some(list) => {
+                for version in list.iter() {
+                    let mut present = false;
+                    for dir in on_disk.iter() {
+                        if same_text(version.as_slice(), dir.as_str()) {
+                            present = true;
+                        }
+                    }
+                    if !present {
+                        report.say("  FAIL ");
+                        report.text(module.as_bytes());
+                        report.say("@");
+                        report.text(version.as_slice());
+                        report.say(": listed in metadata.json but has no directory\n");
+                        report.problems = report.problems.saturating_add(1);
+                    }
                 }
-                d += 1;
             }
-            if !present {
-                report.say("  FAIL ");
-                report.text(module.as_bytes());
-                report.say("@");
-                report.text(versions[l].as_slice());
-                report.say(": listed in metadata.json but has no directory\n");
-                report.problems = report.problems.saturating_add(1);
-            }
-            l += 1;
+            None => {}
+        }
+
+        // mirror and mirror_pin say which versions this registry hosts, and
+        // the commit each was cut from.
+        let pins = registry_check::mirror_pin_shape(catalog_bytes.as_slice(), module.as_str(), &versions);
+        if pins.disagree {
+            report.fail(
+                registry_scan::as_text(module.as_bytes()).as_str(),
+                "mirror and mirror_pin in site/catalog.json disagree: a module with a mirrored version has \"mirror\": true and a mirror_pin, any other has neither",
+            );
+        }
+        if pins.wrong_form {
+            report.fail(
+                registry_scan::as_text(module.as_bytes()).as_str(),
+                "mirror_pin in site/catalog.json must be text, or an object from at least one version to text, and each text must name exactly one commit, as 40 lowercase hex digits",
+            );
+        }
+        for k in pins.unknown.iter() {
+            report.say("  FAIL ");
+            report.text(module.as_bytes());
+            report.say("@");
+            report.text(k.as_slice());
+            report.say(": mirror_pin in site/catalog.json names a version metadata.json does not list\n");
+            report.problems = report.problems.saturating_add(1);
+        }
+        for k in pins.unmirrored.iter() {
+            report.say("  FAIL ");
+            report.text(module.as_bytes());
+            report.say("@");
+            report.text(k.as_slice());
+            report.say(": mirror_patch in site/catalog.json names a version that is not a mirror\n");
+            report.problems = report.problems.saturating_add(1);
         }
 
         // mirror_patch is keyed by published version.
@@ -547,6 +614,7 @@ fn main() -> io::Result<ExitCode> {
                 module.as_str(),
                 on_disk[v].as_str(),
                 &versions,
+                &pins,
                 &artifacts,
             );
             v += 1;

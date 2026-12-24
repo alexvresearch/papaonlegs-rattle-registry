@@ -95,7 +95,7 @@ fn earlier(hay: &[u8], a: &str, b: &str) -> bool {
 }
 
 fn version(v: &str) -> Version {
-    Version { version: bytes(v), url: bytes("https://example.invalid/a.tar.gz"), integrity: bytes("sha256-x"), strip_prefix: bytes("a"), caps: Vec::new(), patch: Vec::new() }
+    Version { version: bytes(v), url: bytes("https://example.invalid/a.tar.gz"), integrity: bytes("sha256-x"), strip_prefix: bytes("a"), caps: Vec::new(), pin: Vec::new(), patch: Vec::new() }
 }
 
 fn versions(list: &[&str]) -> Vec<Version> {
@@ -106,8 +106,19 @@ fn versions(list: &[&str]) -> Vec<Version> {
     out
 }
 
+/// The same versions, each cut from `pin`.
+fn pinned(vs: Vec<Version>, pin: &str) -> Vec<Version> {
+    let mut out = vs;
+    let mut k: usize = 0;
+    while k < out.len() {
+        out[k].pin = bytes(pin);
+        k = k.saturating_add(1);
+    }
+    out
+}
+
 fn module(name: &str, vs: &[&str], mirror: bool, f: &Facts) -> Mod {
-    let versions = versions(vs);
+    let versions = pinned(versions(vs), if mirror { "v1" } else { "" });
     let stats = stats_for(f, name.as_bytes(), &versions);
     Mod {
         name: bytes(name),
@@ -117,7 +128,6 @@ fn module(name: &str, vs: &[&str], mirror: bool, f: &Facts) -> Mod {
         repo: bytes("example/repo"),
         tests: Vec::new(),
         caveats: Vec::new(),
-        mirror_pin: if mirror { bytes("v1") } else { Vec::new() },
         author_approval: Vec::new(),
         homepage: Vec::new(),
         versions: versions,
@@ -339,7 +349,7 @@ fn pure_cases(r: &mut Run) {
     let xs = stats_for(&e, "x".as_bytes(), &versions(&["1"]));
     let xm = Mod {
         name: bytes("x"), description: Vec::new(), proof: Vec::new(), licence: Vec::new(), repo: Vec::new(),
-        tests: Vec::new(), caveats: Vec::new(), mirror_pin: Vec::new(), author_approval: Vec::new(), homepage: Vec::new(),
+        tests: Vec::new(), caveats: Vec::new(), author_approval: Vec::new(), homepage: Vec::new(),
         versions: versions(&["1"]), tags: Vec::new(), stats: xs,
     };
     let block = stats_block(&xm);
@@ -353,16 +363,21 @@ fn mirror_version(module: &str, v: &str, url: &str, patch: &str) -> Version {
     let mut prefix = bytes(module);
     prefix.push(b'-');
     prefix.extend_from_slice(v.as_bytes());
-    Version { version: bytes(v), url: bytes(url), integrity: bytes("sha256-x"), strip_prefix: prefix, caps: Vec::new(), patch: bytes(patch) }
+    Version { version: bytes(v), url: bytes(url), integrity: bytes("sha256-x"), strip_prefix: prefix, caps: Vec::new(), pin: Vec::new(), patch: bytes(patch) }
 }
 
 /// A mirror at `pin` with the given versions, oldest first.
 fn mirror(name: &str, pin: &str, vs: Vec<Version>) -> Mod {
+    listing(name, pinned(vs, pin))
+}
+
+/// A module with the given versions, oldest first, each with its own pin.
+fn listing(name: &str, vs: Vec<Version>) -> Mod {
     let f = no_facts();
     let stats = stats_for(&f, name.as_bytes(), &vs);
     Mod {
         name: bytes(name), description: bytes("A module."), proof: bytes("#![total]"), licence: bytes("Apache-2.0"),
-        repo: bytes("example/upstream"), tests: Vec::new(), caveats: Vec::new(), mirror_pin: bytes(pin),
+        repo: bytes("example/upstream"), tests: Vec::new(), caveats: Vec::new(),
         author_approval: Vec::new(),
         homepage: Vec::new(), versions: vs, tags: Vec::new(), stats: stats,
     }
@@ -457,6 +472,60 @@ fn mirror_cases(r: &mut Run) {
     r.check(earlier(note.as_slice(), "Third overlay. The full diff is <code>fx_mixed-0.3.0/MIRROR.patch</code>", "releases/tag/m-3"), "0.3.0 points to its own archive");
     r.check(has(note.as_slice(), "<code>fx_mixed-0.1.0/MIRROR.patch</code>, inside <a href=\"https://github.com/o/r/releases/download/m-1/fx_mixed-0.1.0.tar.gz\">the archive</a>; the <a href=\"https://github.com/o/r/releases/tag/m-1\">"), "0.1.0 points to its own archive and release notes");
     r.eq(count(note.as_slice(), "<p"), count(note.as_slice(), "</p>"), "paragraphs balanced");
+
+    r.section("pure: a mirror whose author now publishes releases");
+    let mut vs: Vec<Version> = Vec::new();
+    vs.push(mirror_version("fx_moved", "0.1.0", "https://github.com/o/r/releases/download/m-1/fx_moved-0.1.0.tar.gz", ""));
+    vs.push(mirror_version("fx_moved", "0.2.0", "https://github.com/o/r/releases/download/m-2/fx_moved-0.2.0.tar.gz", "A <version> is declared."));
+    vs.push(mirror_version("fx_moved", "0.3.0", "https://github.com/example/upstream/releases/download/v0.3.0/fx_moved-0.3.0.tar.gz", ""));
+    vs[0].pin = bytes("aaa");
+    vs[1].pin = bytes("bbb (<main>)");
+    let mut moved = listing("fx_moved", vs);
+    moved.author_approval = bytes("https://github.com/example/upstream/issues/5");
+    moved.stats.known = true;
+    moved.stats.total = 3;
+    let note = mirror_note(&moved);
+    r.check(!has(badges(&moved).as_slice(), ">mirrored<"), "the newest version is the author's, so no mirrored pill");
+    r.check(!has(badges(&moved).as_slice(), "hosted by this registry"), "and the approval tooltip does not say the registry hosts it");
+    r.check(!has(row_downloads(&moved).as_slice(), "via our mirror"), "nor does the download count");
+    r.check(!has(stats_block(&moved).as_slice(), "Mirrored module"), "nor the stats block");
+    r.check(has(facts(&moved).as_slice(), "<dt>Mirrored</dt>"), "the facts still have the Mirrored entry");
+    r.check(has(note.as_slice(), "for them. Every other version is the author&rsquo;s own release asset."), "which says the other versions are the author's");
+    r.check(has(note.as_slice(), "<p><code>0.1.0</code> is an unmodified repack of <code>aaa</code>, licence and notices intact.</p>"), "0.1.0 has its own pin, unmodified");
+    r.check(has(note.as_slice(), "<p><code>0.2.0</code> is a <strong>modified repack</strong> of <code>bbb (&lt;main&gt;)</code>, licence and notices intact.</p>"), "0.2.0 has its own pin, modified and escaped");
+    r.check(earlier(note.as_slice(), "<code>0.2.0</code> is", "What changed in <code>0.2.0</code>:</strong> A &lt;version&gt; is declared."), "what changed follows its version");
+    r.check(earlier(note.as_slice(), "What changed in <code>0.2.0</code>", "<code>0.1.0</code> is"), "newest first");
+    r.check(!has(note.as_slice(), "<code>0.3.0</code>"), "the author's release is not listed as a mirror");
+    r.eq(count(note.as_slice(), "<p"), count(note.as_slice(), "</p>"), "paragraphs balanced");
+    let rows = version_rows(&moved);
+    r.eq(count(rows.as_slice(), ">mirrored<"), 2, "the version table marks the two mirrored versions");
+    r.check(has(rows.as_slice(), "<code>0.3.0</code></td>"), "and not the author's");
+    r.check(has(rows.as_slice(), "<code>0.1.0</code> <span class=\"pill mirror\">mirrored</span></td>"), "next to the version number");
+
+    r.section("pure: a pin per version");
+    let mut vs: Vec<Version> = Vec::new();
+    vs.push(mirror_version("fx_pins", "0.1.0", asset, ""));
+    vs.push(mirror_version("fx_pins", "0.2.0", asset, ""));
+    vs[0].pin = bytes("aaa");
+    vs[1].pin = bytes("bbb");
+    let pins = listing("fx_pins", vs);
+    let note = mirror_note(&pins);
+    r.check(has(badges(&pins).as_slice(), ">mirrored<"), "every version mirrored: badged");
+    r.check(!has(note.as_slice(), "Every other version"), "no version is the author's");
+    r.check(earlier(note.as_slice(), "<code>0.2.0</code> is an unmodified repack of <code>bbb</code>", "<code>0.1.0</code> is an unmodified repack of <code>aaa</code>"), "each version with its own pin, newest first");
+    r.eq(count(version_rows(&pins).as_slice(), ">mirrored<"), 0, "the version table marks none: the pill says it for all");
+    let mut vs: Vec<Version> = Vec::new();
+    vs.push(mirror_version("fx_back", "0.1.0", asset, ""));
+    vs.push(mirror_version("fx_back", "0.2.0", asset, ""));
+    vs[1].pin = bytes("bbb");
+    let mut back = listing("fx_back", vs);
+    back.stats.known = true;
+    back.stats.total = 5;
+    r.check(has(badges(&back).as_slice(), ">mirrored<"), "a mirror after the author's release: badged, as it is the newest");
+    r.check(has(row_downloads(&back).as_slice(), "5 since"), "its downloads count every version");
+    r.check(!has(row_downloads(&back).as_slice(), "via our mirror"), "so the row does not call them the mirror's");
+    r.check(!has(stats_block(&back).as_slice(), "Mirrored module"), "nor does the stats block");
+    r.eq(mirror_note(&mirror("fx_own", "", one("fx_own", asset, ""))).len(), 0, "no mirrored version: nothing to say");
 
     r.section("pure: release notes URL");
     r.check(same(release_notes_url(asset.as_bytes()).as_slice(), "https://github.com/papaonlegs/rattle-registry/releases/tag/mirror-2026.12.22"), "a release asset maps to its tag page");

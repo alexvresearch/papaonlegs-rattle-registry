@@ -1551,7 +1551,10 @@ def catalog_claim(catalog, module, version):
     if not isinstance(entry, dict):
         entry = {}
     claim = {k: entry[k] if isinstance(entry.get(k), str) else "" for k in ("proof", "caveats")}
-    claim["mirror"] = entry.get("mirror") is True
+    # An object mirror_pin names the versions it covers (registry_check
+    # pin_covers); the others are the author's own releases.
+    pin = entry.get("mirror_pin")
+    claim["mirror"] = entry.get("mirror") is True and (not isinstance(pin, dict) or version in pin)
     # Keyed by version; any other shape reads as no patch (tools/validate
     # fails it structurally).
     patches = entry.get("mirror_patch")
@@ -1566,13 +1569,19 @@ def jobs_for(root, artifacts):
     return validate.scan_jobs(root, artifacts)
 
 
+def catalog_parses(catalog):
+    """tools/validate/src/scan.rt catalog_parses, for a catalogue already read."""
+    mods = catalog.get("modules") if isinstance(catalog, dict) else None
+    return isinstance(mods, dict) and all(isinstance(entry, dict) for entry in mods.values())
+
+
 def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
     """Scan `jobs` [(module, version, prefix, path)]. Returns (output bytes,
     number of unallowlisted findings, {module: {version: caps}})."""
     catalog = compat.json_or_none(compat_read(catalog_path) or b"")
     # A catalogue that does not parse would make every module look
     # uncatalogued and silently skip the claim checks, so it is a failure.
-    catalog_ok = isinstance(catalog, dict) and isinstance(catalog.get("modules"), dict)
+    catalog_ok = catalog_parses(catalog)
     keys, bcr, malformed, parsed = parse_allowlist(compat_read(allowlist_path))
     problems = []
     if not parsed:
@@ -1634,7 +1643,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
         out.append("  FAIL allowlist: " + p + "\n")
     if not catalog_ok:
         fail += 1
-        out.append("  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n")
+        out.append("  FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects\n")
     if not fixtures:
         for key in keys:
             if key not in used and not (" provenance-" in key and upstream is None):
@@ -1697,8 +1706,8 @@ def main(argv):
         return 2
     else:
         jobs = jobs_for(root, artifacts)
-    out, fail, capmap = run(jobs, known, catalog_path or root + "/site/catalog.json",
-                            allowlist_path or root + "/security/allowlist.json", upstream, bool(fixtures))
+    out, fail, capmap = run(jobs, known, catalog_path if catalog_path is not None else root + "/site/catalog.json",
+                            allowlist_path if allowlist_path is not None else root + "/security/allowlist.json", upstream, bool(fixtures))
 
     if caps_out:
         with open(caps_out, "w") as f:

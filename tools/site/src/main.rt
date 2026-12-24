@@ -212,6 +212,7 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
                         None => Vec::new(),
                     },
                     // Filled from the catalogue below.
+                    pin: Vec::new(),
                     patch: Vec::new(),
                 }),
                 None => {}
@@ -226,7 +227,6 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
         let mut repo: Vec<u8> = Vec::new();
         let mut tests: Vec<u8> = Vec::new();
         let mut caveats: Vec<u8> = Vec::new();
-        let mut mirror_pin: Vec<u8> = Vec::new();
         let mut author_approval: Vec<u8> = Vec::new();
         let mut tags: Vec<Vec<u8>> = Vec::new();
         match catalogue {
@@ -239,8 +239,23 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
                         repo = member(entry, "repo");
                         tests = member(entry, "tests");
                         caveats = member(entry, "caveats");
-                        mirror_pin = member(entry, "mirror_pin");
                         author_approval = member(entry, "author_approval");
+                        // mirror_pin is one text for every version, or keyed
+                        // by version: one it leaves out is the author's own.
+                        match entry.get("mirror_pin") {
+                            Some(pin) => {
+                                let mut k: usize = 0;
+                                while k < versions.len() {
+                                    let vt = text_of(versions[k].version.as_slice());
+                                    versions[k].pin = match pin {
+                                        Json::Object(_) => member(pin, vt.as_str()),
+                                        _ => member(entry, "mirror_pin"),
+                                    };
+                                    k += 1;
+                                }
+                            }
+                            None => {}
+                        }
                         // mirror_patch is keyed by version.
                         match entry.get("mirror_patch") {
                             Some(by_version) => {
@@ -271,7 +286,6 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
             repo: repo,
             tests: tests,
             caveats: caveats,
-            mirror_pin: mirror_pin,
             author_approval: author_approval,
             homepage: homepage,
             versions: versions,

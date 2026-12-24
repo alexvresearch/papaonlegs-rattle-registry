@@ -62,14 +62,32 @@ fn decimal(n: usize) -> String {
     }
 }
 
-/// Does the catalogue parse, with a `modules` object?
-fn catalog_parses(bytes: &[u8]) -> bool {
-    match coilson::read(bytes) {
-        Some(tree) => match tree.get("modules") {
-            Some(coilson::Json::Object(_)) => true,
-            _ => false,
-        },
-        None => false,
+/// Does the catalogue parse, with a `modules` object mapping names to objects?
+pub fn catalog_parses(bytes: &[u8]) -> bool {
+    let tree = match coilson::read(bytes) {
+        Some(t) => t,
+        None => return false,
+    };
+    let modules = match tree.get("modules") {
+        Some(m) => m,
+        None => return false,
+    };
+    match modules {
+        coilson::Json::Object(entries) => {
+            for entry in entries.iter() {
+                // A non-object can be superseded by a later occurrence of
+                // the same key. Check the effective value in that case.
+                match &entry.1 {
+                    coilson::Json::Object(_) => {}
+                    _ => match modules.get(entry.0.as_str()) {
+                        Some(coilson::Json::Object(_)) => {}
+                        _ => return false,
+                    },
+                }
+            }
+            true
+        }
+        _ => false,
     }
 }
 
@@ -260,7 +278,7 @@ pub fn run(
         count_one(&mut fail);
     }
     if !catalog_ok {
-        put(out, "  FAIL catalog: site/catalog.json is missing, not valid JSON, or has no modules object\n");
+        put(out, "  FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects\n");
         count_one(&mut fail);
     }
     if !fixtures {

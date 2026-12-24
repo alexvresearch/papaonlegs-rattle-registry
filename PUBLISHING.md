@@ -1,8 +1,14 @@
 # Publish a version
 
-Fetch the artifact, then publish it:
+## Prepare the entry
+
+From the registry checkout, download the file you attached to your GitHub
+release and run the publisher. Choose a version that has never been listed.
+The publisher writes local files and can overwrite an existing entry.
+This example uses [`curdle`](https://github.com/oddurs/curdle) for the download.
 
 ```bash
+mkdir -p /tmp/a
 curdle -L -o /tmp/a/your-module-0.4.0.tar.gz \
     https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz
 
@@ -10,24 +16,22 @@ bazel run //tools/publish:publish -- \
     --module your_module --version 0.4.0 \
     --url https://github.com/you/your-module/releases/download/v0.4.0/your-module-0.4.0.tar.gz \
     --artifact /tmp/a/your-module-0.4.0.tar.gz \
-    --registry $PWD
-
-bazel run //tools/validate:validate -- . --artifacts /tmp/a --scan
+    --registry "$PWD" \
+    --homepage https://github.com/you/your-module
 ```
 
-`--scan` runs the malicious-code scan described in [SECURITY.md](SECURITY.md)
-over every artifact. Any finding fails it until it is fixed or acknowledged,
-with a reason, in `security/allowlist.json`. Then refresh the capability
-badges the site shows:
+For a first listing, supply `--homepage`. The publisher otherwise writes an
+empty homepage. For later versions it keeps the existing `metadata.json`
+homepage and other fields such as `maintainers` and `yanked_versions`, though
+it can reformat them. Check the homepage there. The provenance scan uses that
+GitHub repository and any subdirectory in a `/tree/<ref>/<path>` link for
+every version.
 
-```bash
-python3 -I tools/ci/scan.py . --artifacts /tmp/a --capabilities-out security/capabilities.json
-```
-
-Then add the module to `site/catalog.json` — a description, two to four
-`tags` saying what kind of library it is (the site's front page filters on
-them; reuse existing tags where they fit), and the `proof` mark its source
-declares — and open a pull request. The catalogue's own `_comment` and
+**Before validation**, add or update the module in `site/catalog.json`.
+Set `repo` to the owner and repository of the release (`you/your-module`
+here). Include a description, two to four `tags` from the site's filters
+where they fit, and the `proof` mark its source declares, if any.
+The catalogue's own `_comment` and
 [the add page](https://rattle.onle.gs/add/#catalog) say what each field means.
 
 Any module may use `#![dialect(Rust)]` if it says so: the scan's `dialect`
@@ -35,20 +39,67 @@ badge shows it, a `cap-dialect` entry in `security/allowlist.json` gives an
 honest reason, and the catalogue `caveats` say it is Rust dialect. See
 [SECURITY.md](SECURITY.md#rust-dialect).
 
-`publish` takes the artifact as a **local file** rather than downloading it.
-Fetching is [`curdle`](https://github.com/oddurs/curdle)'s job — a formally
-verified Rattle HTTP/1.1 + TLS 1.3 client that already does redirect following,
-CA loading and chunked decoding, all proved. Writing any of that here would mean
-owning unproved network code in order to replace proved network code.
+## If this registry already mirrors your module
 
-It takes `MODULE.bazel` **out of the archive itself**, never from a copy supplied
-alongside, so an entry cannot begin life already drifted from the source it
-points at. **It refuses to record a version the module does not itself declare**,
-and refuses to overwrite a `metadata.json` it cannot parse — the difference
-between creating a module and destroying one.
+A single `mirror_pin` string covers every version, including the one you just
+added. Before running the validator, turn that string into an object with one
+key for **each previously mirrored version**. Copy the old pin text, including
+the full commit ID, to each key. For example, if the registry mirrors only
+`0.0.0-20261222`, these are the relevant catalogue fields after adding your
+own `0.4.0` release.
 
-Members of `metadata.json` that `publish` does not know about — `maintainers`,
-`repository`, `yanked_versions`, anything added later — are read and written back
-through the JSON tree, so they survive untouched. Their formatting becomes
-canonical rather than pretty, since the writer is canonical; the structure is
-preserved exactly.
+```json
+{
+  "repo": "you/your-module",
+  "mirror": true,
+  "mirror_pin": {
+    "0.0.0-20261222": "<the original pin text with its full commit ID>"
+  }
+}
+```
+
+If the pin is already an object, keep its entries. Leave your new release out
+of both `mirror_pin` and `mirror_patch`. Keep all existing `mirror_patch` notes
+and the old version directories. Update outdated statements such as “upstream
+has no release” in the pin descriptions or `caveats`.
+
+With both mirrors and author releases listed, `repo` is required. The
+validator checks that each pinned version's URL points to this registry's
+repository and that each author release's URL points to `repo`. Make sure
+`homepage` names the same upstream repository. The provenance scan uses the
+original commit for each mirror and the `v<version>` tag for each author
+release, including `v0.4.0` in this example.
+
+## Validate and open a pull request
+
+The publisher checks the syntax of the GitHub release URL and takes
+`MODULE.bazel` from the local archive. It checks the declared name and
+version. Run the validator to check the URL against the catalogue.
+
+```bash
+bazel run //tools/validate:validate -- "$PWD"
+```
+
+That checks structure only. For a full scan, `--artifacts` needs a directory
+containing **every listed archive** under the filename at the end of its
+`source.json` URL. The download above supplies only your new archive.
+Populate the rest of `/tmp/a` as in [CI](.github/workflows/ci.yml) before
+running the next commands. Use a fresh directory for the upstream files.
+
+```bash
+upstream=$(mktemp -d)
+python3 -I tools/scan/fetch_upstream.py . "$upstream" &&
+    bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/a --scan --upstream "$upstream"
+```
+
+Without a Rattle toolchain, use `python3 -I tools/ci/validate.py` in place
+of `bazel run //tools/validate:validate --` in either validation command.
+
+Review each finding as described in [SECURITY.md](SECURITY.md). Fix the
+problem or explain a legitimate finding in `security/allowlist.json`, then
+rerun the check. Once it passes, refresh the capability badges from the same
+full cache and include the result in your pull request.
+
+```bash
+python3 -I tools/ci/scan.py . --artifacts /tmp/a --capabilities-out security/capabilities.json
+```

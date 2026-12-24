@@ -8,14 +8,16 @@ then compares the artifact with it file by file, in memory.
 
 Where the pin comes from:
 
-  * first-party modules (no `mirror` in site/catalog.json): the tag
-    `v<version>` of the repository in the module's `metadata.json` homepage;
-  * mirrored modules: the commit in `mirror_pin` in site/catalog.json, which the
+  * the author's own releases (no `mirror` in site/catalog.json, or a version
+    that an object `mirror_pin` leaves out): the tag `v<version>` of the
+    repository in the module's `metadata.json` homepage;
+  * mirrored versions: the commit in `mirror_pin` in site/catalog.json, one
+    text for every version or an object from version to text, which the
     `mirror-*` release notes also record; for a monorepo folder (a homepage of
     the form .../tree/<ref>/<path>) only that subtree is archived.
 
-This only runs `git ls-remote`, `git clone --no-checkout`, `git fetch` and
-`git archive`, so nothing from the fetched repositories is executed. It needs
+This inspects Git refs and configuration, uses `git clone --no-checkout` and
+`git fetch`, and runs `git archive`. No fetched code is executed. It needs
 network access and `git`. CI runs it on every pull request and push, and so does
 a maintainer before `validate --scan --upstream`.
 
@@ -25,8 +27,9 @@ branches and tags are refreshed (and pruned) on every run, and a pin must be
 reachable from one of them: GitHub serves commits from forks and pull requests
 through the parent repository's URL, so a commit that is merely fetchable says
 nothing about whether the project ever had it. With `--cache <dir>` the clones
-are kept there and reused (CI caches them between runs); git names objects by
-their hash, so a cached clone can only supply the commit that was asked for.
+are kept there and reused (CI caches them between runs). Use a dedicated
+cache directory. An occupied path must contain a clone with the expected
+origin. The fetcher never removes a path supplied by module metadata.
 
     python3 -I tools/scan/fetch_upstream.py <registry-root> <out-dir>
         [--cache <dir>] [--github-base <url>]
@@ -44,6 +47,7 @@ import sys
 import tempfile
 
 PREFIX = "upstream"
+GITHUB = "https://github.com"
 
 
 def git(*args, cwd=None):
@@ -69,6 +73,25 @@ def has_commit(d, sha):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
+def prepare_clone(d, url):
+    """Only write into a new directory or a clone of this exact repository."""
+    if os.path.islink(os.path.dirname(d)) or os.path.islink(d):
+        return False
+    if not os.path.lexists(d):
+        git("clone", "--quiet", "--filter=blob:none", "--no-checkout", url, d)
+        return True
+    metadata = os.path.join(d, ".git")
+    if os.path.islink(metadata) or not os.path.isdir(metadata):
+        return False
+    origin = git("config", "--local", "--get-all", "remote.origin.url", cwd=d)
+    expected = os.fsencode(url) + b"\n"
+    # Older caches may retain the homepage's spelling on a case-insensitive
+    # volume. Only GitHub treats owner and repository names this way.
+    if url.startswith(GITHUB + "/"):
+        return origin.lower() == expected.lower()
+    return origin == expected
+
+
 def on_a_ref(d, sha):
     """Is `sha` reachable from one of upstream's branches or tags?"""
     if not has_commit(d, sha):
@@ -78,10 +101,37 @@ def on_a_ref(d, sha):
     return bool(refs.strip())
 
 
-def main(root, out, cache=None, github="https://github.com"):
+# The commit a mirror_pin names: the rule registry_check commits_named uses, so
+# what is compared here is what tools/validate accepted.
+COMMIT = re.compile(r"(?<![0-9A-Za-z_])[0-9a-f]{40}(?![0-9A-Za-z_])")
+
+
+def mirror_pin(entry, version):
+    """The text saying which commit `version` was mirrored from, or None if it
+    is not a mirror. `mirror_pin` is one text for every version, or an object
+    from version to text; a version the object leaves out is the author's own
+    release."""
+    if not entry.get("mirror"):
+        return None
+    pin = entry.get("mirror_pin")
+    if isinstance(pin, dict):
+        if version not in pin:
+            return None
+        pin = pin[version]
+    return pin if isinstance(pin, str) else ""
+
+
+def main(root, out, cache=None, github=GITHUB):
     os.makedirs(out, exist_ok=True)
-    with open(os.path.join(root, "site", "catalog.json"), "rb") as f:
-        catalog = json.load(f).get("modules", {})
+    try:
+        with open(os.path.join(root, "site", "catalog.json"), "rb") as f:
+            tree = json.load(f)
+    except (OSError, ValueError):
+        tree = None
+    catalog = tree.get("modules") if isinstance(tree, dict) else None
+    if not isinstance(catalog, dict) or not all(isinstance(entry, dict) for entry in catalog.values()):
+        print("FAIL catalog: site/catalog.json must be valid JSON with a modules object whose entries are objects")
+        return 1
     work = cache or tempfile.mkdtemp(prefix="upstream-")
     os.makedirs(work, exist_ok=True)
     clones = {}
@@ -92,28 +142,31 @@ def main(root, out, cache=None, github="https://github.com"):
             continue
         with open(os.path.join(mods, module, "metadata.json"), "rb") as f:
             homepage = json.load(f).get("homepage", "")
-        # Owner and repository become directories under the clone cache, so
-        # neither may be "." or "..": a homepage of https://github.com/../..
-        # would otherwise name (and rmtree) a directory outside it.
-        m = re.match(r"https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*)/([A-Za-z0-9][A-Za-z0-9._-]*)"
-                     r"(?:/tree/[^/]+/(.+))?$", homepage)
-        if not m:
+        # Match github_path in both validators. Owner and repository become
+        # cache directories, so allow leading dots but never an all-dot part.
+        m = re.fullmatch(r"https://github\.com/([A-Za-z0-9._+-]+)/([A-Za-z0-9._+-]+)"
+                         r"(?:/tree/[^/]+/(.+))?", homepage)
+        if not m or not m[1].strip(".") or not m[2].strip("."):
             print("skip %s: homepage %r is not a GitHub repository" % (module, homepage))
             continue
         owner, repo, subtree = m.group(1), m.group(2), m.group(3)
+        if github == GITHUB:
+            owner, repo = owner.lower(), repo.lower()
         url = "%s/%s/%s.git" % (github, owner, repo)
         key = owner + "/" + repo
         entry = catalog.get(module, {})
         for version in sorted(os.listdir(os.path.join(mods, module))):
             if not os.path.isdir(os.path.join(mods, module, version)):
                 continue
-            if entry.get("mirror"):
-                pin = re.search(r"\b[0-9a-f]{40}\b", entry.get("mirror_pin", ""))
-                if not pin:
-                    print("FAIL %s@%s: mirrored, but mirror_pin names no commit" % (module, version))
+            pin = mirror_pin(entry, version)
+            if pin is not None:
+                named = COMMIT.findall(pin)
+                if len(named) != 1:
+                    print("FAIL %s@%s: mirrored, but mirror_pin names %s" % (
+                        module, version, "%d commits" % len(named) if named else "no commit"))
                     status = 1
                     continue
-                sha, ref = pin.group(0), pin.group(0)
+                sha, ref = named[0], named[0]
             else:
                 ref = "v" + version
                 try:
@@ -128,9 +181,10 @@ def main(root, out, cache=None, github="https://github.com"):
             d = os.path.join(work, owner, repo)
             try:
                 if key not in clones:
-                    if not os.path.isdir(os.path.join(d, ".git")):
-                        shutil.rmtree(d, ignore_errors=True)
-                        git("clone", "--quiet", "--filter=blob:none", "--no-checkout", url, d)
+                    if not prepare_clone(d, url):
+                        print("FAIL %s@%s: refusing to reuse cache path for %s" % (module, version, key))
+                        status = 1
+                        continue
                     # Upstream's branches and tags as they are now, and nothing
                     # else: no refs/pull/*, no commits fetched by hash.
                     git("fetch", "--quiet", "--prune", "--filter=blob:none", "origin",
@@ -166,4 +220,4 @@ if __name__ == "__main__":
     if len(args) != 2:
         print(__doc__)
         sys.exit(2)
-    sys.exit(main(args[0], args[1], opts.get("cache"), opts.get("github-base", "https://github.com")))
+    sys.exit(main(args[0], args[1], opts.get("cache"), opts.get("github-base", GITHUB)))

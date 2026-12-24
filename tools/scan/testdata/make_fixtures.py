@@ -780,6 +780,29 @@ def main(out):
                                      tar_bytes("fx_mirror_nofile-1.0.0", base("fx_mirror_nofile", "1.0.0")))],
                   "expect": ["fx_mirror_nofile@1.0.0 claim-mirror-patch-missing"], "ci": True})
 
+    # 8e+. An object mirror_pin says which versions are mirrors. The one it
+    #      leaves out is the author's own release: a file called MIRROR.patch
+    #      there claims nothing, and a difference from its tag is a
+    #      provenance finding, not a mirror that hides a change.
+    def carries(version):
+        f = base("fx_mirror_moved", version)
+        f["MIRROR.patch"] = PATCH
+        return write("fx_mirror_moved", version, tar_bytes("fx_mirror_moved-" + version, f))
+
+    for version in ("1.0.0", "1.1.0"):
+        with open(os.path.join(out, "upstream", "fx_mirror_moved@%s.tar" % version), "wb") as fh:
+            fh.write(tar_bytes("upstream", base("fx_mirror_moved", version)))
+        with open(os.path.join(out, "upstream", "fx_mirror_moved@%s.prefix" % version), "w") as fh:
+            fh.write("upstream\n")
+    catalog["modules"]["fx_mirror_moved"] = {"mirror": True, "mirror_pin": {"1.0.0": "6" * 40}}
+    cases.append({"name": "mirror_pin applies per version", "upstream": True,
+                  "fixtures": [carries("1.0.0"), carries("1.1.0")],
+                  "expect": ["fx_mirror_moved@1.0.0 claim-mirror-patch-undeclared:MIRROR.patch",
+                             "fx_mirror_moved@1.0.0 claim-mirror-differs-undeclared",
+                             "fx_mirror_moved@1.1.0 provenance-extra:MIRROR.patch"],
+                  "absent": ["fx_mirror_moved@1.1.0 claim-mirror-patch-undeclared:MIRROR.patch",
+                             "fx_mirror_moved@1.1.0 claim-mirror-differs-undeclared"], "ci": True})
+
     # 8e'. mirror_patch is per version: 1.0.0 declares its patch and ships
     #      MIRROR.patch, 1.0.1 carries one too but declares nothing, and
     #      1.0.2 declares a patch but ships none. Only the last two fail.

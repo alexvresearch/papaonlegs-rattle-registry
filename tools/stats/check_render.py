@@ -7,11 +7,14 @@ The renderer (Rattle, tools/render) counts downloads itself from the rows; this
 counts them again in SQL (stats.summarise) and checks that every number on the
 pages agrees: each index row's 30-day and all-time counts, the order of the
 rows, and each module page's top country, country count and per-version
-downloads. Exits 1 on any disagreement.
+downloads, with a row for every version the registry lists. The rows marked as
+mirrored are compared with the catalogue's mirror_pin. Exits 1 on any
+disagreement.
 """
 
 import argparse
 import html
+import json
 import re
 import sqlite3
 import sys
@@ -20,6 +23,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import stats  # noqa: E402
 from countries import COUNTRIES  # noqa: E402
+
+
+# A row of the version table: the version, its mark if it is one of the mirrors
+# beside the author's own releases, and its download count. A page made without
+# a database has a dash there; one made from a database has a number, 0 included.
+VERSION_ROW = (r'<tr><td><code>([^<]+)</code>( <span class="pill mirror">mirrored</span>)?</td><td><a [^>]*>download</a></td>'
+               r'(?:<td class="caps">.*?</td>)?<td class="num">(\d+)</td>')
+
+
+def marked_versions(entry, listed):
+    """The versions whose rows say `mirrored`: those an object mirror_pin has a
+    member for, or none if all of them are mirrors, which the page says once."""
+    pin = entry.get("mirror_pin")
+    mirrors = [v for v in listed if v in pin] if isinstance(pin, dict) else []
+    return sorted(mirrors) if len(mirrors) < len(listed) else []
 
 
 def main() -> int:
@@ -31,6 +49,7 @@ def main() -> int:
 
     db = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
     names = sorted(d.name for d in (a.root / "modules").iterdir() if d.is_dir())
+    catalog = json.loads((a.root / "site" / "catalog.json").read_text())["modules"]
     want = stats.summarise(db, names)["modules"]
     bad = 0
     checks = 0
@@ -69,7 +88,21 @@ def main() -> int:
                 check(int(m.group(2)) == w["countries"], f"{name}: {m.group(2)} countries on the page, {w['countries']} in SQL")
         else:
             check('id="stat-country"' not in page, f"{name}: no top country shown when there is none")
-        for version, n in re.findall(r"<tr><td><code>([^<]+)</code></td><td><a [^>]*>download</a></td>(?:<td class=\"caps\">.*?</td>)?<td class=\"num\">(\d+)</td>", page):
+        counted = re.findall(VERSION_ROW, page)
+        metadata = json.loads((a.root / "modules" / name / "metadata.json").read_text())
+        listed = metadata.get("versions") if isinstance(metadata, dict) else None
+        entry = catalog.get(name, {})
+        if not isinstance(listed, list) or not all(isinstance(v, str) for v in listed):
+            check(False, f"{name}: metadata.json needs a versions array of strings")
+            continue
+        if not isinstance(entry, dict):
+            check(False, f"{name}: the catalogue entry must be an object")
+            continue
+        shown = [v for v, _, _ in counted]
+        check(sorted(shown) == sorted(listed), f"{name}: the page's version table has {shown}, the registry lists {listed}")
+        marked, mirrors = sorted(v for v, mark, _ in counted if mark), marked_versions(entry, listed)
+        check(marked == mirrors, f"{name}: the page marks {marked} as mirrored, the catalogue says {mirrors}")
+        for version, _, n in counted:
             check(int(n) == w["versions"].get(version, 0), f"{name} {version}: {n} on the page, {w['versions'].get(version, 0)} in SQL")
 
     print(f"check_render: {checks - bad} of {checks} checks agree")

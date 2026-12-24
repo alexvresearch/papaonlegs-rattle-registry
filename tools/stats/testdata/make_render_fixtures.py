@@ -3,17 +3,24 @@
 
     python3 tools/stats/testdata/make_render_fixtures.py OUT_DIR
 
+Choose a new or empty output directory for each run, e.g. `OUT_DIR=$(mktemp -d)`.
+
 Each database goes through the real pipeline: synthetic hosting-log entries
 (addresses from the documentation ranges, RFC 5737 and RFC 3849) are ingested
 by stats.ingest, the exclusions are applied, and all but one are then written
 by export_site, exactly as refresh-site.sh does. `ipv6.db` is left as the
 ingest wrote it, IPs and all, to show the renderer ignores them.
 
+`mixed/` is a small registry with a database of its own, `mixed.db`: modules
+with mirrored versions, the author's own releases, or both. site_fixtures.sh
+adds the site's templates and renders it.
+
 The expected numbers are written into tools/render/tests/src/main.rt by hand;
 the comments on each fixture below say what they should be.
 """
 
 import datetime as dt
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -45,9 +52,6 @@ def src(m, v):
 
 def build(path, entries, *, as_of, github=None, extra=(), export=True):
     raw = path.with_suffix(".raw.db") if export else path
-    for p in (raw, path):
-        if p.exists():
-            p.unlink()
     db = stats.connect(raw)
     for kind, pattern, reason in extra:
         stats.add_exclusion(db, kind, pattern, reason, "manual")
@@ -64,8 +68,30 @@ def build(path, entries, *, as_of, github=None, extra=(), export=True):
         db.close()
 
 
+def registry(root, modules):
+    """A registry with these modules: {name: (catalogue entry, versions)}."""
+    root.mkdir()
+    for name, (_, versions) in modules.items():
+        for v in versions:
+            d = root / "modules" / name / v
+            d.mkdir(parents=True)
+            (d / "MODULE.bazel").write_text(f'module(name = "{name}", version = "{v}")\n')
+            (d / "source.json").write_text(json.dumps({
+                "integrity": "sha256-" + "A" * 43 + "=", "strip_prefix": f"{name}-{v}",
+                "url": f"https://github.com/fx-owner/{name}/releases/download/v{v}/{name}-{v}.tar.gz"}))
+        (root / "modules" / name / "metadata.json").write_text(json.dumps({"versions": versions}))
+    (root / "site").mkdir()
+    (root / "site" / "catalog.json").write_text(json.dumps({"modules": {name: e for name, (e, _) in modules.items()}}))
+    (root / "bazel_registry.json").write_text("{}\n")
+
+
 def main(out: Path) -> None:
-    out.mkdir(parents=True, exist_ok=True)
+    # Check before creating any fixture, including the SQLite files.
+    try:
+        out.mkdir(parents=True)
+    except FileExistsError:
+        if out.is_symlink() or not out.is_dir() or any(out.iterdir()):
+            raise SystemExit(f"Cannot write fixtures to {out}. Choose a new or empty directory for each run.")
 
     # empty: ingested, nothing logged. Every module: known, 0 downloads.
     build(out / "empty.db", [], as_of="2026-12-30T12:00:00Z")
@@ -144,9 +170,6 @@ def main(out: Path) -> None:
     # wal: a WAL-mode database whose -wal still holds frames. The renderer
     # must refuse it rather than read a stale main file.
     wal = out / "wal.db"
-    for p in (wal, Path(str(wal) + "-wal"), Path(str(wal) + "-shm")):
-        if p.exists():
-            p.unlink()
     keep = sqlite3.connect(str(wal))
     keep.execute("PRAGMA journal_mode=WAL")
     keep.execute("PRAGMA wal_autocheckpoint=0")
@@ -160,6 +183,27 @@ def main(out: Path) -> None:
     for p in (wal, Path(str(wal) + "-wal"), Path(str(wal) + "-shm")):
         if p.exists():
             p.unlink()
+
+    # mixed: which versions are mirrors, version by version.
+    #   fx_moved: 1.0.0 is a mirror, 1.1.0 the author's release (2 and 1 downloads)
+    #   fx_back: the other way round
+    #   fx_pins: both are mirrors, each with a pin of its own
+    #   fx_text: both are mirrors, with one pin (1 download)
+    #   fx_own: both are the author's
+    both = ["1.0.0", "1.1.0"]
+    registry(out / "mixed", {
+        "fx_moved": ({"mirror": True, "mirror_pin": {"1.0.0": "pin of fx_moved"}}, both),
+        "fx_back": ({"mirror": True, "mirror_pin": {"1.1.0": "pin of fx_back"}}, both),
+        "fx_pins": ({"mirror": True, "mirror_pin": {"1.0.0": "first pin", "1.1.0": "second pin"}}, both),
+        "fx_text": ({"mirror": True, "mirror_pin": "pin of fx_text"}, both),
+        "fx_own": ({}, both),
+    })
+    build(out / "mixed.db", [
+        entry("2026-12-28T10:00:00Z", src("fx_moved", "1.0.0")),
+        entry("2026-12-28T10:00:01Z", src("fx_moved", "1.0.0")),
+        entry("2026-12-28T10:00:02Z", src("fx_moved", "1.1.0")),
+        entry("2026-12-28T10:00:03Z", src("fx_text", "1.0.0")),
+    ], as_of="2026-12-28T12:00:00Z")
 
     # not a database at all
     (out / "garbage.db").write_bytes(b"this is not SQLite\n" * 40)

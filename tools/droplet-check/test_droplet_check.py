@@ -1867,10 +1867,14 @@ class Remote(unittest.TestCase):
     def test_artifact_urls_are_github_release_assets_only(self):
         ok = "https://github.com/papaonlegs/rattle-time/releases/download/v0.1.0/rattle-time-0.1.0.tar.gz"
         self.assertTrue(remote.artifact_url_allowed(ok))
+        self.assertTrue(remote.artifact_url_allowed(
+            "https://github.com/Fx-0wner/.Fx_a-2.rt/releases/download/..V1.0_rc-1+b/.fx_A-1.0.0+b..tgz"))
         for bad in ("http://github.com/a/b/releases/download/v1/x.tar.gz",
                     "https://100.101.102.103/x.tar.gz",
                     "https://github.com.evil.example/a/b/releases/download/v1/x.tar.gz",
                     "https://github.com/../b/releases/download/v1/x.tar.gz",
+                    "https://github.com/a/../releases/download/v1/x.tar.gz",
+                    "https://github.com/a/.../releases/download/v1/x.tar.gz",
                     "https://github.com/a/b/archive/refs/tags/v1.tar.gz",
                     "https://raw.githubusercontent.com/a/b/main/x.tar.gz",
                     "file:///root/.ssh/id_ed25519"):
@@ -1879,6 +1883,12 @@ class Remote(unittest.TestCase):
         self.assertFalse(remote.redirect_allowed("http://objects.githubusercontent.com/x"))
         self.assertFalse(remote.redirect_allowed("https://100.64.0.1/x"))
         self.assertFalse(remote.redirect_allowed("https://githubusercontent.com.evil.example/x"))
+
+    def test_release_tags_and_asset_names_must_be_plain(self):
+        base = "https://github.com/owner/.repo/releases/download/"
+        for part in ("", ".", "..", "...", "v1%2Frc", "%2e%2e", "a/b", "v1:rc", "a@b", "é", "x\n"):
+            for url in (base + part + "/a.tar.gz", base + "v1/" + part):
+                self.assertFalse(remote.artifact_url_allowed(url), url)
 
     def test_fetch_artifacts_caches_only_verified_bytes(self):
         root, out, cache = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
@@ -1907,8 +1917,11 @@ class Remote(unittest.TestCase):
         write(root, "modules/a/metadata.json", json.dumps({"homepage": "https://github.com/../.."}))
         write(root, "modules/b/metadata.json", json.dumps({"homepage": "https://github.com/o/r"}))
         write(root, "modules/c/metadata.json", json.dumps({"homepage": "https://github.com/o/./tree/main/x"}))
+        write(root, "modules/d/metadata.json", json.dumps({"homepage": "https://github.com/Fx-0wner/.Fx_a-2.rt"}))
+        write(root, "modules/e/metadata.json", json.dumps({"homepage": "https://github.com/../up"}))
+        write(root, "modules/f/metadata.json", json.dumps({"homepage": "https://github.com/o/..."}))
         bad = remote.homepage_problems(root)
-        self.assertEqual([b.split(":")[0] for b in bad], ["a", "c"])
+        self.assertEqual([b.split(":")[0] for b in bad], ["a", "c", "e", "f"])
 
     def test_every_failing_line_of_fetch_upstream_is_sent(self):
         tree = tempfile.mkdtemp()
