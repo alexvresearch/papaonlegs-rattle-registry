@@ -1580,6 +1580,26 @@
       },
       "caveats": "0.1.0 is upstream's own version, mirrored unmodified, and its library is the same code as in 0.0.0-20261221. 0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declared none at that commit, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_service//service:rattle_service declares no crate-level mark and does no IO. service/src/shares.rt has one unsafe impl, of std::algebra::Algebra for a ghost Shares type (Rattle marks every algebra unsafe; its laws are proved in proofs/Shares.antt). The archive also carries examples/ and tests/layers, a binary built with proved = False and run by an sh_test through tests/run.sh; neither is part of the library. Its MODULE.bazel depends on rules_rust 0.74.0 and rules_shell 0.8.0 (the versions Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings with register_toolchains, both marked dev_dependency = True, so Bazel ignores them in a consumer; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, adding it changed no resolved version, neither Rust toolchain selection, nor what was fetched. It keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. Research code by its author's own account, not for production."
     },
+    "rattle_tls": {
+      "description": "TLS 1.3 for a byte stream, server and client, with client certificates and SNI. Building it downloads crates from crates.io and runs their build scripts on your machine: the protocol and the cryptography are rustls (Rust) and AWS-LC (C and assembly), which are not Rattle and not proved. Only the Rattle code around them is.",
+      "tags": [
+        "network",
+        "crypto"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "by77er/rattle-tls",
+      "author_approval": "https://github.com/by77er/rattle-transport/issues/1#issuecomment-8035663317",
+      "tests": "upstream's tests/run.py: 51 checks with curl, Java and good and bad certificates; run by this registry on 2026-12-24, all passed",
+      "deps": [
+        "std",
+        "rattle_transport"
+      ],
+      "mirror": true,
+      "mirror_pin": {
+        "0.1.0": "7758e6c71d39536f828d104cbae33b0e258e7b5b (upstream tag v0.1.0, unmodified)"
+      },
+      "caveats": "Building a program with this library downloads 19 crates from crates.io on x86-64 Linux and compiles them on your machine. Four of them have a build script, a program that runs during the build with your user's rights: aws-lc-sys 0.48.0 (it compiles AWS-LC's C and assembly), aws-lc-rs 1.20.0, rustls 0.23.49 and libc 0.2.192. The versions and sha256 sums are fixed in the module's cargo-bazel-lock.json, among them also rustls-webpki 0.103.17 and rustls-native-certs 0.8.5. The registry's checks do not read the crates, and nothing about them is proved, nor about the library's own plain Rust in tls/engine/engine.rs (#![forbid(unsafe_code)]). A new version of a crate, also one that fixes a security hole, reaches you only with a new version of this module. On 2026-12-24 this registry built it with Rattle 3237c14 on a throwaway x86-64 Linux machine, from a clean project that names the module, and ran upstream's own tests: 51 checks with curl, Java, good and bad certificates, revocation lists and damaged bytes, all passed. The Rattle part declares the engine's functions in unsafe extern blocks. They are axioms of your program's verdict, which say only that a call returns and does not panic, so a program names them: axioms = [\"rattle_tls\"], with foreign_stack = 1048576 and rust_deps = []. Proved is that no count from rustls or the socket is used unchecked, that a read gives 0 only after the peer's own end of the connection, and that a failed stream stays failed; not that TLS is done right. Keys are not wiped from memory after use. A client that is given no roots reads the system's root certificates, or those SSL_CERT_FILE and SSL_CERT_DIR name. x86_64 Linux only. Its author writes \"Don't protect real traffic with it\": it is a research project, reviewed by an AI and by no person. A program you distribute must carry the notices of rustls, webpki and AWS-LC too (Apache-2.0, ISC, MIT, and OpenSSL and SSLeay for parts). examples/ and experiments/ hold programs that read files, open sockets, call the system's libcrypto or are written in Rust dialect; the library uses none of them."
+    },
     "coilback": {
       "description": "Hex and Base64 (RFC 4648) in plain Rattle (#![total]): lower-case hex, strict padded Base64 and unpadded URL-safe Base64, with proved contracts that each decoder takes nothing but what its encoder writes and gives the bytes back.",
       "tags": [

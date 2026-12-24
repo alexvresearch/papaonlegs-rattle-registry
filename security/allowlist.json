@@ -2766,6 +2766,132 @@
       "reason": "transport/src/lib.rt imports std::io only to name io::Result<usize> and io::Result<()> in the Transport trait's poll_* signatures; the crate has no function bodies that read, write or open anything. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "bazelrc-flag:@rules_rust//rust/toolchain/channel:.bazelrc",
+      "reason": ".bazelrc sets --@rules_rust//rust/toolchain/channel=nightly, as Rattle's own .bazelrc does, for building this repository on its own. A dependency's .bazelrc has no effect on a consumer's build."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-cc-deps:experiments/foreign/BUILD.bazel",
+      "reason": "cc_deps = [\":aead_c\"] on the //experiments/foreign:foreign program, which calls the system's libcrypto through the 33-line aead.c. An experiment that nothing in the library uses, never built when rattle_tls is a dependency."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rattle_async",
+      "reason": "bazel_dep(rattle_async, 0.1.0, dev_dependency = True), upstream's runtime, for examples/ only. Bazel ignores a dev dependency of a module that is not the root, so a consumer needs no rattle_async."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rattle_h2",
+      "reason": "bazel_dep(rattle_h2, 0.1.0, dev_dependency = True), upstream's HTTP/2, for examples/ only. Bazel ignores a dev dependency of a module that is not the root, so a consumer needs no rattle_h2."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_rust",
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on. The library needs it to compile tls/engine/engine.rs and the crates below it."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-dep-external:rules_shell",
+      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-extension-use:MODULE.bazel",
+      "reason": "Two extensions. @rules_rust//rust:extensions.bzl (rust.toolchain, Rattle's own nightly) is a dev_dependency, so a consumer ignores it. @rules_rust//crate_universe:extensions.bzl (crate.from_specs) does act in a consumer: it downloads rustls, rustls-webpki, rustls-native-certs and what they need from crates.io, at the versions and sha256 sums in the module's cargo-bazel-lock.json, and compiles them, running the build scripts of the four that have one on Linux (aws-lc-sys, which compiles AWS-LC's C and assembly, aws-lc-rs, rustls and libc). This is the library's way to do TLS, and the first thing its caveats say."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../ext/rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-register-toolchains:MODULE.bazel",
+      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): ignored when rattle_tls is not the root module, so it registers nothing in a consumer."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-remote-source:MODULE.bazel",
+      "reason": "git_override for rattle_transport, rattle_async and rattle_h2, each at a commit of upstream's own repositories. Bazel ignores overrides in non-root modules: a consumer gets rattle_transport 0.1.0 from this registry."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "Two .rt files, experiments/bench/src/main.rt and experiments/timing/src/main.rt, declare #![dialect(Rust)]; both are measuring programs that the library does not use. The one .rs file, tls/engine/engine.rs, is part of the library: plain Rust with #![forbid(unsafe_code)], compiled by rustc and not proved. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "The scan takes the foreign function open in experiments/foreign/src/main.rt for a call that opens a file; it is a decryption. The Rattle library opens no file; rustls-native-certs, in Rust, reads the system's root certificates when a client is given no roots. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "The library imports std::io for the error and result types of the Transport trait and performs its IO only through the caller's Transport. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "unsafe extern blocks only: tls/src/engine.rt declares the Rust functions of tls/engine/engine.rs, each as a safe fn over safe types, and experiments/foreign/src/main.rt two C functions. No unsafe block or intrinsic. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "hatch-axioms:examples/client/BUILD.bazel",
+      "reason": "axioms = [\"rattle_tls\"] on the //examples/client:client.proved program: a program that uses this library has to name its foreign functions as axioms of its verdict. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "hatch-axioms:experiments/foreign/BUILD.bazel",
+      "reason": "axioms = [\"foreign::ffi::*\"] on the //experiments/foreign:foreign program, for its two C functions. An experiment that nothing in the library uses."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:experiments/foreign/src/main.rt",
+      "reason": "extern \"C\" tls_seal and tls_open, ChaCha20-Poly1305 from the system's libcrypto behind experiments/foreign/aead.c. An experiment that nothing in the library uses."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "hatch-ffi:tls/src/engine.rt",
+      "reason": "extern \"Rust\" declarations of the functions of tls/engine/engine.rs, through which rustls and AWS-LC do the TLS. Their contracts are axioms, and say only that a call returns and does not panic; the Rattle code checks every count that comes back. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:examples/client/BUILD.bazel",
+      "reason": "proved = False on the //examples/client:client program only, so that trying it is quick; //examples/client:client.proved is the same program with its proofs, and the library keeps its own on."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:examples/server/BUILD.bazel",
+      "reason": "proved = False on the //examples/server:server program only, so that trying it is quick; the library keeps its proofs on."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:experiments/timing/BUILD.bazel",
+      "reason": "proved = False on the //experiments/timing programs, which exist to have their machine code looked at. Nothing in the library uses them."
+    },
+    {
       "module": "rattle_service",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",
