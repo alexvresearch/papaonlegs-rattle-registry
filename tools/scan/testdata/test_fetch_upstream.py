@@ -14,6 +14,7 @@ compared with its own pin and every other one with its tag. No network.
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -149,6 +150,19 @@ def cases(script, t):
     rc, out, made = run(script, r, tempfile.mkdtemp(dir=t), unrelated, url)
     check("a different origin is refused even when it contains the pin",
           rc == 1 and not made and "refusing to reuse" in out, out)
+
+    # A cached clone can have been created under another spelling of a
+    # GitHub name. Check the reuse decision alone, without fetching.
+    prepare_clone = runpy.run_path(script)["prepare_clone"]
+    clone = os.path.join(unrelated, "own", "up")
+    git("remote", "set-url", "origin", "https://github.com/Own/Up.git", cwd=clone)
+    check("GitHub names are case insensitive",
+          prepare_clone(clone, "https://github.com/own/up.git"), clone)
+    check("other GitHub origins still fail",
+          not prepare_clone(clone, "https://github.com/other/up.git"), clone)
+    git("remote", "set-url", "origin", url + "/Own/Up.git", cwd=clone)
+    check("a local clone URL remains case sensitive",
+          not prepare_clone(clone, url + "/own/up.git"), clone)
 
     # Upstream then tags releases of its own: 2.0.0 on main and, before it,
     # 1.5.0. A pin per version sends each version to the right commit.
