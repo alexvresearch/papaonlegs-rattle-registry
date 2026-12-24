@@ -27,6 +27,23 @@
     "so that one kind of library is found under one word."
   ],
   "modules": {
+    "argsmith": {
+      "description": "A small command-line argument parser: flags, options with short and long names, positionals, defaults, required and repeatable arguments, subcommands, typed values, and generated help and version text.",
+      "tags": [
+        "parsing",
+        "cli"
+      ],
+      "licence": "MIT",
+      "repo": "freakynit/argsmith",
+      "tests": "10 smoke test functions in the program //:smoke, and tests/parse_env.sh for an argument that is not UTF-8; neither is a Bazel test target",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "c74746ae100db8ae164c4eb7cb73d3a98da72aab (upstream main HEAD on 2026-12-23, the commit its author asked us to mirror; upstream has no tag)",
+      "author_approval": "https://github.com/freakynit/argsmith/issues/1#issuecomment-7994084652",
+      "caveats": "Written in the Rust dialect (#![dialect(Rust)]) with no contracts and no crate-level mark, so Rattle proves it free of undefined behaviour and nothing more; what it parses is tested, not proved. parse_env reads the program's arguments (std::env); nothing else in the library does IO. Asking Matches for a name that was never declared gives None, false or 0 and no error, so a misspelt name goes unnoticed. A token of - and a digit, such as -5 or -1abc, is always taken as a value, so a digit can't be a short option."
+    },
     "rattle_crypto": {
       "description": "SHA-256, HMAC-SHA256, base64 in both alphabets, and a constant-time compare. Rattle's std has none of these: hmac appears nowhere upstream and SHA-256 exists only as compiler intrinsics.",
       "tags": [
