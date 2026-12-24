@@ -193,6 +193,217 @@ def pax_records(data):
     return out
 
 
+# ---------------------------------------------------------------------------
+# One plain form
+#
+# Tar readers can differ about which of two names counts, whether a folder's
+# data is skipped or where a number ends. To reduce those differences the
+# walk checks a subset of the formats used by `git archive` and GNU tar.
+# Check the other tar findings too. A bad header can stop the walk early
+# and even a well-formed GNU long link can cause `tar-reader-disagree`.
+# ---------------------------------------------------------------------------
+
+POSIX, OLD_GNU = 1, 2
+FILE, HARD, SOFT, FOLDER = 48, 49, 50, 53  # the types a member may have
+
+
+def form_of(h):
+    """How the header says it is to be read: POSIX or OLD_GNU, or 0."""
+    magic = h[257:265]
+    return POSIX if magic == b"ustar\x00\x30\x30" else OLD_GNU if magic == b"ustar  \x00" else 0
+
+
+def plain_number(field):
+    """Octal digits, then NULs or spaces to the end of the field, one at least.
+    Readers differ about the rest: tarfile takes ` 17`, `+17`, `1_7` and `0o17`
+    for 17, GNU tar knows base 64 and base 256, and Bazel's reader takes a field
+    that starts with a NUL for 0."""
+    digits = 0
+    while digits < len(field) and 48 <= field[digits] <= 55:
+        digits += 1
+    return 0 < digits < len(field) and not field[digits:].strip(b"\0 ")
+
+
+def plain_text(field):
+    """Nothing but NULs after the first NUL. A reader ends the text there, and
+    may still look at what follows: that is how Bazel's reader recognises a form
+    of header with a shorter prefix (see plain_fields)."""
+    return not any(field[len(cstr(field)):])
+
+
+def plain_numbers(h):
+    """Mode, owner, group, size, time and checksum; the device numbers may also
+    be left empty."""
+    return (all(plain_number(h[a:b]) for a, b in ((100, 108), (108, 116), (116, 124), (124, 136), (136, 148), (148, 156)))
+            and all(plain_number(f) or not any(f) for f in (h[329:337], h[337:345])))
+
+
+def plain_fields(h, form):
+    """Name, link target, owner's and group's name, prefix, and the last 12
+    bytes, which are zero. In the old GNU form the prefix is zero too: GNU tar
+    keeps times and a map of holes there, and tarfile reads a prefix all the
+    same. The name isn't empty, also if a record holds the real one: busybox
+    takes a header without a name for the end of the archive, and then reads
+    its data as a header."""
+    return (h[0] != 0 and all(plain_text(h[a:b]) for a, b in ((0, 100), (157, 257), (265, 297), (297, 329), (345, 500)))
+            and (form == POSIX or not any(h[345:500])) and not any(h[500:512]))
+
+
+def plain_start(h):
+    """The name in the first header, which are the archive's first bytes. A
+    program that looks for compression by itself, as bsdtar does, looks there
+    again after gzip: with the right bytes it unpacks another archive that
+    stands in the data. A name in plain text can start no compressed file but
+    bzip2's, because only zeros may follow it (`plain_fields`): lzip's mark, for
+    one, is text, a zero and more."""
+    name = cstr(h[0:100])
+    return plain_bytes(name) and not (name[:3] == b"BZh" and name[4:10] == b"1AY&SY")
+
+
+def plain_bytes(text):
+    """UTF-8 without control characters or a backslash, and not empty. A name
+    in a PAX record is UTF-8 to some readers and plain bytes to others, a NUL
+    ends it for some, and a backslash is a `/` on Windows."""
+    # Stripping an enclosing directory can expose a drive prefix.
+    if any(seg[:1].isalpha() and seg[1:2] == b":" for seg in text.split(b"/")):
+        return False
+    return bool(text) and is_text(text) and not any(
+        ord(c) < 32 or ord(c) == 92 or 127 <= ord(c) <= 159 for c in text.decode("utf-8"))
+
+
+def plain_path(path):
+    """Every segment is a name: none is empty, `.` or `..`. Bazel tidies such a
+    path up, so `src/./lib.rt` is a second src/lib.rt there."""
+    return all(seg_kind(seg) == 2 for seg in path.split(b"/"))
+
+
+def plain_length(path):
+    """No longer than Linux takes a path, or a name in one. With a longer one some
+    programs give up, and others go on with the name in the header."""
+    return len(path) <= 4095 and all(len(seg) <= 255 for seg in path.split(b"/"))
+
+
+def side_file(path):
+    """`._x` is where a Mac's tar keeps what belongs to `x`, and there it unpacks
+    into `x`, not into a file of its own."""
+    return any(seg[:2] == b"._" for seg in path.split(b"/"))
+
+
+def plain_name(name, folder):
+    """A member's name: a plain path, with one `/` at its end if the member is a
+    folder and none if not. To Bazel's reader the `/` alone can make a folder."""
+    path = name[:-1] if name[-1:] == b"/" else name
+    return plain_bytes(name) and plain_path(path) and (path != name) == folder \
+        and plain_length(name) and not side_file(name)
+
+
+def plain_time(text):
+    """Seconds since 1970, with a fraction or without."""
+    whole, dot, part = text.partition(b".")
+    digits = lambda t, most: 0 < len(t) <= most and all(48 <= c <= 57 for c in t)
+    return digits(whole, 11) and (digits(part, 19) if dot else True)
+
+
+def plain_pax(data):
+    """PAX records for the member that follows: `<length> <key>=<value>\\n`,
+    nothing before, between or after them, each length without zeros in front,
+    each key once and only these five, no empty value (which means "forget it"
+    to some). So no `size` that isn't the header's, no `GNU.sparse.name`."""
+    seen = set()
+    at_ = 0
+    while at_ < len(data):
+        record = data[at_:]
+        sp = record.find(b" ")
+        if sp < 0:
+            return False
+        n = decimal_field(record[:sp])
+        if not n or n > len(record) or sp + 1 >= n or record[0] == 48 or record[n - 1] != 10:
+            return False
+        key, eq, value = record[sp + 1:n - 1].partition(b"=")
+        if not eq or key in seen:
+            return False
+        seen.add(key)
+        if key in (b"path", b"linkpath"):
+            good = plain_bytes(value)
+        else:
+            good = key in (b"mtime", b"atime", b"ctime") and plain_time(value)
+        if not good:
+            return False
+        at_ += n
+    return bool(seen)
+
+
+def plain_comment(data):
+    """What `git archive` writes for all members: one record, `comment`, with a
+    commit's id. Any other global record would count for every member in some
+    readers and for none in others."""
+    head = {52: b"52 comment=", 76: b"76 comment="}.get(len(data))
+    return head is not None and data.startswith(head) and data.endswith(b"\n") \
+        and all(48 <= c <= 57 or 97 <= c <= 102 for c in data[11:-1])
+
+
+def plain_long(h, data):
+    """GNU tar's record of a long name or link target: its own header name, the
+    text, one NUL. Some readers end the text at the first NUL, others only cut
+    NULs off its end."""
+    return cstr(h[0:100]) == b"././@LongLink" and len(cstr(data)) > 0 and len(data) == len(cstr(data)) + 1
+
+
+def plain_target(target):
+    """A symbolic link's target: any number of `..`, then names. A `..` after a
+    name goes up from wherever that name leads, which its text doesn't say if
+    the name is a link itself."""
+    kinds = [seg_kind(seg) for seg in target.split(b"/")]
+    return plain_bytes(target) and 0 not in kinds and kinds == sorted(kinds) and plain_length(target)
+
+
+def plain_links(members, prefix):
+    """A hard link names a file before it, letter for letter. A symbolic link
+    has a plain target that doesn't start with the prefix: Bazel cuts that off
+    there too, before 9.4."""
+    files = set()
+    for m in members:
+        if m["kind"] == FILE:
+            files.add(m["name"])
+        elif m["kind"] == HARD and m["link"] not in files:
+            return False
+        elif m["kind"] == SOFT and (not plain_target(m["link"]) or m["link"] == prefix or under(prefix, m["link"])):
+            return False
+    return True
+
+
+def same_folders(a, b):
+    """The folders that two paths have in common are written the same in both.
+    A disk that ignores case makes one folder of `src/` and `SRC/`. Only the
+    first segment that differs matters: it must differ by more than case."""
+    return next((folded(x) != folded(y) for x, y in zip(a.split(b"/"), b.split(b"/")) if x != y), True)
+
+
+def clash(members):
+    """Reject duplicates (names compared as `folded`), children of non-directories,
+    and folders that differ only in case. Paths with a folder in common stand
+    next to each other, so comparing neighbours is enough.
+    A trailing slash makes a parent sort immediately before its first child.
+    This avoids copying and hashing each path prefix separately."""
+    kinds = {}
+    real = {}
+    for m in members:
+        name = folded(m["name"].rstrip(b"/")) + b"/"
+        if name in kinds:
+            return True
+        kinds[name] = m["kind"]
+        real[name] = m["name"].rstrip(b"/")
+    ordered = [real[name] for name in sorted(real)]
+    if not all(map(same_folders, ordered, ordered[1:])):
+        return True
+    prev = None
+    for name in sorted(kinds):
+        if prev is not None and name.startswith(prev):
+            return True
+        prev = name if kinds[name] != FOLDER else None
+    return False
+
+
 def walk(tar):
     """Return (members, problems). Each member is a dict."""
     members = []
@@ -200,16 +411,33 @@ def walk(tar):
     at = 0
     pname = None
     plink = None
+    form = 0
+    records = set()  # the types of the records since the last member
     while at + 512 <= len(tar):
         h = tar[at:at + 512]
         if h == b"\0" * 512:
             rest = tar[at:]
             if rest.count(0) != len(rest):
                 problems.append("tar-trailing")
+            # Two blocks of zeros or more. With one or none the archive may have
+            # lost its end, and not every reader says so.
+            if rest[512:1024] != b"\0" * 512 or len(rest) % 512:
+                problems.append("tar-odd-header:end")
+            if records:
+                problems.append("tar-odd-header:names")
             return members, problems
         if not checksum_ok(h):
             problems.append("tar-bad-header")
             return members, problems
+        # The first header's form is the archive's: it decides how to read the
+        # rest of a header, and nothing writes both.
+        form = form or form_of(h)
+        if not form or form_of(h) != form:
+            problems.append("tar-odd-header:magic")
+        if not plain_numbers(h):
+            problems.append("tar-odd-header:number")
+        if not plain_fields(h, form) or (at == 0 and not plain_start(h)):
+            problems.append("tar-odd-header:field")
         kind = h[156]
         size = octal(h[124:136])
         mode = octal(h[100:108])
@@ -222,18 +450,37 @@ def walk(tar):
             problems.append("tar-bad-header")
             return members, problems
         data = tar[start:start + size]
+        # No reader shows what stands between a member's data and the next block.
+        if any(tar[start + size:start + run]):
+            problems.append("tar-odd-header:padding")
+        # Records carry even a long link target in their data. The link
+        # field of the record's own header must be empty.
+        if kind in b"xgLK" and any(h[157:257]):
+            problems.append("tar-odd-header:names")
+        # One record of a kind before a member, and a member after each: of two
+        # names some readers take the first and some the last.
+        if kind in b"xLK":
+            if kind in records or (records and (kind == ord("x") or ord("x") in records)):
+                problems.append("tar-odd-header:names")
+            records.add(kind)
         if kind == ord("x"):
+            if form != POSIX or not plain_pax(data):
+                problems.append("tar-odd-header:pax")
             recs = pax_records(data)
             if b"path" in recs:
                 pname = recs[b"path"]
             if b"linkpath" in recs:
                 plink = recs[b"linkpath"]
         elif kind == ord("g"):
-            pass
-        elif kind == ord("L"):
-            pname = cstr(data)
-        elif kind == ord("K"):
-            plink = cstr(data)
+            if at != 0 or form != POSIX or not plain_comment(data):
+                problems.append("tar-odd-header:global")
+        elif kind in b"LK":
+            if form != OLD_GNU or not plain_long(h, data):
+                problems.append("tar-odd-header:longname")
+            if kind == ord("L"):
+                pname = cstr(data)
+            else:
+                plink = cstr(data)
         else:
             name = cstr(h[0:100])
             if h[257:262] == b"ustar":
@@ -245,13 +492,30 @@ def walk(tar):
             link = cstr(h[157:257])
             if plink is not None:
                 link = plink
+            # Files, folders and links. Readers differ about the rest: a member
+            # of the oldest kind (type NUL) is a folder to some if its name ends
+            # in `/`, and a sparse file has more headers in its data.
+            if kind not in (FILE, HARD, SOFT, FOLDER):
+                problems.append("tar-odd-header:type")
+            # Only a file has data. Some readers skip a folder's or a link's,
+            # others read it as headers and find members there.
+            elif kind != FILE and size:
+                problems.append("tar-odd-header:size")
+            if (link or any(h[157:257])) and kind not in (HARD, SOFT):
+                problems.append("tar-odd-header:names")
+            if not plain_name(name, kind == FOLDER):
+                problems.append("tar-odd-header:name")
             members.append({"name": name, "kind": kind, "mode": mode,
                             "link": link, "data": data, "start": start})
             pname = None
             plink = None
+            records = set()
         at = start + run
     if at < len(tar):
         problems.append("tar-trailing")
+    problems.append("tar-odd-header:end")
+    if records:
+        problems.append("tar-odd-header:names")
     return members, problems
 
 
@@ -973,12 +1237,16 @@ class Version:
 
 def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     members, problems = walk(tar)
+    pre = prefix.encode()
     v.findings.update(problems)
+    if clash(members):
+        v.findings.add("tar-odd-header:twice")
+    if not plain_links(members, pre):
+        v.findings.add("tar-odd-header:link")
     if not readers_agree(tar, members):
         v.findings.add("tar-reader-disagree")
     lib_roots = []
     patch_file = False  # a regular file <prefix>/MIRROR.patch
-    pre = prefix.encode()
     if any(c >= 128 for c in pre):
         v.findings.add(ident("tar-name-non-ascii", prefix + "/"))
     for m in members:
@@ -998,8 +1266,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         rs = rel.rstrip(b"/").decode("utf-8", "surrogateescape")
         if not contained(name):
             v.findings.add(ident("tar-unsafe-path", rs))
-        # A disk that ignores case, as a Mac's does, takes some letters outside
-        # ASCII for plain ones, so the rules below may not know the file.
+        # clash folds ASCII and two letters more. Flag other names for manual review of
+        # collisions under Unicode case folding and normalization.
         if any(c >= 128 for c in rel):
             v.findings.add(ident("tar-name-non-ascii", rs))
         # A link gives a file a second name, so what the file is read as here

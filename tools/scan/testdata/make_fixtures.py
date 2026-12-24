@@ -74,6 +74,40 @@ def tar_bytes(prefix, files, extra=(), fmt=tarfile.PAX_FORMAT):
     return buf.getvalue()
 
 
+def header(name, size=0, kind="0", link="", gnu=False, prefix="", lay=()):
+    """One header as `git archive` writes it, or GNU tar with `gnu`, for the
+    archives that tarfile won't write. `lay` is a list of (offset, bytes) laid
+    over it; the checksum is right all the same."""
+    h = bytearray(512)
+    fields = [(0, name), (100, "0000755\0" if kind == "5" else "0000644\0"), (108, "0000000\0"), (116, "0000000\0"), (124, "%011o\0" % size),
+              (136, "00000000000\0"), (156, kind), (157, link), (257, "ustar  \0" if gnu else "ustar\x0000"), (345, prefix)]
+    for at, text in [(a, t.encode("utf-8", "surrogateescape")) for a, t in fields] + list(lay) + [(148, b" " * 8)]:
+        h[at:at + len(text)] = text
+    h[148:155] = b"%06o\0" % sum(h)
+    return bytes(h)
+
+
+def member(name, data=b"", kind="0", pad=b"", **more):
+    """A header with its data, filled up to a whole block (with `pad` first)."""
+    data = data.encode("utf-8", "surrogateescape") if isinstance(data, str) else data
+    return header(name, len(data), kind, **more) + data + pad + b"\0" * (-len(data + pad) % 512)
+
+
+def records(*pairs, kind="x", rest=b"", **more):
+    """A member that holds PAX records, given as (key, value)."""
+    out = b""
+    for key, value in pairs:
+        body = b" " + key.encode() + b"=" + value.encode("utf-8", "surrogateescape") + b"\n"
+        n = len(body) + 1
+        while len(b"%d" % n + body) != n:
+            n += 1
+        out += b"%d" % n + body
+    return member("records", out + rest, kind, **more)
+
+
+END = b"\0" * 1024
+
+
 def gz(data):
     return gzip.compress(data, compresslevel=9, mtime=0)
 
@@ -240,8 +274,17 @@ def main(out):
                   "fixtures": [write("fx_names", "1.0.0", tar_bytes("fx_names-1.0.0", f, fmt=tarfile.USTAR_FORMAT))],
                   "expect": ["tar-name-non-ascii:" + LONG_S + "rc/lib.rt", "tar-name-non-ascii:docs/\u4f60\u597d.md",
                              "cap-net", "cap-dialect", "build-genrule:WOR" + KELVIN + "SPACE",
-                             "claim-root-mark:" + LONG_S + "rc/lib.rt"],
+                             "claim-root-mark:" + LONG_S + "rc/lib.rt", "tar-odd-header:twice"],
                   "absent": ["tar-name-non-ascii:src/lib.rt"], "ci": True})
+    # Unicode case folding could make these collide. The automatic duplicate
+    # check doesn't fold them, so both names need separate disclosures.
+    f = base("fx_accents", "1.0.0")
+    f["docs/É.txt"] = "One.\n"
+    f["docs/é.txt"] = "Two.\n"
+    cases.append({"name": "accents in another case",
+                  "fixtures": [write("fx_accents", "1.0.0", tar_bytes("fx_accents-1.0.0", f, fmt=tarfile.USTAR_FORMAT))],
+                  "expect": ["tar-name-non-ascii:docs/É.txt", "tar-name-non-ascii:docs/é.txt"],
+                  "absent": ["tar-odd-header:twice"], "ci": True})
 
     # 2h. Names that would look like another line of the report, or reorder or
     #     hide part of their own line. A literal % must be escaped too.
@@ -356,6 +399,219 @@ def main(out):
                   "fixtures": [write("fx_readers", "1.0.0", tar_bytes("fx_readers-1.0.0", base("fx_readers", "1.0.0"),
                                                                        [(link, None)], fmt=tarfile.GNU_FORMAT))],
                   "expect": ["fx_readers@1.0.0 tar-reader-disagree"], "ci": True})
+
+    # 3d. Headers that readers of tar files take in different ways: in most of
+    #     these archives some reader finds a build file at sub/BUILD.bazel, or
+    #     another src/lib.rt, that another doesn't show. One case for each
+    #     `tar-odd-header:<what>`; an archive is named after what is odd in it.
+    p = "fx_odd-1.0.0"
+    build = p + "/sub/BUILD.bazel"
+    hidden = member(build, GENRULE)
+    note = member(p + "/notes.txt", "Hello.\n")
+    long_name = p + "/" + "folder/" * 14 + "notes.txt"
+
+    def plain(**more):
+        files = base("fx_odd", "1.0.0")
+        return member(p + "/", kind="5", **more) + b"".join(member(p + "/" + n, files[n], **more) for n in sorted(files))
+
+    def odd(what, *archives):
+        name = "fx_odd_" + what.replace("-", "_")
+        cases.append({"name": "odd tar header: " + what,
+                      "fixtures": [write(name, version, data, p) for version, data in archives],
+                      "expect": ["%s@%s tar-odd-header:%s" % (name, version, what) for version, _ in archives], "ci": True})
+
+    odd("magic",
+        ("unmarked", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(257, b"\0" * 8)]) + END),
+        ("all-unmarked", plain(lay=[(257, b"\0" * 8)]) + END),
+        ("other-version", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(263, b"\0\0")]) + END),
+        ("two-forms", plain() + member(p + "/notes.txt", "Hello.\n", gnu=True) + END))
+    odd("number",
+        ("space-first", plain() + member(build, member(p + "/notes.txt", GENRULE), lay=[(124, b" 0002000\0\0\0\0")]) + END),
+        ("nul-first", plain() + member(build, member(p + "/notes.txt", GENRULE), lay=[(124, b"\x000002000\0\0\0")]) + END),
+        ("base-256", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(136, b"\x80" + b"\0" * 11)]) + END),
+        ("underscore", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(108, b"0_00000\0")]) + END),
+        ("no-end", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(116, b"00000000")]) + END),
+        ("nine", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(108, b"0000009\0")]) + END),
+        ("empty", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(136, b" " * 12)]) + END),
+        ("mode", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(100, b"644\0 1\0\0")]) + END),
+        ("checksum", plain() + note[:155] + b"0" + note[156:] + END),
+        ("major-device", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(329, b"x")]) + hidden + END),
+        ("minor-device", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(337, b"x")]) + hidden + END))
+    odd("field",
+        ("after-nul", plain() + member(p + "/notes.txt\0BUILD.bazel", "Hello.\n") + END),
+        ("no-name", plain() + records(("path", p + "/notes.txt"), lay=[(0, b"\0" * 7)]) + note + END),
+        ("gzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"\x1f\x8b\x08\x04abcd\x02\xff\xf4\x05")]) + plain() + END),
+        ("zstd-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"\x28\xb5\x2f\xfd    ")]) + plain() + END),
+        ("bzip2-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"BZh91AY&SY   ")]) + plain() + END),
+        ("lzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"LZIP\0\x14 ")]) + plain() + END),
+        ("lrzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"LRZI\0\x06 ")]) + plain() + END),
+        ("grzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"GRZipII\0\x02\x04:)")]) + plain() + END),
+        ("lzma-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"]\0\0\x01\0" + b"\xff" * 8)]) + plain() + END),
+        ("after-link", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(158, b"BUILD.bazel")]) + END),
+        ("after-owner", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(265, b"root\0x")]) + END),
+        ("after-group", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(297, b"root\0x")]) + END),
+        ("xstar", plain() + member("BUILD.bazel", GENRULE, prefix=p + "/sub/" + "a" * 114 + "00000000000 " * 2, lay=[(508, b"tar\0")]) + END),
+        ("times", plain() + member("notes.txt", "Hello.\n", prefix=p, lay=[(476, b"00000000000 00000000000 ")]) + END),
+        ("gnu-prefix", plain(gnu=True) + member("BUILD.bazel", "Hello.\n", gnu=True, prefix=p + "/sub") + END))
+    odd("type",
+        ("nul", plain() + member(p + "/sub/", hidden, "\0") + END),
+        ("contiguous", plain() + member(p + "/notes.txt", "Hello.\n", "7") + END),
+        ("sparse", plain(gnu=True) + member(p + "/notes.txt", "Hello.\n", "S", gnu=True) + END),
+        ("solaris-records", plain() + records(("path", build), kind="X") + note + END))
+    odd("size",
+        ("folder", plain() + member(p + "/docs/", hidden, "5") + END),
+        ("symlink", plain() + member(p + "/docs", hidden, "2", link="src") + END),
+        ("hard-link", plain() + member(p + "/docs", hidden, "1", link=p + "/src/lib.rt") + END))
+    odd("padding", ("text", plain() + member(p + "/notes.txt", "Hello.\n", pad=b"\0" * 9 + GENRULE.encode()) + END))
+    odd("pax",
+        ("size", plain() + records(("size", "0")) + member(p + "/notes.txt", hidden) + END),
+        ("sparse-name", plain() + records(("GNU.sparse.name", build)) + member(p + "/notes.txt", GENRULE) + END),
+        ("nul", plain() + records(("path", build + "\0.txt")) + member(p + "/notes.txt", GENRULE) + END),
+        ("two-paths", plain() + records(("path", build), ("path", p + "/notes.txt")) + member(p + "/x", GENRULE) + END),
+        ("no-value", plain() + records(("path", "")) + member(build, GENRULE) + END),
+        ("not-utf-8", plain() + records(("path", p + "/\udcff.txt")) + note + END),
+        ("line-end", plain() + records(("path", p + "/notes.txt\n30 hdrcharset=BINARY")) + note + END),
+        ("more-after", plain() + records(("path", p + "/a.txt"), rest=b"\0" * 20) + note + END),
+        ("padded-length", plain() + member("records", b"0" + b"%d path=" % (len(build) + 10) + build.encode() + b"\n", "x")
+         + member(p + "/notes.txt", GENRULE) + END),
+        ("no-line-end", plain() + member("records", b"%d path=" % (len(build) + 9) + build.encode() + b" ", "x")
+         + member(p + "/notes.txt", GENRULE) + END),
+        ("nothing", plain() + member("records", b"", "x") + note + END),
+        ("too-long", plain() + member("records", b"11 mtime=1\n99 path=" + build.encode() + b"\n", "x") + note + END),
+        ("exponent", plain() + records(("mtime", "1e9")) + note + END),
+        ("long-time", plain() + records(("mtime", "1" * 12)) + note + END),
+        ("long-fraction", plain() + records(("mtime", "1." + "1" * 20)) + note + END),
+        ("no-fraction", plain() + records(("mtime", "1.")) + note + END),
+        ("only-fraction", plain() + records(("mtime", ".1")) + note + END),
+        ("gnu-form", plain(gnu=True) + records(("path", build), gnu=True) + member(p + "/notes.txt", GENRULE, gnu=True) + END))
+    odd("global",
+        ("path", records(("path", build), kind="g") + plain() + END),
+        ("size", records(("size", "0"), kind="g") + plain() + END),
+        ("late", plain() + records(("comment", "0" * 40), kind="g") + note + END),
+        ("no-commit", records(("comment", "Hello, this is not a commit but a remark"), kind="g") + plain() + END),
+        ("other-key", records(("charset", "0" * 40), kind="g") + plain() + END),
+        ("no-line-end", member("records", b"52 comment=" + b"0" * 41, "g") + plain() + END),
+        ("two-records", records(("comment", "0" * 40), ("path", build), kind="g") + plain() + END),
+        ("gnu-form", records(("comment", "0" * 40), kind="g", gnu=True) + plain(gnu=True) + END))
+    odd("longname",
+        ("nul", plain(gnu=True) + member("././@LongLink", build + "\0.txt\0", "L", gnu=True) + member(p + "/x", GENRULE, gnu=True) + END),
+        ("two-nuls", plain(gnu=True) + member("././@LongLink", build + "\0\0", "L", gnu=True) + member(p + "/x", GENRULE, gnu=True) + END),
+        ("no-nul", plain(gnu=True) + member("././@LongLink", build, "L", gnu=True) + member(p + "/x", GENRULE, gnu=True) + END),
+        ("nothing", plain(gnu=True) + member("././@LongLink", b"\0", "L", gnu=True) + member(build, GENRULE, gnu=True) + END),
+        ("own-name", plain(gnu=True) + member(p + "/sub/", long_name + "\0", "L", gnu=True) + member(p + "/x", "Hello.\n", gnu=True) + END),
+        ("link-target", plain(gnu=True) + member("././@LongLink", "src/lib.rt", "K", gnu=True) + member(p + "/x", kind="2", gnu=True) + END),
+        ("posix-form", plain() + member("././@LongLink", build + "\0", "L") + member(p + "/x", GENRULE) + END))
+    odd("names",
+        ("link-in-pax", plain() + records(("mtime", "1"), link="unexpected") + note + END),
+        ("link-in-global", records(("comment", "a" * 40), kind="g", link="unexpected") + plain() + END),
+        ("link-in-long-name", plain(gnu=True) + member("././@LongLink", long_name + "\0", "L", gnu=True, link="unexpected")
+         + member(long_name[:100], "Hello.\n", gnu=True) + END),
+        ("link-in-long-target", plain(gnu=True) + member("././@LongLink", "src/lib.rt\0", "K", gnu=True, link="unexpected")
+         + member(p + "/link", kind="2", link="src/lib.rt", gnu=True) + END),
+        ("two-long", plain(gnu=True) + b"".join(member("././@LongLink", n + "\0", "L", gnu=True) for n in (build, p + "/a.txt"))
+         + member(p + "/x", GENRULE, gnu=True) + END),
+        ("two-targets", plain(gnu=True) + b"".join(member("././@LongLink", n + "\0", "K", gnu=True) for n in ("BUILD.bazel", "src/lib.rt"))
+         + member(p + "/x", kind="2", gnu=True) + END),
+        ("two-pax", plain() + records(("path", build)) + records(("path", p + "/a.txt")) + member(p + "/x", GENRULE) + END),
+        ("two-forms", plain(gnu=True) + member("././@LongLink", build + "\0", "L", gnu=True) + records(("path", p + "/a.txt"), gnu=True)
+         + member(p + "/x", GENRULE, gnu=True) + END),
+        ("pax-first", plain(gnu=True) + records(("path", p + "/a.txt"), gnu=True) + member("././@LongLink", build + "\0", "L", gnu=True)
+         + member(p + "/x", GENRULE, gnu=True) + END),
+        ("left-over", plain() + records(("path", build)) + END),
+        ("left-at-the-cut", plain() + records(("path", build))),
+        ("link-of-a-file", plain() + records(("linkpath", "src/lib.rt")) + note + END),
+        ("empty-long-link", plain(gnu=True) + member("././@LongLink", "\0", "K", gnu=True)
+         + member(p + "/notes.txt", "Hello.", link="src/lib.rt", gnu=True) + END),
+        ("target-of-a-file", plain() + member(p + "/notes.txt", "Hello.\n", link="src/lib.rt") + END))
+    odd("name",
+        ("drive", plain() + member(p + "/C:/file", "Hello.") + END),
+        ("drive-relative", plain() + member(p + "/d:notes", "Hello.") + END),
+        ("dot-at-the-end", plain() + member(p + "/sub/BUILD.bazel/.", GENRULE) + END),
+        ("dot", plain() + member(p + "/src/./lib.rt", "use std::net::TcpStream;\n") + END),
+        ("two-slashes", plain() + member(p + "/src//lib.rt", "use std::net::TcpStream;\n") + END),
+        ("up", plain() + member(p + "/docs/../src/lib.rt", "use std::net::TcpStream;\n") + END),
+        ("backslash", plain() + member(p + "/sub\\BUILD.bazel", GENRULE) + END),
+        ("c1-control", plain() + member(p + "/notes\u0085.txt", "Hello.\n") + END),
+        ("control-character", plain() + member(p + "/notes\x07.txt", "Hello.\n") + END),
+        ("delete-character", plain() + member(p + "/notes\x7f.txt", "Hello.\n") + END),
+        ("not-utf-8", plain() + member(p + "/notes\udcff.txt", "Hello.\n") + END),
+        ("file-with-slash", plain() + records(("path", p + "/docs/")) + member(p + "/x", hidden) + END),
+        ("folder-without-slash", plain() + member(p + "/docs", kind="5") + END),
+        ("long-segment", plain() + records(("path", p + "/docs/" + "a" * 256)) + note + END),
+        ("long-path", plain() + records(("path", p + "/" + "folder/" * 583 + "a" * 3)) + note + END),
+        ("mac-side-file", plain() + member(p + "/src/._lib.rt", "Hello.\n") + END),
+        ("mac-side-file-first", member("._" + p, "Hello.\n") + plain() + END),
+        ("folder-with-two", plain() + member(p + "/docs//", kind="5") + END))
+    odd("link",
+        ("through-a-link", plain() + member(p + "/x/y/d", kind="2", link="../..") + member(p + "/z", kind="2", link="x/y/d/../..") + END),
+        ("up-after-a-name", plain() + member(p + "/z", kind="2", link="src/../src/lib.rt") + END),
+        ("with-prefix", plain() + member(p + "/z", kind="2", link=p + "/src/lib.rt") + END),
+        ("long-segment", plain() + records(("linkpath", "a" * 256)) + member(p + "/z", kind="2") + END),
+        ("long-path", plain() + records(("linkpath", "folder/" * 585 + "a")) + member(p + "/z", kind="2") + END),
+        ("prefix-itself", plain() + member(p + "/z", kind="2", link=p) + END),
+        ("dot", plain() + member(p + "/z", kind="2", link="./src/lib.rt") + END),
+        ("no-target", plain() + member(p + "/z", kind="2") + END),
+        ("drive", plain() + member(p + "/z", kind="2", link="C:/outside") + END),
+        ("drive-relative", plain() + member(p + "/z", kind="2", link="d:notes") + END),
+        ("nested-drive", plain() + member(p + "/sub/z", kind="2", link="../D:/notes") + END),
+        ("absolute", plain() + member(p + "/z", kind="2", link="/etc/passwd") + END),
+        ("backslash", plain() + member(p + "/z", kind="2", link="src\\lib.rt") + END),
+        ("later-file", plain() + member(p + "/z", kind="1", link=p + "/notes.txt") + note + END),
+        ("hard-to-soft", plain() + member(p + "/y", kind="2", link="src/lib.rt") + member(p + "/z", kind="1", link=p + "/y") + END),
+        ("hard-with-dot", plain() + member(p + "/z", kind="1", link=p + "/src/./lib.rt") + END))
+    odd("twice",
+        ("same-name", plain() + member(p + "/src/lib.rt", "use std::net::TcpStream;\n") + END),
+        ("folders-in-other-case", plain() + member(p + "/x/a.txt") + member(p + "/X/b.txt") + END),
+        ("folder-and-other-case", plain() + member(p + "/x/", kind="5") + member(p + "/X/y/b.txt") + END),
+        ("folders-far-apart", plain() + member(p + "/x/y/a.txt") + member(p + "/z.txt") + member(p + "/x/Y/d.txt") + END),
+        ("other-case", plain() + member(p + "/src/Lib.rt", "use std::net::TcpStream;\n") + END),
+        ("long-s", plain() + member(p + "/x/a.s") + member(p + "/x/a." + LONG_S) + END),
+        ("kelvin", plain() + member(p + "/k") + member(p + "/" + KELVIN) + END),
+        ("ascii-in-utf8", plain() + member(p + "/é/A.txt") + member(p + "/é/a.txt") + END),
+        ("file-and-folder", plain() + member(p + "/src/lib.rt/", kind="5") + END),
+        ("folder-twice", plain() + member(p + "/docs/", kind="5") + member(p + "/docs", kind="5") + END),
+        ("below-a-link", plain() + member(p + "/docs", kind="2", link="src") + member(p + "/docs/lib.rt", "Hello.\n") + END),
+        ("sibling-before-child", plain() + member(p + "/a/b") + member(p + "/a.txt") + member(p + "/A") + END),
+        ("below-a-file", plain() + member(p + "/src/lib.rt/x", "Hello.\n") + END),
+        ("link-first", plain() + member(p + "/x", kind="2", link="src/lib.rt") + member(p + "/x", "Hello.\n") + END),
+        ("link-comes-later", plain() + member(p + "/docs/lib.rt", "Hello.\n") + member(p + "/docs", kind="2", link="src") + END))
+    odd("end",
+        ("none", plain()),
+        ("nonzero-second-block", plain() + b"\0" * 512 + b"x" + b"\0" * 511),
+        ("one-block", plain() + b"\0" * 512),
+        ("part-of-a-block", plain() + END + b"\0" * 100),
+        ("zeros-cut-short", plain() + b"\0" * 100))
+
+    # 3e. What `git archive`, GNU tar and tarfile write for ordinary files, long
+    #     names and times included, has no odd header.
+    git = records(("comment", "0123456789abcdef" * 2 + "01234567"), kind="g") + plain() + member("notes.txt", "Hello.\n", prefix=p) \
+        + records(("path", long_name)) + member("0123456789abcdef.data", "Hello.\n") \
+        + records(("path", p + "/" + "folder/" * 15)) + member("0123456789abcdef.data", kind="5")
+    gnu = plain(gnu=True) + member("././@LongLink", long_name + "\0", "L", gnu=True) + member(long_name[:100], "Hello.\n", gnu=True) \
+        + member("././@LongLink", "../" * 14 + long_name + "\0", "K", gnu=True) + member("././@LongLink", long_name + ".link\0", "L", gnu=True) \
+        + member(long_name[:100], kind="2", link=("../" * 14 + long_name)[:100], gnu=True)
+    times = records(("mtime", "1734912345.1234567"), ("atime", "1734912345"), ("ctime", "1.5")) + note
+    cases.append({"name": "plain archives pass", "pass": True,
+                  "fixtures": [write("fx_plain", "git", git + END, p), write("fx_plain", "gnu", gnu + END * 5, p),
+                               write("fx_plain", "sha256", records(("comment", "ab" * 32), kind="g") + plain() + END, p),
+                               write("fx_plain", "times", plain() + times + END, p),
+                               # As long as they can be, a name like bzip2's mark, and names that differ by more than case.
+                               write("fx_plain", "limits", member("BZh9-1AY&SY") + plain() + records(("path", p + "/a/" + "b" * 255)) + note
+                                     + records(("path", p + "/" + "folder/" * 582 + "a" * 8)) + note
+                                     + records(("linkpath", "c" * 255)) + member(p + "/z", kind="2")
+                                     + b"".join(member(p + n) for n in ("/x/a", "/x/b/A", "/x.y/A", "/xy/a", "/a_.txt", "/.x", "/x._"))
+                                     # A name that needs a record can be cut inside a letter in the header.
+                                     + records(("path", p + "/cut.txt")) + member(p, lay=[(0, b"cut-\xc3")]) + END, p),
+                               write("fx_plain", "tarfile", tar_bytes(p, dict(base("fx_odd", "1.0.0"), **{long_name[len(p) + 1:]: "Hello.\n"})), p)],
+                  "expect_allowed": ["fx_plain@gnu tar-link:" + long_name[len(p) + 1:] + ".link",
+                                     "fx_plain@gnu tar-reader-disagree", "fx_plain@limits tar-link:z",
+                                     "fx_plain@limits tar-outside-prefix:BZh9-1AY&SY"], "ci": True})
+
+    # Distinct siblings and a deep PAX path must not create false clashes.
+    wide = {("dir/item%05d" % i): "" for i in range(2048)}
+    wide.update({"dir.name": "", "deep/" + "d/" * 1024 + "leaf": ""})
+    cases.append({"name": "wide and deep directories pass", "pass": True,
+                  "fixtures": [write("fx_wide", "1.0.0", tar_bytes("fx_wide-1.0.0", wide))], "ci": True})
 
     # 4. Committed binaries and blobs: an ELF, a shared object by extension,
     #    a large file, a base64 payload and a minified line.
@@ -654,7 +910,14 @@ def main(out):
             {"module": "fx_mirror_patched", "version": "1.0.0", "finding": "provenance-differs:src/lib.rt",
              "reason": "fixture: the declared mirror overlay, as MIRROR.patch records it"},
             {"module": "fx_mirror_patched", "version": "1.0.0", "finding": "provenance-extra:MIRROR.patch",
-             "reason": "fixture: the overlay itself, shipped as the catalogue says"}]}, fh, indent=2)
+             "reason": "fixture: the overlay itself, shipped as the catalogue says"},
+            {"module": "fx_plain", "version": "gnu", "finding": "tar-link:" + long_name[len(p) + 1:] + ".link",
+             "reason": "fixture: a link with a long name and a long target, inside the module"},
+            {"module": "fx_plain", "version": "limits", "finding": "tar-link:z", "reason": "Fixture: a long link target."},
+            {"module": "fx_plain", "version": "limits", "finding": "tar-outside-prefix:BZh9-1AY&SY",
+             "reason": "Fixture: a name that starts like bzip2's mark."},
+            {"module": "fx_plain", "version": "gnu", "finding": "tar-reader-disagree",
+             "reason": "fixture: rattle_tar doesn't know GNU tar's record of a long link target"}]}, fh, indent=2)
     with open(os.path.join(out, "cases.json"), "w") as fh:
         json.dump(cases, fh, indent=2)
     print("wrote %d cases to %s" % (len(cases), out))

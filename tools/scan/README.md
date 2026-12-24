@@ -15,8 +15,16 @@ python3 -I tools/scan/fetch_upstream.py . <dir>     # what --upstream reads
 It reads every archive in memory: `rattle_gzip` decompresses, `rattle_tar`
 lists the members, and a second header walk here reads what `rattle_tar` does
 not expose (mode bits, link targets, PAX `linkpath`, GNU `K` records). If the
-two readers disagree about any member, that is itself a finding. Nothing is
-extracted to disk.
+two readers disagree about the sequence of member names and data offsets,
+the scan reports `tar-reader-disagree`. For example, `rattle_tar` counts a
+GNU long link target record as an extra member. Nothing is extracted to disk.
+
+Other programs unpack the same archives, Bazel first of all, and they don't all
+read odd headers the same way. The walk checks the format rules in
+[SECURITY.md](../../SECURITY.md#one-plain-form-of-archive) and reports each
+violation as `tar-odd-header:<what>`. A bad checksum can stop the walk early
+with `tar-bad-header` alone. The duplicate check folds ASCII letters, `ſ` and the Kelvin sign only.
+Names outside ASCII get a separate finding for manual review.
 
 ## What is proved
 
@@ -49,7 +57,7 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     ASCII and behind links, names that would end a line of the report, a
     dependency behind a string, a symlink and a hard link escaping the prefix, `..` and absolute paths, setuid, a device node, an
     executable non-script, content after the end of the archive, a corrupt
-    header, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
+    header, about a hundred archives with one odd header each, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
     line, a new `net` capability in a patch version, `fs`/`os`/`net`/`env`
     imports hidden in nested `use std::{...}` groups (behind a raw identifier
     or a macro's `$a`, too, and pure ones that must not count), a group whose
@@ -66,7 +74,16 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
   * differentially against `tools/ci/scan.py`, the copy CI runs: on every
     registry artifact (with provenance) and every fixture case, the two print
     byte-identical output (`tools/ci/differential.py`, which also covers
-    `tools/check/testdata`).
+    `tools/check/testdata`);
+  * by the archive fuzzer, which runs GNU tar and Python tarfile, plus
+    BusyBox and bsdtar when installed. Each successful extraction must
+    match the scanner. The fuzzer counts refusals separately, unless other
+    files were unpacked by then, and fails on a signal or a timeout. Bazel and the Rattle comparison are opt-in. After a change
+    to the archive reader, run this from the repository root on a fresh
+    Linux box with the validator built.
+
+        python3 -I tools/scan/testdata/fuzz_tar.py . /tmp/fuzz-tar --bazel 9.3.1 --bazel 9.4.0 --rattle bazel-bin/tools/validate/validate
+
 * **The shell** (`tools/validate/src/scan.rt`) is not total and has no
   contracts beyond memory safety: it reads files, orders jobs, and prints.
 * **`seg_kind`**, which classifies one path segment as nothing, up or down, is
@@ -85,3 +102,5 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
   clones (CI caches them between runs).
 * `testdata/make_fixtures.py`, `testdata/run_fixtures.py` — the malicious corpus
   (generated, so no binaries are committed) and its checker.
+* `testdata/fuzz_tar.py` — looks for an archive that the scan accepts and that
+  another program unpacks differently.

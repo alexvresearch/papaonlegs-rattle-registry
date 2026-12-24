@@ -66,11 +66,26 @@ def main(argv):
     rattle_ids = set(re.findall(r'"([a-z][a-z0-9_]*-(?:[a-z0-9_-]*)?:?)"', src))
     rattle_ids |= set(re.findall(r'add\(&mut \w+, "([a-z_-]+)"', src))
     rattle_ids |= set(re.findall(r'failed\("([a-z_-]+)"\)', src))
+    odd_calls = re.findall(r'\bodd\(&mut \w+, "([a-z-]+)"\)', src)
+    rattle_ids |= set("tar-odd-header:" + what for what in odd_calls)
+    if len(re.findall(r"(?<!fn )\bodd\(", src)) != len(odd_calls):
+        problems.append("tools/scan calls odd() in a form that this check cannot read")
     rattle_ids |= set(s for s in shell if re.fullmatch(r"[a-z]+-[a-z-]+", s))
-    for rid in sorted(rattle_ids):
-        if not any(i == rid or i.startswith(rid) for i in ids):
+    # The suffix of each tar diagnostic is part of its ID. In particular,
+    # “names” cannot stand in for “name” in either implementation.
+    odd_prefix = "tar-odd-header:"
+    python_odd = set(re.findall(r'"(tar-odd-header:[a-z-]+)"', py))
+    for rid in sorted(rattle_ids | python_odd):
+        if rid.startswith(odd_prefix) and rid != odd_prefix:
+            if rid not in ids:
+                problems.append("archive finding %r is missing from checks.json" % rid)
+        elif not any(i == rid or i.startswith(rid) for i in ids):
             problems.append("tools/scan can report %r, which checks.json scan_findings does not list" % rid)
     for i in ids:
+        if i.startswith(odd_prefix):
+            if i not in python_odd or i not in rattle_ids:
+                problems.append("archive finding %r needs both Python and Rattle implementations" % i)
+            continue
         head, _, tail = i.partition("-")
         composed = ('"%s-' % head) in py and tail.rstrip(":-") in py  # "cap-" + "net"
         if i.rstrip(":-") not in py and not composed:

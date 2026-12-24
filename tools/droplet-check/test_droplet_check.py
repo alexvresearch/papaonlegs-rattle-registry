@@ -985,6 +985,7 @@ class Attribution(unittest.TestCase):
         for f, kind in (("provenance-differs:src/lib.rt", "provenance"), ("tar-link-escape:x", "archive or tar trick"),
                         ("tar-link:CLAUDE.md", "review the target and any intermediate links"),
                         ("tar-reader-disagree", "archive or tar trick"),
+                        ("tar-odd-header:pax", "archive or tar trick"),
                         ("binary:x.so", "binary or opaque content"), ("blob:src/x.rt", "binary or opaque content"),
                         ("text-bidi:src/lib.rt", "text trick"), ("build-genrule:BUILD.bazel", "build-time execution"),
                         ("bazelrc-registry", "build-time execution"), ("claim-root-mark:src/lib.rt", "claim mismatch"),
