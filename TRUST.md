@@ -83,8 +83,9 @@ Each has a fixture in `tools/check/testdata`.
 
 What it means: the upstream author agreed to this listing, where it links. What
 it does not mean: it does not make the author a maintainer of the entry, which
-only `maintainers` in `metadata.json` does, and that stays empty unless the
-author asks to maintain it. On a mirror (`"mirror": true`, shown as
+only `maintainers` in `metadata.json` does. That stays empty, on a mirror too,
+unless the author has agreed in public to be named there, and it names the
+GitHub account that said so. On a mirror (`"mirror": true`, shown as
 **mirrored**) the author has also not reviewed the repack or published a
 release: the archive is still hosted by this registry, under the same checks as
 every other mirror. An explicit yes counts; a reaction, a thank-you, or merging
