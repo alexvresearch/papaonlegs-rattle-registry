@@ -654,18 +654,19 @@
         "html"
       ],
       "proof": "#![total]",
-      "licence": "MIT",
+      "licence": "MIT; tables copied from goldmark (MIT), see LICENSE-GOLDMARK",
       "repo": "benelog/rattle-mark",
-      "tests": "41 #[test] functions: about 200 cases by feature and the til site's entries, each with the Go pipeline's output",
+      "tests": "31 #[test] functions: about 200 cases by feature and the til site's entries, each with the Go pipeline's output",
       "deps": [
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "7d1599381379340069f666819dc2c11fca806fa9 (upstream main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_pin": "7d1599381379340069f666819dc2c11fca806fa9 (upstream main HEAD; upstream declares no version; MODULE.bazel patched only to declare the version, and 0.0.0-20261220.1 also adds goldmark's licence notice, see MIRROR.patch)",
       "mirror_patch": {
-        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it. MIRROR.patch is added. Nothing else changes."
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it. MIRROR.patch is added. Nothing else changes.",
+        "0.0.0-20261220.1": "MODULE.bazel declares version 0.0.0-20261220.1, which upstream's does not, with a comment saying this registry assigned it. LICENSE-GOLDMARK, the licence notice of goldmark 1.8.5, is added, because upstream copies goldmark's tables without it. MIRROR.patch is added. Nothing else changes."
       },
-      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20 UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_mark//:rattle_mark is #![total] and does no IO, but seven of its modules are .rs files (src/inline.rs, linkref.rs, render.rs, table.rs, tables.rs, tree.rs, unicode.rs), which Rattle compiles in the Rust dialect inside the total crate. By the author's account, that loop step counts are enough is tested, not proved, and that the HTML matches goldmark and bluemonday is tested, not proved. The archive also carries tools/, the Go and Rust programs the port was made with, which Bazel never builds; tools/batch/main.rs does stdin/stdout IO, and tools/tables/ent_gen.go is a generated Go table of HTML5 entities. BUILD.bazel also declares rattle_mark.quick, a private proved = False copy for fast test runs that nothing may depend on."
+      "caveats": "0.0.0-20261220 and 0.0.0-20261220.1 are versions this registry assigned from the pinned commit's committer date (2026-12-20 UTC), not upstream releases: upstream declares no version and has no tags. Both hold the same commit, and their MODULE.bazel differs from upstream's only by the version and a comment saying so (MIRROR.patch). 0.0.0-20261220.1 also carries LICENSE-GOLDMARK, the MIT notice of goldmark, whose tables upstream copies; 0.0.0-20261220 lacks it, so use 0.0.0-20261220.1. The library @rattle_mark//:rattle_mark is #![total] and does no IO. Every module of it except the root src/lib.rt is Rust dialect (eight .rt modules and seven .rs files); #![total] covers them all. By the author's account, that loop step counts are enough is tested, not proved, and that the HTML matches goldmark and bluemonday is tested, not proved. That every tag is closed is also tested (on random input), not proved. The archive also carries tools/, the Go and Rust programs the port was made with, which Bazel never builds; tools/batch/main.rs does stdin/stdout IO, and tools/tables/ent_gen.go is a generated Go table of HTML5 entities. BUILD.bazel also declares rattle_mark.quick, a private proved = False copy for fast test runs that nothing may depend on."
     },
     "rattle_roaringbitmap": {
       "description": "Roaring bitmaps: an in-memory set of u32 with sparse-array, dense-bitmap and run containers, AVX2 union/intersection/difference, and a portable serialisation format. AnTT checks that converting between arrays and bitmaps preserves every member, and selected SIMD operations.",
