@@ -8,7 +8,7 @@ deliberately has no self-hosted runner. It runs on every pull request and every
 push to main, through tools/ci/validate.py, and covers every rule of the scan on
 every artifact:
 
-  1. build-time code execution in MODULE.bazel / BUILD / .bzl / .bazelrc
+  1. build-time code execution in MODULE.bazel / BUILD / .bzl / .scl / .bazelrc
   2. the capability greps (fs, net, process, env, os, io, unsafe, dialect),
      the proof-mark claims in site/catalog.json, and the version-to-version
      capability diff
@@ -116,6 +116,10 @@ BINARY_EXTS = [".so", ".a", ".o", ".dylib", ".dll", ".exe", ".jar", ".whl",
                ".zip", ".class", ".pyc", ".tar", ".tgz", ".gz", ".xz", ".bz2",
                ".7z", ".wasm"]
 CODE_EXTS = [".rt", ".rs", ".bzl", ".py", ".sh", ".js", ".antt"]
+# What cc_library compiles or includes: read even if it isn't plain text.
+FOREIGN_EXTS = [".c", ".cc", ".cpp", ".cxx", ".c++", ".cu", ".cl", ".m", ".mm",
+                ".h", ".hh", ".hpp", ".ipp", ".hxx", ".h++", ".inc", ".inl",
+                ".tcc", ".tlh", ".tli", ".s", ".asm"]
 SKIP_DIRS = {"tests", "test", "testdata", "examples", "benches"}
 
 
@@ -173,14 +177,14 @@ def pax_records(data):
     out = {}
     at_ = 0
     while at_ < len(data):
-        record = data[at_:]
-        sp = record.find(b" ")
+        # In place: a copy of the rest for every record takes quadratic time.
+        sp = data.find(b" ", at_)
         if sp < 0:
             break
-        n = decimal_field(record[:sp])
-        if not n or n > len(data) - at_ or sp + 1 >= n:
+        n = decimal_field(data[at_:sp])
+        if not n or n > len(data) - at_ or sp + 1 >= at_ + n:
             break
-        body = record[sp + 1:n - 1]
+        body = data[sp + 1:at_ + n - 1]
         eq = body.find(b"=")
         if eq > 0:
             out[body[:eq]] = body[eq + 1:]
@@ -344,12 +348,12 @@ def plain_links(members, prefix):
 
 
 def clash(members):
-    """Reject duplicates (folding ASCII case) and children of non-directories.
+    """Reject duplicates (names compared as `folded`) and children of non-directories.
     A trailing slash makes a parent sort immediately before its first child.
     This avoids copying and hashing each path prefix separately."""
     kinds = {}
     for m in members:
-        name = m["name"].rstrip(b"/").lower() + b"/"
+        name = folded(m["name"].rstrip(b"/")) + b"/"
         if name in kinds:
             return True
         kinds[name] = m["kind"]
@@ -796,7 +800,7 @@ def unshown(c):
             or 0x200B <= c <= 0x200F or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069)
 
 
-def as_text(raw, separators=" :"):
+def as_text(raw, separators):
     """Percent-encode hidden characters and literal percent signs. Invalid
     UTF-8 uses byte escapes for all non-ASCII bytes, as in tools/scan."""
     try:
@@ -812,6 +816,13 @@ def ident(rule, rest):
     it is printed it keeps its odd bytes (`surrogateescape`), so two ids stay
     as distinct as they are in tools/scan."""
     return rule + ":" + rest if rest else rule
+
+
+def folded(name):
+    """A name in lower case, as a disk that ignores case compares it. Such a disk
+    also takes two letters outside ASCII for plain ones: U+017F for s, and
+    U+212A for k."""
+    return name.lower().replace(b"\xc5\xbf", b"s").replace(b"\xe2\x84\xaa", b"k")
 
 
 def binary_kind(rel, data):
@@ -832,36 +843,41 @@ def binary_kind(rel, data):
         return True
     if not is_text(data) and (data[:2] == b"MZ" or data[:3] == b"BZh"):
         return True
-    low = rel.lower()
+    low = folded(rel)
     return any(low.endswith(e.encode()) for e in BINARY_EXTS)
 
 
 # What a file is read as goes by its name in lower case: a disk that ignores
 # case, as a Mac's does, opens `build.bazel` where Bazel asks for BUILD.bazel.
 def is_code(rel):
-    return is_starlark(rel) or is_bazelrc(rel) or any(rel.lower().endswith(e.encode()) for e in CODE_EXTS)
+    return is_starlark(rel) or is_bazelrc(rel) or any(folded(rel).endswith(e.encode()) for e in CODE_EXTS)
 
 
 def is_starlark(rel):
-    b = basename(rel).lower()
+    b = folded(basename(rel))
+    # Bazel loads tools/build_rules/prelude_bazel into every BUILD file.
     return b in (b"build", b"build.bazel", b"module.bazel", b"workspace",
-                 b"workspace.bazel") or b.endswith(b".bzl")
+                 b"workspace.bazel", b"prelude_bazel") or b.endswith((b".bzl", b".scl"))
+
+
+def is_foreign(rel):
+    return any(folded(rel).endswith(e.encode()) for e in FOREIGN_EXTS)
 
 
 def is_bazelrc(rel):
-    return rel.lower().endswith(b"bazelrc")
+    return folded(rel).endswith(b"bazelrc")
 
 
 def is_antt(rel):
-    return rel.lower().endswith(b".antt")
+    return folded(rel).endswith(b".antt")
 
 
 def is_rust(rel):
-    return rel.lower().endswith(b".rs")
+    return folded(rel).endswith(b".rs")
 
 
 def is_source(rel):
-    return is_rust(rel) or rel.lower().endswith(b".rt")
+    return is_rust(rel) or folded(rel).endswith(b".rt")
 
 
 def text_tricks(data):
@@ -1210,7 +1226,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         rs = rel.rstrip(b"/").decode("utf-8", "surrogateescape")
         if not contained(name):
             v.findings.add(ident("tar-unsafe-path", rs))
-        # clash folds only ASCII. Flag other names for manual review of
+        # clash folds ASCII and two letters more. Flag other names for manual review of
         # collisions under Unicode case folding and normalization.
         if any(c >= 128 for c in rel):
             v.findings.add(ident("tar-name-non-ascii", rs))
@@ -1241,12 +1257,12 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
         if binary_kind(rel, data):
             v.findings.add(ident("binary", rs))
             # A build file may start with `MZ = 1`, so code is read all the same.
-            if not is_code(rel):
+            if not is_code(rel) and not is_foreign(rel):
                 continue
         if not is_text(data):
-            if not is_code(rel):
+            if not is_code(rel) and not is_foreign(rel):
                 continue
-            # Bazel and Rattle may read past the odd byte, so the scan does too.
+            # A compiler may read past the odd byte, so the scan does too.
             v.findings.add(ident("text-odd-bytes", rs))
         for t in text_tricks(data):
             v.findings.add(ident(t, rs))
@@ -1294,8 +1310,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                 v.caps.update(caps)
                 v.unconfined += unc
                 v.partial += par
-                b = basename(rel).lower()
-                if (b == b"lib.rt" or b == b"lib.rs") and basename(dirname(rel)).lower() == b"src":
+                b = folded(basename(rel))
+                if (b == b"lib.rt" or b == b"lib.rs") and folded(basename(dirname(rel))) == b"src":
                     mark = crate_root_mark(squeeze(strip_rust(data)))
                     if is_rust(rel):
                         mark = "none"
@@ -1368,7 +1384,8 @@ def mirror_provenance(entry, found):
 
 def diff_versions(versions):
     """Compare to the highest strictly lower version, keeping the first
-    of any ties. A release also compares to the last lower release."""
+    of any ties. A release also compares to the last lower release, and a
+    prerelease to its own release: it may be published after that."""
     ordered = sorted(((version_key(v.version), v) for v in versions), key=lambda pair: pair[0])
     prev = first = last_key = last_release = None
     for key, cur in ordered:
@@ -1376,7 +1393,12 @@ def diff_versions(versions):
             if last_key is not None and last_key[1]:
                 last_release = first
             prev, first, last_key = first, cur, key
-        for before in (prev, last_release if key[1] else None):
+        if key[1]:
+            also = last_release
+        else:
+            own = version_key(cur.version.partition("-")[0])
+            also = next((v for k, v in ordered if k == own), None)
+        for before in (prev, also):
             if before is None:
                 continue
             for c in cur.caps - before.caps:
@@ -1445,7 +1467,7 @@ def compat_read(path):
     try:
         with open(path, "rb") as f:
             return f.read()
-    except OSError:
+    except (OSError, ValueError):  # ValueError: the path has a NUL
         return None
 
 
