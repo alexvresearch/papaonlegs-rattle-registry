@@ -197,13 +197,17 @@ is checked with its own tools:
   the version, and the comment with a note about it.
 * A module that main has can only be changed by the owner, by who main names in its
   `maintainers` (by `github_user_id`; by login only if there is none), and by the
-  owner of its `repo` in main's catalogue, if GitHub says that the repository is still there under that name
-  and is theirs. They may add versions once each, and yank them.
+  owner of its `repo` in main's catalogue, if GitHub says that the repository is still there under that name,
+  is theirs, and is older than its place in that catalogue. They may add versions once each, and yank them.
   Another change of `metadata.json`, or of that `repo`, is a problem for them, and a
-  note for the owner.
+  note for the owner. So is a file beside `metadata.json` in a module's folder, and
+  a module that main had and removed, or a version with such a number.
 
 If a module's author is not in its `maintainers` yet, the comment says so. Add them on
 main, and check the pull request again with `--recheck`.
+
+Merge with a merge commit or a squash. "Rebase and merge" replays the branch's commits one by one, and what comes of
+that is not what was checked. A pass is about main as it was when the check began.
 
 The droplet validates that merged tree with main's tools, and **main's own
 data with the same binary** (`baseline.tar` in the bundle). A failing line is

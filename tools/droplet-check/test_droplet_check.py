@@ -88,7 +88,7 @@ class FakeGitHub:
         if method == "GET":
             key = path.split("per_page=")[0].rstrip("?&")
             if key not in self.responses and re.fullmatch("repos/[^/]+/[^/]+", key):
-                return {"full_name": key[6:], "owner": {"id": self.user_id(key.split("/")[1])}}
+                return {"full_name": key[6:], "owner": {"id": self.user_id(key.split("/")[1])}, "created_at": "1999-12-31T23:59:59Z"}
             if key not in self.responses:
                 raise RuntimeError("no recorded response for " + key)
             return copy.deepcopy(self.responses[key])
@@ -2618,9 +2618,10 @@ class EndToEnd(unittest.TestCase):
         with unittest.mock.patch.object(dc, "MAX_DATA", 5), self.assertRaises(dc.GitFailed) as raised:
             self.mirror.mains_files(self.main)
         self.assertNotIsInstance(raised.exception, dc.TooMuch)
-        with unittest.mock.patch.object(self.mirror, "git", side_effect=dc.TooMuch("x")), self.assertRaises(dc.GitFailed) as raised:
-            self.mirror.archive(self.main)
-        self.assertNotIsInstance(raised.exception, dc.TooMuch)
+        for ask in (self.mirror.archive, self.mirror.removed):
+            with unittest.mock.patch.object(self.mirror, "git", side_effect=dc.TooMuch("x")), self.assertRaises(dc.GitFailed) as raised:
+                ask(self.main)
+            self.assertNotIsInstance(raised.exception, dc.TooMuch)
 
     def test_what_other_programs_say_stays_in_the_log(self):
         secret = "/home/somebody/private: exit 1 on a box"
@@ -3276,9 +3277,10 @@ class Merging(unittest.TestCase):
         self.branch("pull")
         self.commit("add 1.1.0", {"modules/dep/metadata.json": self.meta("1.0.0", "1.1.0"),
                                   "modules/dep/1.1.0/source.json": self.SOURCE % "1.1.0"})
-        there = {"full_name": "o/dep", "owner": {"id": 5}}
+        there = {"full_name": "o/dep", "owner": {"id": 5}, "created_at": "2000-01-01T00:00:00Z"}  # like main's first commit
         for reply, want in ((there, "success"), (dict(there, full_name="O/Dep"), "success"),
-                            (dict(there, owner={"id": 6}), "failure"), ({"full_name": "new-login/dep", "owner": {"id": 5}}, "failure"),
+                            (dict(there, created_at="2000-01-01T00:00:01Z"), "failure"),  # somebody else's, under a name that was free
+                            (dict(there, owner={"id": 6}), "failure"), (dict(there, full_name="new-login/dep"), "failure"),
                             (RuntimeError("gh api GET repos/o/dep: gh: Not Found (HTTP 404)"), "failure"),
                             (RuntimeError("gh api GET repos/o/dep: gh: (HTTP 502)"), "error")):
             real = FakeGitHub.api
@@ -3293,12 +3295,84 @@ class Merging(unittest.TestCase):
                 state, _, body = self.check()
                 self.assertEqual(state, want)
                 self.assertEqual("nor the owner of its `repo`" in body, want == "failure")
+        with unittest.mock.patch.object(self.mirror, "named_since", return_value=None):  # its name is written in another way
+            self.assertEqual(self.check()[0], "failure")
         # What isn't the name of a repository is not asked for, and neither is one whose name isn't theirs.
         checker = dc.Checker(unittest.mock.Mock(), None, self.mirror, self.db)
         for repo in ("o/..", "o/a/b", "o", "o/a?x", "O2/dep", None, 5, ["o/dep"], {"o/dep": 1}):
             main = {dc.CATALOG: j({"modules": {"dep": {"repo": repo}}})}
-            self.assertEqual(checker.owned((main, main, main, ["modules/dep/metadata.json"]), {"login": "o", "id": 5}), set())
+            self.assertEqual(checker.owned((main, main, main, ["modules/dep/metadata.json"]), {"login": "o", "id": 5}, "main"), set())
         checker.gh.api.assert_not_called()
+
+    def test_since_when_main_names_a_repo(self):
+        main = lambda: git("rev-parse", "main", cwd=self.up)  # noqa: E731
+        cat = lambda repo, more="": {"site/catalog.json": '{"modules": {"dep": {"repo": "%s"}}}%s\n' % (repo, more)}  # noqa: E731
+        self.commit("moved", cat("o/new.dep"), date="2001-01-01T00:00:00Z")
+        self.commit("other text", cat("o/new.dep", " "), date="2002-01-01T00:00:00Z")
+        self.commit("back", cat("o/dep"), date="2003-01-01T00:00:00Z")
+        self.branch("side")
+        self.commit("on a branch", cat("o/later"), date="1990-01-01T00:00:00Z")
+        git("checkout", "-q", "main", cwd=self.up)
+        git("merge", "-q", "--no-ff", "-m", "merge", "side", cwd=self.up, date="2004-01-01T00:00:00Z")
+        self.mirror.fetch({})
+        for repo, year in (("o/dep", 2000), ("O/Dep", 2000), ("o/new.dep", 2001), ("o/later", 2004), ("o/newxdep", None), ("o/de", None)):
+            since = self.mirror.named_since(main(), repo)
+            self.assertEqual(since and time.gmtime(since)[0], year, repo)
+
+    def with_badges(self, version, files):
+        """These files too, with what the scan says of the module's versions."""
+        self.droplet.result["runs"] = [failing_run("".join("scan dep@%s: caps=pure unconfined=0 partial=0\n" % v for v in ("1.0.0", version)))]
+        return dict(files, **{"modules/dep/metadata.json": self.meta("1.0.0", version), "modules/dep/%s/source.json" % version: self.SOURCE % "other",
+                              dc.CAPABILITIES: json.dumps({"dep": {"1.0.0": ["pure"], version: ["pure"]}}) + "\n"})
+
+    def test_the_number_of_a_removed_version_is_not_free(self):
+        self.commit("1.0.1", {"modules/dep/metadata.json": self.meta("1.0.0", "1.0.1"), "modules/dep/1.0.1/source.json": self.SOURCE % "1.0.1"})
+        self.branch("side")
+        self.commit("0.8 for a while", {"modules/dep/0.8/source.json": self.SOURCE % "0.8"})
+        self.commit("neither", {"modules/dep/metadata.json": self.meta("1.0.0"), "modules/dep/0.8/source.json": None,
+                                "modules/dep/1.0.1/source.json": None})
+        git("checkout", "-q", "main", cwd=self.up)
+        git("merge", "-q", "--no-ff", "-m", "merge", "side", cwd=self.up)
+        self.branch("pull")
+        self.commit("0.9 for a while", {"modules/dep/0.9/source.json": self.SOURCE % "0.9"})
+        self.commit("without it", {"modules/dep/0.9/source.json": None})
+        for v, state in (("0.8", "success"), ("0.9", "success"), ("1.0.1", "failure")):
+            self.commit("add " + v, self.with_badges(v, {}))
+            got, _, body = self.check()
+            self.assertEqual(got, state, body)
+            self.assertEqual("- It publishes `dep@1.0.1` again, which main had and removed. Whoever" in body, state == "failure")
+            git("reset", "-q", "--hard", "HEAD~1", cwd=self.up)
+        self.commit("the owner does", self.with_badges("1.0.1", {}))
+        got, _, body = self.check(owner=True)
+        self.assertEqual(got, "success")
+        self.assertIn("- It publishes `dep@1.0.1` again, which main had and removed.", body)
+
+    def test_the_name_of_a_removed_module_is_not_free(self):
+        main = {"modules/dep/1.0/source.json": b"{}"}
+        once = {"modules/dep/2.0-RC1/source.json", "modules/Evil/1.0/source.json", "modules/Evil/metadata.json"}
+        for path, says in (("modules/evil/9/source.json", "It publishes the module `evil` again, which main had and removed."),
+                           ("modules/EVIL/9/source.json", "It publishes the module `EVIL` again, which main had and removed."),
+                           ("modules/dep/2.0-RC1/source.json", "It publishes `dep@2.0-RC1` again, which main had and removed."),
+                           ("modules/dep/2.0-rc1/source.json", "It publishes `dep@2.0-rc1` again, which main had and removed."),
+                           ("modules/dep/2.0/source.json", None), ("modules/evil2/1.0/source.json", None)):
+            for owner in (False, True):
+                problems, notes, _ = dc.published(main, dict(main, **{path: b"{}"}), main, [path], {"login": "o", "id": 5}, owner=owner, once=once)
+                said = [x for x in (notes if owner else problems) if "main had and removed" in x]
+                self.assertEqual([x.startswith(says) for x in said] if says else said, [True] if says else [], (path, said))
+                self.assertFalse([x for x in (problems if owner else notes) if "main had and removed" in x])
+
+    def test_only_metadata_has_its_place_beside_the_versions(self):
+        self.branch("pull")
+        self.commit("more", self.with_badges("1.1.0", {"modules/dep/Metadata.json": "{}\n", "modules/README": "x\n"}))
+        for owner, want in ((False, "failure"), (True, "success")):
+            state, _, body = self.check(owner=owner)
+            self.assertEqual(state, want, body)
+            self.assertIn("- It changes `modules/README`, `modules/dep/Metadata.json`.", body)
+            self.assertEqual("only `metadata.json` has its place" in body, not owner)
+
+    def test_a_conflict_has_a_file(self):
+        with unittest.mock.patch.object(self.mirror, "run", return_value=(1, b"%s\n" % (b"4" * 40), "")), self.assertRaises(dc.GitFailed):
+            self.mirror.merge("a", "b")
 
     def test_the_validator_sees_what_git_makes_of_the_merge(self):
         self.commit("more", {"modules/dep/metadata.json": self.meta("1.0.0", "1.0.1", "1.0.2", "1.0.3"), **{

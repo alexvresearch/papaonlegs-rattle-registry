@@ -703,7 +703,7 @@ def named_owner(repo, login):
     return isinstance(repo, str) and bool(login) and repo.split("/")[0].lower() == login.lower()
 
 
-def published(main, head, base, changed, author, owner=False, owned=None):
+def published(main, head, base, changed, author, owner=False, owned=None, once=()):
     """What a pull request does to the modules that main has: (problems, notes, the versions it removes).
 
     main, head, base and changed are merge_data's, and author is who opened it, as GitHub gives them. Whoever uses a
@@ -711,7 +711,7 @@ def published(main, head, base, changed, author, owner=False, owned=None):
     source.json may change, which is noted. The owner may remove a version, and change anything in the module's
     metadata.json and its `repo` in the catalogue: that is noted. Others may only add versions and yank them, and only
     to a module of theirs: main names them in its `maintainers`, by id, or by login if it has no id for them, or they
-    own its `repo`."""
+    own its `repo`. `once` are the files that main had and removed: a version's number is not used again."""
     problems, notes, removed = [], [], []
     changed = set(changed)
     after = {p: data for p, data in main.items() if p not in changed}
@@ -766,6 +766,21 @@ def published(main, head, base, changed, author, owner=False, owned=None):
     def problem_or_note(what, to_others, to_owner=""):
         (notes if owner else problems).append(what + (to_owner if owner else to_others))
 
+    # Names that differ only in case are the same here too.
+    old, now_there = {(m.lower(), v.lower()) for m, v in folders(once)}, {m.lower() for m, _ in had}
+    back = {m for m, _ in has if m.lower() in {x for x, _ in old} - now_there}
+    if back:
+        problem_or_note("It publishes the module %s again, which main had and removed." % names(sorted(back)),
+                        " A maintainer of this registry decides whether it comes back.")
+    again = sorted((m, v) for m, v in has - had if m not in back and (m.lower(), v.lower()) in old)
+    if again:
+        problem_or_note("It publishes %s again, which main had and removed." % names(["%s@%s" % x for x in again]),
+                        " Whoever used that has pinned its hash, so the number is not free: publish it as a new version.")
+    beside = [p for m, by_version in files.items() for p in by_version.get("", []) if p != "modules/%s/metadata.json" % m]
+    if beside:
+        problem_or_note("It changes %s." % names(beside), " In a module's folder, only `metadata.json` has its place beside "
+                        "the versions; anything else is for a maintainer of this registry to change.")
+
     repointed = set(different(*repos))
     # Like merge_data, count a change of mode too, even though it changes no bytes in a published version.
     touched = {m for m in (module_of(p) for p in changed) if m}
@@ -776,7 +791,8 @@ def published(main, head, base, changed, author, owner=False, owned=None):
         old, was, new = (obj_in(t, path) for t in (main, base, after))
         if not owner and not theirs(m, old):
             problems.append("It changes %s, which main has already, and %s is not among its `maintainers` in main's `%s`, "
-                            "nor the owner of its `repo` (%s). If the module is theirs, a maintainer of this registry adds "
+                            "nor the owner of its `repo` (%s; one that was made after main first named it doesn't count). "
+                            "If the module is theirs, a maintainer of this registry adds "
                             "them to `maintainers` on main, and has this pull request checked again."
                             % (code(m), code(author.get("login") or "its author"), path, code(_canon(repos[0].get(m)))))
         before, now = versions(was), versions(new)
@@ -1997,7 +2013,24 @@ class Mirror:
         if code not in (0, 1):
             raise GitFailed("git merge-tree: %s" % (said or "exit %d" % code), code)
         tree, *files = [l for l in out.decode("utf-8", "replace").split("\n") if l]
+        if code and not files:
+            raise GitFailed("git merge-tree: a conflict in no file")  # or it would look like none
         return None if code else tree, files
+
+    def removed(self, main):
+        """Every file under modules/ that main had once and removed. What a branch did before it was merged is not main's."""
+        try:
+            out = self.git("log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=D", "--no-renames", "--no-ext-diff",
+                           "--format=", "--name-only", "-z", main, "--", "modules", limit=MAX_LISTING)
+        except TooMuch as e:
+            raise GitFailed("main: %s" % e) from None  # no pull request's doing
+        return {p.decode("utf-8", "replace") for p in out.split(b"\0") if p}
+
+    def named_since(self, main, repo):
+        """When main's catalogue first had this `repo`, in capitals or not, in seconds, or None."""
+        out = self.git("log", "--first-parent", "--diff-merges=first-parent", "--no-ext-diff", "--no-textconv", "--format=%ct",
+                       "-s", "-i", "-S" + json.dumps(repo), main, "--", CATALOG)
+        return min(map(int, out.split()), default=None)
 
     def mains_files(self, sha):
         """data_files of main. If those are too large, that is no pull request's doing."""
@@ -2484,7 +2517,8 @@ class Checker:
         if pr is not None:
             trees, odd, plan["conflicted_files"] = self.trees(main_sha, sha)
             author = detail.get("user") or {}
-            problems, notes, removed = published(*trees, author, owner=owner, owned=() if owner else self.owned(trees, author))
+            problems, notes, removed = published(*trees, author, owner=owner, once=self.mirror.removed(main_sha),
+                                                 owned=() if owner else self.owned(trees, author, main_sha))
             if plan["conflicted_files"] and self.mirror.several_bases(main_sha, sha):
                 problems.append("It conflicts with main, and git finds more than one point where the two parted, so it can't "
                                 "be told what merging it would undo. Merge main into it and resolve the conflict.")
@@ -2555,9 +2589,10 @@ class Checker:
                 self.answered(target)
         return state
 
-    def owned(self, trees, author):
+    def owned(self, trees, author, main_sha):
         """The `repo` of each module that this changes and that is the author's by GitHub's word too. Main has only the
-        name, and whoever gives up a login leaves it for anybody, while GitHub sends the old name on to the new one."""
+        name, and whoever gives up a login leaves it for anybody, while GitHub sends the old name on to the new one,
+        until somebody makes another repository of that name. So it has to be older than its place on main."""
         mods = {module_of(p) for p in trees[3]} - {None}
         repos = {r for r in (obj(obj_in(trees[0], CATALOG, "modules").get(m)).get("repo") for m in mods) if isinstance(r, str)}
         out = set()
@@ -2571,7 +2606,9 @@ class Checker:
                     raise
                 continue
             if there["owner"]["id"] == author.get("id") and there["full_name"].lower() == repo.lower():
-                out.add(repo)
+                since = self.mirror.named_since(main_sha, repo)
+                if since is not None and calendar.timegm(time.strptime(there["created_at"], "%Y-%m-%dT%H:%M:%SZ")) <= since:
+                    out.add(repo)
         return out
 
     def trees(self, main_sha, sha):
