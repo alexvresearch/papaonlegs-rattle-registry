@@ -150,7 +150,7 @@
       "deps": [
         "std"
       ],
-      "caveats": "Don't use 0.1.0, 0.2.0 or 0.2.1: their read_log answers a log it can't open (no permission, a failing disk) with an empty one, and a program that then writes a snapshot can replace good data with nothing. Use 0.3.0; the calls are the same. If you copied the older README's start-up example, cut a log back only on TornTail. Crate mark is #![total(derives)]; the pure half is #[total] function by function. The IO half cannot be #[total] — Rattle excludes IO from that mark — so it rests on the kernel honouring fsync. Nothing here is a crash-consistency theorem."
+      "caveats": "Don't use 0.1.0, 0.2.0 or 0.2.1: their read_log answers a log it can't open (no permission, a failing disk) with an empty one, and a program that then writes a snapshot can replace good data with nothing. Use 0.3.0; the calls are the same. 0.3.0 no longer returns empty records at the very end of a log that an older version wrote. If you copied the older README's start-up example, never cut a log back on Corrupt or TooLong. TornTail is normally a crash, but a damaged length can look the same, also in 0.3.0; see the README before cutting. Crate mark is #![total(derives)]; the pure half is #[total] function by function. The IO half cannot be #[total] — Rattle excludes IO from that mark — so it rests on the kernel honouring fsync. Nothing here is a crash-consistency theorem."
     },
     "exo_http_rt": {
       "description": "A verified HTTP/1.1 server transport: request parsing proved against RFC 9112 twins (Content-Length/Transfer-Encoding conflicts, bare CR and LF, chunked bodies, every size cap), response serialisation, and a keep-alive accept loop. Transport only: no TLS, no routing.",
