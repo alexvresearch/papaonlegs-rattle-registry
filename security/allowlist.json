@@ -192,6 +192,18 @@
       "reason": "The #[unconfined] #[partial] IO half (Journal); the pure half is #[total]. Disclosed in caveats. Library source identical to 0.2.0; 0.2.1 only rewrites the test harness in plain Rattle."
     },
     {
+      "module": "rattle_journal",
+      "version": "0.3.0",
+      "finding": "cap-fs",
+      "reason": "Durable journal: the IO half opens, reads, appends to, fsyncs and renames files with std::fs. Disclosed in caveats (IO half)."
+    },
+    {
+      "module": "rattle_journal",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "The #[unconfined] #[partial] IO half (append, read_log, read_from, write_atomically and so on); the pure half is #[total]. Disclosed in caveats."
+    },
+    {
       "module": "rattle_mcp",
       "version": "0.1.0",
       "finding": "build-local-path:MODULE.bazel",
