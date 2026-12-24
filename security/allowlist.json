@@ -864,6 +864,54 @@
       "reason": "Line 18 (1307 bytes) is one import line of the spec: `from ... use` with about 75 'Name as KName' aliases (Above as KAbove, Below as KBelow, ...). Read: identifiers only, no hidden content."
     },
     {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "build-local-path:conformance/MODULE.bazel",
+      "reason": "conformance is a Bazel module of its own that takes basilisk from path .., this same archive. No target of can.basilisk depends on it."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "build-local-path:examples/basic_auth/MODULE.bazel",
+      "reason": "examples/basic_auth is a Bazel module of its own that takes basilisk from path ../.., this same archive. No target of can.basilisk depends on it."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "conformance/src/main.rt, the web-platform-tests runner, declares #![dialect(Rust)]. The library is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "conformance/src/main.rt reads the test cases from standard input (std::io). The library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "can.buzztail",
+      "version": "1.0.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "can.hexbite",
+      "version": "1.0.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "can.tincan",
+      "version": "1.0.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
       "module": "html5_parser",
       "version": "0.0.0-20261220",
       "finding": "provenance-differs:MODULE.bazel",
