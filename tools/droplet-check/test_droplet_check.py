@@ -35,6 +35,14 @@ import remote  # noqa: E402
 DATA = os.path.join(HERE, "testdata")
 
 
+def setUpModule():
+    """Every folder that these tests make goes into one, which is deleted after them."""
+    top = tempfile.TemporaryDirectory(prefix="droplet-check-tests-")
+    unittest.addModuleCleanup(top.cleanup)
+    unittest.addModuleCleanup(setattr, tempfile, "tempdir", tempfile.tempdir)
+    tempfile.tempdir = top.name
+
+
 def recorded(name):
     with open(os.path.join(DATA, name)) as f:
         return json.load(f)
