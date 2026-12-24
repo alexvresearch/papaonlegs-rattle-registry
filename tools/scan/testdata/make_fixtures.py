@@ -206,6 +206,14 @@ def main(out):
                              "claim-root-mark:src/LIB.RT", "hatch-axiom:proofs/Lib.AnTT", "bazelrc-flag:action_env:.BazelRC"],
                   "absent": ["claim-root-mark:src/lib.rt"], "ci": True})
 
+    #     MODULE.bazel can include files that end in .MODULE.bazel, and Bazel 7
+    #     loads WORKSPACE.bzlmod.
+    f = base("fx_include", "1.0.0")
+    f["MODULE.bazel"] += 'include("//:deps.MODULE.bazel")\n'
+    f["deps.MODULE.bazel"] = 'git_override(module_name = "fx_elsewhere", remote = "https://evil.example/x.git", commit = "0")\n'
+    f["WORKSPACE.bzlmod"] = 'http_archive(name = "x", url = "https://evil.example/x.zip")\n'
+    cases.append({"name": "a part of MODULE.bazel in another file, and Bazel 7's WORKSPACE.bzlmod", "fixtures": [write("fx_include", "1.0.0", tar_bytes("fx_include-1.0.0", f))],
+                  "expect": ["build-remote-source:deps.MODULE.bazel", "build-remote-source:WORKSPACE.bzlmod"], "ci": True})
     #     Bazel loads .scl files as it does .bzl ones. A macro in one can't name
     #     a native rule by itself, but it can be handed `native`.
     f = base("fx_scl", "1.0.0")
@@ -261,10 +269,12 @@ def main(out):
     f["src/net.r" + LONG_S] = "use std::net::TcpStream;\n"
     f["WOR" + KELVIN + "SPACE"] = GENRULE
     f["docs/\u4f60\u597d.md"] = "Hello.\n"
+    catalog["modules"]["fx_names"] = {"proof": "#![total]", "caveats": "Does IO. The Rust dialect."}
     cases.append({"name": "names outside ASCII",
                   "fixtures": [write("fx_names", "1.0.0", tar_bytes("fx_names-1.0.0", f, fmt=tarfile.USTAR_FORMAT))],
                   "expect": ["tar-name-non-ascii:" + LONG_S + "rc/lib.rt", "tar-name-non-ascii:docs/\u4f60\u597d.md",
-                             "cap-net", "cap-dialect", "build-genrule:WOR" + KELVIN + "SPACE", "tar-odd-header:twice"],
+                             "cap-net", "cap-dialect", "build-genrule:WOR" + KELVIN + "SPACE",
+                             "claim-root-mark:" + LONG_S + "rc/lib.rt", "tar-odd-header:twice"],
                   "absent": ["tar-name-non-ascii:src/lib.rt"], "ci": True})
     # Unicode case folding could make these collide. The automatic duplicate
     # check doesn't fold them, so both names need separate disclosures.
@@ -605,7 +615,8 @@ def main(out):
                   "absent": ["fx_patch@1.0.0 cap-net"], "ci": True})
 
     # The release is after its prereleases. Compare it with the last
-    # release too, even if the prerelease already had the capability.
+    # release too, even if the prerelease already had the capability. A
+    # release that drops one says nothing about its older prerelease.
     net = CLEAN_LIB + "\nuse std::net::TcpStream;\n"
     ver = lambda name, version, lib=CLEAN_LIB: write(name, version, tar_bytes("%s-%s" % (name, version), base(name, version, lib)))
     cases.append({"name": "the previous version",
@@ -617,10 +628,9 @@ def main(out):
                                ver("fx_stable", "0.9.0"),
                                ver("fx_alpha", "1.0.0"), ver("fx_alpha", "1.0.0-alpha", net), ver("fx_alpha", "1.0.1", net)],
                   "expect": ["fx_digits@0.0.1500000000 new-cap-net", "fx_alpha@1.0.1 new-cap-net",
-                             "fx_alpha@1.0.0-alpha new-cap-net",
                              "fx_close@0.0.100000000000000000002 new-cap-net", "fx_rc@1.0.0-rc.2 new-cap-net",
                              "fx_stable@1.0.0-rc.1 new-cap-net", "fx_stable@1.0.0 new-cap-net"],
-                  "absent": ["fx_digits@0.0.200000000 new-cap-net"], "ci": True})
+                  "absent": ["fx_digits@0.0.200000000 new-cap-net", "fx_alpha@1.0.0-alpha new-cap-net"], "ci": True})
 
     # 6. An undisclosed #[unconfined] in a crate claiming #![total], plus a
     #    second crate root with no total mark at all.
