@@ -171,6 +171,10 @@ either: change it to `AGENTS.md` in the repository, not only in the archive.
   `source.json`. A module on `main` may only be changed by its `maintainers` in
   `metadata.json`, the owner of its `repo`, and the registry's owner, and only
   the last may remove a version.
+  The comment lists changes outside the data paths. A pull request from
+  anyone else fails if it mixes these changes with data changes. The check
+  ignores `MODULES.md` in both cases, so the list can be updated alongside
+  a module.
 
 ## What it does not check
 
