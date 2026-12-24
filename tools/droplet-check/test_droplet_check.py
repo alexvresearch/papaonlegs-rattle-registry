@@ -1908,7 +1908,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(len(d.bundles), 1 + paid)
             state, desc, tried = dc.previous(self.db, "pr/3", self.head)
             self.assertEqual((state, tried), ("error", tries))
-            self.assertRegex(desc, r"^the check itself broke: RuntimeError: (data paths exceed 5 bytes|gh api: Body is too long\\nor so)$")
+            self.assertRegex(desc, r"^the check itself broke: RuntimeError$")
             said = [s for s in self.gh.statuses() if s[0] == self.head[:7]]
             self.assertEqual(said[-1:], [] if paid == 0 and not said else [(self.head[:7], "error", desc)])
             if not tries:
@@ -1999,7 +1999,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([p.get("pr/2") for p in polls], ["success"] + [None] * dc.BURST_TRIES)
             self.assertEqual(tried, [dc.FETCH_TIME] * dc.BURST_TRIES)
             self.assertEqual(dc.previous(self.db, "pr/3", self.head),
-                             ("error", "the check itself broke: GitFailed: git fetch: no end after 120 seconds", dc.BURST_TRIES))
+                             ("error", "the check itself broke: git fetch: no end after 120 seconds", dc.BURST_TRIES))
             self.checker(d).run(recheck="3")
             self.checker(d).run(recheck=self.head[:9])
             self.assertEqual(len(tried), dc.BURST_TRIES + 2)
@@ -2094,6 +2094,220 @@ class EndToEnd(unittest.TestCase):
             with unittest.mock.patch.object(dc.time, "time", lambda: 1.8e9 + part):
                 self.checker(d).had_turn(n)
         self.assertEqual([n for n, in self.db.execute("SELECT pr FROM turns ORDER BY at, pr")], [3, 2])
+
+    def test_one_author_has_one_place(self):
+        """However many pull requests they have, and however often they push."""
+        pr = lambda n, author, year: {"number": n, "user": {"login": "a%s" % author, "id": author} if author else None,  # noqa: E731
+                                      "created_at": "%d-06-01T00:00:00Z" % year, "head": {"sha": "%040d" % n, "repo": None}}
+        prs = [pr(1, 7, 2020), pr(2, 7, 2020), pr(3, 7, 2020), pr(4, 8, 2021), pr(5, None, 2022), pr(6, None, 2022), pr(9, 7, 2020)]
+        checker = self.checker(FakeDroplet(None))
+
+        def order(prs=prs):
+            return [p["number"] for p in checker.queue(prs, lambda n, sha: n != 9)]
+        self.assertEqual(order(), [1, 4, 5, 6, 2, 3, 9])
+        last = checker.had_turn(1)  # and that holds in the next run, also for one that they open then
+        self.assertEqual(order(), [4, 5, 6, 2, 3, 1, 9])
+        self.assertEqual(order([pr(10, 7, 2019), pr(4, 8, 2021)]), [4, 10])
+        order()
+        checker.no_turn(1, last)
+        self.assertEqual(order(), [1, 4, 5, 6, 2, 3, 9])
+        self.assertEqual(self.db.execute("SELECT * FROM authors").fetchall(), [])
+        # A turn long ago brings nobody to the front, and an outage leaves it as it was.
+        self.db.execute("INSERT INTO authors VALUES (7, '2019')")
+        self.assertEqual(order([pr(10, 7, 2023), pr(4, 8, 2021)]), [4, 10])
+        order()
+        checker.no_turn(1, checker.had_turn(1))
+        self.assertEqual(self.db.execute("SELECT * FROM authors").fetchall(), [(7, "2019")])
+        self.db.execute("DELETE FROM authors")
+        # The owner's own are one place each: nobody else has them wait.
+        for p in prs[:3]:
+            p.update(user={"login": dc.OWNER, "id": 7}, head=dict(p["head"], repo={"full_name": dc.REPO}))
+        self.assertEqual(order(), [1, 2, 3, 4, 5, 6, 9])
+        checker.had_turn(1)
+        self.assertEqual(self.db.execute("SELECT * FROM authors").fetchall(), [])
+
+    def test_trying_ends(self):
+        """What never gives a result would otherwise take an hour of the queue four times a day."""
+        d = FakeDroplet({"error": "no result"})
+        d.metered = True
+        dc.record(self.db, "main", self.main, "success", "")
+
+        def again(d=d, others=True, **more):
+            self.db.execute("UPDATE checks SET updated='2000-01-01T00:00:00Z' WHERE target='pr/3'")
+            if others:
+                self.checker(d).answered("pr/4")
+            return self.checker(d).run(only="3", **more)
+
+        def missed(n, seen=0):
+            self.db.execute("INSERT OR REPLACE INTO misses VALUES ('pr/3',?,?,?)", (self.head, n, seen))
+        for k in range(1, dc.MAX_TRIES):
+            self.assertEqual(again(), {"pr/3": "error"}, k)
+        # While nobody else has a result either, it can be the box, and that is not held against anybody.
+        for _ in range(dc.MAX_TRIES):
+            self.assertEqual(again(others=False), {"pr/3": "error"})
+        self.gh.writes.clear()
+        self.assertEqual(again(), {"pr/3": "failure"})
+        final = dc.GAVE_UP % dc.MAX_TRIES + "droplet run failed: no result"
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[:2], ("failure", final))
+        self.assertEqual([(b["state"], b["description"]) for _, path, b in self.gh.writes if "/statuses/" in path][-1], ("failure", final))
+        self.assertFalse([w for w in self.gh.writes if "/comments" in w[1]])
+        self.assertEqual(again(), {})
+        self.assertEqual(again(recheck="3"), {"pr/3": "error"})
+        dry = self.checker(d)
+        for dry.dry_run, want in ((True, "error"), (False, "failure")):
+            missed(dc.MAX_TRIES)
+            self.assertEqual(dry.settled("pr/3", self.head, "error", "x")[0], want)
+        # The same for one whose own check breaks this program, and never for main or for want of a machine.
+        for target, tries, want in (("pr/3", dc.MAX_TRIES - 1, "failure"), ("pr/3", dc.MAX_TRIES - 2, "error"), ("main", 50, "error")):
+            sha = self.head if target == "pr/3" else self.main
+            for began in (False, True):
+                with self.subTest(target=target, tries=tries, began=began):
+                    self.db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,'error',?,?,'')",
+                                    (target, sha, dc.STARTED if began else "", 1))
+                    missed(tries)
+                    item = self.gh.responses["repos/%s/pulls/3" % dc.REPO] if target == "pr/3" else sha
+                    self.assertEqual(self.checker(d).broken(target, item, ValueError("x"), tried=not began), want)
+        # It is final only once GitHub has it.
+        self.db.execute("INSERT OR REPLACE INTO checks VALUES ('pr/3',?,'error','',1,'')", (self.head,))
+        missed(dc.MAX_TRIES - 1)
+        refusing = self.checker(d)
+        with unittest.mock.patch.object(refusing, "status", side_effect=RuntimeError):
+            self.assertEqual(refusing.broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], ValueError("x"), tried=True), "error")
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[0], "error")
+        # What fails before the check has started doesn't count, and neither does want of a machine.
+        self.assertEqual(self.checker(d).broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], ValueError("x")), "error")
+        missed(dc.MAX_TRIES - 1)
+        self.assertEqual(again(FakeDroplet(None)), {"pr/3": "unreachable"})
+        self.assertEqual(self.db.execute("SELECT n FROM misses").fetchall(), [(dc.MAX_TRIES - 1,)])
+        # A new push starts again, and so does a result.
+        self.db.execute("UPDATE misses SET sha='old'")
+        self.assertEqual(again(), {"pr/3": "error"})
+        self.assertEqual(self.db.execute("SELECT sha, n FROM misses").fetchall(), [(self.head, 1)])
+        self.assertEqual(again(recheck=self.head[:8]), {"pr/3": "error"})
+        self.assertEqual(self.db.execute("SELECT n FROM misses").fetchall(), [(1,)])
+        self.assertEqual(again(FakeDroplet(self.result)), {"pr/3": "failure"})  # by the validator
+        self.assertEqual(self.db.execute("SELECT n FROM misses").fetchall(), [])
+
+    def test_giving_up_is_no_result_for_the_others(self):
+        d = FakeDroplet({"error": "no result"})
+        dc.record(self.db, "main", self.main, "success", "")
+        self.db.execute("INSERT INTO misses VALUES ('pr/3',?,?,-1)", (self.head, dc.MAX_TRIES - 1))
+        self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "failure"})
+        self.assertEqual(self.db.execute("SELECT * FROM answers").fetchall(), [])
+        self.db.execute("DELETE FROM checks WHERE target='pr/3'")
+        self.assertEqual(self.checker(FakeDroplet(self.result)).run(only="3"), {"pr/3": "failure"})  # by the validator
+        self.checker(d).answered("pr/2")
+        self.checker(d).answered("pr/3")
+        self.assertEqual(self.db.execute("SELECT * FROM answers ORDER BY n").fetchall(), [("pr/2", 2), ("pr/3", 3)])
+
+    def test_a_check_that_is_cut_off_every_time_ends_too(self):
+        """The machine goes down in it, or systemd ends it: nobody is there to say so, and it must not go on for ever."""
+        dc.record(self.db, "main", self.main, "success", "")
+        cut, stop = FakeDroplet(self.result), type("Stop", (BaseException,), {})
+        cut.run = unittest.mock.Mock(side_effect=stop)
+        for k in range(dc.MAX_TRIES):
+            self.checker(cut).answered("pr/4")
+            with self.assertRaises(stop):
+                self.checker(cut).run(only="3")
+        self.checker(cut).answered("pr/4")
+        self.assertEqual(self.checker(cut).run(only="3"), {"pr/3": "failure"})
+        self.assertEqual(cut.run.call_count, dc.MAX_TRIES)
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[:2], ("failure", dc.GAVE_UP % dc.MAX_TRIES + "the check was cut off"))
+        self.assertEqual(self.gh.writes[-1][2]["state"], "failure")
+        # Main is tried for as long as it takes.
+        self.db.execute("UPDATE checks SET state='error', description=? WHERE target='main'", (dc.STARTED,))
+        self.db.execute("INSERT INTO misses VALUES ('main',?,?,-1)", (self.main, dc.MAX_TRIES))
+        self.assertEqual(self.checker(FakeDroplet({"error": "no result"})).run(only="main"), {"main": "error"})
+
+    def test_nobody_gives_up_because_of_main(self):
+        """Main fails in the run of a pull request, though it passed by itself: only the owner can repair that."""
+        d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()))
+        d.metered = True
+        dc.record(self.db, "main", self.main, "success", "")
+        with unittest.mock.patch.object(dc, "scoped_verdict", return_value=("pending", "main is failing", [], [], [])):
+            for _ in range(dc.MAX_TRIES + 1):
+                self.db.execute("UPDATE checks SET updated='2000-01-01T00:00:00Z' WHERE target='pr/3'")
+                self.checker(d).answered("pr/4")
+                self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "error"})
+        # So it is if main's own tools don't build, its own data has no end, or something of a module that this
+        # pull request doesn't touch is gone. And none of it counts later.
+        self.db.execute("UPDATE checks SET updated='2000-01-01T00:00:00Z' WHERE target='pr/3'")
+        unbuilt = FakeDroplet(dict(self.result, builds={"tools": {"ok": False}}))
+        self.assertEqual(self.checker(unbuilt).run(only="3"), {"pr/3": "error"})
+        self.assertIn("did not build", dc.previous(self.db, "pr/3", self.head)[1])
+        good = dict(self.result, baseline=self.result["runs"][0])
+        plan = {"notes": [], "merge_info": {"touched": ["new"], "problems": [], "notes": [], "conflicts": []}, "tools_label": "main's",
+                "trust": "fork", "workspace": "src-main"}
+        cut = {"exit": 137, "output": "Killed"}
+        for result in (dict(good, builds={"tools": {"ok": False}}), dict(good, runs=[cut], baseline=cut)):
+            for judge in (dc.scoped_verdict, dc.verdict)[:1 if result["builds"]["tools"]["ok"] else 2]:
+                self.assertEqual((judge(plan, result)[0], plan.pop("mains")), ("error", True))
+        for lost, mains in (({"dep"}, True), ({"dep", "new"}, False)):
+            with unittest.mock.patch.object(dc, "attribute", return_value=({}, [], lost)):
+                self.assertEqual((dc.scoped_verdict(plan, good)[0], plan.pop("mains")), ("error", mains))
+        self.assertEqual(self.db.execute("SELECT * FROM misses").fetchall(), [])
+
+    def test_too_much_is_the_pull_requests_failure_and_no_alarm(self):
+        head = self.gh.responses["repos/%s/pulls/3" % dc.REPO]
+        for error in (dc.TooMuch("git ls-tree: more than 5 bytes"), dc.GitFailed("git ls-tree: no end after 5 seconds")):
+            over = isinstance(error, dc.TooMuch)
+            checker = self.checker(FakeDroplet(self.result))
+            self.assertEqual(checker.broken("pr/3", head, error), "failure" if over else "error")
+            self.assertEqual(checker.broke, not over)
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head)[1],
+                             "FAILED: more than this check takes: git ls-tree: more than 5 bytes" if over else
+                             "the check itself broke: git ls-tree: no end after 5 seconds")
+        checker = self.checker(FakeDroplet(self.result))
+        self.assertEqual((checker.broken("main", self.main, dc.TooMuch("x")), checker.broke), ("error", True))
+        # If main itself is too large, no pull request is to blame.
+        self.db.execute("DELETE FROM checks")
+        dc.record(self.db, "main", self.main, "success", "")
+        with unittest.mock.patch.object(dc, "MAX_DATA", 5):
+            self.assertEqual(self.checker(FakeDroplet(self.result)).run(only="3"), {"pr/3": "error"})
+        with unittest.mock.patch.object(dc, "MAX_DATA", 5), self.assertRaises(dc.GitFailed) as raised:
+            self.mirror.mains_files(self.main)
+        self.assertNotIsInstance(raised.exception, dc.TooMuch)
+        with unittest.mock.patch.object(self.mirror, "git", side_effect=dc.TooMuch("x")), self.assertRaises(dc.GitFailed) as raised:
+            self.mirror.archive(self.main)
+        self.assertNotIsInstance(raised.exception, dc.TooMuch)
+
+    def test_what_other_programs_say_stays_in_the_log(self):
+        secret = "/home/somebody/private: exit 1 on a box"
+        self.assertEqual(dc.read_result(b"", 1, secret.encode())["error"], "no result (exit 1)")
+        dc.record(self.db, "main", self.main, "success", "")
+        for error, says in ((RuntimeError(secret), "its machine failed"), (subprocess.TimeoutExpired(secret, 1), "no end after 105 minutes"),
+                            (None, "no result (exit 1)"), (OSError(secret), "the check itself broke: OSError")):
+            d = FakeDroplet(self.result)
+            d.run = unittest.mock.Mock(side_effect=error, return_value=dc.read_result(b"", 1, secret.encode()))
+            self.db.execute("DELETE FROM checks WHERE target='pr/3'")
+            self.gh.writes.clear()
+            self.logs.clear()
+            self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "error"})
+            self.assertIn(says, dc.previous(self.db, "pr/3", self.head)[1])
+            self.assertNotIn("somebody", str(self.gh.writes))
+            if not isinstance(error, subprocess.TimeoutExpired):
+                self.assertIn("somebody", "\n".join(self.logs))
+        self.checker(d).broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], dc.GitFailed(secret, 128))
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[1], "the check itself broke: GitFailed")
+
+    def test_the_token_is_for_gh_alone_and_this_machines_git_settings_for_nobody(self):
+        self.mirror.renew()
+        with tempfile.TemporaryDirectory() as home:
+            write(home, ".gitconfig", "[merge]\n\trenames = false\n[core]\n\tattributesFile = %s/attributes\n" % home)
+            write(home, ".config/git/attributes", "*.json merge=union\n")
+            env = {"HOME": home, "GH_TOKEN": "t", "GIT_CONFIG_NOSYSTEM": "0"}
+            with unittest.mock.patch.dict(os.environ, env):
+                for name in ("XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"):
+                    os.environ.pop(name, None)
+                self.assertEqual(self.mirror.run("config", "--get", "merge.renames")[0], 1)
+                self.assertIn(b"unspecified", self.mirror.git("check-attr", "merge", "--", "a.json"))
+                gh = dc.GitHub(os.environ.pop("GH_TOKEN"))
+                with unittest.mock.patch.object(dc.subprocess, "run") as run:
+                    run.return_value = subprocess.CompletedProcess([], 0, b"{}", b"")
+                    gh.api("GET", "user")
+                    self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "t")
+                    dc.GitHub().api("GET", "user")
+                    self.assertIsNone(run.call_args.kwargs["env"])
 
     def turns(self):
         """Who had a turn this year."""
@@ -2237,22 +2451,30 @@ class EndToEnd(unittest.TestCase):
         self.second()
         for error, code in ((ValueError("no JSON"), 1), (RuntimeError("the box is gone"), 0)):
             self.db.execute("DELETE FROM checks")
-            with unittest.mock.patch.multiple(dc, GitHub=lambda: self.gh, Burst=lambda: FakeDroplet(None), Mirror=lambda: self.mirror,
+            given = []
+
+            def github(token):
+                given.append((token, os.environ.get("GH_TOKEN")))
+                return self.gh
+            with unittest.mock.patch.dict(os.environ, GH_TOKEN="t"), \
+                    unittest.mock.patch.multiple(dc, GitHub=github, Burst=lambda: FakeDroplet(None), Mirror=lambda: self.mirror,
                                               open_db=lambda: self.db, HOST="burst", LOCK_PATH=os.path.join(self.t, "lock%d" % code)), \
                     unittest.mock.patch.object(FakeDroplet, "run", side_effect=error), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(dc.main(["droplet_check.py", "run", "--only", "2"]), code)
             self.assertEqual(json.loads(out.getvalue().splitlines()[-1]), {"pr/2": "error"})
+            self.assertEqual(given, [("t", None)])  # for gh, and out of reach of everything else that is started
 
     def test_git_keeps_to_its_limits(self):
         self.mirror.fetch({})
-        with self.assertRaisesRegex(dc.GitFailed, "^git rev-list: more than 5 bytes$") as e:
+        with self.assertRaisesRegex(dc.TooMuch, "^git rev-list: more than 5 bytes$") as e:
             self.mirror.git("rev-list", "--all", limit=5)
         self.assertIsNone(e.exception.code)
         self.assertEqual(len(self.mirror.git("rev-parse", "main", limit=41)), 41)
         start = time.monotonic()
-        with self.assertRaisesRegex(dc.GitFailed, "^git -c: no end after 1 seconds$"):
+        with self.assertRaisesRegex(dc.GitFailed, "^git -c: no end after 1 seconds$") as e:
             self.mirror.git("-c", "alias.wait=!echo x; sleep 60", "wait", timeout=1)
+        self.assertNotIsInstance(e.exception, dc.TooMuch)  # that can be this machine's doing
         fake = os.path.join(self.t, "bin")
         write(fake, "git", "#!/bin/sh\necho $$ > %s/first\nsleep 60 >/dev/null & echo $! > %s/second\nexec >&-\nwait\n" % (fake, fake))
         os.chmod(os.path.join(fake, "git"), 0o755)
@@ -2296,7 +2518,7 @@ class EndToEnd(unittest.TestCase):
             asked.append(args[0])
             return real(*args, **more)
         with unittest.mock.patch.object(self.mirror, "run", run):
-            with unittest.mock.patch.object(dc, "MAX_DATA", whole - 1), self.assertRaisesRegex(RuntimeError, "the data paths hold more"):
+            with unittest.mock.patch.object(dc, "MAX_DATA", whole - 1), self.assertRaisesRegex(dc.TooMuch, "the data paths hold more"):
                 self.mirror.data_files(head)
             self.assertEqual(asked, ["ls-tree"])
             with unittest.mock.patch.object(dc, "MAX_DATA", whole):
@@ -2541,7 +2763,7 @@ exec bash -c "${@: -1}"
 
     def test_a_job_that_dies_is_an_error_not_a_verdict(self):
         r = self.box().run(b"import sys; sys.exit('boom')\n", b"bundle")
-        self.assertIn("boom", r["error"])
+        self.assertEqual((r["error"], r["said"]), ("no result (exit 1)", "boom"))
         self.assertFalse(os.path.exists(self.job))
 
     def test_reachable(self):
@@ -2725,7 +2947,7 @@ class Remote(unittest.TestCase):
                 elif code is None:
                     self.assertRaises(subprocess.TimeoutExpired, burst.run, b"script", b"bundle")
                 else:
-                    self.assertIn("the budget is used up", burst.run(b"script", b"bundle")["error"])
+                    self.assertIn("the budget is used up", burst.run(b"script", b"bundle")["said"])
 
     def test_what_is_nested_deeply_does_not_grow(self):
         deep = b'{"modules": {"m": ' + b"[" * 90 + b"1," * 5000 + b"1" + b"]" * 90 + b"}}"
@@ -2775,7 +2997,7 @@ class Remote(unittest.TestCase):
         # The time that a try took before it failed counts too, and what is not there is asked for once.
         self.assertEqual(run(2, 10, slow=60), ({"a": 1, "b": 2}, [2], ["b", "c", "d"]))
         self.assertEqual(run(2, 10, slow=36), ({"a": 1, "b": 3, "c": 1}, [2, 10], ["c", "d"]))  # c's only try used up the rest
-        for code, tries in ((404, 1), (410, 1), (503, 3)):
+        for code, tries in ((404, 1), (410, 1), (414, 1), (451, 1), (403, 3), (408, 3), (425, 3), (429, 3), (503, 3)):
             e = urllib.error.HTTPError("https://x.example", code, "", {}, None)
             self.assertEqual(run(2, 10, error=e, gone="bc" if tries == 1 else "")[0], {"a": 1, "b": tries, "c": tries, "d": 1})
         self.assertEqual(remote.homepage_problems(root), [])

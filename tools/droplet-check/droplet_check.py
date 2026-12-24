@@ -71,6 +71,8 @@ HOST = os.environ.get("DROPLET_CHECK_HOST", "burst")
 BURST_SIZE = os.environ.get("DROPLET_CHECK_BURST_SIZE", "m")
 BURST_TRIES = 3         # an error is retried every run, but each try on a burst box costs money, so after
 BURST_WAIT = 6 * 3600   # this many wait this long. --recheck clears it.
+MAX_TRIES = 6            # and after this many without a result a pull request has failed: trying is everybody's time
+GAVE_UP = "no result in %d tries: push again, or ask a maintainer for another. "
 UNREACHABLE = "build machine unreachable"
 STARTED = "started, and no result yet"  # what stays on record if this program or its machine dies during a check
 REMOTE_BASE = "/root/registry-check"
@@ -1178,6 +1180,7 @@ def scoped_verdict(plan, result):
     builds = result.get("builds", {})
     if not builds.get("tools", {}).get("ok"):
         blocks.append(("Bazel build of the tools (last lines)", builds.get("tools", {}).get("log", "")))
+        plan["mains"] = True
         return "error", "main's tools/validate did not build on the droplet", notes, blocks, []
     if result.get("live_hooks"):
         notes.append("The droplet's clone cache has %d git hook(s) that are not samples; a maintainer should look."
@@ -1192,6 +1195,7 @@ def scoped_verdict(plan, result):
     if baseline is not None:
         baseline = whole(baseline, baseline)
         if not passes and summary_line(baseline["output"])[0] is None:
+            plan["mains"] = True
             return ("error", "the validator did not finish on main's own data (exit %s)" % baseline.get("exit"), notes,
                     blocks, [])
     main_fails = baseline is not None and (baseline.get("exit") != 0 or summary_line(baseline["output"])[0] == "FAILED")
@@ -1255,6 +1259,7 @@ def scoped_verdict(plan, result):
         main_fails = bool(on_main)
     if state == "error":
         desc = no_verdict(lost)
+        plan["mains"] = not lost & set(merge["touched"])
     elif state == "pending":
         desc += "; main is failing, not this PR: checked again once main passes"
     elif main_fails:
@@ -1358,6 +1363,7 @@ def verdict(plan, result):
         blocks.append(("Bazel build of the tools (last lines)", log))
         if plan["trust"] == "owner" and plan["workspace"] == "src-pr":
             return "failure", "this PR's tools/validate does not build", notes, blocks
+        plan["mains"] = True
         return "error", "main's tools/validate did not build on the droplet", notes, blocks
     if result.get("live_hooks"):
         notes.append("The droplet's clone cache has %d git hook(s) that are not samples; a maintainer should look."
@@ -1523,12 +1529,15 @@ def address_free(result):
 # ---------------------------------------------------------------------------
 
 class GitHub:
+    def __init__(self, token=None):
+        self.env = dict(os.environ, GH_TOKEN=token) if token else None
+
     def api(self, method, path, body=None):
         cmd = ["gh", "api", "--method", method, "-H", "Accept: application/vnd.github+json", path]
         if body is not None:
             cmd += ["--input", "-"]
         p = subprocess.run(cmd, input=json.dumps(body).encode() if body is not None else None,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, env=self.env)
         if p.returncode != 0:
             raise RuntimeError("gh api %s %s: %s" % (method, path, p.stderr.decode(errors="replace").strip()))
         return json.loads(p.stdout) if p.stdout.strip() else None
@@ -1553,6 +1562,10 @@ class GitFailed(RuntimeError):
     def __init__(self, what, code=None):
         super().__init__(what)
         self.code = code
+
+
+class TooMuch(GitFailed):
+    """What a pull request holds is over a limit, and will be the next time too."""
 
 
 def git_limits():
@@ -1586,8 +1599,11 @@ class Mirror:
         with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as said:
             given.write(data)
             given.seek(0)
-            p = subprocess.Popen(["git", "-C", self.path, *args], stdin=given, stdout=subprocess.PIPE, stderr=said,
-                                 env=dict(os.environ, **self.env), start_new_session=True, preexec_fn=git_limits if sys.platform == "linux" else None)
+            # Whatever this machine's own git is set to must not change what a merge gives.
+            p = subprocess.Popen(["git", "-c", "core.attributesFile=/dev/null", "-C", self.path, *args], stdin=given,
+                                 stdout=subprocess.PIPE, stderr=said,
+                                 env=dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                                          GIT_ATTR_NOSYSTEM="1", **self.env), start_new_session=True, preexec_fn=git_limits if sys.platform == "linux" else None)
             try:
                 while True:
                     if not select.select([p.stdout], [], [], max(0, until - time.monotonic()))[0]:
@@ -1597,7 +1613,7 @@ class Mirror:
                         break
                     out += part
                     if len(out) > limit:
-                        raise GitFailed("git %s: more than %d bytes" % (args[0], limit))
+                        raise TooMuch("git %s: more than %d bytes" % (args[0], limit))
                 try:
                     p.wait(max(1, until - time.monotonic()))
                 except subprocess.TimeoutExpired:
@@ -1713,7 +1729,10 @@ class Mirror:
 
     def archive(self, sha):
         """A trusted tree (main, or the owner's branch), for building."""
-        return self.git("archive", "--format=tar.gz", sha)
+        try:
+            return self.git("archive", "--format=tar.gz", sha)
+        except TooMuch as e:
+            raise GitFailed(str(e)) from None
 
     def merge_base(self, a, b):
         try:
@@ -1739,6 +1758,13 @@ class Mirror:
         lines = [l for l in out.decode("utf-8", "replace").split("\n") if l]
         return lines[1:] if code == 1 else []
 
+    def mains_files(self, sha):
+        """data_files of main. If those are too large, that is no pull request's doing."""
+        try:
+            return self.data_files(sha)
+        except TooMuch as e:
+            raise GitFailed("main: %s" % e) from None
+
     def data_files(self, sha):
         """The data paths of `sha`: ({path: bytes} of regular files, [what was left out]).
 
@@ -1759,7 +1785,7 @@ class Mirror:
             else:
                 odd.append("%s (%s)" % (name, {b"120000": "symlink", b"160000": "submodule"}.get(mode, mode.decode())))
         if total > MAX_DATA:  # one file can stand under any number of names, so ask before reading them
-            raise RuntimeError("the data paths hold more than %d bytes" % MAX_DATA)
+            raise TooMuch("the data paths hold more than %d bytes" % MAX_DATA)
         out_files = {}
         if files:
             req = "".join(o + "\n" for _, o in files).encode()
@@ -1806,7 +1832,8 @@ def read_result(stdout, returncode, stderr):
     for line in stdout.decode("utf-8", "replace").splitlines():
         if line.startswith("DROPLET-CHECK-RESULT "):
             return json.loads(line[len("DROPLET-CHECK-RESULT "):])
-    return {"error": "no result (exit %d): %s" % (returncode, stderr.decode(errors="replace")[-300:].strip())}
+    # What burst or ssh said is about this machine, so it is for the log and not for everybody.
+    return {"error": "no result (exit %d)" % returncode, "said": stderr.decode(errors="replace")[-300:].strip()}
 
 
 def no_box(stdout, stderr):
@@ -1941,6 +1968,11 @@ def open_db(path=DB_PATH):
         attempts INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL, PRIMARY KEY (target, sha))""")
     db.execute("""CREATE TABLE IF NOT EXISTS comments (pr INTEGER PRIMARY KEY, comment_id INTEGER NOT NULL)""")
     db.execute("CREATE TABLE IF NOT EXISTS turns (pr INTEGER PRIMARY KEY, at TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS authors (id INTEGER PRIMARY KEY, at TEXT NOT NULL)")  # the same for people
+    # Errors of a pull request that count for giving up, and how many results there had been at the last one. In
+    # `answers`, the number of the last result of each target.
+    db.execute("CREATE TABLE IF NOT EXISTS misses (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL, seen INTEGER NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS answers (target TEXT PRIMARY KEY, n INTEGER NOT NULL)")
     db.commit()
     return db
 
@@ -2002,6 +2034,7 @@ class Checker:
         self.script = script if script is not None else remote_script()
         self._me = None
         self.broke = False  # did this program itself fail in a check?
+        self._authors = {}  # {pull request: its author's id}, for those that share their author's place in the queue
 
     def me(self):
         if self._me is None:
@@ -2045,11 +2078,7 @@ class Checker:
 
     def targets(self, only=None, recheck=None):
         """[(target, plan-input)] still to check, oldest main commit first."""
-        turns = dict(self.db.execute("SELECT pr, at FROM turns"))
-        # Whoever had their last turn the longest ago goes first, whatever they pushed since. One without a turn yet
-        # queues from when it was opened. So neither those who take long nor new ones can keep the others waiting.
-        prs = sorted(self.gh.pages("repos/%s/pulls?state=open" % REPO),
-                     key=lambda p: (turns.get(p["number"]) or p.get("created_at") or "", p["number"]))
+        prs = self.gh.pages("repos/%s/pulls?state=open" % REPO)
 
         def named(n, sha):
             return bool(recheck) and (str(n) == recheck or sha.startswith(recheck))
@@ -2057,6 +2086,8 @@ class Checker:
         def due(n, sha):
             target = "pr/%d" % n
             return named(n, sha) or not done(self.db, target, sha) and not cooling(self.db, target, sha)
+
+        prs = self.queue(prs, due)
 
         def skip(n, sha):
             return not named(n, sha) and waiting(self.db, "pr/%d" % n, sha, self.mirror.rev("main"))
@@ -2066,11 +2097,13 @@ class Checker:
         out = []
         if recheck:
             if re.fullmatch(r"\d{1,6}", recheck):
-                self.db.execute("DELETE FROM checks WHERE target=?", ("pr/" + recheck,))
+                for table in ("checks", "misses"):
+                    self.db.execute("DELETE FROM %s WHERE target=?" % table, ("pr/" + recheck,))
                 only = only or recheck
             else:
                 rows = self.db.execute("SELECT target FROM checks WHERE sha LIKE ?", (recheck + "%",)).fetchall()
-                self.db.execute("DELETE FROM checks WHERE sha LIKE ?", (recheck + "%",))
+                for table in ("checks", "misses"):
+                    self.db.execute("DELETE FROM %s WHERE sha LIKE ?" % table, (recheck + "%",))
                 if not rows and len(recheck) >= 7 and self.mirror.on_main(recheck):
                     out.append(("main", self.mirror.rev(recheck)))
             self.db.commit()
@@ -2101,15 +2134,37 @@ class Checker:
                 out.append((target, p))
         return main, out
 
+    def queue(self, prs, due):
+        """In which order they are looked at. Whoever had their last turn the longest ago goes first, whatever they
+        pushed since. One without a turn yet queues from when it was opened. So neither those who take long nor new ones
+        can keep the others waiting, and neither can somebody with many: theirs share one place, except the owner's."""
+        turns, authors = (dict(self.db.execute("SELECT * FROM " + t)) for t in ("turns", "authors"))
+        self._authors = {p["number"]: p["user"]["id"] for p in prs if (p.get("user") or {}).get("id") and not is_owner_pr(p)}
+
+        def place(p):
+            own = turns.get(p["number"]) or p.get("created_at") or ""
+            return max(own, authors.get(self._authors.get(p["number"])) or ""), own, p["number"]
+        left, out = [p for p in prs if due(p["number"], p["head"]["sha"])], []
+        while left:
+            out.append(min(left, key=place))
+            left.remove(out[-1])
+            if out[-1]["number"] in self._authors:
+                authors[self._authors[out[-1]["number"]]] = "later %09d" % len(out)  # after every date
+        there = {p["number"] for p in out}
+        return out + [p for p in prs if p["number"] not in there]
+
     def had_turn(self, pr):
         """A check is a turn, whatever comes of it, and so is a head that can't be fetched or has moved. One that is
-        here and waits to be checked keeps its place, and an outage is no turn. Returns when the last one was."""
+        here and waits to be checked keeps its place, and an outage is no turn. Returns what no_turn needs."""
         if self.dry_run:
             return None
-        last = self.db.execute("SELECT at FROM turns WHERE pr=?", (pr,)).fetchone()
-        now = time.time()  # to the millisecond, because several can have one within a second
-        self.db.execute("INSERT OR REPLACE INTO turns VALUES (?,?)", (pr, "%s.%03dZ" % (
-            time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)), now % 1 * 1000)))
+        now, author = time.time(), self._authors.get(pr)  # to the millisecond, because several can have one within a second
+        at = "%s.%03dZ" % (time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)), now % 1 * 1000)
+        last = (self.db.execute("SELECT * FROM turns WHERE pr=?", (pr,)).fetchall(),
+                self.db.execute("SELECT * FROM authors WHERE id=?", (author,)).fetchall())
+        self.db.execute("INSERT OR REPLACE INTO turns VALUES (?,?)", (pr, at))
+        if author:
+            self.db.execute("INSERT OR REPLACE INTO authors VALUES (?,?)", (author, at))
         self.db.commit()
         return last
 
@@ -2117,7 +2172,9 @@ class Checker:
         """Undo had_turn: there was no box."""
         if not self.dry_run:
             self.db.execute("DELETE FROM turns WHERE pr=?", (pr,))
-            self.db.executemany("INSERT INTO turns VALUES (?,?)", [(pr, *last)] if last else [])
+            self.db.execute("DELETE FROM authors WHERE id=?", (self._authors.get(pr),))
+            self.db.executemany("INSERT INTO turns VALUES (?,?)", last[0])
+            self.db.executemany("INSERT INTO authors VALUES (?,?)", last[1])
             self.db.commit()
 
     def unavailable(self, target, sha, refused=False, said=False):
@@ -2148,6 +2205,12 @@ class Checker:
             if fetched != sha:
                 self.log("#%d: its head isn't here yet; next run" % item["number"])
                 return
+        if target != "main" and prev and prev[1] == STARTED:
+            state, desc = self.settled(target, sha, "error", "the check was cut off")
+            if state != "error":  # nobody was there to say it
+                self.status(sha, state, desc)
+                record(self.db, target, sha, state, desc)
+                return state
         if not self.droplet.reachable():
             self.unavailable(target, sha)
             return "unreachable"
@@ -2191,8 +2254,12 @@ class Checker:
         main_tgz = self.mirror.archive(main_sha) if plan["compare_main"] else None
         try:
             result = self.droplet.run(self.script, bundle(plan, tools, data, main_tgz, main_key, baseline))
-        except (RuntimeError, subprocess.TimeoutExpired) as e:
-            result = {"error": str(e)[:200]}
+        except subprocess.TimeoutExpired:
+            result = {"error": "no end after %d minutes" % (BOX_TIME // 60)}
+        except RuntimeError as e:
+            result = {"error": "its machine failed", "said": str(e)}
+        if result and result.get("said"):
+            self.log("%s %s: %s" % (target, sha[:7], printable(str(result["said"]))))
         if result is None:
             if target != "main":
                 self.no_turn(item["number"], last)
@@ -2204,7 +2271,7 @@ class Checker:
             state, desc, notes, blocks, sections = scoped_verdict(plan, result)
         else:
             state, desc, notes, blocks = verdict(plan, result)
-        main_row = previous(self.db, "main", main_sha)
+        main_row, mains = previous(self.db, "main", main_sha), state == "pending" or plan.get("mains")
         if state == "pending" and main_row and main_row[0] == "success":
             # Main passed by itself, and isn't checked again: there is nothing to wait for.
             # What it needs may have gone since: whoever reads this has to know where to look.
@@ -2220,16 +2287,20 @@ class Checker:
         if pr is not None and state != "error":
             body = comment_body(plan, state, desc, notes, blocks, sections)
             url = self.comment(pr, body, create=(state != "success" or bool(notes)))
+        elif pr is not None and not mains:  # what main needs is not the pull request's to bring back
+            state, desc = self.settled(target, sha, state, desc)
         self.status(sha, state, desc, url)
         if not self.dry_run:
             record(self.db, target, sha, state, desc)
+            if state in ("success", "failure") and not desc.startswith(GAVE_UP.split("%")[0]):
+                self.answered(target)
         return state
 
     def merged(self, plan, sha, main_sha):
         """(merged data tar, non-plain entries of the head, main's data tar) for a
         pull request checked as a data-level merge onto main; fills
         plan["merge_info"] and plan["conflicted_files"]."""
-        main_files, _ = self.mirror.data_files(main_sha)
+        main_files, _ = self.mirror.mains_files(main_sha)
         head_files, odd = self.mirror.data_files(sha)
         base = self.mirror.merge_base(main_sha, sha)
         if base is None:
@@ -2246,22 +2317,54 @@ class Checker:
             main_sha[:7], ", ".join(info["touched"]) or "none", len(info["problems"])))
         return pack(files), odd, pack(main_files)
 
+    def settled(self, target, sha, state, desc):
+        """This error, or a failure if there have been enough: each try can take an hour of a box and of the queue. An
+        error counts only if some other check has had a result since the last one that did. Without that it can be the
+        box, main or an outage, which is nobody's fault here, and nobody is kept waiting by the tries either."""
+        if self.dry_run:
+            return state, desc
+        n, seen = self.db.execute("SELECT n, seen FROM misses WHERE target=? AND sha=?", (target, sha)).fetchone() or (0, -1)
+        results = self.db.execute("SELECT max(n) FROM answers").fetchone()[0] or 0  # an own one ended the count
+        if results > seen:
+            n += 1
+            self.db.execute("INSERT OR REPLACE INTO misses VALUES (?,?,?,?)", (target, sha, n, results))
+            self.db.commit()
+        return (state, desc) if n < MAX_TRIES else ("failure", GAVE_UP % n + desc)
+
+    def answered(self, target):
+        """A box gave this one a result."""
+        self.db.execute("DELETE FROM misses WHERE target=?", (target,))
+        self.db.execute("INSERT OR REPLACE INTO answers VALUES (?,(SELECT coalesce(max(n),0)+1 FROM answers))", (target,))
+        self.db.commit()
+
     def broken(self, target, item, error, tried=False):
         """Record that this check broke, and say so if that works and is new. One that had started counts as a try,
-        because a box may have been paid for: after BURST_TRIES of them it waits like any other error."""
+        because a box may have been paid for: after BURST_TRIES of them it waits like any other error. A pull request
+        that is over a limit has failed, and this program hasn't."""
         sha = item if target == "main" else item["head"]["sha"]
-        self.broke = True
+        over = target != "main" and isinstance(error, TooMuch)
+        self.broke |= not over
         self.log("%s %s: the check broke\n%s" % (target, sha[:7], printable("".join(traceback.format_exception(error)), "\n")))
         if not self.dry_run:
-            desc = "the check itself broke: %s" % printable("%s: %s" % (type(error).__name__, error))[:100]
+            # The words of another program are for the log: they can name what is on this machine.
+            own = isinstance(error, GitFailed) and error.code is None
+            state, desc = "error", "the check itself broke: " + (str(error) if own else type(error).__name__)
             before = previous(self.db, target, sha)
-            record(self.db, target, sha, "error", desc, tried)
-            if before is not None and before[1] == desc:
-                return "error"  # GitHub takes a thousand statuses for one commit
+            record(self.db, target, sha, state, desc, tried)
+            if over:
+                state, desc = "failure", "FAILED: more than this check takes: %s" % error
+            elif target != "main" and (tried or before is not None and before[1] == STARTED):
+                state, desc = self.settled(target, sha, state, desc)
+            if state == "error" and before is not None and before[1] == desc:
+                return state  # GitHub takes a thousand statuses for one commit
             try:
-                self.status(sha, "error", desc)
+                self.status(sha, state, desc)
             except Exception as e:  # noqa: BLE001
                 self.log("... and that could not be posted: %s" % printable(str(e)))
+                return "error"
+            if state != "error":
+                record(self.db, target, sha, state, desc)  # final, so not before it is said
+            return state
         return "error"
 
     def run(self, only=None, recheck=None):
@@ -2312,7 +2415,7 @@ def main(argv):
     except BlockingIOError:
         print("another droplet check is running; leaving it to finish")
         return 0
-    checker = Checker(GitHub(), Burst() if HOST == "burst" else Droplet(), Mirror(), db, dry_run=a.dry_run)
+    checker = Checker(GitHub(os.environ.pop("GH_TOKEN", None)), Burst() if HOST == "burst" else Droplet(), Mirror(), db, dry_run=a.dry_run)
     print(json.dumps(checker.run(a.only, a.recheck), sort_keys=True))
     return 1 if checker.broke else 0  # so that the service shows it
 

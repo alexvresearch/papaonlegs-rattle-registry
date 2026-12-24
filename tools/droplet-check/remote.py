@@ -260,11 +260,18 @@ def patient(fetch, budget=120):
                 raise  # this script's own limit on the size
             except Exception as e:  # noqa: BLE001 - the last try's error is the one reported
                 budget -= time.monotonic() - start
-                if wait is None or wait > budget or getattr(e, "code", None) in (404, 410):
+                if wait is None or wait > budget or answered(e):
                     raise
             budget -= wait
             time.sleep(wait)
     return again
+
+
+def answered(e):
+    """Does this error say that there is no such file, or not for us? Then asking again changes nothing. The other
+    codes ask for patience, and GitHub sends some of them for a while to whoever asks a lot."""
+    code = getattr(e, "code", None)
+    return isinstance(code, int) and 400 <= code < 500 and code not in (403, 408, 425, 429)
 
 
 def fetch_artifacts(root, out, cache, fetch=download):
@@ -313,7 +320,7 @@ def fetch_artifacts(root, out, cache, fetch=download):
                 if not isinstance(e, ValueError):
                     failed.add(module)
                     failed_versions.append("%s@%s" % (module, version))
-                    if getattr(e, "code", None) not in (404, 410):
+                    if not answered(e):
                         unanswered.append("%s@%s" % (module, version))
                 continue
             if integrity_of(data) == integrity:

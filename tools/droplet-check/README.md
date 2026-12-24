@@ -42,7 +42,9 @@ minutes, and only when a revision needs checking does it run `burst run --fresh`
 toolchain and a warm build cache, that is destroyed after that one check. So no verdict depends on what ran
 there before. The job runs as an ordinary user. The bundle, its checksums and the rules below are the same.
 Because each try costs money, a revision whose check fails to *run* three times is left alone for six hours;
-`--recheck` tries it at once. Polls that find no box available don't count, and neither does one that `burst`
+`--recheck` tries it at once. After six errors a pull request gets a `failure` that says so. An error doesn't count
+for that if main is the reason, or if no other check has had a result since the last one that counted: then it can
+be the box or an outage. Polls that find no box available don't count, and neither does one that `burst`
 refuses, or that fails before the check has started (GitHub doesn't answer, say). While `burst` goes on refusing,
 the status that says so stays as it is.
 `tools/stats/refresh-site.sh` renders the site the same way.
@@ -210,7 +212,7 @@ to three attempts. The waits before retries are 2 seconds and then 10 seconds.
 For each run, artifact downloads share 120 seconds for tries that fail and the waits
 after them, and the upstream script has a separate 120 seconds. A retry is skipped if
 its wait would exceed what is left, and once nothing is left no other artifact is asked for. A download that is cut off has failed. An oversized
-artifact, or one that is not there (404 or 410), is not asked for again.
+artifact, or one that GitHub refuses for good (such as 404, 410 or 451), is not asked for again.
 If a fetch still fails, in either of the two runs, a line about that module which
 only the pull request's run prints counts for nobody: a check was not made, or main's
 run could not say the same. Without problems of its own the pull request then gets an
@@ -232,14 +234,15 @@ What this machine reads of a pull request has limits. Its head is fetched by its
 within two minutes, and each git command has limits on time, memory and output. All heads
 of one run get a quarter of an hour together, and what is left has its turn in the next
 run. The local copy of the repository is thrown away and fetched again once it is larger
-than 4 GB, and a git lock that a stopped run left there is removed. The data files are counted before they are read. Going over a limit is an `error` of that
-pull request. A try is recorded before a box is paid for, so one that never ends,
+than 4 GB, and a git lock that a stopped run left there is removed. The data files are counted before they are read. More data than
+fits is a `failure` of that pull request, and too long a time an `error`. A try is recorded before a box is paid for, so one that never ends,
 because this machine was stopped, counts too. Whoever had their last turn the longest ago
 goes first, whatever they pushed since, and a new pull request queues from when it was
-opened. A check is a turn, and so is a head that can't be fetched or has moved. An hour into a run no other check starts, because one may take an hour and three
+opened. All pull requests of one author share a place, except the registry owner's. A check is a turn, and so is a head that can't be fetched or has moved. An hour into a run no other check starts, because one may take an hour and three
 quarters and systemd stops a run after three hours. A verdict that
 is there stays, even if its head can no longer be fetched. If this program itself failed
-in a check, it exits with 1, and the timer's service shows that.
+in a check, it exits with 1, and the timer's service shows that. A status names the kind
+of error, and the words of git, burst or GitHub are only in the log.
 
 The comment groups what is the pull request's by module, with every problem before
 any disclosure. Each list, also the one of entries to paste, is cut when it gets
