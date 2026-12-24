@@ -56,7 +56,8 @@ FLAKY_GIT = """#!/bin/sh
 n=$(cat "$LEFT")
 if [ "$1" = "$FLAKY" ] && [ "$n" -gt 0 ]; then
     echo $((n - 1)) > "$LEFT"
-    if [ "$1" = archive ]; then echo "fatal: could not fetch 1234 from promisor remote" >&2
+    if [ "$1" = archive ]; then
+        printf "%s\\n" "fatal: unable to access 'x': no answer" "fatal: could not fetch 1234 from promisor remote" >&2
     else echo "fatal: unable to access 'x': no answer" >&2; echo "after $n ms" >&2; fi
     exit 128
 fi
@@ -64,11 +65,13 @@ PATH=${PATH#*:}; export PATH
 exec git "$@"
 """
 # The script, but each wait is printed and not waited.
-IMPATIENT = ("import runpy, sys, time; time.sleep = lambda s: print('waited %d' % s); del sys.argv[0]; "
+# Each command seems to take $SLOW seconds.
+IMPATIENT = ("import itertools, os, runpy, sys, time; time.sleep = lambda s: print('waited %d' % s); del sys.argv[0]; "
+             "time.monotonic = itertools.count(0, int(os.environ['SLOW'])).__next__; "
              "runpy.run_path(sys.argv[0], run_name='__main__')")
 
 
-def run_flaky(kind, times, script, root, t, base):
+def run_flaky(kind, times, script, root, t, base, slow=0):
     """run(), without a cache, where the first `times` git commands of this kind fail; and how long each wait was."""
     d = tempfile.mkdtemp(dir=t)
     with open(os.path.join(d, "git"), "w") as f:
@@ -76,7 +79,7 @@ def run_flaky(kind, times, script, root, t, base):
     os.chmod(os.path.join(d, "git"), 0o755)
     with open(os.path.join(d, "left"), "w") as f:
         f.write("%d\n" % times)
-    env = dict(os.environ, PATH=d + ":" + os.environ["PATH"], FLAKY=kind, LEFT=os.path.join(d, "left"))
+    env = dict(os.environ, PATH=d + ":" + os.environ["PATH"], FLAKY=kind, LEFT=os.path.join(d, "left"), SLOW=str(slow))
     p = subprocess.run([sys.executable, "-I", "-c", IMPATIENT, script, root, os.path.join(d, "out"), "--github-base", base],
                        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out = p.stdout.decode()
@@ -171,6 +174,9 @@ def cases(script, t):
     rc, out, made, waited = run_flaky("ls-remote", 1000, script, r, t, url)
     check("retry waits stop after 120 seconds but every version is tried",
           rc == 1 and out.count("fetch failed") == 40 and waited == [2, 10] * 10, out)
+    rc, out, made, waited = run_flaky("ls-remote", 1000, script, r, t, url, slow=60)
+    check("the time until a try fails is part of them",
+          rc == 1 and out.count("fetch failed") == 40 and waited == [2], out)
     r = released(homepage="https://github.com/own/up/tree/main/no such promisor remote")
     rc, out, made, waited = run_flaky("none", 0, script, r, t, url)
     check("a folder that upstream does not have is no network error",
@@ -189,7 +195,9 @@ def cases(script, t):
     at = os.path.join(r, "modules", "aa", "metadata.json")
     readable = '{"homepage": "https://github.com/own/up"}'
     for name, text, entry in (("missing", None, {}), ("empty", "", {}), ("a trailing comma", '{"homepage": "",}', {}),
-                              ("a list", "[]", {}), ("not text", '{"homepage": 5}', {}), ("too deep", "[" * 200000, {}),
+                              ("a list", "[]", {}), ("not text", '{"homepage": 5}', {}),
+                              ("no argument for git", '{"homepage": "https://github.com/own/up/tree/x/a\\u0000b"}', {}),
+                              ("half a character", '{"homepage": "https://github.com/own/up/tree/x/\\ud800"}', {}), ("too deep", "[" * 200000, {}),
                               ("in the catalogue a list", readable, [])):
         if text is not None:
             with open(at, "w") as f:

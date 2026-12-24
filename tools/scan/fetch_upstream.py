@@ -74,10 +74,12 @@ def said(e):
 
 def git(*args, cwd=None):
     for wait in WAITS + [None]:
+        start = time.monotonic()
         try:
             return subprocess.run(["git", *args], cwd=cwd, check=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
         except subprocess.CalledProcessError as e:
+            patience[0] -= time.monotonic() - start
             if wait is None or wait > patience[0] or not talking(e):
                 raise
         patience[0] -= wait
@@ -95,6 +97,8 @@ def homepage_of(path):
         raise ValueError("metadata.json is not a JSON object") from None
     if not isinstance(homepage, str):
         raise ValueError("the homepage in metadata.json is not text")
+    if re.search("[\x00-\x1f\x7f\ud800-\udfff]", homepage):  # no argument for a command
+        raise ValueError("the homepage in metadata.json holds a control character or half of one")
     return homepage
 
 

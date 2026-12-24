@@ -44,6 +44,7 @@ What runs on untrusted data, and why it is safe to run as root:
 
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -236,23 +237,27 @@ def download(url):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with opener.open(req, timeout=60) as r:
         data = r.read(MAX_ARTIFACT + 1)
-    if len(data) > MAX_ARTIFACT:
-        raise ValueError("larger than %d bytes" % MAX_ARTIFACT)
+        if len(data) > MAX_ARTIFACT:
+            raise ValueError("larger than %d bytes" % MAX_ARTIFACT)
+        if r.length:  # read(n) says nothing when the connection ends early
+            raise http.client.IncompleteRead(data, r.length)
     return data
 
 
 def patient(fetch, budget=120):
-    """Try each download up to three times. All calls share `budget` seconds of retry waits.
-    Oversized artifacts fail immediately."""
+    """Try each download up to three times. All calls share `budget` seconds for tries that failed and the waits after
+    them, so a box without network ends too. What is too large or not there fails at once."""
     def again(url):
         nonlocal budget
         for wait in WAITS:
+            start = time.monotonic()
             try:
                 return fetch(url)
             except ValueError:
                 raise  # this script's own limit on the size
-            except Exception:  # noqa: BLE001 - the last try's error is the one reported
-                if wait > budget:
+            except Exception as e:  # noqa: BLE001 - the last try's error is the one reported
+                budget -= time.monotonic() - start
+                if wait > budget or getattr(e, "code", None) in (404, 410):
                     raise
             budget -= wait
             time.sleep(wait)
@@ -266,10 +271,10 @@ def fetch_artifacts(root, out, cache, fetch=download):
     Cached under sha256(integrity + " " + url); cached bytes are re-hashed and
     only reused when they still match. Bytes that do not match are still handed
     to the validator (so it reports the mismatch) but are not cached. "failed" has
-    the modules of the downloads that did not work."""
+    the modules of the downloads that did not work, and "failed_versions" their versions."""
     os.makedirs(out, exist_ok=True)
     os.makedirs(cache, exist_ok=True)
-    notes, failed, fetched, reused = [], set(), 0, 0
+    notes, failed, failed_versions, fetched, reused = [], set(), [], 0, 0
     fetch = patient(fetch)
     entries = sources(root)
     if len(entries) > MAX_ARTIFACTS:
@@ -280,6 +285,10 @@ def fetch_artifacts(root, out, cache, fetch=download):
         if not artifact_url_allowed(url):
             notes.append("%s@%s: not fetched: the droplet only fetches https://github.com/<owner>/<repo>"
                          "/releases/download/... URLs" % (module, version))
+            continue
+        name = url.rsplit("/", 1)[-1]
+        if len(name.encode("utf-8", "replace")) > 255:
+            notes.append("%s@%s: not fetched: the name of the file is too long to save it" % (module, version))
             continue
         key = hashlib.sha256(("%s %s" % (integrity, url)).encode()).hexdigest()
         cached = os.path.join(cache, key)
@@ -300,14 +309,16 @@ def fetch_artifacts(root, out, cache, fetch=download):
                 notes.append("%s@%s: download failed (%s)" % (module, version, type(e).__name__))
                 if not isinstance(e, ValueError):
                     failed.add(module)
+                    failed_versions.append("%s@%s" % (module, version))
                 continue
             if integrity_of(data) == integrity:
                 with open(cached + ".part", "wb") as f:
                     f.write(data)
                 os.replace(cached + ".part", cached)
-        with open(os.path.join(out, url.rsplit("/", 1)[-1]), "wb") as f:
+        with open(os.path.join(out, name), "wb") as f:
             f.write(data)
-    return {"fetched": fetched, "reused": reused, "notes": notes, "failed": sorted(failed)}
+    return {"fetched": fetched, "reused": reused, "notes": notes, "failed": sorted(failed),
+            "failed_versions": failed_versions}
 
 
 def git_env():
@@ -315,10 +326,13 @@ def git_env():
     env.update({
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_COUNT": "3",
+        "GIT_CONFIG_COUNT": "5",
         "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null",
         "GIT_CONFIG_KEY_1": "protocol.allow", "GIT_CONFIG_VALUE_1": "never",
         "GIT_CONFIG_KEY_2": "protocol.https.allow", "GIT_CONFIG_VALUE_2": "always",
+        # A server that stops talking is a failed try, after a minute.
+        "GIT_CONFIG_KEY_3": "http.lowSpeedLimit", "GIT_CONFIG_VALUE_3": "1000",
+        "GIT_CONFIG_KEY_4": "http.lowSpeedTime", "GIT_CONFIG_VALUE_4": "60",
     })
     return env
 
@@ -460,7 +474,7 @@ def run(bundle_path, want_sha):
         art = fetch_artifacts(data, artifacts, os.path.join(BASE, "cache", "artifacts"))
         result["artifacts"] = {"fetched": art["fetched"], "reused": art["reused"]}
         result["notes"] += art["notes"]
-        result["unfetched"] = art["failed"]
+        result["unfetched"], result["unfetched_versions"] = art["failed"], art["failed_versions"]
         upstream = os.path.join(run_dir, "upstream")
         result["fetch_upstream"] = fetch_upstream(tree, data, upstream, result["notes"])
         result["live_hooks"] = len(live_hooks(os.path.join(BASE, "cache", "clones")))

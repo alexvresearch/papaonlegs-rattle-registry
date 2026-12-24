@@ -205,20 +205,30 @@ problem remains. That status does not establish that the fetch completed.
 wrong with one, in its data or in posting about it, is recorded as its `error`, and
 the next is checked. A failed artifact download or Git fetch operation gets up
 to three attempts. The waits before retries are 2 seconds and then 10 seconds.
-For each run, artifact downloads share a 120-second wait budget and the upstream
-script has a separate 120 seconds. A retry is skipped if its wait would exceed
-the remaining budget. An oversized artifact is rejected immediately.
+For each run, artifact downloads share 120 seconds for tries that fail and the waits
+after them, and the upstream script has a separate 120 seconds. A retry is skipped if
+its wait would exceed what is left. A download that is cut off has failed. An oversized
+artifact, or one that is not there (404 or 410), is not asked for again.
 If a fetch still fails, in either of the two runs, a line about that module which
 only the pull request's run prints counts for nobody: a check was not made, or main's
 run could not say the same. Without problems of its own the pull request then gets an
-`error`, and is checked again. But what is about a version that it changes itself is
-its own to get right. If only main's fetch of an unchanged version fails,
+`error`, and is checked again. What is about a version that it changes itself is
+its own to get right, with one exception: without the versions before it, everything
+that a version can do looks new, so those lines wait for a complete run. If only main's fetch of an unchanged version fails,
 adding a different version does not count as repairing main.
 
 Main itself, and a pull request that is checked with its own tools, get such an
 `error` if everything that fails is about modules for which something could not be
-fetched. An asset that is gone for good looks the same, so it is an `error` there
-too, and not a `failure`.
+fetched. An asset or a repository that is gone for good looks the same, so it is an
+`error` there too, and not a `failure`. If both runs fail alike although main passed by
+itself, the pull request gets an `error` too, because main isn't checked again.
+
+What this machine reads of a pull request has limits. Its head is fetched by itself,
+within two minutes, and each git command has limits on time, memory and output. The
+data files are counted before they are read. Going over a limit is an `error` of that
+pull request. A try is recorded before a box is paid for, so one that never ends,
+because this machine was stopped, counts too. If this program itself failed in a check,
+it exits with 1, and the timer's service shows that.
 
 The comment groups what is the pull request's by module, with every problem before
 any disclosure. Each list, also the one of entries to paste, is cut when it gets
