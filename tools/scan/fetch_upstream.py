@@ -47,6 +47,7 @@ import sys
 import tempfile
 
 PREFIX = "upstream"
+GITHUB = "https://github.com"
 
 
 def git(*args, cwd=None):
@@ -82,7 +83,13 @@ def prepare_clone(d, url):
     metadata = os.path.join(d, ".git")
     if os.path.islink(metadata) or not os.path.isdir(metadata):
         return False
-    return git("config", "--local", "--get-all", "remote.origin.url", cwd=d) == os.fsencode(url) + b"\n"
+    origin = git("config", "--local", "--get-all", "remote.origin.url", cwd=d)
+    expected = os.fsencode(url) + b"\n"
+    # Older caches may retain the homepage's spelling on a case-insensitive
+    # volume. Only GitHub treats owner and repository names this way.
+    if url.startswith(GITHUB + "/"):
+        return origin.lower() == expected.lower()
+    return origin == expected
 
 
 def on_a_ref(d, sha):
@@ -114,7 +121,7 @@ def mirror_pin(entry, version):
     return pin if isinstance(pin, str) else ""
 
 
-def main(root, out, cache=None, github="https://github.com"):
+def main(root, out, cache=None, github=GITHUB):
     os.makedirs(out, exist_ok=True)
     try:
         with open(os.path.join(root, "site", "catalog.json"), "rb") as f:
@@ -143,6 +150,8 @@ def main(root, out, cache=None, github="https://github.com"):
             print("skip %s: homepage %r is not a GitHub repository" % (module, homepage))
             continue
         owner, repo, subtree = m.group(1), m.group(2), m.group(3)
+        if github == GITHUB:
+            owner, repo = owner.lower(), repo.lower()
         url = "%s/%s/%s.git" % (github, owner, repo)
         key = owner + "/" + repo
         entry = catalog.get(module, {})
@@ -211,4 +220,4 @@ if __name__ == "__main__":
     if len(args) != 2:
         print(__doc__)
         sys.exit(2)
-    sys.exit(main(args[0], args[1], opts.get("cache"), opts.get("github-base", "https://github.com")))
+    sys.exit(main(args[0], args[1], opts.get("cache"), opts.get("github-base", GITHUB)))
