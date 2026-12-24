@@ -10,9 +10,10 @@ padding, the end, the gzip header. Checksums are put right again.
 
 An archive is accepted if tools/ci/scan.py has no finding that puts its files in doubt: none that starts with `tar-`
 or `artifact-`, but for those in HARMLESS. GNU tar, Python's tarfile, busybox and bsdtar (if installed) and each
---bazel (a version for bazelisk) then unpack it, and must find the files that the scan read. A program may refuse it:
-that is counted, but hides nothing. With --rattle, the Rattle scanner must print what scan.py prints about every
-archive, accepted or not. Empty archives and archives with just the prefix folder are compared too.
+--bazel (a version for bazelisk) then unpack it, and must find the files that the scan read. Each program must
+first unpack a known good archive. Later refusals are counted. With --rattle, the Rattle scanner must print what
+scan.py prints about every archive, accepted or not. Empty archives and archives with just the prefix folder are
+compared too.
 For hard links the comparison checks file contents only. A separate copy with the same bytes also passes.
 
 --scan selects the Python scanner for both archive selection and the --rattle comparison. With one from before the
@@ -26,6 +27,7 @@ import argparse
 import collections
 import gzip
 import importlib.util
+import io
 import itertools
 import os
 import random
@@ -265,13 +267,15 @@ def disk_tree(top, start=b""):
         name = start + e.name
         if e.is_symlink():
             tree[name] = ("link", os.readlink(e.path))
-        elif e.is_dir():
+        elif e.is_dir(follow_symlinks=False):
             tree[name] = "folder"
             tree.update(disk_tree(e.path, name + b"/"))
-        else:
+        elif e.is_file(follow_symlinks=False):
             os.chmod(e.path, 0o600)
             with open(e.path, "rb") as f:
                 tree[name] = ("file", f.read())
+        else:
+            tree[name] = "special file"  # Never open a FIFO or device.
     return tree
 
 
@@ -287,11 +291,15 @@ def check_report(program, run, inputs, names):
     if run.returncode not in (0, 1):
         raise SystemExit("%s scanner exited with status %d. Inputs retained at %s" % (program, run.returncode, inputs))
     lines = run.stdout.splitlines()
-    expected = [b"scan fx@" + n.split(".")[0].encode() + b": caps=" for n in names]
-    scanned = [line for line in lines if line.startswith(b"scan ")]
-    verdict = b"FAILED - " if run.returncode else b"PASS - "
-    if (len(scanned) != len(expected) or any(not row.startswith(key) for row, key in zip(scanned, expected))
-            or not lines or not lines[-1].startswith(verdict)):
+    expected = [n.split(".")[0].encode() for n in names]
+    row = re.compile(rb"scan fx@([0-9]+): caps=[a-z]+(?:,[a-z]+)* unconfined=[0-9]+ partial=[0-9]+")
+    scanned = [row.fullmatch(line) for line in lines if line.startswith(b"scan ")]
+    failed = sum(line.startswith(b"  unacknowledged ") for line in lines)
+    allowed = sum(line.startswith(b"  allowed ") for line in lines)
+    verdict = (b"FAILED - %d unallowlisted finding(s)" % failed if failed else
+               b"PASS - %d allowlisted finding(s), no unallowlisted finding" % allowed)
+    if ([m[1] if m else None for m in scanned] != expected or run.returncode != bool(failed)
+            or not lines or lines[-1] != verdict):
         raise SystemExit("%s scanner report missing or incomplete for status %d. Inputs retained at %s" %
                          (program, run.returncode, inputs))
 
@@ -311,13 +319,18 @@ def unpack(program, archive, into):
     return ""
 
 
-def with_program(program, work, names):
+def with_program(program, work, names, bazels):
     """(archive, tree, error) for each archive."""
+    if program in bazels:
+        yield from bazels[program].unpack(names)
+        return
     for n in names:
         into = os.path.join(work, "out", n)
         os.mkdir(into)
         error = unpack(program, os.path.join(work, "in", n), into)
-        yield n, disk_tree(into.encode()), error
+        tree = disk_tree(into.encode())
+        # A special file is a difference even if extraction then failed.
+        yield n, tree, "" if "special file" in tree.values() else error
         shutil.rmtree(into)
 
 
@@ -386,6 +399,22 @@ def first_difference(want, got):
     return "%r: the scan has %s, it unpacks %s" % (k, show(want.get(k)), show(got.get(k)))
 
 
+def check_extractors(programs, work, bazels):
+    """Check each extractor once, independently of the generator and scanner."""
+    name, data = "control.tar.gz", b"ok\n"
+    path = os.path.join(work, "in", name)
+    member = tarfile.TarInfo(P + "/check")
+    member.size = len(data)
+    with tarfile.open(path, "x:gz", format=tarfile.USTAR_FORMAT) as archive:
+        archive.addfile(member, io.BytesIO(data))
+    expected = {P.encode(): "folder", member.name.encode(): ("file", data)}
+    for p in programs:
+        (_, tree, error), = with_program(p, work, [name], bazels)
+        if error or tree != expected:
+            raise SystemExit("%s failed to unpack %s: %s" % (p, path, error or first_difference(expected, tree)))
+    os.unlink(path)
+
+
 def main():
     ap = argparse.ArgumentParser(usage=__doc__.split("\n\n")[1])
     ap.add_argument("root", type=os.path.abspath)
@@ -415,6 +444,7 @@ def main():
                 f.write(text)
     bazels = {"bazel " + v: Bazel(work, v) for v in a.bazel}
     programs = ["tar", "tarfile"] + [t for t in ("busybox", "bsdtar") if shutil.which(t)] + list(bazels)
+    check_extractors(programs, work, bazels)
     counts, why, differ, refused = [collections.Counter() for _ in range(4)]
     for start in range(0, a.archives, a.batch):
         want, names = {}, []
@@ -438,7 +468,7 @@ def main():
         counts.update(archives=min(a.batch, a.archives - start), accepted=len(want))
 
         for p in programs:
-            for n, tree, error in bazels[p].unpack(want) if p in bazels else with_program(p, work, want):
+            for n, tree, error in with_program(p, work, want, bazels):
                 expected = want[n]
                 if p in bazels:
                     # ctx.extract strips the prefix and can create the output
