@@ -622,6 +622,14 @@
       "pure"
     ]
   },
+  "rattle_tls": {
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "io"
+    ]
+  },
   "rattle_toml": {
     "0.1.0": [
       "pure"

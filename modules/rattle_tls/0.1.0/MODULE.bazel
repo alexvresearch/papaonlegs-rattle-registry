@@ -1,0 +1,79 @@
+"""rattle-tls: TLS for programs in Rattle, by rustls."""
+
+module(name = "rattle_tls", version = "0.1.0")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../ext/rattle/rattle",
+)
+
+# `Transport`, which HTTP/2 shares with this library. To build against a checkout of it, or of the two below, put
+# `common --override_module=rattle_transport=/path/to/rattle-transport` in the gitignored `user.bazelrc`.
+bazel_dep(name = "rattle_transport", version = "0.1.0")
+git_override(
+    module_name = "rattle_transport",
+    remote = "https://github.com/by77er/rattle-transport.git",
+    commit = "ae14c39e2d4f3d3bde0e6ab04fcce929b25b9eb4",  # v0.1.0
+)
+
+# Only for `examples/`: our HTTP/2 and the runtime. The library itself needs neither, nor do its users.
+bazel_dep(name = "rattle_async", version = "0.1.0", dev_dependency = True)
+git_override(
+    module_name = "rattle_async",
+    remote = "https://github.com/by77er/rattle-async.git",
+    commit = "bfcc4d7996ac7172c4ad74274b31e0018e0dab51",  # v0.1.0
+)
+
+bazel_dep(name = "rattle_h2", version = "0.1.0", dev_dependency = True)
+git_override(
+    module_name = "rattle_h2",
+    remote = "https://github.com/by77er/rattle-h2.git",
+    commit = "7150e3eba610913a4cbff84553b7bdb83252307d",  # v0.1.0
+)
+
+bazel_dep(name = "rules_rust", version = "0.74.0")
+bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "rules_cc", version = "0.2.18")
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust", dev_dependency = True)
+rust.toolchain(
+    edition = "2024",
+    extra_exec_rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
+    extra_rustc_flags = [
+        "-Copt-level=3",
+        "-Clink-arg=-fuse-ld=bfd",
+        "-Clink-arg=-Wl,--build-id=sha1",
+    ],
+    versions = ["nightly/2026-08-15"],
+)
+use_repo(rust, "rust_toolchains")
+register_toolchains(
+    "@rust_toolchains//:all",
+    dev_dependency = True,
+)
+
+# rustls, with AWS-LC's cryptography.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.spec(
+    default_features = False,
+    features = ["aws_lc_rs", "prefer-post-quantum", "std"],
+    package = "rustls",
+    version = "=0.23.49",
+)
+crate.spec(
+    default_features = False,
+    package = "rustls-webpki",
+    version = "0.103",
+)
+crate.spec(
+    package = "rustls-native-certs",
+    version = "0.8",
+)
+# A lockfile, so that another module can use this one (rules_rust can't pin across modules).
+# CARGO_BAZEL_REPIN=1 bazel build //tls:engine writes both again.
+crate.from_specs(
+    name = "crates",
+    cargo_lockfile = "//:Cargo.lock",
+    lockfile = "//:cargo-bazel-lock.json",
+)
+use_repo(crate, "crates")
