@@ -369,7 +369,7 @@ def cases():
         return f
 
     home = "  FAIL fx_a: homepage in metadata.json must be the https link to the repository that site/catalog.json names, " \
-        "github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<branch>/<folder>"
+        "github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<ref>/<folder>. Use literal path segments without spaces, percent escapes, query or fragment"
     here = "https://github.com/" + REPO
     yield "homepage-repo", linked("https://github.com/someone-else/fx_a"), home, std
     for i, bad in enumerate([
@@ -385,6 +385,18 @@ def cases():
             here + "/tree/main/",
             here + "/tree/main/fx_a/",
             here + "/tree/main/../fx_a",
+            here + "/tree/../x",
+            here + "/tree/main/.",
+            here + "/tree//x",
+            here + "/tree/main/a//b",
+            here + "/tree/main/a%2Fb",
+            here + "/tree/main/folder?x",
+            here + "/tree/main/folder#x",
+            here + "/tree/main/a\\b",
+            here + "/tree/main/a b",
+            here + "/tree/main/a\nb",
+            here + "/tree/main/a\x7fb",
+            here + "/tree/main/a\x00b",
             here + "/tree/main/fx%5Fa",
             here + "/blob/main/fx_a",
             "https://github.com/fx-owner",
@@ -395,6 +407,9 @@ def cases():
     yield "probe-homepage-missing", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"]}'), home, std
     yield "probe-homepage-folder", linked(here + "/tree/main/rt/fx_a"), None, std
     yield "probe-homepage-folder-plain", linked(here + "/tree/a+b/..c/D"), None, std
+    yield "probe-homepage-scoped", linked(here + "/tree/main/packages/@scope/naïve"), None, std
+    yield "probe-homepage-ref", linked(here + "/tree/リリース/lib~1"), None, std
+    yield "probe-homepage-reserved", linked(here + "/tree/main/a!$&'()*,;=:@"), None, std
     yield "probe-homepage-case", linked("https://github.com/FX-Owner/Fx_A"), None, std
     yield "probe-homepage-repo-case", linked(here, catalog_entry(repo="FX-Owner/Fx_A")), None, std
     # With no repo in the catalogue, the site shows homepage itself as upstream.
@@ -405,19 +420,43 @@ def cases():
     # the order Bazel resolves versions by.
     def versions(listing):
         def f(c):
+            if V not in listing.split():
+                drop(ENTRY + "MODULE.bazel")(c)
+                drop(ENTRY + "source.json")(c)
             for v in set(listing.split()) - {V}:
                 add_version(c, v, release(version=v))
             c["registry"]["modules/%s/metadata.json" % M] = metadata(*listing.split())
         return f
 
+    def syntax(v):
+        return "  FAIL fx_a@%s: use a Bazel version without +build, with nonempty dot-separated ASCII alphanumeric " \
+            "identifiers, hyphens only for prereleases, and numeric identifiers below 2^64" % v
+
+    # Bazel drops build metadata from registry requests, even for a lone version.
+    yield "version-syntax", versions("1.0.0+b1"), syntax("1.0.0+b1"), std, True
+    yield "probe-build-tie", versions("1.0.0 1.0.0+b1"), syntax("1.0.0+b1"), [], True
+    for i, bad in enumerate([
+            "1.0.0-20261222123456+z", "1.0.0-20261222123457+a", "1+", "1.0.0_1", "1-rc_1",
+            ".1", "1.", "1..2", "-rc", "1-", "1.-rc", "1-.a", "1-a..b", "1.0.0-a.",
+            "18446744073709551616", "1.18446744073709551616.0", "1-18446744073709551616",
+            "1-rc.00018446744073709551616", "1.0.0-" + "9" * 40]):
+        yield "probe-version-syntax-%d" % i, versions(bad), syntax(bad), [], True
+
+    # These labels only appear in metadata. Their text must stay on one line.
+    for i, (bad, shown) in enumerate([
+            ("", ""), (".", "."), ("..", ".."), ("1/2", "1/2"), ("1.é", "1.é"),
+            ("1@2", "1%402"), ("1 2", "1%202"), ("1\n", "1%0A")]):
+        yield "probe-version-label-%d" % i, put("modules/%s/metadata.json" % M, metadata(V, bad)), \
+            [syntax(shown), "  FAIL fx_a@%s: listed in metadata.json but has no directory" % shown], [], True
+
     ascend = "  FAIL fx_a: versions in metadata.json must be in Bazel's order, lowest first and each once: " \
         "the site shows the last one as the newest"
     yield "versions-order", versions("1.1.0 1.0.0"), ascend, std
+    yield "probe-versions-order-with-invalid", versions("1.1.0 1.0.0+b1 1.0.0"), [ascend, syntax("1.0.0+b1")], [], True
     for i, bad in enumerate([
             "0.10.0 0.9.0 1.0.0",
             "0.9.0 1.0.0 0.10.0",
             "1.0.0 1.0.0",
-            "1.0.0 1.0.0+b1",
             "1.0.0 1.0.0-rc.1",
             "1.0.0 1.0.0-0",
             "1.0.0-rc.2 1.0.0-rc.1 1.0.0",
@@ -426,9 +465,8 @@ def cases():
             "1.0.0-a.1 1.0.0-a 1.0.0",
             "1.0.0-alpha-1 1.0.0-alpha.2 1.0.0",
             "1.0.0-1 1.0.0-01 1.0.0",
-            "1.0.0-a. 1.0.0-a.0 1.0.0",
             "1.0.0-20261222123457 1.0.0-20261222123456 1.0.0",
-            "1.0.0-1%s 1.0.0-%s 1.0.0" % ("0" * 40, "9" * 40),
+            "1.0.0-18446744073709551615 1.0.0-18446744073709551614 1.0.0",
             "1.0.0.1 1.0.0",
             "1.0.0a 1.0.1 1.0.0"]):
         yield "probe-versions-order-%d" % i, versions(bad), ascend, []
@@ -436,8 +474,11 @@ def cases():
             "0.9.0 0.10.0 1.0.0",
             "0.0.0-9 0.0.0-20261218 0.0.0-20261222 0.0.1 1.0.0",
             "1.0.0-01 1.0.0-1 1.0.0-9 1.0.0-10 1.0.0-B 1.0.0-a 1.0.0-a.1 1.0.0-alpha.2 1.0.0-alpha-1 1.0.0-b 1.0.0 1.0.0.1 1.0.1 1.0.0a 1.1",
-            # the last number is the largest that Bazel reads
-            "1.0.0-9999999999 1.0.0-10000000000 1.0.0-20261222123456+z 1.0.0-20261222123457+a 1.0.0-18446744073709551615 1.0.0"]):
+            "1-- 1-a-b 1 1.0 1.0.0 1.0.0.18446744073709551615 V.Z9",
+            # Leading zeroes do not change the numeric limit. A single letter
+            # makes an identifier textual, even with a long run of digits.
+            "1-00018446744073709551615 1-18446744073709551615 1-18446744073709551616x 1.0.0",
+            "1.0.0-9999999999 1.0.0-10000000000 1.0.0-20261222123456 1.0.0-20261222123457 1.0.0-18446744073709551615 1.0.0"]):
         yield "probe-versions-order-good-%d" % i, versions(good), None, std
 
     # A mirror's archive is an asset of a release in this registry's own

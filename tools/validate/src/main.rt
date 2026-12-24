@@ -91,6 +91,15 @@ impl Report {
         self.say("\n");
         self.problems = self.problems.saturating_add(1);
     }
+
+    fn check_version_syntax(&mut self, label: &str, version: &[u8]) {
+        if !registry_check::registry_version(version) {
+            self.fail(
+                label,
+                "use a Bazel version without +build, with nonempty dot-separated ASCII alphanumeric identifiers, hyphens only for prereleases, and numeric identifiers below 2^64",
+            );
+        }
+    }
 }
 
 fn join(a: &str, b: &str) -> String {
@@ -198,6 +207,8 @@ fn check_version(
     artifacts: &Option<String>,
 ) {
     let label = registry_scan::scan_label(module.as_bytes(), version.as_bytes());
+    let before = report.problems;
+    report.check_version_syntax(label.as_str(), version.as_bytes());
 
     let vdir = join(&join(&join(root, "modules"), module), version);
     let source_path = join(&vdir, "source.json");
@@ -218,7 +229,6 @@ fn check_version(
         }
     };
 
-    let before = report.problems;
     if !only_entry_files(vdir.as_str()) {
         report.fail(
             label.as_str(),
@@ -580,10 +590,11 @@ fn main() -> io::Result<ExitCode> {
                         }
                     }
                     if !present {
+                        // Versions with directories are checked in check_version.
+                        let label = registry_scan::scan_label(module.as_bytes(), version.as_slice());
+                        report.check_version_syntax(label.as_str(), version.as_slice());
                         report.say("  FAIL ");
-                        report.text(module.as_bytes());
-                        report.say("@");
-                        report.text(version.as_slice());
+                        report.say(label.as_str());
                         report.say(": listed in metadata.json but has no directory\n");
                         report.problems = report.problems.saturating_add(1);
                     }
@@ -672,7 +683,7 @@ fn main() -> io::Result<ExitCode> {
         if !registry_check::homepage_agrees(metadata.as_slice(), pins.repo.as_slice()) {
             report.fail(
                 registry_scan::as_text(module.as_bytes()).as_str(),
-                "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<branch>/<folder>",
+                "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<ref>/<folder>. Use literal path segments without spaces, percent escapes, query or fragment",
             );
         }
 

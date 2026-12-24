@@ -34,7 +34,9 @@
   <p class="tagline">Publish a release, prepare the registry entry and open a pull request.</p>
 
   <p class="intro">
-    Use a new version and leave published files in place. The publisher checks
+    Use a new version and leave published files in place. Omit build metadata
+    such as <code>+build</code>, which Bazel drops from registry requests.
+    The publisher checks
     the release URL&rsquo;s format and the name and version in the archive&rsquo;s
     <code>MODULE.bazel</code>. The validator checks the entry against the catalogue.
   </p>
@@ -98,9 +100,9 @@ bazel run //tools/publish:publish -- \
   <p>
     The publisher hashes the local archive and takes <code>MODULE.bazel</code>
     from it. For a first listing, pass <code>--homepage</code> as above.
-    For later versions, check the existing <code>homepage</code> in
-    <code>metadata.json</code> and use the same value. It names the repository
-    and any subdirectory to use for provenance.
+    For later versions, omit this flag or give the exact <code>homepage</code>
+    from <code>metadata.json</code>. It names the repository and any subdirectory
+    to use for provenance. The publisher refuses a conflicting homepage.
   </p>
 
   <div class="box">
@@ -188,7 +190,9 @@ modules/my_module/0.1.0/source.json</code></pre>
       <strong><code>repo</code></strong> names the upstream GitHub repository.
       If you supply <code>repo</code>, <code>homepage</code> in <code>metadata.json</code> must
       link to that repository or a folder in it, such as
-      <code>https://github.com/you/my-module/tree/main/lib</code>.
+      <code>https://github.com/you/my-module/tree/main/lib</code>. Use the
+      literal folder name, including any <code>@scope</code>. Leave out spaces,
+      percent escapes, queries and fragments.
     </li>
     <li>
       <strong>Rust dialect</strong> (<code>#![dialect(Rust)]</code> or <code>.rs</code>

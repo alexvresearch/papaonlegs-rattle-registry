@@ -33,8 +33,10 @@ faith. For each entry, `tools/validate` checks that:
   `module(...)` call alone and not from a `bazel_dep` further down the file;
 * the version appears in the module's `metadata.json`, and every version listed
   there has a directory;
-* those versions are listed in the order Bazel resolves them by, lowest first and
-  each once, because the site shows the last one as the newest;
+* each version is a Bazel release or prerelease without a `+build` suffix.
+  Bazel strips that suffix when it looks up an entry. Versions are listed
+  in ascending order, each once, because the site shows the last one as
+  the newest.
 * the artifact's bytes hash to the recorded integrity;
 * the archive opens, and contains `MODULE.bazel` at `strip_prefix`;
 * **that `MODULE.bazel` is byte-for-byte the one recorded beside the entry.**

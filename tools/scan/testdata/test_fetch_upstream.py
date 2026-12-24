@@ -205,6 +205,22 @@ def cases(script, t):
     check("a mirrored version is compared with its own pin, not its tag",
           rc == 0 and lib(o, "2.0.0") == "// 1.5.0" and lib(o, "1.0.0") == "pub fn f() {}", out)
 
+    # The folder part is a case-sensitive Git path. The ref in the web link
+    # does not replace the pinned commit when selecting its contents.
+    folder = "packages/@Scope/文"
+    os.makedirs(os.path.join(work, folder))
+    with open(os.path.join(work, folder, "lib.rt"), "w") as f:
+        f.write("// scoped library\n")
+    git("add", "--", folder, cwd=work)
+    git("commit", "-qm", "scoped library", cwd=work)
+    scoped = git("rev-parse", "HEAD", cwd=work)
+    git("push", "-q", bare, "main", cwd=work)
+    r, o = tempfile.mkdtemp(dir=t), tempfile.mkdtemp(dir=t)
+    registry(r, scoped, repo="own/up/tree/リリース/" + folder)
+    rc, out, made = run(script, r, o, cache, url)
+    check("a scoped UTF-8 subtree is archived verbatim from the pin",
+          rc == 0 and made and lib(o, "1.0.0") == "// scoped library", out)
+
     r, o = os.path.join(t, "reg-neither"), os.path.join(t, "out-neither")
     registry(r, {"1.0.0": good}, ("1.0.0", "3.0.0"))
     rc, out, _ = run(script, r, o, cache, url)

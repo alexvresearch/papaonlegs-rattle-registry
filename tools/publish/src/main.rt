@@ -3,6 +3,9 @@
 //!     publish --module <name> --version <ver> --url <url> --artifact <path>
 //!             [--registry <root>] [--strip-prefix <p>] [--homepage <url>]
 //!
+//! Pass `--homepage` for the first version. Later versions reuse the existing
+//! GitHub homepage. A conflicting value stops publication before any write.
+//!
 //! It takes the artifact as a **local file** rather than downloading it. That is
 //! deliberate: fetching it is `curdle`'s job —
 //!
@@ -31,7 +34,7 @@ use std::process::ExitCode;
 use std::string::String;
 use std::vec::Vec;
 
-use registry_check::{PrepareError, metadata_with_version, prepare};
+use registry_check::{PrepareError, metadata_with_version, prepare, registry_version};
 
 fn join(a: &str, b: &str) -> String {
     let mut s = String::new();
@@ -95,6 +98,33 @@ fn why(e: &PrepareError) -> &'static str {
     }
 }
 
+/// Only a missing file means this is a first listing. A read error, an
+/// empty file or a symlink cannot authorize replacing existing metadata.
+#[unconfined]
+fn previous_metadata(path: &str) -> Option<Vec<u8>> {
+    match fs::symlink_metadata(path) {
+        Ok(info) => {
+            if !info.is_file() {
+                return None;
+            }
+            match fs::read(path) {
+                Ok(bytes) => {
+                    if bytes.len() == 0 {
+                        None
+                    } else {
+                        Some(bytes)
+                    }
+                }
+                Err(_) => None,
+            }
+        }
+        Err(e) => match e.kind() {
+            io::ErrorKind::NotFound => Some(Vec::new()),
+            _ => None,
+        },
+    }
+}
+
 #[unconfined]
 fn main() -> io::Result<ExitCode> {
     let args: Vec<String> = env::args().collect();
@@ -132,6 +162,12 @@ fn main() -> io::Result<ExitCode> {
         }
     };
 
+    if !registry_version(version.as_bytes()) {
+        say(&mut out, "error: use a Bazel registry version without +build metadata\n");
+        io::stdout().write_all(out.as_slice())?;
+        return Ok(ExitCode::FAILURE);
+    }
+
     let bytes = match fs::read(artifact.as_str()) {
         Ok(b) => b,
         Err(_) => {
@@ -162,6 +198,37 @@ fn main() -> io::Result<ExitCode> {
 
     let module_dir = join(&join(registry.as_str(), "modules"), module.as_str());
     let vdir = join(module_dir.as_str(), version.as_str());
+    let meta_path = join(module_dir.as_str(), "metadata.json");
+    let existing = match previous_metadata(meta_path.as_str()) {
+        Some(bytes) => bytes,
+        None => {
+            say(&mut out, "error: could not read a nonempty regular metadata.json file\n");
+            io::stdout().write_all(out.as_slice())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    if existing.len() == 0 && homepage.len() == 0 {
+        say(&mut out, "error: a first listing needs --homepage https://github.com/<owner>/<repo> or a folder in it\n");
+        io::stdout().write_all(out.as_slice())?;
+        return Ok(ExitCode::FAILURE);
+    }
+    let metadata = match metadata_with_version(
+        existing.as_slice(),
+        version.as_bytes(),
+        homepage.as_bytes(),
+        url.as_bytes(),
+    ) {
+        Some(m) => m,
+        None => {
+            say(
+                &mut out,
+                "error: check metadata.json, its ordered versions and the GitHub homepage. A supplied --homepage must match the existing one\n",
+            );
+            io::stdout().write_all(out.as_slice())?;
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+
     match fs::create_dir_all(vdir.as_str()) {
         Ok(_) => {}
         Err(_) => {
@@ -172,31 +239,6 @@ fn main() -> io::Result<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
     }
-
-    // The existing metadata, if the module has been published before. An
-    // unreadable file is treated as absent only when it is genuinely absent —
-    // `metadata_with_version` refuses invalid JSON rather than overwriting it,
-    // which is the difference between creating a module and destroying one.
-    let meta_path = join(module_dir.as_str(), "metadata.json");
-    let existing = match fs::read(meta_path.as_str()) {
-        Ok(b) => b,
-        Err(_) => Vec::new(),
-    };
-    let metadata = match metadata_with_version(
-        existing.as_slice(),
-        version.as_bytes(),
-        homepage.as_bytes(),
-    ) {
-        Some(m) => m,
-        None => {
-            say(
-                &mut out,
-                "error: the existing metadata.json is not valid JSON, or its versions is not an array — refusing to overwrite it\n",
-            );
-            io::stdout().write_all(out.as_slice())?;
-            return Ok(ExitCode::FAILURE);
-        }
-    };
 
     let module_file = join(vdir.as_str(), "MODULE.bazel");
     let source_file = join(vdir.as_str(), "source.json");
@@ -223,7 +265,7 @@ fn main() -> io::Result<ExitCode> {
     say(&mut out, version.as_str());
     say(&mut out, "\n\nnow run: validate ");
     say(&mut out, registry.as_str());
-    say(&mut out, " --artifacts <dir>\n");
+    say(&mut out, " --artifacts <dir> --scan\n");
     io::stdout().write_all(out.as_slice())?;
     Ok(ExitCode::SUCCESS)
 }
