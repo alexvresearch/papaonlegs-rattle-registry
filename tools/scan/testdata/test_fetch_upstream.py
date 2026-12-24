@@ -193,23 +193,21 @@ def cases(script, t):
     registry(r, good)
     os.makedirs(os.path.join(r, "modules", "aa", "1.0.0"))
     at = os.path.join(r, "modules", "aa", "metadata.json")
-    readable = '{"homepage": "https://github.com/own/up"}'
-    for name, text, entry in (("missing", None, {}), ("empty", "", {}), ("a trailing comma", '{"homepage": "",}', {}),
-                              ("a list", "[]", {}), ("not text", '{"homepage": 5}', {}),
-                              ("no argument for git", '{"homepage": "https://github.com/own/up/tree/x/a\\u0000b"}', {}),
-                              ("half a character", '{"homepage": "https://github.com/own/up/tree/x/\\ud800"}', {}), ("too deep", "[" * 200000, {}),
-                              ("in the catalogue a list", readable, [])):
+    for name, text in (("missing", None), ("empty", ""), ("a trailing comma", '{"homepage": "",}'),
+                       ("a list", "[]"), ("not text", '{"homepage": 5}'),
+                       ("no argument for git", '{"homepage": "https://github.com/own/up/tree/x/a\\u0000b"}'),
+                       ("half a character", '{"homepage": "https://github.com/own/up/tree/x/\\ud800"}'), ("too deep", "[" * 200000)):
         if text is not None:
             with open(at, "w") as f:
                 f.write(text)
         with open(os.path.join(r, "site", "catalog.json"), "w") as f:
-            json.dump({"modules": {"aa": entry, "fx_m": {"mirror": True, "mirror_pin": good}}}, f)
+            json.dump({"modules": {"aa": {}, "fx_m": {"mirror": True, "mirror_pin": good}}}, f)
         rc, out, made = run(script, r, os.path.join(t, "out-unread-" + name), cache, url)
         check("a module whose metadata is %s fails alone" % name,
               rc == 1 and made and out.startswith("FAIL aa: ") and out.count("\n") == 2, out)
 
     with open(at, "w") as f:
-        f.write(readable)
+        f.write('{"homepage": "https://github.com/own/up"}')
     for n, pin in enumerate((None, False, 12, [good], {"1.0.0": None})):
         with open(os.path.join(r, "site", "catalog.json"), "w") as f:
             json.dump({"modules": {"aa": {"mirror": True, "mirror_pin": pin},

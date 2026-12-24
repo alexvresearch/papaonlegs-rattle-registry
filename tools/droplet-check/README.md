@@ -235,8 +235,9 @@ run. The local copy of the repository is thrown away and fetched again once it i
 than 4 GB. The data files are counted before they are read. Going over a limit is an `error` of that
 pull request. A try is recorded before a box is paid for, so one that never ends,
 because this machine was stopped, counts too. Whoever had their last turn the longest ago
-goes first, whatever they pushed since. An hour and a half into a run no other check starts,
-because one may take 75 minutes and systemd stops a run after three hours. A verdict that
+goes first, whatever they pushed since, and a new pull request queues from when it was
+opened. A check is a turn, and so is a head that can't be fetched or has moved. An hour into a run no other check starts, because one may take an hour and three
+quarters and systemd stops a run after three hours. A verdict that
 is there stays, even if its head can no longer be fetched. If this program itself failed
 in a check, it exits with 1, and the timer's service shows that.
 

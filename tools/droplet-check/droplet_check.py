@@ -87,8 +87,8 @@ GIT_TIME = 600
 FETCH_TIME = 120         # for the head of one pull request
 FETCH_TOTAL = 900        # for the heads of one run; the rest wait for the next one
 MAX_MIRROR = 4 << 30     # bytes; a larger mirror is thrown away and fetched again
-BOX_TIME = 75 * 60       # for one check: waiting for a box, starting it, and the 50 minutes that the job may take
-RUN_TIME = 90 * 60       # no new check starts later than this into a run: systemd ends one after three hours
+BOX_TIME = 105 * 60      # for one check: waiting for a box, starting it, and the 50 minutes that the job may take
+RUN_TIME = 60 * 60       # no new check starts later than this into a run: systemd ends one after three hours
 HAD_BOX = "DROPLET-CHECK-STARTED"  # the job's first line
 MAX_LISTING = 16 << 20   # names of files
 MAX_DATA = 64 << 20
@@ -1500,8 +1500,8 @@ def ipv4_free(text):
 
 def address_free(result):
     """A result without anything shaped like an address in the texts that could hold the box's own: logs, git's
-    messages, errors. remote.py did so too. What the validator printed is only what is in the data, and has to
-    stay as it is: a version can look like an address, and the entries to paste are made from it."""
+    messages, errors. remote.py did so too. What the validator printed, and the versions without an answer that are
+    compared with it, are only what is in the data, and have to stay as they are: a version can look like an address, and the entries to paste are made from it."""
     if result is None:
         return None  # both verdicts report the machine as unreachable
 
@@ -1511,7 +1511,7 @@ def address_free(result):
         if isinstance(x, list):
             return [clean(v) for v in x]
         return ipv4_free(x) if isinstance(x, str) else x
-    out = {k: v if k in ("runs", "baseline") else clean(v) for k, v in result.items()}
+    out = {k: v if k in ("runs", "baseline", "unanswered") else clean(v) for k, v in result.items()}
     if out.get("baseline"):
         out["baseline"] = dict(clean(out["baseline"]), output=out["baseline"]["output"])
     return out
@@ -1655,18 +1655,16 @@ class Mirror:
             os.rename(new, self.path)
         shutil.rmtree(old, ignore_errors=True)
 
-    def fetch(self, prs, skip=lambda n, sha: False):
+    def fetch(self, prs, skip=lambda n, sha: False, missed=lambda n: None):
         """Get main, and then each {pull request: head} that is not here yet by itself and in this order, so that a
-        huge one takes nobody else's time. `skip` is asked once main is here. Returns {pull request: why its head could
-        not be fetched}. What the limits on time and space leave out is in neither place, and has its turn in a later
-        run."""
+        huge one takes nobody else's time. `skip` is asked once main is here, and `missed` hears of each one that was
+        asked for and isn't here now. Returns {pull request: why its head could not be fetched}. What the limits on
+        time and space leave out is in neither place, and has its turn in a later run."""
         self.renew()
         self.git("fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/heads/main")
         failed, until = {}, time.monotonic() + FETCH_TOTAL
         for n, sha in prs.items():
             ref = "refs/pull/%d" % n
-            if skip(n, sha):
-                continue
             try:
                 if self.rev(ref) == sha:
                     continue
@@ -1674,9 +1672,14 @@ class Mirror:
                 pass
             if time.monotonic() > until or self.size() > MAX_MIRROR:
                 break
+            if skip(n, sha):
+                continue
             try:
                 self.git("fetch", "-q", "--no-tags", "origin", "+%s/head:%s" % (ref, ref), timeout=FETCH_TIME)
+                if self.rev(ref) != sha:
+                    missed(n)
             except GitFailed as e:
+                missed(n)
                 self.sweep()
                 # GitHub creates refs/pull/<n>/head a moment after the pull request: leave that one to the next run.
                 if "couldn't find remote ref" not in str(e):
@@ -1885,9 +1888,9 @@ class Droplet:
         bp = self.upload("bundle-%s.tar" % bsha[:16], bundle)
         cmd = ("export PATH=/usr/local/bin:$PATH && umask 077 && mkdir -p {b}/bin {b}/runs {b}/cache && "
                "echo {ss}  {sp} | sha256sum -c --quiet && "
-               "flock -w 3600 {b}/lock timeout 3000 python3 -I {sp} run {bp} {bs}").format(
+               "flock -w 3000 {b}/lock timeout 3000 python3 -I {sp} run {bp} {bs}").format(
             b=REMOTE_BASE, ss=hashlib.sha256(script).hexdigest(), sp=q(sp), bp=q(bp), bs=bsha)
-        p = self.ssh(cmd, timeout=7200)
+        p = self.ssh(cmd, timeout=BOX_TIME)
         return read_result(p.stdout, p.returncode, p.stderr)
 
 
@@ -1929,6 +1932,7 @@ def open_db(path=DB_PATH):
         target TEXT NOT NULL, sha TEXT NOT NULL, state TEXT NOT NULL, description TEXT NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0, updated TEXT NOT NULL, PRIMARY KEY (target, sha))""")
     db.execute("""CREATE TABLE IF NOT EXISTS comments (pr INTEGER PRIMARY KEY, comment_id INTEGER NOT NULL)""")
+    db.execute("CREATE TABLE IF NOT EXISTS turns (pr INTEGER PRIMARY KEY, at TEXT NOT NULL)")
     db.commit()
     return db
 
@@ -2033,13 +2037,11 @@ class Checker:
 
     def targets(self, only=None, recheck=None):
         """[(target, plan-input)] still to check, oldest main commit first."""
-        def served(p):
-            row = self.db.execute("SELECT max(updated) FROM checks WHERE target=?", ("pr/%d" % p["number"],)).fetchone()
-            return (row[0] or "", p["number"])
-
-        # Whoever had their last turn the longest ago goes first, whatever they pushed since, so that nobody who takes
-        # long can keep the others waiting.
-        prs = sorted(self.gh.pages("repos/%s/pulls?state=open" % REPO), key=served)
+        turns = dict(self.db.execute("SELECT pr, at FROM turns"))
+        # Whoever had their last turn the longest ago goes first, whatever they pushed since. One without a turn yet
+        # queues from when it was opened. So neither those who take long nor new ones can keep the others waiting.
+        prs = sorted(self.gh.pages("repos/%s/pulls?state=open" % REPO),
+                     key=lambda p: (turns.get(p["number"]) or p.get("created_at") or "", p["number"]))
 
         def named(n, sha):
             return bool(recheck) and (str(n) == recheck or sha.startswith(recheck))
@@ -2047,9 +2049,11 @@ class Checker:
         def due(n, sha):
             target = "pr/%d" % n
             return named(n, sha) or not done(self.db, target, sha) and not cooling(self.db, target, sha)
-        failed = self.mirror.fetch(
-            {p["number"]: p["head"]["sha"] for p in prs if due(p["number"], p["head"]["sha"])},
-            lambda n, sha: not named(n, sha) and waiting(self.db, "pr/%d" % n, sha, self.mirror.rev("main")))
+
+        def skip(n, sha):
+            return not named(n, sha) and waiting(self.db, "pr/%d" % n, sha, self.mirror.rev("main"))
+        failed = self.mirror.fetch({p["number"]: p["head"]["sha"] for p in prs if due(p["number"], p["head"]["sha"])},
+                                   skip, self.had_turn)
         main = self.mirror.rev("main")
         out = []
         if recheck:
@@ -2089,6 +2093,25 @@ class Checker:
                 out.append((target, p))
         return main, out
 
+    def had_turn(self, pr):
+        """A check is a turn, whatever comes of it, and so is a head that can't be fetched or has moved. One that is
+        here and waits to be checked keeps its place, and an outage is no turn. Returns when the last one was."""
+        if self.dry_run:
+            return None
+        last = self.db.execute("SELECT at FROM turns WHERE pr=?", (pr,)).fetchone()
+        now = time.time()  # to the millisecond, because several can have one within a second
+        self.db.execute("INSERT OR REPLACE INTO turns VALUES (?,?)", (pr, "%s.%03dZ" % (
+            time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)), now % 1 * 1000)))
+        self.db.commit()
+        return last
+
+    def no_turn(self, pr, last):
+        """Undo had_turn: there was no box."""
+        if not self.dry_run:
+            self.db.execute("DELETE FROM turns WHERE pr=?", (pr,))
+            self.db.executemany("INSERT INTO turns VALUES (?,?)", [(pr, *last)] if last else [])
+            self.db.commit()
+
     def unavailable(self, target, sha, refused=False, said=False):
         """There is no machine: say so, unless that is there already (`said`, for one that was `refused` when it was
         asked for). GitHub takes a thousand statuses for one commit, and a budget can be used up for weeks."""
@@ -2109,19 +2132,24 @@ class Checker:
         if self.droplet.metered and cooling(self.db, target, sha):
             self.log("%s %s failed to run %d times; waiting before the next try" % (target, sha[:7], prev[2]))
             return "waiting"
+        if target != "main":
+            try:
+                fetched = self.mirror.rev("refs/pull/%d" % item["number"])
+            except RuntimeError:
+                fetched = None
+            if fetched != sha:
+                self.log("#%d: its head isn't here yet; next run" % item["number"])
+                return
+        if not self.droplet.reachable():
+            self.unavailable(target, sha)
+            return "unreachable"
+        last = self.had_turn(item["number"]) if target != "main" else None
         main_key = self.mirror.tools_key(main_sha)
         if target == "main":
             plan = plan_main(item, self.mirror.tools_key(item))
             pr = None
         else:
             pr = item["number"]
-            try:
-                fetched = self.mirror.rev("refs/pull/%d" % pr)
-            except RuntimeError:
-                fetched = None
-            if fetched != item["head"]["sha"]:
-                self.log("#%d: its head isn't here yet; next run" % pr)
-                return
             detail = self.gh.api("GET", "repos/%s/pulls/%d" % (REPO, pr))
             if detail.get("mergeable") is None:
                 time.sleep(3)
@@ -2134,9 +2162,6 @@ class Checker:
             plan = plan_pr(detail, files, main_sha, main_key, self.mirror.tools_key(sha))
         plan["target"] = target
         self.log("check %s %s (%s tools, %s)" % (target, sha[:7], plan["tools_label"], plan["trust"]))
-        if not self.droplet.reachable():
-            self.unavailable(target, sha)
-            return "unreachable"
         if not self.dry_run:
             record(self.db, target, sha, "error", STARTED)  # if this can't be saved, no box is paid for
         said = prev is not None and prev[1] == UNREACHABLE
@@ -2161,6 +2186,8 @@ class Checker:
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             result = {"error": str(e)[:200]}
         if result is None:
+            if target != "main":
+                self.no_turn(item["number"], last)
             self.unavailable(target, sha, refused=True, said=said)
             return "unreachable"
         result = address_free(result)

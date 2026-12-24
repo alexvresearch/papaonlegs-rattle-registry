@@ -1483,9 +1483,17 @@ class RealLines(unittest.TestCase):
         self.assertEqual(self.judge(new, lost=own)[:2], nothing)
         self.assertEqual(self.judge(dict(new, **self.allow(entry("new", "1.0.0", "cap-fs"))), lost=own)[:2], nothing)
         # What is wrong with it apart from that still counts, and so does an artifact that is not there.
+        address = self.version("new", "2.0-10.0.0.1")
+        self.assertEqual(self.judge(address, lost=(["new", "2.0-10.0.0.1"],))[:2], nothing)
         state, _, text = self.judge(dict(new, **{"modules/new/1.0.0/extra": b"x", "modules/new/metadata.json": b"{}"}), lost=own)
         self.assertEqual(state, "failure")
         self.assertNotIn("not in the cache", text)
+        wrong = dict(new, **self.allow(entry("new", "1.0.0", "cap-fs")),
+                     **{"modules/new/1.0.0/MODULE.bazel": b'module(name = "new", version = "9")\n'})
+        state, _, text = self.judge(wrong, lost=own)  # what is said of that very version, without its bytes
+        self.assertEqual(state, "failure")
+        self.assertNotIn("not in the cache", text)
+        self.assertNotIn("matches no finding", text)
         url = json.loads(new["modules/new/1.0.0/source.json"])["url"]
         asset = self.assets.pop(url)
         self.assertEqual(self.judge(new)[:2], ("failure", "1 module: 2 problems, 0 disclosures needed"))
@@ -2019,7 +2027,7 @@ class EndToEnd(unittest.TestCase):
             self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z' WHERE target='main'")
             fetched = []
 
-            def fetch(prs, skip):
+            def fetch(prs, skip, missed):
                 dc.Mirror.fetch(self.mirror, {})
                 due = [n for n, sha in prs.items() if not skip(n, sha)]
                 fetched.extend(due)
@@ -2046,20 +2054,76 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(dc.previous(self.db, "pr/3", self.head)[0], "failure")
 
     def test_the_last_one_served_goes_last(self):
-        """Whatever it pushed since: a new head doesn't bring it to the front."""
+        """Whatever it pushed since: a new head doesn't bring it to the front, and neither does being new."""
         self.second()
         d = FakeDroplet({"error": "no result"})
 
-        def served(**when):
+        def order(turns, opened=()):
             self.db.execute("DELETE FROM checks WHERE target != 'main'")
-            for n, year in when.items():
-                self.db.execute("INSERT INTO checks VALUES (?, ?, 'error', 'no result', 1, ?)",
-                                ("pr/" + n[1:], "0" * 40, "%d-01-01T00:00:00Z" % year))
-            return list(self.checker(d).run())
-        self.assertEqual(served(), ["pr/2", "pr/3"])
-        self.assertEqual(served(p2=2022, p3=2021), ["pr/3", "pr/2"])
-        self.assertEqual(served(p2=2021, p3=2022), ["pr/2", "pr/3"])
-        self.assertEqual(served(p2=2021), ["pr/3", "pr/2"])  # one that had no turn yet is the first
+            self.db.execute("DELETE FROM turns")
+            for n, year in turns.items():
+                self.db.execute("INSERT INTO turns VALUES (?, ?)", (n, "%d-01-01T00:00:00Z" % year))
+            for p in self.gh.responses["repos/%s/pulls?state=open" % dc.REPO]:
+                p["created_at"] = "%d-06-01T00:00:00Z" % dict(opened).get(p["number"], 2020)
+            got = list(self.checker(d).run())
+            self.assertEqual(self.turns(), [2, 3])  # both have had one now
+            return got
+        self.assertEqual(order({}), ["pr/2", "pr/3"])
+        self.assertEqual(order({}, {2: 2022, 3: 2021}), ["pr/3", "pr/2"])
+        self.assertEqual(order({2: 2022, 3: 2021}), ["pr/3", "pr/2"])
+        self.assertEqual(order({2: 2021, 3: 2022}), ["pr/2", "pr/3"])
+        self.assertEqual(order({2: 2021}, {3: 2022}), ["pr/2", "pr/3"])
+        self.assertEqual(order({2: 2022}, {3: 2021}), ["pr/3", "pr/2"])
+        self.db.execute("DELETE FROM turns")
+        for n, part in ((3, .25), (2, .5)):  # of the same second
+            with unittest.mock.patch.object(dc.time, "time", lambda: 1.8e9 + part):
+                self.checker(d).had_turn(n)
+        self.assertEqual([n for n, in self.db.execute("SELECT pr FROM turns ORDER BY at, pr")], [3, 2])
+
+    def turns(self):
+        """Who had a turn this year."""
+        return [n for n, in self.db.execute("SELECT pr FROM turns WHERE at > '2025' ORDER BY pr")]
+
+    def test_what_is_a_turn(self):
+        self.second()
+        both = {n: p["head"]["sha"] for p in self.gh.responses["repos/%s/pulls?state=open" % dc.REPO] for n in [p["number"]]}
+        with unittest.mock.patch.object(dc, "FETCH_TOTAL", -1):
+            self.checker(FakeDroplet(self.result)).run()
+        self.assertEqual(self.turns(), [])  # neither was fetched
+        # Here but not checked is none, or a run that ends early would send those who wait to the end again and again.
+        with unittest.mock.patch.object(dc, "RUN_TIME", -1):
+            self.checker(FakeDroplet(self.result)).run()
+        self.assertEqual([self.mirror.rev("refs/pull/%d" % n) for n in both], list(both.values()))
+        self.assertEqual(self.turns(), [])
+        self.checker(FakeDroplet(self.result, up=False)).run()
+        self.assertEqual(self.turns(), [])
+        self.assertEqual(self.checker(FakeDroplet(None)).run(only="3"), {"pr/3": "unreachable"})
+        self.assertEqual(self.turns(), [])
+        self.db.execute("INSERT INTO turns VALUES (3, '2021')")
+        self.assertEqual(self.checker(FakeDroplet(None)).run(only="3"), {"pr/3": "unreachable"})
+        self.assertEqual(self.db.execute("SELECT * FROM turns").fetchall(), [(3, "2021")])
+        self.db.execute("DELETE FROM checks WHERE target != 'main'")
+        dry = self.checker(FakeDroplet(self.result))
+        dry.dry_run = True
+        dry.run(only="3")
+        self.assertEqual(self.turns(), [])
+        # A head that moves had one, whether that was while it was fetched or later.
+        self.gh.responses["repos/%s/pulls/3" % dc.REPO]["head"]["sha"] = "0" * 40
+        self.assertEqual(self.checker(FakeDroplet(self.result)).run(only="3"), {"pr/3": None})
+        self.assertEqual(self.turns(), [3])
+        for error in (None, dc.GitFailed("no end after 120 seconds")):
+            self.db.execute("DELETE FROM turns")
+            for p in self.gh.responses["repos/%s/pulls?state=open" % dc.REPO]:
+                p["head"]["sha"] = "0" * 40
+            git_ = self.mirror.git
+
+            def fails(*args, **more):
+                if error and args[0] == "fetch" and "pull" in args[-1]:
+                    raise error
+                return git_(*args, **more)
+            with unittest.mock.patch.object(self.mirror, "git", fails):
+                self.checker(FakeDroplet(self.result)).run(only="2")
+            self.assertEqual(self.turns(), [2, 3])
 
     def test_a_run_ends_before_it_is_stopped(self):
         self.second()
@@ -2085,6 +2149,7 @@ class EndToEnd(unittest.TestCase):
         with open(os.path.join(HERE, "systemd", "rattle-droplet-check.service")) as f:
             hours = int(re.search(r"^TimeoutStartSec=([0-9]+)h$", f.read(), re.M).group(1))
         self.assertLessEqual(dc.RUN_TIME + dc.BOX_TIME + 900, hours * 3600)
+        self.assertGreaterEqual(dc.BOX_TIME, 3000 + 3000)  # the job's own limit, and as long to wait for a box
 
     def test_heads_have_limits_of_time_and_space(self):
         self.second()
@@ -2114,23 +2179,29 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(glob.glob(glob.escape(self.mirror.path) + "*"), [self.mirror.path])
 
     def test_a_mirror_is_whole_or_not_there(self):
-        """Whatever a run that is stopped was doing with it."""
+        """Whatever a run that is stopped was doing with it, also in the middle of deleting one."""
         self.mirror.fetch({3: self.head})
-        for name in ("rmtree", "rename"):
+        for name, module in (("rmtree", dc.shutil), ("rename", dc.os), ("run", dc.subprocess)):
+            stopped = 0
             for calls in range(5):
-                real, left = {n: getattr(m, n) for n, m in (("rmtree", dc.shutil), ("rename", dc.os))}, [calls]
+                real, left = getattr(module, name), [calls]
 
                 def stop(*args, **more):
                     if not left[0]:
+                        if name == "rmtree" and os.path.isdir(args[0]):
+                            real(os.path.join(args[0], "refs"))
                         raise KeyboardInterrupt
                     left[0] -= 1
-                    return real[name](*args, **more)
-                with unittest.mock.patch.object(dc.shutil if name == "rmtree" else dc.os, name, stop), \
-                        unittest.mock.patch.object(dc, "MAX_MIRROR", 0), contextlib.suppress(KeyboardInterrupt):
-                    self.mirror.renew()
+                    return real(*args, **more)
+                with unittest.mock.patch.object(module, name, stop), unittest.mock.patch.object(dc, "MAX_MIRROR", 0):
+                    try:
+                        self.mirror.renew()
+                    except KeyboardInterrupt:
+                        stopped += 1
                 self.mirror.fetch({})
                 self.assertEqual(self.mirror.rev("main"), self.main)
                 self.assertEqual(glob.glob(glob.escape(self.mirror.path) + "*"), [self.mirror.path])
+            self.assertGreater(stopped, 1)
 
     def test_asking_for_conflicts_leaves_nothing_behind(self):
         for branch, text in (("one", "1\n" * 50), ("two", "2\n" * 50)):
@@ -2572,6 +2643,8 @@ class Remote(unittest.TestCase):
                     "https://raw.githubusercontent.com/a/b/main/x.tar.gz",
                     "file:///root/.ssh/id_ed25519"):
             self.assertFalse(remote.artifact_url_allowed(bad), bad)
+        for odd in "\x00\x1f\x7f \n":  # nothing that can't be asked for: that would look like no answer
+            self.assertFalse(remote.artifact_url_allowed(ok + odd + "x"), repr(odd))
         self.assertTrue(remote.redirect_allowed("https://release-assets.githubusercontent.com/x?sig=1"))
         self.assertFalse(remote.redirect_allowed("http://objects.githubusercontent.com/x"))
         self.assertFalse(remote.redirect_allowed("https://100.64.0.1/x"))

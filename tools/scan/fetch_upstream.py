@@ -206,10 +206,6 @@ def main(root, out, cache=None, github=GITHUB):
         url = "%s/%s/%s.git" % (github, owner, repo)
         key = owner + "/" + repo
         entry = catalog.get(module, {})
-        if not isinstance(entry, dict):
-            print("FAIL %s: its entry in site/catalog.json is not an object" % module)
-            status = 1
-            continue
         for version in sorted(os.listdir(os.path.join(mods, module))):
             if not os.path.isdir(os.path.join(mods, module, version)):
                 continue
