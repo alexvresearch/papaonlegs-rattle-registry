@@ -135,6 +135,7 @@
       "proof": "#![total]",
       "licence": "Apache-2.0",
       "repo": "bigthonk/exograph",
+      "author_approval": "https://github.com/bigthonk/exograph/issues/328#issuecomment-8019728079",
       "tests": "62 #[test] functions, incl. loopback server tests",
       "deps": [
         "std"
