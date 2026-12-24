@@ -1231,6 +1231,7 @@
       ],
       "licence": "MIT",
       "repo": "ngomes82/rattle-rng",
+      "author_approval": "https://github.com/ngomes82/rattle-rng/issues/1#issuecomment-8034415361",
       "tests": "no rattle_test; the //:replay example checks itself, with 1 to 16 threads, and must print tests/vectors.csv (78 rows). Upstream's scripts/check.py also runs 11 #[test] functions (tests/native.rs) and comparisons with OpenJDK and C++, outside Bazel",
       "deps": [
         "std"
