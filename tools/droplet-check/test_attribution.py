@@ -315,6 +315,40 @@ class Attribution(unittest.TestCase):
                 _, info = self.merge(changes)
                 self.assertEqual(self.judge(info, run, run), "failure")
 
+    def test_a_new_catalogue_text_does_not_take_over_a_lost_artifact(self):
+        lost = self.report(finding="  unacknowledged zeta@1 artifact-missing\n",
+                           problem="  FAIL zeta@1: artifact is not in the cache, so its integrity could not be checked\n")
+        both = {self.meta: data(versions=["1", "2"], homepage=self.homepage), "modules/zeta/2/source.json": b"{}",
+                dc.CATALOG: data(modules={"zeta": dict(self.pin, description="New words")})}
+        _, info = self.merge(both)
+        self.assertEqual((info["changed"], info["catalogue_only"]), ({"zeta": [None, "2"]}, ["zeta"]))
+        self.assertEqual(self.judge(info, lost, lost), "pending")
+        for line in ("zeta@2: no source.json", "zeta: mirror_patch in site/catalog.json must be an object",
+                     "zeta@1: mirror_patch in site/catalog.json names a version metadata.json does not list"):
+            run = self.report(problem="  FAIL " + line + "\n")
+            self.assertEqual(self.judge(info, run, run), "failure", line)
+        for rule, state in (("claim-root-mark:src/lib.rt", "failure"), ("provenance-differs:x", "failure"), ("cap-net", "pending")):
+            run = self.report(finding="  unacknowledged zeta@1 " + rule + "\n")
+            self.assertEqual(self.judge(info, run, run), state, rule)
+        # Another homepage, too, or another archive for version 1: then the old line is the pull request's.
+        for more in ({self.meta: data(versions=["1", "2"], homepage=self.homepage + "2")}, {self.src: b'{"url": "changed"}'}):
+            _, info = self.merge({**both, **more})
+            self.assertEqual(self.judge(info, lost, lost), "failure")
+
+    def test_repairing_some_malformed_entries_leaves_the_rest_to_main(self):
+        def run(n, *places):
+            lines = "".join("  FAIL allowlist: allowlist entry %d lacks module, version, finding or a reason\n" % p for p in places)
+            text = "  ok   registry: fine\n  FAIL allowlist: %d entr(y/ies) lack a reason\nmalicious-code scan\n%s" \
+                "FAILED - %d unallowlisted finding(s)\nFAILED — 2 problem(s)\n" % (n, lines, len(places))
+            return dict(output=text, exit=1, fetch_upstream=dict(output="", exit=0))
+        _, info = self.merge({})
+        self.assertEqual(self.judge(info, run(1, 3), run(2, 3, 5)), "pending")
+        self.assertEqual(self.judge(info, run(1, 4), run(1, 5)), "pending")
+        self.assertEqual(self.judge(info, run(2, 1, 4), run(3, 1, 2, 5)), "pending")
+        self.assertEqual(self.judge(info, run(3, 1, 2, 3), run(2, 3, 5)), "failure")
+        self.assertEqual(self.judge(info, run(2, 1), run(1, 1)), "failure")
+        self.assertEqual(self.judge(info, run(1, 1, 2), run(1, 1)), "failure")
+
     def test_only_the_owner_can_remove_an_entry_without_a_key(self):
         for malformed in (dict(self.entry, module=None), dict(self.entry, finding=[]), dict(self.entry, version={}), None):
             with self.subTest(malformed=malformed):

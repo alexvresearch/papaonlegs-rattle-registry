@@ -229,7 +229,8 @@ def merge_data(main, head, base, changed, owner=False):
       info   {"touched": [modules], "problems": [...], "notes": [...],
               "conflicts": [module files changed on both sides],
               "changed": versions_changed(main, files),
-              "upstream_changed": versions_changed(main, files, upstream=True)}.
+              "upstream_changed": versions_changed(main, files, upstream=True),
+              "catalogue_only": the modules of which every version counts as changed only for their catalogue entry}.
 
     A pull request that is not the owner's may change only the modules whose
     directories it changes. Adding, changing or removing allowlist entries,
@@ -478,8 +479,11 @@ def merge_data(main, head, base, changed, owner=False):
         else:
             problems.append("It changes %s, which only a maintainer may change; that was not applied." % code(p))
 
+    versions = versions_changed(main, files)
+    others = versions_changed({**main, CATALOG: b"{}"}, {**files, CATALOG: b"{}"})
     return files, {"touched": sorted(touched), "problems": problems, "notes": notes, "conflicts": conflicts,
-                   "changed": versions_changed(main, files), "upstream_changed": versions_changed(main, files, upstream=True)}
+                   "changed": versions, "upstream_changed": versions_changed(main, files, upstream=True),
+                   "catalogue_only": sorted(m for m in versions if None in versions[m] and None not in others.get(m, ()))}
 
 
 def versions_changed(main, merged, *, upstream=False):
@@ -583,6 +587,7 @@ GLOBAL_LABELS = {
 }
 VERSION_ENDS = (": listed in metadata.json but has no directory",
                 ": mirror_patch in site/catalog.json names a version metadata.json does not list")
+MALFORMED_ENTRIES = re.compile(r"^  FAIL allowlist: (?:([0-9]{1,20})( entr\(y/ies\) .*)|allowlist entry [0-9]+( .*))$")
 RAW_VERSION = re.compile(r"^  FAIL ([^\s@:]+)@(.*): (.*)$", re.DOTALL)
 DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path")
 
@@ -639,7 +644,14 @@ def failing_item(line, scan=True):
                             mod == "allowlist" and re.match(r"[0-9]+ entr\(y/ies\) ", detail)):
             mod = None
         text = line.strip()[len("FAIL "):].replace("\n", "\\n")
-        return {"type": "check", "module": mod, "version": ver, "key": "check " + line.strip(), "text": text}
+        item = {"type": "check", "module": mod, "version": ver, "key": "check " + line.strip(), "text": text}
+        # Two lines about malformed allowlist entries hold a number that a repair of another entry changes: how many
+        # there are, and the place of one in the list.
+        malformed = MALFORMED_ENTRIES.match(line)
+        if malformed:
+            item["key"] = "check allowlist " + (malformed.group(2) or malformed.group(3))
+            item["count"] = int(malformed.group(1)) if malformed.group(1) else 1
+        return item
     if line.startswith(FAILING):
         return {"type": "unread", "module": None, "key": "unread " + line, "text": line.strip()}
     return None
@@ -793,26 +805,39 @@ def run_items(run, main_output=None):
     return items
 
 
-def attribute(run, baseline, changed, upstream_changed=None):
+def reads_catalogue(item):
+    """Could this failing line depend on the module's catalogue entry? A lost artifact, for one, can't."""
+    if item["type"] == "finding":
+        return item["finding"].startswith(("claim-", "provenance-"))
+    return item["type"] != "check" or CATALOG in item["text"]
+
+
+def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=()):
     """Split what the merged tree's run failed on into this pull request's part and main's.
 
     Something is main's only if main's own data, under the same tools, fails on it too: as often as it does
     there, and never if it is about a version this pull request changes (`changed`, from versions_changed),
-    which main's line says nothing about. Fetch lines use their own set of changes if known.
+    which main's line says nothing about. Fetch lines use their own set of changes if known. For a module in
+    `catalogue_only`, a change to all versions counts only for lines that can depend on the catalogue.
     Without main's own run, everything is the pull request's. Returns
     ({module: group}, main's failing items); the registry-wide group is under ""."""
     base = run_items(baseline) if baseline is not None else []
     on_main = [i for i in base if i["type"] != "stale"]
-    left = collections.Counter(i["key"] for i in base)
+    left = collections.Counter()
+    for i in base:
+        left[i["key"]] += i.get("count", 1)
     changed = {m: set(vs) for m, vs in changed.items()}
     upstream_changed = changed if upstream_changed is None else {m: set(vs) for m, vs in upstream_changed.items()}
     groups = {}
     diagnostics = []
     for i in run_items(run, baseline["output"] if baseline is not None else ""):
         scope = upstream_changed if i["type"] == "upstream" else changed
-        theirs = scope.get(i["module"], ())
-        if left[i["key"]] and (i["type"] == "stale" or not {None, i.get("version") or ""}.intersection(theirs)):
-            left[i["key"]] -= 1
+        versions = scope.get(i["module"], ())
+        theirs = (i.get("version") or "") in versions or None in versions and (
+            i["module"] not in catalogue_only or reads_catalogue(i))
+        n = i.get("count", 1)
+        if left[i["key"]] >= n and (i["type"] == "stale" or not theirs):
+            left[i["key"]] -= n
             continue
         g = groups.setdefault(i["module"] or "", {"problems": [], "disclosures": [], "notes": []})
         if i["type"] == "stale":
@@ -959,7 +984,8 @@ def scoped_verdict(plan, result):
             return ("error", "the validator did not finish on main's own data (exit %s)" % baseline.get("exit"), notes,
                     blocks, [])
     main_fails = baseline is not None and (baseline.get("exit") != 0 or summary_line(baseline["output"])[0] == "FAILED")
-    groups, on_main = attribute(run, baseline, merge.get("changed") or {}, merge.get("upstream_changed"))
+    groups, on_main = attribute(run, baseline, merge.get("changed") or {}, merge.get("upstream_changed"),
+                                merge.get("catalogue_only") or ())
     if nonplain or merge["problems"]:
         registry = groups.setdefault("", {"problems": [], "disclosures": [], "notes": []})
         if nonplain:

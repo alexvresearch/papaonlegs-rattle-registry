@@ -169,10 +169,13 @@ main's, and not held against the pull request, only if main's own data prints
 it too, as often, and the pull request leaves that version's inputs unchanged.
 Adding or removing a version in `metadata.json` affects just that version.
 Yanks and maintainer changes affect none. A change of homepage affects them
-all. For a failure from `fetch_upstream.py`, the inputs are the version's files,
+all. A change to the catalogue entry affects them all too, but only for lines
+that can depend on it: `claim-*`, `provenance-*` and those that name
+`site/catalog.json`. For a failure from `fetch_upstream.py`, the inputs are the version's files,
 the homepage and the catalogue's `mirror` and `mirror_pin`. An allowlist entry
 can resolve the validator's finding while both runs still report the same
-missing tag or pin. The pull request answers for the remaining failures.
+missing tag or pin. How many allowlist entries are malformed is compared as a number.
+The pull request answers for everything else that fails:
 
 * every other failing line, also one in a form this check does not know;
 * a validator that does not finish, or counts other failures than the lines read
