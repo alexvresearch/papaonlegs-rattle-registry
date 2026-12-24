@@ -27,7 +27,8 @@ The scan covers what that guarantee does not reach:
 
 What a file is read as goes by its name, in any case: a disk that ignores case,
 as a Mac's does, opens `build.bazel` when Bazel asks for `BUILD.bazel`. Such a
-disk also takes `ſ` for `s` and the Kelvin sign `K` for `k`, and so does the scan.
+disk also takes `ſ` (U+017F) for `s` and the Kelvin sign (U+212A) for `k`, and so
+does the scan.
 
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 `build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan

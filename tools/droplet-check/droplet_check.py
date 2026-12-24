@@ -443,19 +443,21 @@ DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsaf
 
 
 # Characters that show nothing although Unicode counts them as marks, letters or symbols.
-UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+UNSEEN = "\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef"
+# Those that a Mac's disk takes for plain letters, except the ones that ordinary words have (such as a sharp s), and
+# those that look like a plain letter, `-`, `.`, `/` or `_`, only wider or in another style.
+PLAIN = "\u017f\u212a\ufb00-\ufb06\uff0d-\uff0f\uff21-\uff3a\uff3f\uff41-\uff5a\U0001d400-\U0001d537\U0001d56c-\U0001d6a3"
 # As in the scan's text-mixed-script: a word of ASCII letters with Greek or Cyrillic ones among them.
-MIXED = re.compile("[a-zA-Z][0-9_]*[\u0370-\u04ff]|[\u0370-\u04ff][0-9_]*[a-zA-Z]")
+MIXED = "[a-zA-Z][0-9_]*[\u0370-\u04ff]|[\u0370-\u04ff][0-9_]*[a-zA-Z]"
+LOOKALIKE = re.compile("[%s%s]|%s" % (UNSEEN, PLAIN, MIXED))
 
 
 def lookalike(name):
-    """Could a disk or a reader take this name for another one? True if it hides a character, has one that stands
-    for a plain letter, digit or one of `.`, `_`, `-` and `/`, or mixes alphabets within a word."""
-    def stands_for_plain(c):
-        return any(x.isascii() and (x.isalnum() or x in "._-/") for x in unicodedata.normalize("NFKC", c.casefold()))
-    return bool(UNSEEN.search(name) or MIXED.search(name)) or any(
-        c.isascii() and not c.isprintable() or not c.isascii() and (
-            unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ" or stands_for_plain(c)) for c in name)
+    """Could a disk or a reader take this name for another one? True if it hides a character, has one that passes for a
+    plain one, or mixes alphabets within a word."""
+    return bool(LOOKALIKE.search(name)) or any(
+        not c.isprintable() if c.isascii() else unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ"
+        for c in name)
 
 
 def classify(finding):
