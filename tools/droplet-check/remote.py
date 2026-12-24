@@ -76,6 +76,7 @@ NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 ARTIFACT_URL = re.compile(r"https://github\.com/%s/%s/releases/download/[^/?#\s]+/[^/?#\s]+" % (NAME, NAME))
 HOMEPAGE = re.compile(r"https://github\.com/([^/]+)/([^/]+)(?:/tree/[^/]+/(.+))?$")
 SAFE_NAME = re.compile(NAME + r"$")
+REPORT = 4 * 1024 * 1024  # characters; main's whole registry takes a few hundred thousand
 IPV4 = re.compile(r"(?<![@\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 
 
@@ -366,8 +367,14 @@ def fetch_upstream(tools_tree, data, out, notes):
     return {"exit": rc, "output": "\n".join(l for l in log.rstrip("\n").split("\n") if not l.startswith("ok "))}
 
 
+class ReportTooLong(Exception):
+    """Archives decide how long a report is, and the machine that reads the result is small."""
+
+
 def validate(binary, data, artifacts, upstream):
     rc, out = sh([binary, data, "--artifacts", artifacts, "--scan", "--upstream", upstream], timeout=1200)
+    if len(out) > REPORT:
+        raise ReportTooLong("the validator's report is too long (%d characters)" % len(out))
     return {"exit": rc, "output": out}
 
 
@@ -435,7 +442,8 @@ def run(bundle_path, want_sha):
             try:
                 extract(parts["baseline.tar"], bdata, data_only=True, compressed=False)
             except (ValueError, tarfile.TarError) as e:
-                result["notes"].append("main's data could not be taken, so nothing is attributed to main: %s" % e)
+                # First, because the check cuts the end of a long list of notes.
+                result["notes"].insert(0, "main's data could not be taken, so nothing is attributed to main: %s" % e)
                 return result
             bart = fetch_artifacts(bdata, os.path.join(run_dir, "artifacts-baseline"),
                                    os.path.join(BASE, "cache", "artifacts"))
@@ -462,6 +470,9 @@ def run(bundle_path, want_sha):
                               os.path.join(tools["bindir"], "validate"), tree, artifacts, upstream, cfx, sfx],
                              timeout=1800)
                 result["differential"] = {"exit": rc, "output": out}
+        return result
+    except ReportTooLong as e:
+        result["error"] = str(e)
         return result
     finally:
         clean(result, run_dir)

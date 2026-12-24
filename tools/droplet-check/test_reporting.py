@@ -52,6 +52,17 @@ class InconsistentReports(unittest.TestCase):
         self.assertIn("#### main is failing", text)
         self.assertEqual(self.judge("PASS — 1 check\n", broken, exit=0, main_exit=0)[0], "success")
 
+    def test_a_scan_that_says_it_failed_is_believed(self):
+        for scan in ("FAILED - 1 unallowlisted finding(s)\n", "FAILED - 0 unallowlisted finding(s)\n",
+                     "malicious-code scan\nFAILED - 0 unallowlisted finding(s)\n"):
+            with self.subTest(scan=scan):
+                text = scan + "PASS — 3 checks\n"
+                self.assertEqual(self.judge(text, "PASS — 3 checks\n", exit=0, main_exit=0)[0], "failure")
+                self.assertNotEqual(self.judge(text, text, exit=0, main_exit=0)[0], "success")
+        line = "  FAIL m@1: no source.json\n"
+        text = line + "FAILED - 2 unallowlisted finding(s)\nPASS — 3 checks\n"
+        self.assertEqual(self.judge(text, line + "FAILED — 1 problem(s)\n", exit=0)[0], "failure")
+
     def test_repairing_a_separate_failure_does_not_claim_an_unread_line(self):
         unknown = "  BLOCKED m@1: unknown failure\n"
         main = "  FAIL a@1: no source.json\n  info extra detail\n" + unknown + "FAILED — 2 problems\n"
@@ -120,7 +131,8 @@ class Delimiters(unittest.TestCase):
     def test_json_entries_round_trip(self):
         for n in (79, 80, 255, 600):
             text = "a\\\\b\\" + "`" * n + "@reader"
-            stub = dc.allowlist_stub(text, [(text, text)])
+            stub, left = dc.allowlist_stub(text, [(text, text)])
+            self.assertEqual(left, 0)
             self.assertLessEqual(len(dc.fence(stub)), 255)
             self.assertEqual(json.loads(stub), {"module": text, "version": text, "finding": text, "reason": ""})
 
@@ -243,9 +255,44 @@ class ReportLimits(unittest.TestCase):
         body = report(p, r)
         for text in (p["nonplain"], "the validator did not finish", "fetch_upstream.py did not finish"):
             self.assertLess(body.index(text), body.index("- and "))
+        self.assertIn("**Problems** (203): ", body)
+        # Both lists are cut, each in its own place.
+        self.assertRegex(body, r"(?s)- a failing line.*\n- and \d+ more\n- merge problem x.*\n- and \d+ more\n")
         refused = report(p, {"refused": "box refused the data"})
         self.assertIn(p["nonplain"], refused)
         self.assertIn("`box refused the data`", refused)
+
+    def test_what_is_not_applied_is_listed_whatever_the_data_prints(self):
+        said = "It changes `bazel_registry.json`, which only a maintainer may change; that was not applied."
+        info = {"problems": [said], "notes": [], "touched": ["m"], "conflicts": []}
+        output = ("  unacknowledged " + "\u4e00" * 300 + "\n") * 200 + "FAILED — 200 problem(s)\n"
+        body = report(plan(merge_info=info), result(runs=[{"exit": 1, "output": output}]))
+        self.assertIn("\n- " + said + "\n", body)
+        only = report(plan(merge_info=info), result())
+        self.assertIn("**Problems** (1): ", only)
+        self.assertIn("\n- " + said + "\n", only)
+
+    def test_entries_to_paste_are_left_out_whole(self):
+        found = [("1", "cap-%04d" % n) for n in range(600)]
+        stub, left = dc.allowlist_stub("m", found)
+        shown = json.loads("[" + stub + "]")
+        self.assertEqual([e["finding"] for e in shown], [f for _, f in found[:600 - left]])
+        self.assertTrue(0 < left < 600 and len(stub.encode()) <= dc.BLOCK)
+        # A long name of wide characters, or of ones that are written out, is not built first to be cut after.
+        for c in ("\u4e00", "\x01"):
+            with mock.patch.object(dc.json, "dumps", side_effect=AssertionError("built it")):
+                self.assertEqual(dc.allowlist_stub("m", [("1", "hatch-axiom:" + c * dc.BLOCK)]), ("", 1))
+        self.assertEqual(dc.allowlist_stub("m", [("1", "hatch-axiom:" + "\u4e00" * (dc.BLOCK // 4))])[1], 1)
+        run = "malicious-code scan\n" + "".join("  unacknowledged m@1 %s\n" % f for _, f in found)
+        run += "FAILED - 600 unallowlisted finding(s)\nFAILED — 1 problem(s)\n"
+        body = report(plan(), result(runs=[{"exit": 1, "output": run}]))
+        self.assertIn("\n%d more entries are too long to show here.\n" % left, body)
+        self.assertNotIn("its end is missing", body)
+        run = "malicious-code scan\n  unacknowledged m@1 hatch-axiom:" + "x" * dc.BLOCK
+        run += "\nFAILED - 1 unallowlisted finding(s)\nFAILED — 1 problem(s)\n"
+        body = report(plan(), result(runs=[{"exit": 1, "output": run}]))
+        self.assertIn("\n1 more entry is too long to show here.\n", body)
+        self.assertNotIn("Entries to add", body)
 
     def test_differential_and_hooks_precede_remote_notes_in_both_reports(self):
         r = result(notes=["remote note " + "x" * 300] * 100,

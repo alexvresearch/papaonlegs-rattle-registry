@@ -170,17 +170,20 @@ it too, as often, and the pull request leaves that version's inputs unchanged.
 Adding or removing a version in `metadata.json` affects just that version.
 Yanks and maintainer changes affect none. A change of homepage affects them
 all. A change to the catalogue entry affects them all too, but only for lines
-that can depend on it: `claim-*`, `provenance-*` and those that name
-`site/catalog.json`. For a failure from `fetch_upstream.py`, the inputs are the version's files,
+that can depend on it: `claim-*`, those that name `site/catalog.json`, and
+`provenance-*` if `mirror` or `mirror_pin` changes. For a failure from `fetch_upstream.py`, the inputs are the version's files,
 the homepage and the catalogue's `mirror` and `mirror_pin`. An allowlist entry
 can resolve the validator's finding while both runs still report the same
-missing tag or pin. How many allowlist entries are malformed is compared as a number.
+missing tag or pin. How many allowlist entries are malformed is compared as a number,
+and a malformed entry that main doesn't have is the pull request's.
 The pull request answers for everything else that fails:
 
 * every other failing line, also one in a form this check does not know;
-* a validator that does not finish, or counts other failures than the lines read
-  here (the comment shows the lines in no known form that main's run does not
-  print);
+* a validator that does not finish (the comment shows its last line);
+* a validator that counts other failures than the lines read here, unless main's
+  run has the same mismatch and no line in an unknown form names a version the
+  pull request changes (the comment shows the lines in no known form that main's
+  run does not print);
 * a `fetch_upstream.py` that does not finish, unless main's own ends the same way.
   When the droplet refuses to start it, the check compares each reason separately.
 
@@ -199,8 +202,8 @@ wait. It can still get `success` when the validator passes and no other
 problem remains. That status does not establish that the fetch completed.
 
 The comment groups what is the pull request's by module, with every problem before
-any disclosure. Each list is cut when it gets long, and says how many more there
-are; if the whole is still too long for GitHub, its end is left out and the top
+any disclosure. Each list, also the one of entries to paste, is cut when it gets
+long, and says how many more there are; if the whole is still too long for GitHub, its end is left out and the top
 says so:
 
 * **Problems**: integrity and structure, provenance, a mirror pin on no
@@ -260,10 +263,11 @@ python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py status 
 python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py run --recheck <number>
 ```
 
-## Making it a required check
+## It is a required check
 
-It is not one. To require it on `main` (the status must then exist on every PR
-head before merging, so a down droplet blocks merges until it is back):
+`main` requires the status, so it has to exist on a pull request's head before a
+merge, and while no box can be had nobody but an administrator can merge. It was
+added with:
 
 ```
 gh api -X POST repos/papaonlegs/rattle-registry/branches/main/protection/required_status_checks/contexts \

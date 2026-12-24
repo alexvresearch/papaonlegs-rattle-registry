@@ -327,9 +327,16 @@ class Attribution(unittest.TestCase):
                      "zeta@1: mirror_patch in site/catalog.json names a version metadata.json does not list"):
             run = self.report(problem="  FAIL " + line + "\n")
             self.assertEqual(self.judge(info, run, run), "failure", line)
-        for rule, state in (("claim-root-mark:src/lib.rt", "failure"), ("provenance-differs:x", "failure"), ("cap-net", "pending")):
+        for rule, state in (("claim-root-mark:src/lib.rt", "failure"), ("provenance-differs:x", "pending"), ("cap-net", "pending")):
             run = self.report(finding="  unacknowledged zeta@1 " + rule + "\n")
             self.assertEqual(self.judge(info, run, run), state, rule)
+        # A new version's origin is the pull request's, whatever else it changes.
+        run = self.report(finding="  unacknowledged zeta@2 provenance-unavailable\n")
+        self.assertEqual(self.judge(info, run, run), "failure")
+        # Another pin decides where the version comes from.
+        _, info = self.merge({**both, dc.CATALOG: data(modules={"zeta": dict(self.pin, mirror_pin="b" * 40)})})
+        run = self.report(finding=self.finding)
+        self.assertEqual((info["catalogue_only"], self.judge(info, run, run)), (["zeta"], "failure"))
         # Another homepage, too, or another archive for version 1: then the old line is the pull request's.
         for more in ({self.meta: data(versions=["1", "2"], homepage=self.homepage + "2")}, {self.src: b'{"url": "changed"}'}):
             _, info = self.merge({**both, **more})
@@ -348,6 +355,100 @@ class Attribution(unittest.TestCase):
         self.assertEqual(self.judge(info, run(3, 1, 2, 3), run(2, 3, 5)), "failure")
         self.assertEqual(self.judge(info, run(2, 1), run(1, 1)), "failure")
         self.assertEqual(self.judge(info, run(1, 1, 2), run(1, 1)), "failure")
+
+    @staticmethod
+    def malformed(*places, bcr=False):
+        lines = "".join("  FAIL allowlist: allowlist entry %d lacks module, version, finding or a reason\n" % p
+                        for p in places + (2**64 - 1,) * bcr)
+        text = "  ok   registry: fine\n  FAIL allowlist: %d entr(y/ies) lack module, version, finding or a reason of ten " \
+            "or more bytes%s\nmalicious-code scan\n%sFAILED - %d unallowlisted finding(s)\nFAILED — 2 problem(s)\n" \
+            % (len(places), "; bcr_modules is not a list of strings" if bcr else "", lines, len(places) + bcr)
+        return dict(output=text, exit=1, fetch_upstream=dict(output="", exit=0))
+
+    def problems(self, info, merged, baseline):
+        plan = dict(notes=[], tools_label="main's", merge_info=info)
+        result = dict(builds={"tools": {"ok": True}}, runs=[merged], baseline=baseline, fetch_upstream=merged["fetch_upstream"])
+        state, _, _, _, sections = dc.scoped_verdict(plan, result)
+        return state, "\n".join(sections).partition("#### main is failing")[0]
+
+    def test_a_repair_does_not_hide_a_new_malformed_entry(self):
+        good, bad = dict(self.entry, reason="Acknowledged, with a reason"), dict(self.entry, reason="")
+        new = dict(self.entry, version="0", reason="")
+        self.main[dc.ALLOWLIST] = data(entries=[bad])
+        _, info = self.merge({dc.ALLOWLIST: data(entries=[good, new])})
+        self.assertEqual(info["new_entries"], [0, 1])
+        state, text = self.problems(info, self.malformed(1), self.malformed(0))
+        self.assertEqual(state, "failure")
+        self.assertIn("allowlist entry 1 lacks", text)
+        # Only an entry of its own counts, also one that is on main as well, but not as often.
+        other = dict(self.entry, version="3", reason="")
+        self.main[dc.ALLOWLIST] = data(entries=[bad, other])
+        _, info = self.merge({dc.ALLOWLIST: data(entries=[good, other])})
+        self.assertEqual((info["new_entries"], self.judge(info, self.malformed(1), self.malformed(0, 1))), ([0], "pending"))
+        self.main[dc.ALLOWLIST] = data(entries=[None, self.entry])
+        _, info = self.merge({"modules/zeta/2/source.json": b"{}"})
+        self.assertEqual(info["new_entries"], [])
+
+    def test_the_malformed_entry_that_is_named_is_the_pull_requests(self):
+        bad = dict(self.entry, version="2", reason="")
+        self.main[dc.ALLOWLIST] = data(entries=[self.entry, bad])
+        _, info = self.merge({dc.ALLOWLIST: data(entries=[dict(self.entry, reason=""), bad])})
+        state, text = self.problems(info, self.malformed(0, 1), self.malformed(1))
+        self.assertEqual(state, "failure")
+        self.assertIn("allowlist entry 0 lacks", text)
+        self.assertNotIn("allowlist entry 1 lacks", text)
+        self.main[dc.ALLOWLIST] = data(entries=[self.entry], bcr_modules=["platforms", 5])
+        _, info = self.merge({self.meta: data(versions=["1", "2"], homepage=self.homepage), "modules/zeta/2/source.json": b"{}",
+                              dc.ALLOWLIST: data(entries=[self.entry, bad], bcr_modules=["platforms", 5])}, owner=False)
+        self.assertEqual((info["problems"], info["new_entries"]), ([], [1]))
+        state, text = self.problems(info, self.malformed(1, bcr=True), self.malformed(bcr=True))
+        self.assertEqual(state, "failure")
+        self.assertIn("allowlist entry 1 lacks", text)
+        self.assertNotIn(str(2**64 - 1), text)
+        self.assertNotIn("bcr_modules", text)
+
+    def test_entries_and_bcr_modules_can_be_repaired_apart(self):
+        _, info = self.merge({})
+        both, entries, bcr = self.malformed(0, bcr=True), self.malformed(0), self.malformed(bcr=True)
+        for run in (entries, bcr):
+            self.assertEqual(self.judge(info, run, both), "pending")
+            self.assertEqual(self.judge(info, both, run), "failure")
+        self.assertEqual(self.judge(info, bcr, entries), "failure")
+        self.assertEqual(self.judge(info, entries, bcr), "failure")
+        _, text = self.problems(info, bcr, self.report())
+        self.assertIn("`allowlist: bcr_modules is not a list of strings`", text)
+        self.assertNotIn("0 entr(y/ies)", text)
+        # Nor in the list of what main fails on.
+        self.assertEqual([i["text"] for i in dc.failing_items(bcr["output"])][0], "allowlist: bcr_modules is not a list of strings")
+
+    def test_a_version_that_looks_like_an_address_keeps_its_fetch_failures(self):
+        version = "0.1.0-1.8.9.2"
+        self.main = {self.meta: data(versions=[version], homepage=self.homepage),
+                     "modules/zeta/%s/source.json" % version: b"{}", dc.ALLOWLIST: data(entries=[])}
+        run = self.report(dc.ipv4_free("FAIL zeta@%s: no such tag\n" % version))
+        self.assertIn("zeta@0.1.0-<address>: ", run["fetch_upstream"]["output"])
+        for change, state in (({"modules/zeta/%s/source.json" % version: b'{"url": "x"}'}, "failure"),
+                              ({self.meta: data(versions=[version], homepage=self.homepage + "2")}, "failure"),
+                              ({"modules/zeta/2/source.json": b"{}"}, "success")):
+            _, info = self.merge(change)
+            self.assertEqual(self.judge(info, run, run), state, change)
+
+    def test_an_unknown_line_about_a_changed_version_is_not_left_to_main(self):
+        run = self.report()
+        run.update(exit=1, output="  ok   registry: fine\n  BLOCKED zeta@1: missing signature\nmalicious-code scan\n"
+                                  "PASS - 0 findings\nFAILED — 1 problem(s)\n")
+        for change, state in (({self.src: b'{"url": "x"}'}, "failure"),
+                              ({self.meta: data(versions=["1"], homepage=self.homepage + "2")}, "failure"),
+                              ({"modules/zeta/1.0/source.json": b"{}"}, "pending"), ({}, "pending")):
+            _, info = self.merge(change)
+            self.assertEqual(self.judge(info, run, run), state, change)
+        for name, state in (("zeta@1.", "failure"), ("zeta@10:", "pending"), ("zeta@1.0,", "pending"), ("(zeta@1)", "failure")):
+            _, info = self.merge({self.src: b'{"url": "x"}'})
+            other = dict(run, output=run["output"].replace("zeta@1:", name))
+            self.assertEqual(self.judge(info, other, other), state, name)
+        silent = dict(run, output=run["output"].replace("FAILED — 1 problem(s)", "PASS — 1 check"))
+        _, info = self.merge({self.src: b'{"url": "x"}'})
+        self.assertEqual(self.judge(info, silent, silent), "failure")
 
     def test_only_the_owner_can_remove_an_entry_without_a_key(self):
         for malformed in (dict(self.entry, module=None), dict(self.entry, finding=[]), dict(self.entry, version={}), None):

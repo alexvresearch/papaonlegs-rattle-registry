@@ -1505,7 +1505,7 @@ class StaleForkEndToEnd(unittest.TestCase):
     def test_what_could_be_the_boxs_own_address_is_not_posted_and_what_is_in_the_data_is(self):
         run = failing_run("  unacknowledged mimalloc@1.8.9.2 hatch-axiom:third_party/zlib/1.2.11.1/a.antt\n",
                           fetch={"exit": 1, "output": "FAIL a@1: cannot archive x: failed to connect to 100.64.0.1 port 443"})
-        main = failing_run(fetch={"exit": 1, "output": "Traceback \nOSError: 100.64.0.2"})
+        main = failing_run("  FAIL a@1: main's own\n", fetch={"exit": 1, "output": "FAIL b@1: failed to connect to 100.64.0.2"})
         d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[run], fetch_upstream=run["fetch_upstream"],
                              notes=["m@1: download failed (from 100.64.0.3)"], baseline=main))
         dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3")
@@ -1513,6 +1513,7 @@ class StaleForkEndToEnd(unittest.TestCase):
         self.assertIn('"version": "1.8.9.2",\n  "finding": "hatch-axiom:third_party/zlib/1.2.11.1/a.antt"', body)
         self.assertEqual(body.count("failed to connect to <address> port 443"), 2)
         self.assertIn("download failed (from <address>)", body)
+        self.assertIn("b@1: failed to connect to <address>", body)
         self.assertNotIn("100.64.", body)
 
 
@@ -1606,6 +1607,28 @@ class Remote(unittest.TestCase):
                     info.linkname = extra or ""
                     t.addfile(info)
         return buf.getvalue()
+
+    def test_a_report_that_is_too_long_is_an_error_and_not_sent(self):
+        base, mock = tempfile.mkdtemp(), unittest.mock
+        names = ("data.tar", "tools.tar.gz", "baseline.tar", "main.tar.gz")
+        job = {"id": "x", "sha256": {}, "tools_key": "k", "main_key": "k", "workspace": "w", "output_base": "o", "tools_label": "l"}
+        bundle = self.tar([("job.json", "file", json.dumps(job).encode())] + [(n, "file", b"") for n in names])
+        for lengths, reports in (([5, 5, 5], 2), ([6], None), ([5, 6], None), ([5, 5, 6], None)):
+            path = os.path.join(base, "bundle")
+            with open(path, "wb") as f:
+                f.write(bundle)
+            with mock.patch.multiple(
+                    remote, BASE=base, REPORT=5, extract=mock.DEFAULT,
+                    fetch_upstream=mock.Mock(return_value={"exit": 0, "output": ""}),
+                    build=mock.Mock(return_value={"ok": True, "bindir": "b", "log": ""}),
+                    fetch_artifacts=mock.Mock(return_value={"fetched": 0, "reused": 0, "notes": []}),
+                    live_hooks=mock.Mock(return_value=[]), sh=mock.Mock(side_effect=[(1, "x" * n) for n in lengths])):
+                result = remote.run(path, hashlib.sha256(bundle).hexdigest())
+            if reports is None:
+                self.assertEqual(result["error"], "the validator's report is too long (6 characters)")
+                self.assertNotIn("x" * 6, json.dumps(result))
+            else:
+                self.assertEqual((result.get("error"), len(result["runs"])), (None, reports))
 
     def test_data_extraction_takes_only_plain_files_under_data_paths(self):
         d = tempfile.mkdtemp()
