@@ -139,17 +139,22 @@ of them on modules already on main that only failed because the head had none
 of main's fixes. So a pull request checked with main's tools is checked as
 **main's data with its own changes laid over it**:
 
-* The modules it touches are the directories under `modules/` that the diff
-  between its merge base and its head changes. Each changed file there is
-  taken from the head (or removed, if the head removed it); every other file
+* What it changes is the difference between main and what git makes of merging it.
+  The diff from their merge base, which GitHub shows, is not enough: a branch can
+  have several, and then that diff can leave out that the merge takes away something
+  main has got since. Only if the merge conflicts, so that nobody can merge the pull
+  request as it is, that diff is what counts.
+* The modules it touches are the directories under `modules/` with a change in
+  them, including a change of file mode. Each changed file there is taken from
+  the merge (or from the head, if that conflicts), or removed. Every other file
   is main's. Files are read from git objects only, plain files only. A module or
   version folder with anything but letters, digits, `.`, `_`, `+` and `-` in its
   name is reported as a problem and not applied: `fetch_upstream.py` prints names
   as they are, and one with a space or a line break in it makes a line say
   something else than it means.
 * `site/catalog.json`: main's, with the head's entries for the touched modules
-  laid over it key by key (only entries the head changed since the merge
-  base).
+  laid over it key by key (only entries that the merge changes or, if it
+  conflicts, those the head changed since the merge base).
 * `security/allowlist.json` and `security/capabilities.json`: main's, plus the
   head's new entries for the touched modules. A pull request that is not the
   owner's **may not** add, change or remove entries of a module it does not
@@ -166,6 +171,27 @@ of main's fixes. So a pull request checked with main's tools is checked as
 * This works when a git merge would conflict (`README.md`, or the text of
   `site/catalog.json`): the comment names the conflicting files and says the
   conflict has to be resolved, but it does not affect the verdict.
+
+**What main has published stays as it is.** People build with the versions on main,
+and have pinned their hashes. So for every pull request, also one of the owner's that
+is checked with its own tools:
+
+* The files of a version on main stay as they are, byte for byte, and none is added.
+  Anything else is a problem, whoever asks. Only the value of a single top-level
+  `url` in `source.json` may change, because the hash still says that it is the
+  same archive. The comment notes the change.
+* Removing a version, from its folder or from the `versions` in `metadata.json`, is a
+  problem too, unless the owner does it. Then the status begins with "removes" and
+  the version, and the comment with a note about it.
+* A module that main has can only be changed by the owner, by who main names in its
+  `maintainers` (by `github_user_id`; by login only if there is none), and by the
+  owner of its `repo` in main's catalogue, if GitHub says that the repository is still there under that name
+  and is theirs. They may add versions once each, and yank them.
+  Another change of `metadata.json`, or of that `repo`, is a problem for them, and a
+  note for the owner.
+
+If a module's author is not in its `maintainers` yet, the comment says so. Add them on
+main, and check the pull request again with `--recheck`.
 
 The droplet validates that merged tree with main's tools, and **main's own
 data with the same binary** (`baseline.tar` in the bundle). A failing line is
@@ -332,7 +358,9 @@ merged onto main, `result-pull-3-merged.json`), a fake droplet that keeps the
 bundle it was sent, and git repositories built in the tests. They show, among
 other things, that a stale fork that conflicts with main is checked with
 main's allowlist and catalogue and judged on its own three modules only, that
-a fork editing main's allowlist entries is refused, that no failed run ends as a
+a fork editing main's allowlist entries is refused, that nobody can rewrite a
+published version, also where the diff that GitHub shows says nothing of it, that no
+failed run ends as a
 success (also with the lines `tools/ci/validate.py` prints for a small registry),
 that a pull request which fails only as main does has to wait and one that repairs
 main does not, that no text from one is live in the comment, that the entries it

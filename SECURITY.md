@@ -166,7 +166,11 @@ either: change it to `AGENTS.md` in the repository, not only in the archive.
   onto main's: it may change only the modules whose directories it changes,
   and may only add allowlist entries for those, never change main's. A finding
   that main's own data also has counts against it only if it is about something
-  that it changes.
+  that it changes. No pull request, not
+  even the owner's, may change the files of a version that is on `main`, except
+  for the `url` in its `source.json`. A module on `main` may only be changed by
+  its `maintainers` in `metadata.json`, the owner of its `repo`, and the
+  registry's owner, and only the last may remove a version.
 
 ## What it does not check
 

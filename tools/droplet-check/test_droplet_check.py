@@ -55,10 +55,10 @@ def recorded(name):
         return json.load(f)
 
 
-def git(*args, cwd=None):
+def git(*args, cwd=None, date="2000-01-01T00:00:00Z"):
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
-               GIT_AUTHOR_DATE="2000-01-01T00:00:00Z", GIT_COMMITTER_DATE="2000-01-01T00:00:00Z",
+               GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date,
                GIT_CONFIG_NOSYSTEM="1", HOME=cwd or "/nonexistent")
     return subprocess.run(["git", *args], cwd=cwd, env=env, check=True,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode().strip()
@@ -87,6 +87,8 @@ class FakeGitHub:
     def api(self, method, path, body=None):
         if method == "GET":
             key = path.split("per_page=")[0].rstrip("?&")
+            if key not in self.responses and re.fullmatch("repos/[^/]+/[^/]+", key):
+                return {"full_name": key[6:], "owner": {"id": self.user_id(key.split("/")[1])}}
             if key not in self.responses:
                 raise RuntimeError("no recorded response for " + key)
             return copy.deepcopy(self.responses[key])
@@ -98,6 +100,14 @@ class FakeGitHub:
             cid = int(path.rsplit("/", 1)[1])
             return {"id": cid, "html_url": "https://github.com/x/y/pull/3#issuecomment-%d" % cid}
         return {}
+
+    def user_id(self, login):
+        """Of the author of a pull request with this login: unless a test says otherwise, a repository is still theirs."""
+        for r in self.responses.values():
+            for p in r if isinstance(r, list) else [r]:
+                user = p.get("user") if isinstance(p, dict) else None
+                if user and (user.get("login") or "").lower() == login.lower():
+                    return user.get("id")
 
     def pages(self, path):
         return self.api("GET", path)
@@ -409,6 +419,7 @@ class MergeData(unittest.TestCase):
         head = dict(main, **{"site/catalog.json": b"{not json", "security/allowlist.json": b"[1,"})
         files, info = dc.merge_data(main, head, base, ["site/catalog.json", "security/allowlist.json"])
         self.assertEqual(len(info["problems"]), 2)
+        self.assertIn("`site/catalog.json` with this pull request's changes is not valid JSON", info["problems"][0])
         self.assertEqual(files["site/catalog.json"], main["site/catalog.json"])
 
     def test_json_that_cannot_be_written_again(self):
@@ -532,6 +543,243 @@ class MergeData(unittest.TestCase):
         files, _ = dc.merge_data(main, head, base, ["modules/coilson/0.1.2/source.json"])
         self.assertNotIn("modules/coilson/0.1.2/source.json", files)
         self.assertEqual(files["modules/coilson/metadata.json"], main["modules/coilson/metadata.json"])
+
+
+class Published(unittest.TestCase):
+    """What a pull request does to the modules that main has."""
+
+    META = {"homepage": "https://github.com/owner/dep", "versions": ["1.0.0", "1.1.0"], "yanked_versions": {"1.0.0": "slow"},
+            "maintainers": [{"github": "Keeper", "github_user_id": 7}, {"github": "Oldhand", "name": "O"}, "?"]}
+    SOURCE = {"integrity": "sha256-A", "url": "https://github.com/owner/dep/releases/download/v1/dep.tar.gz", "strip_prefix": "d"}
+    KEEPER, STRANGER, OWNER = {"login": "keeper", "id": 7}, {"login": "stranger", "id": 1}, {"login": dc.OWNER, "id": 2}
+
+    def setUp(self):
+        self.main = {"modules/dep/metadata.json": j(self.META), dc.CATALOG: j({"modules": {"dep": {"repo": "Owner/dep"}}}),
+                     "modules/other/metadata.json": j({"versions": []})}
+        for v in self.META["versions"]:
+            self.main["modules/dep/%s/source.json" % v] = j(self.SOURCE)
+            self.main["modules/dep/%s/MODULE.bazel" % v] = b"module(name = 'dep')\n"
+
+    def judge(self, change, author=KEEPER, base=None):
+        """published's answer to a pull request with these new contents of files; None removes one."""
+        base = self.main if base is None else base
+        head = {p: data for p, data in dict(base, **change).items() if data is not None}
+        changed = sorted(p for p in set(base) | set(head) if base.get(p) != head.get(p))
+        return dc.published(self.main, head, base, changed, author, author == self.OWNER)
+
+    def meta(self, **more):
+        return {"modules/dep/metadata.json": j(dict(self.META, **more))}
+
+    def test_a_published_version_is_never_rewritten(self):
+        d = "modules/dep/1.0.0/"
+        elsewhere = dict(self.SOURCE, url="https://github.com/stranger/dep/releases/download/v1/dep.tar.gz")
+        twice = j(elsewhere).replace(b"{", b'{ "integrity": "sha256-B",', 1)
+        for change, shown in (({d + "source.json": j(dict(elsewhere, integrity="sha256-B"))}, "`source.json`"),
+                              ({d + "source.json": j(dict(self.SOURCE, patches={"p.patch": "sha256-P"})), d + "patches/p.patch": b"+"},
+                               "`patches/p.patch`, `source.json`"),
+                              ({d + "MODULE.bazel": b"module(name = 'dep')\nbazel_dep(name = 'evil')\n"}, "`MODULE.bazel`"),
+                              ({d + "MODULE.bazel": b"", d + "source.json": j(elsewhere)}, "`MODULE.bazel`, `source.json`"),
+                              ({d + "new": b""}, "`new`"), ({d + "MODULE.bazel": None}, "`MODULE.bazel`"),
+                              ({d + "source.json": None}, "`source.json`"), ({d + "source.json": twice}, "`source.json`"),
+                              ({d + "source.json": json.dumps(elsewhere).encode()}, "`source.json`"),
+                              ({d + "source.json": j(dict(self.SOURCE, url=[]))}, "`source.json`"),
+                              ({d + "source.json": j([])}, "`source.json`"), ({d + "source.json": b"{"}, "`source.json`")):
+            for author in (self.KEEPER, self.OWNER):
+                (problem,), notes, removed = self.judge(change, author)
+                self.assertIn("It changes `dep@1.0.0`, which main has published (%s)" % shown, problem)
+                self.assertEqual((notes, removed), ([], []))
+
+    def test_only_the_url_may_change(self):
+        new = "https://github.com/owner/dep2/releases/download/v1/dep.tar.gz"
+        change = {"modules/dep/1.1.0/source.json": j(dict(self.SOURCE, url=new))}
+        for author in (self.KEEPER, self.OWNER):
+            problems, (note,), removed = self.judge(change, author)
+            self.assertEqual((problems, removed), ([], []))
+            self.assertIn("where `dep@1.1.0` is downloaded from, and nothing else about it: `%s`, and before that `%s`"
+                          % (new, self.SOURCE["url"]), note)
+        self.assertEqual([len(x) for x in self.judge(change, self.STRANGER)], [1, 1, 0])
+
+    def test_url_also_occurs_in_other_fields(self):
+        a, b = "https://host/a", "https://host/b"
+        for source in ({"url": a, "strip_prefix": a}, {"nested": [{"url": a}], "strip_prefix": a, "url": a}):
+            old = j(source)
+            new = j(dict(source, url=b))
+            self.assertTrue(dc.only_the_url(old, new))
+            self.assertFalse(dc.only_the_url(old, old.replace(a.encode(), b.encode())))
+            self.assertFalse(dc.only_the_url(old, new + b" "))
+        twice = br'{"url":"https://host/a","u\u0072l":"https://host/a"}'
+        self.assertFalse(dc.only_the_url(twice, twice.replace(a.encode(), b.encode())))
+        self.assertFalse(dc.only_the_url(j({"url": a}), j({"url": a}).replace(b"/a", br"/\u0061")))
+        self.assertFalse(dc.only_the_url(j({"url": a}), j({"url": b + "\ud800"})))
+
+    def test_mode_changes_count_for_module_ownership(self):
+        # Git lists the changed path, though the data trees have the same bytes there.
+        head = dict(self.main)
+        head[dc.CATALOG] = j({"modules": {"dep": {"repo": "other/dep"}}})
+        for path in ("modules/dep/metadata.json", "modules/dep/1.0.0/source.json"):
+            trees = (self.main, head, self.main, [path, dc.CATALOG])
+            _, info = dc.merge_data(*trees)
+            self.assertEqual(info["touched"], ["dep"])
+            (author, repo), notes, removed = dc.published(*trees, self.STRANGER)
+            self.assertIn("is not among its `maintainers`", author)
+            self.assertIn("It changes the `repo`", repo)
+            self.assertEqual((notes, removed), ([], []))
+            self.assertEqual(dc.published(*trees, self.KEEPER), ([repo], [], []))
+            self.assertEqual(dc.published(self.main, self.main, self.main, [path], self.KEEPER), ([], [], []))
+
+    def test_who_may_add_a_version(self):
+        change = dict(self.meta(versions=["1.0.0", "1.1.0", "1.2.0"]), **{"modules/dep/1.2.0/source.json": j(self.SOURCE)})
+        fine = [self.KEEPER, {"login": "Renamed", "id": 7}, {"login": "oldHAND", "id": 99}, {"login": "oWNER", "id": 98}, self.OWNER]
+        for author in fine:
+            self.assertEqual(self.judge(change, author), ([], [], []), author)
+        # By id, if main has one for that login: somebody else can have it by now.
+        for author in (self.STRANGER, {"login": "keeper", "id": 8}, {"login": "Keeper"}, {"login": "own", "id": 97},
+                       {"login": "", "id": None}, {}, {"login": None}):
+            (problem,), notes, removed = self.judge(change, author)
+            self.assertIn("It changes `dep`, which main has already, and `%s` is not among its `maintainers`"
+                          % (author.get("login") or "its author"), problem)
+            self.assertIn("adds them to `maintainers` on main, and has this pull request checked again", problem)
+            self.assertEqual((notes, removed), ([], []))
+        # That goes for the owner of its `repo` too, and nobody owns none.
+        for people, repo, author in (([{"github": "owner", "github_user_id": 5}], "owner/dep", {"login": "owner", "id": 6}),
+                                     ("owner", None, {"login": "none", "id": 6}), (None, "", {"login": "", "id": 6}),
+                                     ([{"github": ""}], ["owner"], {"login": "", "id": 6})):
+            self.main.update(self.meta(maintainers=people))
+            self.main[dc.CATALOG] = j({"modules": {"dep": {"repo": repo}}})
+            self.assertEqual(len(self.judge(change, author)[0]), 2, people)  # it brings the old `maintainers` back too
+        # A module that main does not have is anybody's.
+        self.assertEqual(self.judge({"modules/new/1/source.json": b"", "modules/new/metadata.json": b"{}"}, self.STRANGER), ([], [], []))
+
+    def test_a_stranger_takes_a_module_over(self):
+        d = "modules/dep/"
+        problems, notes, removed = self.judge(dict(
+            self.meta(homepage="https://github.com/stranger/dep", versions=["1.1.0", "1.2.0"], maintainers=[{"github": "stranger"}]),
+            **{d + "1.2.0/source.json": b"{}", d + "1.0.0/source.json": None, d + "1.0.0/MODULE.bazel": None,
+               dc.CATALOG: j({"modules": {"dep": {"repo": "stranger/dep"}}})}), self.STRANGER)
+        self.assertEqual((notes, removed), ([], ["dep@1.0.0"]))
+        for problem, start in zip(problems, ("It changes `dep`, which main has already, and `stranger` is not",
+                                             "**It removes `dep@1.0.0`, which main has published.** A version is withdrawn by",
+                                             "It changes `homepage`, `maintainers` in `modules/dep/metadata.json`. For a module that",
+                                             'It changes the `repo` of `dep` in `site/catalog.json` from `"Owner/dep"` to `"stranger/dep"`. That')):
+            self.assertTrue(problem.startswith(start), problem)
+        self.assertEqual(len(problems), 4)
+
+    def test_removing_a_version(self):
+        """In whichever of its two places. The owner may, and it cannot be overlooked."""
+        folder = {"modules/dep/1.0.0/source.json": None, "modules/dep/1.0.0/MODULE.bazel": None}
+        listed = self.meta(versions=["1.1.0"])
+        everything = {p: None for p in self.main if "/dep/" in p}
+        for change, gone in ((folder, ["dep@1.0.0"]), (listed, ["dep@1.0.0"]), (dict(folder, **listed), ["dep@1.0.0"]),
+                             ({"modules/dep/metadata.json": b"{"}, ["dep@1.0.0", "dep@1.1.0"]),
+                             (dict(everything, **{dc.CATALOG: j({"modules": {}})}), ["dep@1.0.0", "dep@1.1.0"])):
+            problems, notes, removed = self.judge(change, self.OWNER)
+            self.assertEqual((problems, removed), ([], gone))
+            self.assertIn("**It removes %s, which main has published.** Whoever" % ", ".join("`%s`" % v for v in gone), notes[0])
+            problems, _, removed = self.judge(change)
+            self.assertEqual(removed, gone)
+            self.assertIn("**It removes %s, which main has published.** A version" % ", ".join("`%s`" % v for v in gone), problems[0])
+        self.assertEqual(len(self.judge(dict(everything, **{dc.CATALOG: j({"modules": {}})}), self.OWNER)[1]), 1)
+
+    def test_what_else_may_change_in_metadata_json(self):
+        yanks = {"1.0.0": "slow", "1.1.0": "`wrong`\n# x"}
+        for more in ({"versions": ["1.2.0", "1.0.0", "1.1.0"]}, {"versions": ["1.0.0", "1.1.0", "1.2.0"]}):
+            self.assertEqual(self.judge(self.meta(**more)), ([], [], []))
+        for author in (self.KEEPER, self.OWNER):
+            problems, (note,), removed = self.judge(self.meta(yanked_versions=yanks), author)
+            self.assertEqual((problems, removed), ([], []))
+            self.assertIn("It yanks `dep@1.1.0`, so Bazel refuses to build with it: ", note)
+            self.assertIn("wrong", note)
+        for more, keys in (({"homepage": "https://x"}, "`homepage`"), ({"maintainers": [], "homepage": None}, "`homepage`, `maintainers`"),
+                           ({"repository": ["github:x/y"]}, "`repository`"), ({"versions": ["1.1.0", "1.0.0"]}, "`versions`"),
+                           ({"versions": ["1.0.0", "1.1.0", "1.1.0"]}, "`versions`"), ({"versions": ["1.0.0", "1.1.0", 1]}, "`versions`"),
+                           ({"versions": ["1.0.0", "1.1.0", "1.2.0", "1.2.0"]}, "`versions`"),
+                           ({"yanked_versions": {}}, "`yanked_versions`"), ({"yanked_versions": {"1.0.0": "x"}}, "`yanked_versions`"),
+                           ({"yanked_versions": {"1.1.0": "x"}}, "`yanked_versions`"), ({"yanked_versions": []}, "`yanked_versions`")):
+            (problem,), notes, _ = self.judge(self.meta(**more))
+            self.assertIn("It changes %s in `modules/dep/metadata.json`. For a module that main has" % keys, problem)
+            self.assertEqual(notes, [])
+            problems, (note,), _ = self.judge(self.meta(**more), self.OWNER)
+            self.assertEqual((problems, note), ([], "It changes %s in `modules/dep/metadata.json`." % keys))
+        self.main.update(self.meta(yanked_versions={}))
+        (problem,), _, _ = self.judge(self.meta(yanked_versions=[]))
+        self.assertIn("It changes `yanked_versions` in", problem)
+
+    def test_empty_module_keeps_its_metadata_and_repo(self):
+        path = "modules/dep/metadata.json"
+        self.main = {path: j({"versions": [], "maintainers": self.META["maintainers"]}), dc.CATALOG: self.main[dc.CATALOG]}
+        change = {path: None, dc.CATALOG: j({"modules": {"dep": {"repo": "other/dep"}}})}
+        (meta, repo), notes, removed = self.judge(change)
+        self.assertIn(path, meta)
+        self.assertIn("It changes the `repo`", repo)
+        self.assertEqual((notes, removed), ([], []))
+        problems, notes, removed = self.judge(change, self.OWNER)
+        self.assertEqual((problems, len(notes), removed), ([], 2, []))
+        self.assertEqual(self.judge({path: None}), ([meta], [], []))
+
+    def test_null_is_distinct_from_an_absent_metadata_key(self):
+        added = self.meta(repository=None)
+        (problem,), _, _ = self.judge(added)
+        self.assertIn("It changes `repository` in", problem)
+        base = dict(self.main)
+        self.main.update(added)
+        self.assertEqual(self.judge(self.meta()), ([problem], [], []))
+        self.assertEqual(self.judge(added, base=base), ([], [], []))  # already on main
+        self.main.update(self.meta(yanked_versions={"1.0.0": None}))
+        (problem,), _, _ = self.judge(self.meta(yanked_versions={}))
+        self.assertIn("It changes `yanked_versions` in", problem)
+
+    def test_null_is_distinct_from_an_absent_repo(self):
+        absent = j({"modules": {"dep": {}}})
+        null = j({"modules": {"dep": {"repo": None}}})
+        for old, new, shown in ((absent, null, "from no value to `null`"), (null, absent, "from `null` to no value")):
+            self.main[dc.CATALOG] = old
+            change = self.meta(versions=self.META["versions"] + ["1.2.0"])
+            change[dc.CATALOG] = new
+            (problem,), _, _ = self.judge(change)
+            self.assertIn(shown, problem)
+
+    def test_the_repo_in_the_catalogue(self):
+        change = {dc.CATALOG: j({"modules": {"dep": {"repo": "x/y", "tags": []}, "new": {"repo": "a/b"}}})}
+        self.assertEqual(self.judge(change, self.OWNER),
+                         ([], ['It changes the `repo` of `dep` in `site/catalog.json` from `"Owner/dep"` to `"x/y"`.'], []))
+        own = self.meta(versions=["1.0.0", "1.1.0", "1.2.0"])
+        (problem,), notes, _ = self.judge(dict(change, **own))
+        self.assertIn("That is for a maintainer of this registry to change.", problem)
+        (problem,), _, _ = self.judge(dict(own, **{dc.CATALOG: j({"modules": {}})}))
+        self.assertIn('from `"Owner/dep"` to no value.', problem)
+        # merge_data says already that a module is not touched, and leaves its entry as it is.
+        self.assertEqual(self.judge(change), ([], [], []))
+        same = {dc.CATALOG: j({"modules": {"dep": {"repo": "Owner/dep", "tags": ["x"]}}})}
+        self.assertEqual(self.judge(dict(own, **same)), ([], [], []))
+
+    def test_what_main_has_got_since_is_not_the_pull_requests_doing(self):
+        """If it conflicts with main, it is compared with the merge base, and only what it changes itself counts."""
+        base = dict(self.main)
+        self.main.update(self.meta(versions=["1.0.0", "1.1.0", "2.0.0"], homepage="https://new", yanked_versions={}))
+        self.main["modules/dep/2.0.0/source.json"] = j(self.SOURCE)
+        self.main[dc.CATALOG] = j({"modules": {"dep": {"repo": "keeper/dep"}}})
+        change = dict(self.meta(versions=["1.0.0", "1.1.0", "1.2.0"]), **{"modules/dep/1.2.0/source.json": j(self.SOURCE)})
+        for author in (self.KEEPER, self.OWNER):
+            self.assertEqual(self.judge(change, author, base), ([], [], []))
+        # Nor is it a change to do what main did.
+        change = dict(self.meta(homepage="https://new", yanked_versions={}), **{dc.CATALOG: self.main[dc.CATALOG]})
+        self.assertEqual(self.judge(change, self.KEEPER, base), ([], [], []))
+        # Yanking what main has yanked, or not any more, for another reason is.
+        for now in ({"1.1.0": "a"}, {}):
+            self.main.update(self.meta(versions=["1.0.0", "1.1.0", "2.0.0"], yanked_versions=now))
+            yanked = {"1.0.0": "slow", "1.1.0": "b"} if now else {"1.0.0": "b"}
+            (problem,), notes, _ = self.judge(self.meta(yanked_versions=yanked), self.KEEPER, base)
+            self.assertIn("It changes `yanked_versions` in", problem)
+            self.assertEqual(notes, [])
+        # A version that main has removed is not removed again.
+        for v in ("source.json", "MODULE.bazel"):
+            del self.main["modules/dep/1.0.0/" + v]
+        self.main.update(self.meta(versions=["1.1.0", "2.0.0"]))
+        gone = {"modules/dep/1.0.0/source.json": None, "modules/dep/1.0.0/MODULE.bazel": None}
+        self.assertEqual(self.judge(dict(gone, **self.meta(versions=["1.1.0"])), self.KEEPER, base), ([], [], []))
+        # But a version that somebody else published in the meantime is one like any other.
+        (problem,), _, _ = self.judge({"modules/dep/2.0.0/source.json": j(dict(self.SOURCE, integrity="sha256-C"))}, self.KEEPER, base)
+        self.assertIn("It changes `dep@2.0.0`, which main has published (`source.json`)", problem)
 
 
 def failing_run(scan="", entries="", more=0, fetch=None):
@@ -1253,6 +1501,21 @@ class NothingLive(unittest.TestCase):
             for text in info["problems"] + info["notes"]:
                 self.assertEqual(len(text.splitlines()), 1)
 
+    def test_names_in_published_versions(self):
+        """Everything published can say about a name."""
+        bad, name = self.BAD, self.BAD.replace("/", "")
+
+        def source(url):
+            return json.dumps({"url": url}, ensure_ascii=False).encode()
+        main = {"modules/m/metadata.json": j({"versions": ["1", "2", name]}), "modules/m/1/source.json": source("a" + bad),
+                "modules/m/2/source.json": b"{}", dc.CATALOG: j({"modules": {"m": {"repo": bad}}})}
+        head = {"modules/m/metadata.json": j({"versions": ["1", "2"], "yanked_versions": {name: bad}, bad: 1}),
+                "modules/m/1/source.json": source("b" + bad), "modules/m/2/source.json": b"{}", "modules/m/2/" + name: b"",
+                dc.CATALOG: j({"modules": {"m": {"repo": "x" + bad}}})}
+        problems, notes, _ = dc.published(main, head, main, sorted(head), {"login": bad})
+        self.assertEqual((len(problems), len(notes)), (5, 2), (problems, notes))
+        self.check(self.body({"merge_info": {"touched": [], "problems": problems, "notes": notes, "conflicts": []}}), 11)
+
     def test_names_in_lists(self):
         fork = dc.plan_pr(recorded("pull-3.json"), [{"filename": "tools/" + self.BAD}], "9" * 40, "k", "k2")
         info = {"touched": [], "problems": [], "notes": [], "conflicts": ["modules/m/" + self.BAD]}
@@ -1889,7 +2152,7 @@ class EndToEnd(unittest.TestCase):
             return unittest.mock.patch.object(self.gh, "api", api)
 
         def data_files(sha):
-            if sha == self.head:
+            if any("modules/m2/" in p for p in files(sha)[0]):
                 raise RuntimeError("data paths exceed 5 bytes")
             return files(sha)
         for broken, paid, tries in (
@@ -2432,7 +2695,7 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(glob.glob(glob.escape(self.mirror.path) + "*"), [self.mirror.path])
             self.assertGreater(stopped, 1)
 
-    def test_asking_for_conflicts_leaves_nothing_behind(self):
+    def test_a_merge_leaves_nothing_behind(self):
         for branch, text in (("one", "1\n" * 50), ("two", "2\n" * 50)):
             git("checkout", "-q", "-b", branch, self.main, cwd=self.up)
             write(self.up, "notes.txt", text)
@@ -2443,8 +2706,10 @@ class EndToEnd(unittest.TestCase):
         git("checkout", "-q", "main", cwd=self.up)
         self.assertEqual(self.mirror.fetch(heads), {})
         size = self.mirror.size()
-        self.assertEqual(self.mirror.conflicted(heads[7], heads[8]), ["notes.txt"])
-        self.assertEqual(self.mirror.conflicted(self.main, heads[8]), [])
+        checker = self.checker(FakeDroplet(None))
+        self.assertEqual(checker.trees(heads[7], heads[8])[2], ["notes.txt"])
+        (_, _, _, changed), _, conflicts = checker.trees(self.main, heads[8])
+        self.assertEqual((changed, conflicts), (["notes.txt"], []))
         self.assertEqual(self.mirror.size(), size)
 
     def test_the_service_shows_when_this_program_fails(self):
@@ -2694,8 +2959,10 @@ class StaleForkEndToEnd(unittest.TestCase):
         d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run(line)], baseline=failing_run(line)))
         self.gh.responses["repos/%s/issues/3/comments" % dc.REPO] = []
         self.gh.responses["repos/%s/pulls/3" % dc.REPO]["mergeable"] = True
-        with unittest.mock.patch.object(self.mirror, "conflicted", return_value=[]):
-            dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3")
+        checker = dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script())
+        trees = checker.trees
+        with unittest.mock.patch.object(checker, "trees", lambda *shas: trees(*shas)[:2] + ([],)):
+            checker.run(only="3")
         body, = [b["body"] for m, p, b in self.gh.writes if "comments" in p]
         self.assertIn("NO VERDICT YET", body)
         self.assertNotIn("**Notes**", body)
@@ -2727,6 +2994,287 @@ class StaleForkEndToEnd(unittest.TestCase):
         self.assertIn("download failed (from <address>)", body)
         self.assertIn("b@1: failed to connect to <address>", body)
         self.assertNotIn("100.64.", body)
+
+
+class Merging(unittest.TestCase):
+    """Pull requests in a real repository, through the whole local side, on a validator that passes whatever it gets."""
+
+    SOURCE = '{"url": "https://github.com/o/dep/releases/download/v%s/dep.tar.gz", "integrity": "i"}\n'
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="droplet-check-merging-")
+        self.addCleanup(shutil.rmtree, self.t)
+        self.up = os.path.join(self.t, "up")
+        git("init", "-q", "-b", "main", self.up)
+        self.commit("main", {"MODULE.bazel": "module(name = 'x')\n", "tools/validate/BUILD.bazel": "# main's tools\n",
+                             "bazel_registry.json": "{}\n", "site/catalog.json": '{"modules": {"dep": {"repo": "o/dep"}}}\n',
+                             "security/allowlist.json": '{"entries": []}\n', "modules/dep/metadata.json": self.meta("1.0.0"),
+                             "modules/dep/1.0.0/MODULE.bazel": "module(name = 'dep')\n",
+                             "modules/dep/1.0.0/source.json": self.SOURCE % "1.0.0"})
+        self.mirror = dc.Mirror(os.path.join(self.t, "mirror.git"), "file://" + self.up)
+        self.db = dc.open_db(os.path.join(self.t, "state", "droplet-check.db"))
+        passing = {"exit": 0, "output": "all 1 runs identical"}
+        self.droplet = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run(),
+                                        differential=passing))
+        self.logs = []
+
+    @staticmethod
+    def meta(*versions):
+        return json.dumps({"homepage": "https://github.com/o/dep", "versions": versions}, indent=1) + "\n"
+
+    def commit(self, message, files, date="2000-01-01T00:00:00Z"):
+        """Commit these new contents of files on the branch that is checked out; None removes one."""
+        for path, text in files.items():
+            if text is None:
+                os.remove(os.path.join(self.up, path))
+            else:
+                write(self.up, path, text)
+        git("add", "-A", ".", cwd=self.up)
+        git("commit", "-q", "-m", message, cwd=self.up, date=date)
+        return git("rev-parse", "HEAD", cwd=self.up)
+
+    def branch(self, name, start="main"):
+        git("checkout", "-q", "-b", name, start, cwd=self.up)
+
+    def check(self, owner=False):
+        """(state, description, comment or "") for a pull request of the commit that is checked out, and what was sent."""
+        head = git("rev-parse", "HEAD", cwd=self.up)
+        git("update-ref", "refs/pull/3/head", head, cwd=self.up)
+        pr = dict(recorded("pull-3.json"), mergeable=True, user={"login": dc.OWNER if owner else "o", "id": 5})
+        pr["head"] = {"sha": head, "repo": {"full_name": dc.REPO if owner else "o/registry"}}
+        gh = FakeGitHub({"repos/%s/pulls?state=open" % dc.REPO: [pr], "repos/%s/pulls/3" % dc.REPO: pr, "user": {"login": dc.OWNER},
+                         "repos/%s/pulls/3/files" % dc.REPO: [], "repos/%s/issues/3/comments" % dc.REPO: []})
+        dc.Checker(gh, self.droplet, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3", recheck="3")
+        with tarfile.open(fileobj=io.BytesIO(self.droplet.bundles[-1]["data.tar"]), mode="r:") as t:
+            self.sent = {m.name: t.extractfile(m).read().decode() for m in t.getmembers()}
+        return (*gh.statuses()[-1][1:], "".join(b["body"] for _, p, b in gh.writes if "comments" in p))
+
+    def test_a_pull_request_of_the_owners_that_changes_the_tools_is_no_exception(self):
+        self.branch("owner")
+        tools = {"tools/validate/BUILD.bazel": "# new tools\n"}
+        self.commit("tools", tools)
+        self.assertEqual(self.check(owner=True)[:2], ("success", "PASS: 46 checks, PR's own tools"))
+        self.commit("and a published version", {"modules/dep/1.0.0/MODULE.bazel": "module(name = 'dep', version = '1')\n"})
+        state, desc, body = self.check(owner=True)
+        self.assertEqual((state, desc), ("failure", "FAILED: it changes what main has published"))
+        self.assertIn("**Problems** (1): these have to be fixed", body)
+        self.assertIn("- It changes `dep@1.0.0`, which main has published (`MODULE.bazel`).", body)
+        # The validator's own failure is what the status says, and both are in the comment.
+        self.droplet.result["runs"] = [failing_run("  FAIL dep@1.0.0 binary:x\n")]
+        state, desc, body = self.check(owner=True)
+        self.assertEqual((state, desc), ("failure", "FAILED: 1 problem(s), PR's own tools"))
+        self.assertIn("**Problems** (1): these have to be fixed", body)
+
+    def test_a_version_the_owner_removes_cannot_be_overlooked(self):
+        self.branch("owner")
+        gone = {"modules/dep/1.0.0/MODULE.bazel": None, "modules/dep/1.0.0/source.json": None}
+        self.commit("remove", dict(gone, **{"modules/dep/metadata.json": self.meta()}))
+        state, desc, body = self.check(owner=True)
+        self.assertEqual((state, desc), ("success", "removes dep@1.0.0; 1 module: 0 problems, 0 disclosures needed"))
+        self.assertIn("**Notes**\n\n- **It removes `dep@1.0.0`, which main has published.** Whoever uses it", body)
+        self.commit("tools too", {"tools/validate/BUILD.bazel": "# new tools\n"})
+        state, desc, body = self.check(owner=True)
+        self.assertEqual((state, desc), ("success", "removes dep@1.0.0; PASS: 46 checks, PR's own tools, with notes"))
+        self.assertIn("- **It removes `dep@1.0.0`, which main has published.** Whoever uses it", body)
+        # Nobody else can.
+        state, desc, body = self.check()
+        self.assertEqual((state, desc), ("failure", "removes dep@1.0.0; 1 module: 1 problem, 0 disclosures needed"))
+        # An error says what went wrong, and only that.
+        with unittest.mock.patch.object(self.droplet, "result", {"error": "x"}):
+            self.assertEqual(self.check(owner=True), ("error", "droplet run failed: x", ""))
+
+    def test_the_status_names_two_of_the_versions_removed(self):
+        self.commit("more", {"modules/dep/%s/source.json" % v: self.SOURCE % v for v in ("1.0.1", "1.0.2", "1.0.3")})
+        self.branch("owner")
+        self.commit("remove", {"modules/dep/%s/source.json" % v: None for v in ("1.0.1", "1.0.2", "1.0.3")})
+        self.assertEqual(self.check(owner=True)[:2], ("success", "removes dep@1.0.1, dep@1.0.2 and 1 more; 1 module: 0 problems, "
+                                                                 "0 disclosures needed"))
+
+    def test_withdrawals_precede_long_download_notes(self):
+        versions = ["1.0.%d" % i for i in range(1, 26)]
+
+        def downloads(host):
+            return {"modules/dep/%s/source.json" % v: self.SOURCE.replace("github.com", host) % (v + "/" + "x" * 240)
+                    for v in versions}
+
+        meta = "modules/dep/metadata.json"
+        other = "modules/other/metadata.json"
+        self.commit("publish", {**downloads("github.com"), meta: self.meta("1.0.0", *versions),
+                                dc.CAPABILITIES: json.dumps({"dep": {v: ["pure"] for v in versions}}),
+                                other: self.meta("2.0.0"), "modules/other/2.0.0/source.json": self.SOURCE % "2.0.0"})
+        scan = "".join("scan dep@%s: caps=pure unconfined=0 partial=0\n" % v for v in versions)
+        self.droplet.result["runs"] = [failing_run(scan)]
+        self.branch("owner")
+        self.commit("move and withdraw", {**downloads("mirror.invalid"), meta: self.meta(*versions),
+                                          "modules/dep/1.0.0/MODULE.bazel": None, "modules/dep/1.0.0/source.json": None,
+                                          other: self.meta(), "modules/other/2.0.0/source.json": None})
+        for tools in (False, True):
+            if tools:
+                self.commit("tools too", {"tools/validate/BUILD.bazel": "# new tools\n"})
+            state, desc, body = self.check(owner=True)
+            self.assertEqual(state, "success")
+            self.assertTrue(desc.startswith("removes dep@1.0.0, other@2.0.0; "), desc)
+            self.assertIn("**Notes**\n\n- **It removes `dep@1.0.0`", body)
+            self.assertLess(body.index("**It removes `other@2.0.0`"), body.index("It changes where"))
+            self.assertRegex(body, r"- and \d+ more")
+
+    def test_what_a_merge_undoes_counts_though_the_diff_does_not_show_it(self):
+        """A branch whose first part is merged already can have two merge bases. The diff from the one that git picks, which
+        GitHub shows, says nothing of a version that main got from somebody else and that merging the rest takes away."""
+        self.branch("pull")
+        first = self.commit("first part", {"modules/mine/metadata.json": '{"versions": []}\n'}, date="2000-01-20T00:00:00Z")
+        git("checkout", "-q", "main", cwd=self.up)
+        new = {"modules/dep/2.0.0/source.json": self.SOURCE % "2.0.0", "modules/dep/2.0.0/MODULE.bazel": "module(name = 'dep')\n",
+               "modules/dep/metadata.json": self.meta("1.0.0", "2.0.0")}
+        second = self.commit("somebody else's 2.0.0", new, date="2000-01-02T00:00:00Z")
+        git("merge", "-q", "--no-ff", "-m", "merge the first part", first, cwd=self.up, date="2000-01-22T00:00:00Z")
+        git("checkout", "-q", "pull", cwd=self.up)
+        git("merge", "-q", "--no-commit", second, cwd=self.up)
+        self.commit("merge main, but not all of it", {"modules/dep/2.0.0/source.json": None, "modules/dep/2.0.0/MODULE.bazel": None,
+                                                      "modules/dep/metadata.json": self.meta("1.0.0"),
+                                                      "modules/mine/more": "x"}, date="2000-01-21T00:00:00Z")
+        self.assertEqual(git("diff", "--name-only", "main...HEAD", cwd=self.up), "modules/mine/more")
+        state, desc, body = self.check()
+        self.assertEqual(state, "failure")
+        self.assertTrue(desc.startswith("removes dep@2.0.0; "), desc)
+        self.assertIn("**It removes `dep@2.0.0`, which main has published.** A version is withdrawn by", body)
+        self.assertNotIn("modules/dep/2.0.0/source.json", self.sent)  # and this is what the validator saw
+        # With a conflict there is no merge to look at, and the diff still says nothing. Main may resolve it later.
+        self.commit("our README", {"README.md": "ours\n"})
+        git("checkout", "-q", "main", cwd=self.up)
+        self.commit("main's README", {"README.md": "main's\n"})
+        git("checkout", "-q", "pull", cwd=self.up)
+        state, desc, body = self.check()
+        self.assertTrue(state == "failure" and desc.endswith("; conflicts with main"), desc)
+        self.assertIn("- It conflicts with main, and git finds more than one point where the two parted", body)
+        git("merge", "-q", "-s", "ours", "-m", "merge main", "main", cwd=self.up)
+        state, desc, body = self.check()
+        self.assertTrue(state == "failure" and desc.startswith("removes dep@2.0.0; "), desc)
+
+    def test_names_that_differ_only_in_case_are_one_folder_on_some_disks(self):
+        self.commit("RC1", {"modules/dep/2.0.0-RC1/source.json": self.SOURCE % "2.0.0-RC1", "modules/dep/metadata.json": self.meta("1.0.0", "2.0.0-RC1")})
+        self.branch("pull")
+        self.commit("the same names", {"modules/Dep/1.0.0/source.json": self.SOURCE % "1.0.0", "modules/Dep/metadata.json": self.meta("1.0.0")})
+        state, _, body = self.check()
+        self.assertEqual(state, "failure")
+        self.assertIn("- It adds the folder `modules/Dep`, and main has `modules/dep`. On a disk", body)
+        self.assertEqual(body.count("It adds the folder"), 1)
+        self.commit("only a version", {"modules/Dep/1.0.0/source.json": None, "modules/Dep/metadata.json": None,
+                                       "modules/dep/2.0.0-rc1/source.json": self.SOURCE % "2.0.0-rc1",
+                                       "modules/dep/metadata.json": self.meta("1.0.0", "2.0.0-RC1", "2.0.0-rc1")})
+        state, _, body = self.check()
+        self.assertEqual(state, "failure")
+        self.assertIn("- It adds the folder `modules/dep/2.0.0-rc1`, and main has `modules/dep/2.0.0-RC1`. On a disk", body)
+        self.commit("another name", {"modules/dep/2.0.0-rc1/source.json": None, "modules/dep/2.0.0-RC2/source.json": self.SOURCE % "2.0.0-RC2",
+                                     "modules/dep/metadata.json": self.meta("1.0.0", "2.0.0-RC1", "2.0.0-RC2")})
+        self.assertNotIn("It adds the folder", self.check()[2])
+        self.commit("both are new", {"modules/dep/2.0.0-rc2/source.json": self.SOURCE % "2.0.0-rc2",
+                                     "modules/dep/metadata.json": self.meta("1.0.0", "2.0.0-RC1", "2.0.0-RC2", "2.0.0-rc2")})
+        state, _, body = self.check()
+        self.assertEqual(state, "failure")
+        self.assertIn("- It adds the folder `modules/dep/2.0.0-rc2`, and also `modules/dep/2.0.0-RC2`. On a disk", body)
+        self.assertEqual(body.count("It adds the folder"), 1)
+
+    def test_the_name_of_a_repo_is_not_enough(self):
+        """It has to be there, under that name, and be the author's by GitHub's word."""
+        self.branch("pull")
+        self.commit("add 1.1.0", {"modules/dep/metadata.json": self.meta("1.0.0", "1.1.0"),
+                                  "modules/dep/1.1.0/source.json": self.SOURCE % "1.1.0"})
+        there = {"full_name": "o/dep", "owner": {"id": 5}}
+        for reply, want in ((there, "success"), (dict(there, full_name="O/Dep"), "success"),
+                            (dict(there, owner={"id": 6}), "failure"), ({"full_name": "new-login/dep", "owner": {"id": 5}}, "failure"),
+                            (RuntimeError("gh api GET repos/o/dep: gh: Not Found (HTTP 404)"), "failure"),
+                            (RuntimeError("gh api GET repos/o/dep: gh: (HTTP 502)"), "error")):
+            real = FakeGitHub.api
+
+            def api(gh, method, path, body=None):
+                if path != "repos/o/dep":
+                    return real(gh, method, path, body)
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+            with self.subTest(reply=reply), unittest.mock.patch.object(FakeGitHub, "api", api):
+                state, _, body = self.check()
+                self.assertEqual(state, want)
+                self.assertEqual("nor the owner of its `repo`" in body, want == "failure")
+        # What isn't the name of a repository is not asked for, and neither is one whose name isn't theirs.
+        checker = dc.Checker(unittest.mock.Mock(), None, self.mirror, self.db)
+        for repo in ("o/..", "o/a/b", "o", "o/a?x", "O2/dep", None, 5, ["o/dep"], {"o/dep": 1}):
+            main = {dc.CATALOG: j({"modules": {"dep": {"repo": repo}}})}
+            self.assertEqual(checker.owned((main, main, main, ["modules/dep/metadata.json"]), {"login": "o", "id": 5}), set())
+        checker.gh.api.assert_not_called()
+
+    def test_the_validator_sees_what_git_makes_of_the_merge(self):
+        self.commit("more", {"modules/dep/metadata.json": self.meta("1.0.0", "1.0.1", "1.0.2", "1.0.3"), **{
+            "modules/dep/%s/source.json" % v: self.SOURCE % v for v in ("1.0.1", "1.0.2", "1.0.3")}})
+        self.branch("pull")
+        self.commit("0.9.0", {"modules/dep/metadata.json": self.meta("0.9.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3"),
+                              "modules/dep/0.9.0/source.json": self.SOURCE % "0.9.0"})
+        git("checkout", "-q", "main", cwd=self.up)
+        self.commit("1.0.4", {"modules/dep/metadata.json": self.meta("1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4"),
+                              "modules/dep/1.0.4/source.json": self.SOURCE % "1.0.4"})
+        git("checkout", "-q", "pull", cwd=self.up)
+        self.assertEqual(self.check(), ("success", "1 module: 0 problems, 0 disclosures needed", ""))
+        self.assertEqual(json.loads(self.sent["modules/dep/metadata.json"])["versions"],
+                         ["0.9.0", "1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4"])
+        self.assertIn("modules/dep/1.0.4/source.json", self.sent)
+
+    def test_without_a_common_history_its_files_are_laid_over_mains(self):
+        git("checkout", "-q", "--orphan", "pull", cwd=self.up)
+        git("rm", "-rqf", ".", cwd=self.up)
+        self.commit("alone", {"modules/new/metadata.json": '{"versions": []}\n', "modules/dep/1.0.0/source.json": "{}\n"})
+        state, desc, body = self.check()
+        self.assertEqual((state, desc), ("failure", "2 modules: 1 problem, 0 disclosures needed"))
+        self.assertIn("- It changes `dep@1.0.0`, which main has published (`source.json`).", body)
+        self.assertIn("modules/dep/metadata.json", self.sent)
+        self.commit("and nothing listed", {"modules/dep/1.0.0/source.json": None, "modules/dep/metadata.json": self.meta()})
+        state, desc, body = self.check()
+        self.assertEqual((state, desc), ("failure", "removes dep@1.0.0; 2 modules: 1 problem, 0 disclosures needed"))
+        self.assertIn("- **It removes `dep@1.0.0`, which main has published.** A version is withdrawn by", body)
+
+    def test_a_merge_that_git_cannot_make_is_an_error(self):
+        """Not one in which nothing is found."""
+        self.branch("pull")
+        self.commit("new", {"modules/new/metadata.json": '{"versions": []}\n'})
+        self.check()
+        paid, run = len(self.droplet.bundles), self.mirror.run
+
+        def broken(*args, **more):
+            if args[0] == "merge-tree":
+                return 128, b"", "fatal: no"
+            return run(*args, **more)
+        with unittest.mock.patch.object(self.mirror, "run", broken):
+            self.assertEqual(self.check()[:2], ("error", "the check itself broke: GitFailed"))
+        self.assertEqual(len(self.droplet.bundles), paid)
+
+    def test_a_merge_base_error_cannot_hide_a_published_file_deletion(self):
+        self.commit("badge", {dc.CAPABILITIES: '{"dep": {"1.0.0": ["pure"]}}\n'})
+        self.droplet.result["runs"] = [failing_run("scan dep@1.0.0: caps=pure unconfined=0 partial=0\n")]
+        self.branch("owner")
+        self.commit("partial deletion", {"modules/dep/1.0.0/MODULE.bazel": None})
+        self.assertEqual(self.check(owner=True)[0], "failure")
+        paid, run = len(self.droplet.bundles), self.mirror.run
+
+        def broken(*args, **more):
+            if args[0] == "merge-base":
+                return 128, b"", "fatal: missing object"
+            return run(*args, **more)
+
+        with unittest.mock.patch.object(self.mirror, "run", broken):
+            state, desc, _ = self.check(owner=True)
+        self.assertEqual(state, "error")
+        self.assertIn("GitFailed", desc)
+        self.assertIn("git merge-base: fatal: missing object", "\n".join(self.logs))
+        self.assertEqual(len(self.droplet.bundles), paid)
+
+    def test_only_a_clean_no_base_result_means_unrelated_histories(self):
+        for rc, out, err in ((0, b"", b""), (0, b"bad\n", b""), (1, b"", b"error: read failed"),
+                             (1, b"unexpected", b""), (-9, b"", b"")):
+            with self.subTest(rc=rc, out=out, err=err):
+                reply = subprocess.CompletedProcess([], rc, out, err)
+                with unittest.mock.patch.object(subprocess, "run", return_value=reply):
+                    with self.assertRaisesRegex(RuntimeError, "git merge-base"):
+                        self.mirror.merge_base("main", "pull")
 
 
 class BurstBox(unittest.TestCase):
