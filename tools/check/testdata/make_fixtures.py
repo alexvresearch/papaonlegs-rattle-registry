@@ -692,7 +692,7 @@ def cases():
     yield "probe-control-characters", put(ENTRY + "MODULE.bazel", b'module(\n    name = "fx_b\x1b[2K\r\xff",\n    version = "1.0.0",\n)\n'), \
         '  FAIL fx_a@1.0.0: MODULE.bazel declares name "fx_b%1B[2K%0D%FF", expected "fx_a"', std
     yield "probe-duplicate-keys", lambda c: c["registry"].__setitem__(
-        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"integrity": "sha256:wrong",', 1)), None, std
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"integrity": "sha256:wrong",', 1)), members, std
     yield "probe-reason-bytes", put("security/allowlist.json", json.dumps(
         {"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "\u00e9" * 6}]}).encode()), None, std
     yield "probe-symlinked-module", lambda c: c["links"].append(("modules/fx_b", "fx_a")), None, std

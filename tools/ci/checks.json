@@ -90,7 +90,7 @@
     },
     {
       "id": "source-members",
-      "checks": "source.json holds only url, integrity and strip_prefix, each as text, since Bazel would obey a patch, an overlay or a second url that no check reads",
+      "checks": "source.json holds only url, integrity and strip_prefix, each at most once and as text, since Bazel would obey a patch, an overlay or a second url that no check reads",
       "fixture": "tools/check/testdata:source-members",
       "rattle_message": "source.json permits only url, integrity and strip_prefix, each at most once and as text"
     },
