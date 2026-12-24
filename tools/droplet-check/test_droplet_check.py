@@ -469,8 +469,17 @@ class Attribution(unittest.TestCase):
                          "  unacknowledged m@1 tar-link:inside\n"
                          "  unacknowledged m@2 tar-link:outside\n"}
         groups, _ = dc.attribute(run, None, ["m"])
-        self.assertEqual(len(groups["m"]["problems"]), 3)
+        self.assertEqual(len(groups["m"]["problems"]), 6)
         self.assertEqual(groups["m"]["disclosures"], [("1", "tar-link:inside"), ("2", "tar-link:outside")])
+
+    def test_allowed_or_baseline_escape_cannot_turn_a_link_into_a_disclosure(self):
+        for word in ("allowed", "unacknowledged"):
+            escape = dc.ESCAPED_REPORT + "\n  " + word + " m@1 tar-link-escape:docs/latest\n"
+            run = {"output": escape + "  unacknowledged m@1 tar-link:docs/latest\n"}
+            baseline = {"output": escape} if word == "unacknowledged" else None
+            groups, _ = dc.attribute(run, baseline, ["m"])
+            self.assertEqual(groups["m"]["disclosures"], [])
+            self.assertEqual(len(groups["m"]["problems"]), 1)
 
     def test_invalid_name_requires_upstream_fix(self):
         result = recorded("result-pull-3-merged.json")
