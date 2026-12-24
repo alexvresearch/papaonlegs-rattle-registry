@@ -2142,6 +2142,18 @@
       "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
     },
     {
+      "module": "rattle_rng",
+      "version": "0.1.0-preview.4",
+      "finding": "cap-dialect",
+      "reason": "src/stream.rs, src/samples.rs and src/portable32.rs (the streams and cursors, float conversions, partition and the version with 32-bit arithmetic) and replay/src/main.rs (the example) are .rs files, so Rust dialect. They have no unsafe and no extern. The crate's root, src/lib.rt, is plain Rattle, so the library is confined and does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_rng",
+      "version": "0.1.0-preview.4",
+      "finding": "hatch-ffi:tests/stats/bridge.rs",
+      "reason": "Exports two C functions, init_stream and draw_at (#[unsafe(no_mangle)] extern \"C\"), so that tests/stats/testu01.c, which feeds the TestU01 statistics programs, can call the library. No Bazel target uses it: only upstream's scripts/stats.py compiles it, with rustc. The library and the replay example have no extern items."
+    },
+    {
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "provenance-differs:MODULE.bazel",

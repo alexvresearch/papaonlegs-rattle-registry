@@ -550,6 +550,11 @@
       "pure"
     ]
   },
+  "rattle_rng": {
+    "0.1.0-preview.4": [
+      "dialect"
+    ]
+  },
   "rattle_roaringbitmap": {
     "0.3.0": [
       "dialect",
