@@ -1770,6 +1770,7 @@
       ],
       "licence": "Apache-2.0; NOTICE",
       "repo": "Sakiel2025/RattleCV",
+      "author_approval": "https://github.com/Sakiel2025/RattleCV/issues/1#issuecomment-8024629466",
       "tests": "16 #[test] functions (rattle_test suites); Python tests of the bindings; SoccerNet experiments",
       "deps": [
         "std"
