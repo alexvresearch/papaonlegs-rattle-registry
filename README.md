@@ -105,7 +105,8 @@ has changed their hashes before, which would break every pinned integrity at onc
 Entries here point at uploaded release assets, which are immutable.
 
 **Versions are never rewritten.** A published `modules/<name>/<version>/` is
-immutable; to fix a bad release, publish a new version and add the old one to
+immutable; to fix a bad release, publish a new version and open an issue that asks
+for the old one to be yanked. The registry's owner then adds it to
 `yanked_versions` in `metadata.json`. Consumers pin integrity hashes, so editing a
 version in place breaks their builds rather than fixing anything.
 

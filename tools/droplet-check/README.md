@@ -229,10 +229,16 @@ is checked with its own tools:
 * A module that main has can only be changed by the owner, by who main names in its
   `maintainers` (by `github_user_id`; by login only if there is none), and by the
   owner of its `repo` in main's catalogue, if GitHub says that the repository is still there under that name,
-  is theirs, and is older than its place in that catalogue. They may add versions once each, and yank them.
+  is theirs, and is older than its place in that catalogue. They may add versions once each.
   Another change of `metadata.json`, or of that `repo`, is a problem for them, and a
   note for the owner. So is a file beside `metadata.json` in a module's folder, and
   a module that main had and removed, or a version with such a number.
+* Only the registry owner may add, change or remove entries in `yanked_versions`,
+  even on a new module. Open an issue to request a change. Report suspected
+  malware [privately](../../SECURITY.md#reporting-a-malicious-module).
+  An absent field and an empty object mean the same thing. If a merge conflicts,
+  the check compares each entry with the branch point and with main so that an
+  older copy of the metadata does not count as a request to change a yank.
 
 If a module's author is not in its `maintainers` yet, the comment says so. Add them on
 main, and check the pull request again with `--recheck`.

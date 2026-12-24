@@ -254,8 +254,9 @@ local_path_override(
   <h2>Yanking, and fixing a bad release</h2>
   <p>
     A published version is immutable. To withdraw one, publish a replacement and
-    add the old version to <code>yanked_versions</code> in
-    <code>metadata.json</code> with a one-line reason. Do not edit a version in
+    <a href="https://github.com/papaonlegs/rattle-registry/issues">open an issue</a>
+    that names the old version and the reason. The registry's owner then adds it
+    to <code>yanked_versions</code> in <code>metadata.json</code>. Do not edit a version in
     place: consumers pin these hashes, so an edit breaks their builds rather than
     fixing anything.
   </p>

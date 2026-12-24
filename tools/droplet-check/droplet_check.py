@@ -448,6 +448,32 @@ def _allow_key(e):
     return None
 
 
+def changes_yanks(main, head, base, path):
+    """Does this pull request change a yank to something main does not already have?"""
+    def read(tree):
+        if path not in tree:
+            return {}
+        meta = _json(tree[path])
+        if not isinstance(meta, dict):
+            raise ValueError("not a metadata object")
+        return meta.get("yanked_versions", {})
+
+    old = read(main)
+    if path not in head:
+        return old != {}  # deleting the module also removes yanks made since the branch point
+    new = read(head)
+    was = old if main.get(path) == base.get(path) else read(base)
+    if not all(isinstance(x, dict) for x in (old, was, new)):
+        return _canon(new) not in (_canon(was), _canon(old))
+
+    # On a conflict the head can carry old reasons and omit recent yanks. Look at each entry
+    # against the merge base, distinguishing a missing key from a key with a null reason.
+    def reason(yanks, version):
+        return _canon(yanks[version]) if version in yanks else None
+
+    return any(reason(new, v) not in (reason(was, v), reason(old, v)) for v in was.keys() | new.keys())
+
+
 def merge_data(main, head, base, changed, owner=False):
     """Lay a pull request's data changes over main's data.
 
@@ -473,8 +499,9 @@ def merge_data(main, head, base, changed, owner=False):
     capabilities or catalogue entries of any other module, or changing or
     removing main's own allowlist entries or capabilities, is a problem and is
     not applied; so is a change to any other data file. It may accept a finding of
-    a version of its own only if that is a disclosure (classify). The owner's pull
-    requests may change any entry, and each module whose entries they change
+    a version of its own only if that is a disclosure (classify). Only the owner
+    may change yanks, even in a new module. The owner's pull requests may
+    change any entry, and each module whose entries they change
     counts as touched. Nobody's module or version folder is applied if its name
     is not a FOLDER; removing one is."""
     problems, notes, accepted, conflicts = [], [], [], []
@@ -574,6 +601,15 @@ def merge_data(main, head, base, changed, owner=False):
     for p in sorted(changed):
         if module_of(p) is None:
             continue
+        if not owner and p.split("/")[2:] == ["metadata.json"]:
+            try:
+                if changes_yanks(main, head, base, p):
+                    problems.append("It changes `yanked_versions` in %s. Only the registry owner may add, change or "
+                                    "remove a yank. Open an issue to request a change. Report suspected malware "
+                                    "privately as described in `SECURITY.md`." % code(p))
+            except ValueError:
+                problems.append("It is not possible to check `yanked_versions` in %s. The metadata must be a JSON "
+                                "object within the check's size and nesting limits." % code(p))
         if main.get(p) != base.get(p) and head.get(p) != main.get(p):
             conflicts.append(p)
         if p in head:
@@ -909,7 +945,7 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     main, head, base and changed are merge_data's, and author is who opened it, as GitHub gives them. Whoever uses a
     version has pinned its hash, so its files stay as they are, byte for byte, whoever asks. Only the `url` in
     source.json may change, which is noted. The owner may remove a version, and change anything in the module's
-    metadata.json and its `repo` in the catalogue: that is noted. Others may only add versions and yank them, and only
+    metadata.json and its `repo` in the catalogue: that is noted. Others may only add versions, and only
     to a module of theirs: main names them in its `maintainers`, by id, or by login if it has no id for them, or they
     own its `repo`. `once` are the files that main had and removed: a version's number is not used again."""
     problems, notes, removed = [], [], []
@@ -1017,30 +1053,33 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
         if gone:
             removed += ["%s@%s" % (m, v) for v in sorted(gone)]
             problem_or_note(WITHDRAWAL + "%s, which main has published.** " % names(removed[-len(gone):]),
-                            "A version is withdrawn by adding it to `yanked_versions` in `%s`; only a maintainer of this "
-                            "registry removes one." % path,
+                            "A version is withdrawn by the registry owner. Open an issue to request a yank, or report "
+                            "suspected malware privately as described in `SECURITY.md`.",
                             "Whoever uses it can then no longer fetch it. That is meant for a malicious version, or one whose "
                             "author asks for it; any other is withdrawn with `yanked_versions`.")
             if path not in after and m not in repos[2]:
                 continue  # removing the entire module is already reported as a withdrawal
-        # Of metadata.json, `versions` may grow, and `yanked_versions` too.
+        # merge_data handles non-owner changes to yanks, including on new modules.
         keys = different(old, was, new)
         yanked = [obj(x, "yanked_versions") for x in (old, was, new)]
         yanks = different(*yanked)
         if (now == new.get("versions") and len(now) == len(now_set)
                 and [v for v in now if v in before_set] == [v for v in before if v in now_set]):
             keys = [k for k in keys if k != "versions"]
-        if isinstance(new.get("yanked_versions"), dict) and not any(v in y for v in yanks for y in yanked[:2]):
+        if not owner:
+            keys = [k for k in keys if k != "yanked_versions"]
+        elif isinstance(new.get("yanked_versions", {}), dict) and not any(v in y for v in yanks for y in yanked[:2]):
             keys = [k for k in keys if k != "yanked_versions"]
             if yanks:
-                notes.append("It yanks %s, so Bazel refuses to build with it: %s."
+                notes.append("It yanks %s. Bazel normally refuses yanked versions when it reads the updated metadata. "
+                             "The stated reason is %s."
                              % (names(["%s@%s" % (m, v) for v in yanks]), names([_canon(yanked[2][v]) for v in yanks])))
         if path in main and path not in after:
             problem_or_note("It removes `%s`." % path, " That is for a maintainer of this registry to change.")
         elif keys:
             problem_or_note("It changes %s in `%s`." % (names(keys), path),
-                            " For a module that main has, a pull request may only add versions there, and yank them; anything "
-                            "else is for a maintainer of this registry to change.")
+                            " For a module that main has, a pull request may only add versions there. Other changes "
+                            "are for the registry owner.")
         if m in repointed:
             problem_or_note("It changes the `repo` of %s in `site/catalog.json` from %s to %s."
                             % (code(m), show_repo(repos[0], m), show_repo(repos[2], m)),
