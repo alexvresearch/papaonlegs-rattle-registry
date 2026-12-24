@@ -94,15 +94,21 @@ is not running what it claims to.
 
 ## What it reports
 
-* A **commit status** `rattle-validate (droplet)` on the revision: `pending`
-  when it starts, then `success` or `failure` with a short description, or
-  `error` (`build machine unreachable`, or main's tools failing to build), which is
-  retried on the next run.
-* On a failure, or a pass with notes (a conflict with main, tool changes not
-  run, refused artifact URLs, a differential mismatch), **one comment per pull
-  request**, grouped as above, with the full validator output collapsed. Later revisions edit the
-  same comment; a later clean pass updates it rather than leaving a stale
-  failure. Pushes to `main` get a status only.
+* The **commit status** `rattle-validate (droplet)` is `pending` while the check
+  runs, then `success`, `failure` or `error` with a short description. A merged
+  validator run that fails only on main's own problems goes back to `pending`
+  (below).
+* **Only the status changes on an error.** The check reports `error` if it cannot
+  reach the build machine, the droplet run fails, main's tools fail to build,
+  the validator never runs, or the merged run fails and the validator never
+  finishes on main's data. An earlier comment can still describe a previous
+  revision. Check the status of the current commit. Pushes to `main` also get
+  only a status.
+* A failure, a wait for main, or a pass with notes gets **one comment per pull
+  request**. Notes can cover a conflict with main, tool changes the check did
+  not run or refused artifact URLs. The comment includes the first and last
+  10,000 characters of the validator's output, collapsed. Later revisions edit
+  the same comment. A clean pass updates an existing comment without creating one.
 * Run-directory paths and anything shaped like an IPv4 address are scrubbed
   from what is posted. Nothing from the stats database is read.
 
@@ -118,7 +124,11 @@ of main's fixes. So a pull request checked with main's tools is checked as
 * The modules it touches are the directories under `modules/` that the diff
   between its merge base and its head changes. Each changed file there is
   taken from the head (or removed, if the head removed it); every other file
-  is main's. Files are read from git objects only, plain files only.
+  is main's. Files are read from git objects only, plain files only. A module or
+  version folder with anything but letters, digits, `.`, `_`, `+` and `-` in its
+  name is reported as a problem and not applied: the validator prints names as
+  they are, and one with a space or a line break in it makes a line say something
+  else than it means.
 * `site/catalog.json`: main's, with the head's entries for the touched modules
   laid over it key by key (only entries the head changed since the merge
   base).
@@ -128,18 +138,43 @@ of main's fixes. So a pull request checked with main's tools is checked as
   touch, nor change or remove main's own entries of a module it does touch,
   nor remove a `bcr_modules` name, nor change `bazel_registry.json` or any
   other file under `security/`: each is reported as a problem and not applied.
-  A `bcr_modules` addition is applied, and noted for a maintainer. The owner's
-  pull requests may change any entry; each module whose entries they change
-  counts as touched.
+  A `bcr_modules` addition is applied, and noted for a maintainer; a value in it
+  that is not text is a problem. The owner's pull requests may change any entry;
+  each module whose entries they change counts as touched.
 * This works when a git merge would conflict (`README.md`, or the text of
   `site/catalog.json`): the comment names the conflicting files and says the
   conflict has to be resolved, but it does not affect the verdict.
 
 The droplet validates that merged tree with main's tools, and **main's own
 data with the same binary** (`baseline.tar` in the bundle). A failing line is
-the pull request's unless main's own data prints it too, so findings on
-modules it does not touch cannot fail it, and if main itself fails, the
-comment says so separately ("main is failing, not this PR").
+main's, and not held against the pull request, only if main's own data prints
+it too, as often, and the pull request leaves that version's inputs unchanged.
+Adding or removing a version in `metadata.json` affects just that version.
+Yanks and maintainer changes affect none. A change of homepage affects them
+all. For a failure from `fetch_upstream.py`, the inputs are the version's files,
+the homepage and the catalogue's `mirror` and `mirror_pin`. An allowlist entry
+can resolve the validator's finding while both runs still report the same
+missing tag or pin. The pull request answers for the remaining failures.
+
+* every other failing line, also one in a form this check does not know;
+* a validator that does not finish, or counts other failures than the lines read
+  here;
+* a `fetch_upstream.py` that does not finish, unless main's own ends the same way.
+  When the droplet refuses to start it, the check compares each reason separately.
+
+**A failed validator run cannot pass.** A problem of the pull request's own
+gives it a `failure`. If the validator fails only on main's problems, it is
+`pending`: "main is failing, not this PR: checked again once main passes". It is
+checked again when main's own check has passed since, or after six hours, because
+main can also recover without a commit (when a tag or a download it needs comes
+back); the polls until then cost nothing. A pull request that repairs main, so that
+everything passes with it merged, is a `success` at once, and its status says so:
+"main is failing, and passes with this PR merged".
+
+The checker compares `fetch_upstream.py` separately. If both copies stop
+the same way, that shared interruption alone does not make the pull request
+wait. It can still get `success` when the validator passes and no other
+problem remains. That status does not establish that the fetch completed.
 
 The comment groups what is the pull request's by module, as
 
@@ -153,14 +188,13 @@ The comment groups what is the pull request's by module, as
   SECURITY.md.
 
 and the status says, for example, `3 modules: 0 problems, 12 disclosures
-needed; conflicts with main`. The full validator output stays in the comment,
-collapsed.
+needed; conflicts with main`.
 
 ## State
 
 `~/.local/share/rattle-registry/droplet-check.db` (SQLite, 0600, in the 0700
-directory) records each `(target, sha)` checked, so every revision is checked
-once. On the first run only main's head is checked; after that, every
+directory) records each `(target, sha)` checked. A `success` or a `failure` is
+final. On the first run only main's head is checked; after that, every
 first-parent commit pushed to main since the last one checked (up to ten per
 run).
 
@@ -191,6 +225,16 @@ journalctl --user -u rattle-droplet-check.service -n 50
 
 See the header of [`install.sh`](install.sh) for the token it needs.
 
+Verdicts of the version before stay as they are. When the new one is stricter,
+check every open pull request again that the old one called a success (each is a
+new run, so about ten minutes; if it says that another check is running, repeat it
+when that is done):
+
+```
+python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py status | grep '  pr/.*  success  '
+python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py run --recheck <number>
+```
+
 ## Making it a required check
 
 It is not one. To require it on `main` (the status must then exist on every PR
@@ -213,10 +257,13 @@ merged onto main, `result-pull-3-merged.json`), a fake droplet that keeps the
 bundle it was sent, and git repositories built in the tests. They show, among
 other things, that a stale fork that conflicts with main is checked with
 main's allowlist and catalogue and judged on its own three modules only, that
-a fork editing main's allowlist entries is refused, that a fork pull request
-that changes `tools/` is shipped main's tools and only plain data files, that each SHA is
-checked once, that the PR comment is edited rather than reposted, and that an
-unreachable droplet is reported once and retried. `remote.py`'s guards
+a fork editing main's allowlist entries is refused, that no failed run ends as a
+success (also with the lines `tools/ci/validate.py` prints for a small registry),
+that a pull request which fails only as main does has to wait and one that repairs
+main does not, that a fork pull request that changes `tools/` is shipped main's
+tools and only plain data files, that each SHA is checked once, that the PR comment
+is edited rather than reposted, and that an unreachable droplet is reported once and
+retried. `remote.py`'s guards
 (extraction, URL allow-list, homepages, hooks) are tested without a droplet.
 What is not covered by tests: the real `tailscale ssh` transport and the
 Bazel build, which are exercised by real runs only.

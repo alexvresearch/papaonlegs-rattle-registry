@@ -342,8 +342,7 @@ def fetch_upstream(tools_tree, data, out, notes):
     rc, log = sh([sys.executable, "-I", os.path.join(tools_tree, "tools", "scan", "fetch_upstream.py"),
                   data, out, "--cache", os.path.join(BASE, "cache", "clones")],
                  env=git_env(), timeout=1800)
-    fails = [l for l in log.splitlines() if not l.startswith("ok ")]
-    return {"exit": rc, "output": "\n".join(fails[-60:])}
+    return {"exit": rc, "output": "\n".join(l for l in log.splitlines() if not l.startswith("ok "))}
 
 
 def validate(binary, data, artifacts, upstream):
@@ -450,11 +449,12 @@ def run(bundle_path, want_sha):
             b = result["baseline"]
             b["output"] = scrub(b["output"], run_dir + "/baseline", run_dir)
             if b.get("fetch_upstream"):
-                b["fetch_upstream"]["output"] = scrub(b["fetch_upstream"]["output"], run_dir + "/tree", run_dir)
+                b["fetch_upstream"]["output"] = scrub(b["fetch_upstream"]["output"], run_dir + "/baseline",
+                                                      run_dir + "/tree", run_dir)
             b["notes"] = [scrub(n, run_dir) for n in b.get("notes", [])]
         for k in ("differential", "fetch_upstream"):
             if result.get(k):
-                result[k]["output"] = scrub(result[k]["output"], run_dir + "/tree", run_dir)
+                result[k]["output"] = scrub(result[k]["output"], run_dir + "/data", run_dir + "/tree", run_dir)
         for b in result.get("builds", {}).values():
             b["log"] = scrub(b["log"], BASE)
         result["notes"] = [scrub(n, run_dir) for n in result["notes"]]
