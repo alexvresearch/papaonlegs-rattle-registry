@@ -2088,6 +2088,22 @@
         "std"
       ],
       "caveats": "Crate mark is #![total(derives)], and every function is #[total]. Proved: totality, and that every term lies inside the text and none ends before the one in front of it. Which words come out is tested, not proved. English endings only; nothing is Unicode-normalised, and Chinese or Japanese isn't split into words."
+    },
+    "rattle_outline": {
+      "description": "Markdown as a flat list of blocks (headings, paragraphs, list items, code, rules, front matter), each with its bytes, its lines and the heading it stands under. For programs that store, search or cite notes piece by piece; it renders nothing.",
+      "tags": [
+        "parsing",
+        "text",
+        "markdown"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-outline",
+      "tests": "52 cases, incl. 30,000 made-up texts checked in a slower way",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Crate mark is #![total(derives)]. Proved: totality, and that the blocks join back into the text byte for byte with none empty. The kinds, line numbers and heading paths are tested, not proved. Not a CommonMark parser: the README lists where it differs."
     }
   }
 }
