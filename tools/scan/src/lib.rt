@@ -1035,10 +1035,28 @@ pub fn is_binary(rel: &[u8], data: &[u8]) -> bool {
         || ends(l, ".wasm")
 }
 
+/// A name in lower case, as a disk that ignores case compares it. Such a disk
+/// also takes two letters outside ASCII for plain ones: U+017F for `s`, and
+/// U+212A for `k`.
 fn lower(s: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    let mut skip: usize = 0;
     for &c in s.iter() {
-        out.push(if c >= 65 && c <= 90 { c + 32 } else { c });
+        let c1 = at(s, i.saturating_add(1));
+        let c2 = at(s, i.saturating_add(2));
+        if skip > 0 {
+            skip = skip - 1;
+        } else if c == 197 && c1 == 191 {
+            out.push(115);
+            skip = 1;
+        } else if c == 226 && c1 == 132 && c2 == 170 {
+            out.push(107);
+            skip = 2;
+        } else {
+            out.push(if c >= 65 && c <= 90 { c + 32 } else { c });
+        }
+        i = i.saturating_add(1);
     }
     out
 }
@@ -1055,12 +1073,25 @@ pub fn is_code(rel: &[u8]) -> bool {
         || ends(l, ".py") || ends(l, ".sh") || ends(l, ".js")
 }
 
+/// What cc_library compiles or includes: read even if it isn't plain text.
+fn is_foreign(rel: &[u8]) -> bool {
+    let low = lower(rel);
+    let l = low.as_slice();
+    ends(l, ".c") || ends(l, ".cc") || ends(l, ".cpp") || ends(l, ".cxx") || ends(l, ".c++")
+        || ends(l, ".cu") || ends(l, ".cl") || ends(l, ".m") || ends(l, ".mm") || ends(l, ".h")
+        || ends(l, ".hh") || ends(l, ".hpp") || ends(l, ".ipp") || ends(l, ".hxx") || ends(l, ".h++")
+        || ends(l, ".inc") || ends(l, ".inl") || ends(l, ".tcc") || ends(l, ".tlh") || ends(l, ".tli")
+        || ends(l, ".s") || ends(l, ".asm")
+}
+
+/// Bazel loads tools/build_rules/prelude_bazel into every BUILD file.
 pub fn is_starlark(rel: &[u8]) -> bool {
     let low = lower(basename(rel));
     let b = low.as_slice();
     same(b, "build".as_bytes()) || same(b, "build.bazel".as_bytes())
         || same(b, "module.bazel".as_bytes()) || same(b, "workspace".as_bytes())
-        || same(b, "workspace.bazel".as_bytes()) || ends(b, ".bzl") || ends(b, ".scl")
+        || same(b, "workspace.bazel".as_bytes()) || same(b, "prelude_bazel".as_bytes())
+        || ends(b, ".bzl") || ends(b, ".scl")
 }
 
 fn is_bazelrc(rel: &[u8]) -> bool {
@@ -1839,15 +1870,15 @@ pub fn scan_tar(
         if is_binary(rel, data) {
             add(&mut findings, "binary", rs);
             // A build file may start with `MZ = 1`, so code is read all the same.
-            if !is_code(rel) {
+            if !is_code(rel) && !is_foreign(rel) {
                 continue;
             }
         }
         if !is_text(data) {
-            if !is_code(rel) {
+            if !is_code(rel) && !is_foreign(rel) {
                 continue;
             }
-            // Bazel and Rattle may read past the odd byte, so the scan does too.
+            // A compiler may read past the odd byte, so the scan does too.
             add(&mut findings, "text-odd-bytes", rs);
         }
         let t = text_tricks(data);
@@ -2178,6 +2209,38 @@ pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize, releases_
         j = j.saturating_add(1);
     }
     best
+}
+
+/// For a prerelease, the first job that holds its own release.
+pub fn own_release(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize) -> Option<usize> {
+    let mi = item(mods, i);
+    let vi = item(vers, i);
+    if release(vi) {
+        return None;
+    }
+    let mut base: Vec<u8> = Vec::new();
+    let mut before: bool = true;
+    for &c in vi.iter() {
+        if c == b'-' {
+            before = false;
+        }
+        if before {
+            base.push(c);
+        }
+    }
+    let own = base.as_slice();
+    let mut found: Option<usize> = None;
+    let mut j: usize = 0;
+    for mj in mods.iter() {
+        let vj = item(vers, j);
+        if found.is_none() && same(mj.as_slice(), mi) && release(vj) && !version_less(vj, own)
+            && !version_less(own, vj)
+        {
+            found = Some(j);
+        }
+        j = j.saturating_add(1);
+    }
+    found
 }
 
 /// Gunzip and scan, or the finding that says why not.

@@ -50,6 +50,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import unicodedata
 import urllib.parse
 
 REPO = "papaonlegs/rattle-registry"
@@ -441,9 +442,20 @@ DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsaf
                "tar-name-non-ascii")
 
 
+def lookalike(name):
+    """Could a disk or a reader take this name for another one? True if it hides
+    a character, or has one that stands for a plain ASCII one."""
+    return any(c.isascii() and not c.isprintable() or not c.isascii() and (
+        unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ"
+        or any(x.isascii() for x in unicodedata.normalize("NFKC", c.casefold()))) for c in name)
+
+
 def classify(finding):
     """("disclosure", None), or ("problem", what kind), for a scan finding id."""
     rule = finding.split(":", 1)[0]
+    # The name is as printed, so what it hides may be percent-escaped.
+    if rule == "tar-name-non-ascii" and lookalike(urllib.parse.unquote(finding, errors="surrogateescape")):
+        return "problem", "a name that can pass for another"
     if rule.startswith("cap-") or rule.startswith("hatch-") or rule in DISCLOSURES:
         return "disclosure", None
     # A report names each link but cannot tell us where a chain resolves.

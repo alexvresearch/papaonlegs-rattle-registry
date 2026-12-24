@@ -601,6 +601,13 @@ class Attribution(unittest.TestCase):
                         ("artifact-missing", "integrity")):
             self.assertEqual(dc.classify(f), ("problem", kind), f)
 
+    def test_a_name_that_can_pass_for_another_is_a_problem(self):
+        for name in ("src/lib.r\u017f", "WOR\u212aSPACE", "\uff42uild", "a\u00a0b\u00e9", "\u00e9%E2%80%8B", "\u00e9%0A"):
+            self.assertEqual(dc.classify("tar-name-non-ascii:" + name),
+                             ("problem", "a name that can pass for another"), ascii(name))
+        for name in ("docs/01_\u521d\u8bc6Rattle.md", "caf\u00e9.md", "\u03b1.antt", "\u00e9 100%25", "%FF.md"):
+            self.assertEqual(dc.classify("tar-name-non-ascii:" + name), ("disclosure", None), ascii(name))
+
     def test_both_wordings_of_a_finding_are_read(self):
         old = dc.failing_items("  FAIL m@1.0.0 cap-net\n")
         new = dc.failing_items("  unacknowledged m@1.0.0 cap-net\n")

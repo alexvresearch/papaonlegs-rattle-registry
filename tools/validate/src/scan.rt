@@ -20,7 +20,7 @@ use std::vec::Vec;
 
 use registry_scan::{
     Claim, Scan, allow_key, cap_labels, catalog_claim, contains, diff_findings, failed,
-    merged, mirror_provenance, order, parse_allowlist, predecessor, provenance, release,
+    merged, mirror_provenance, order, own_release, parse_allowlist, predecessor, provenance, release,
     scan_artifact, scan_label, verdict,
 };
 
@@ -178,7 +178,8 @@ pub fn run(
             Some(v) => release(v.as_slice()),
             None => false,
         };
-        let prior = if stable { predecessor(&mods, &vers, i, true) } else { None };
+        // And one published after its own release must not go beyond that.
+        let prior = if stable { predecessor(&mods, &vers, i, true) } else { own_release(&mods, &vers, i) };
         let extra_stable = match prior {
             Some(p) => match scans.get(p) {
                 Some(prev) => diff_findings(prev, cur),

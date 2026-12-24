@@ -25,6 +25,7 @@ BIDI_PDI = "⁩"
 ZWSP = "​"
 CYRILLIC_A = "а"
 LONG_S = "\u017f"  # a disk that ignores case, as a Mac's does, reads it as s
+KELVIN = "\u212a"  # and this one as k
 
 
 def module_bazel(name, version):
@@ -141,6 +142,8 @@ def main(out):
     f["proofs/Lib.antt"] = b"-- \xff\nmod proofs where\naxiom cheat : (P : Type 0) \xe2\x86\x92 P\n"
     f[".bazelrc"] = b"# \xff\nbuild --action_env=AWS_SECRET_ACCESS_KEY\n"
     f["main.rs"] = b"// \xc3\n#[unconfined]\nfn main() {}\n"
+    f["ffi/shim.c"] = b"// caf\xe9\n/* " + BIDI_RLO.encode() + b" */\n"
+    f["ffi/Shim.H"] = b"// \x00\n"
     f["data/picture.bin"] = b"\x00\xff"
     cases.append({"name": "an odd byte hides nothing", "fixtures": [write("fx_odd", "1.0.0", tar_bytes("fx_odd-1.0.0", f))],
                   "expect": ["text-odd-bytes:src/lib.rt", "cap-net", "text-odd-bytes:MODULE.bazel", "build-dep-external:helpers%FE",
@@ -148,7 +151,8 @@ def main(out):
                              "text-odd-bytes:defs.bzl", "build-repository-rule:defs.bzl",
                              "text-odd-bytes:proofs/Lib.antt", "hatch-axiom:proofs/Lib.antt",
                              "text-odd-bytes:.bazelrc", "bazelrc-flag:action_env:.bazelrc",
-                             "text-odd-bytes:main.rs", "cap-dialect", "cap-io"],
+                             "text-odd-bytes:main.rs", "cap-dialect", "cap-io",
+                             "text-odd-bytes:ffi/shim.c", "text-bidi:ffi/shim.c", "text-odd-bytes:ffi/Shim.H"],
                   "absent": ["text-odd-bytes:data/picture.bin"], "ci": True})
 
     # 2c. The same files under names in another case, which a disk that ignores
@@ -174,8 +178,10 @@ def main(out):
     f["BUILD.bazel"] += 'load(":defs.bzl", "stage")\n\nstage()\n'
     f["defs.bzl"] = 'load("//:stage.scl", stage_with = "stage")\n\ndef stage():\n    stage_with(native)\n'
     f["stage.scl"] = "def stage(native):\n    native." + GENRULE.replace("\n", "\n    ").rstrip(" ")
-    cases.append({"name": "a macro in an .scl file", "fixtures": [write("fx_scl", "1.0.0", tar_bytes("fx_scl-1.0.0", f))],
-                  "expect": ["build-genrule:stage.scl"], "absent": ["build-genrule:defs.bzl", "build-genrule:BUILD.bazel"],
+    #     Bazel loads this one into every BUILD file by itself.
+    f["tools/build_rules/prelude_bazel"] = 'def filegroup(name, **kwargs):\n    native.sh_binary(name = name)\n'
+    cases.append({"name": "Bazel code under other names", "fixtures": [write("fx_scl", "1.0.0", tar_bytes("fx_scl-1.0.0", f))],
+                  "expect": ["build-genrule:stage.scl", "build-sh:tools/build_rules/prelude_bazel"], "absent": ["build-genrule:defs.bzl", "build-genrule:BUILD.bazel"],
                   "ci": True})
 
     # 2d. A build file and a source file that start like an executable or a
@@ -214,13 +220,17 @@ def main(out):
                   "absent": ["text-mixed-script:src/a.rt", "text-mixed-script:src/e.rt"], "ci": True})
 
     # 2g. Names with a character outside ASCII, some of which a disk that
-    #     ignores case takes for a plain letter: src/lib.rt here.
+    #     ignores case takes for a plain letter: src/lib.rt, src/net.rs and
+    #     WORKSPACE here. They are read as what that disk takes them for.
     f = base("fx_names", "1.0.0")
     f[LONG_S + "rc/lib.rt"] = "use std::net::TcpStream;\n"
+    f["src/net.r" + LONG_S] = "use std::net::TcpStream;\n"
+    f["WOR" + KELVIN + "SPACE"] = GENRULE
     f["docs/\u4f60\u597d.md"] = "Hello.\n"
     cases.append({"name": "names outside ASCII",
                   "fixtures": [write("fx_names", "1.0.0", tar_bytes("fx_names-1.0.0", f, fmt=tarfile.USTAR_FORMAT))],
-                  "expect": ["tar-name-non-ascii:" + LONG_S + "rc/lib.rt", "tar-name-non-ascii:docs/\u4f60\u597d.md"],
+                  "expect": ["tar-name-non-ascii:" + LONG_S + "rc/lib.rt", "tar-name-non-ascii:docs/\u4f60\u597d.md",
+                             "cap-net", "cap-dialect", "build-genrule:WOR" + KELVIN + "SPACE"],
                   "absent": ["tar-name-non-ascii:src/lib.rt"], "ci": True})
 
     # 2h. Names that would look like another line of the report, or reorder or
@@ -375,6 +385,7 @@ def main(out):
                                ver("fx_stable", "0.9.0"),
                                ver("fx_alpha", "1.0.0"), ver("fx_alpha", "1.0.0-alpha", net), ver("fx_alpha", "1.0.1", net)],
                   "expect": ["fx_digits@0.0.1500000000 new-cap-net", "fx_alpha@1.0.1 new-cap-net",
+                             "fx_alpha@1.0.0-alpha new-cap-net",
                              "fx_close@0.0.100000000000000000002 new-cap-net", "fx_rc@1.0.0-rc.2 new-cap-net",
                              "fx_stable@1.0.0-rc.1 new-cap-net", "fx_stable@1.0.0 new-cap-net"],
                   "absent": ["fx_digits@0.0.200000000 new-cap-net"], "ci": True})
