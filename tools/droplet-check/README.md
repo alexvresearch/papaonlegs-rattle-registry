@@ -161,13 +161,25 @@ of main's fixes. So a pull request checked with main's tools is checked as
   touch, nor change or remove main's own entries of a module it does touch,
   nor remove a `bcr_modules` name, nor change `bazel_registry.json` or any
   other file under `security/`: each is reported as a problem and not applied.
-  The report lists every new `bcr_modules` name for a maintainer to confirm.
+  Only the owner adds names to `bcr_modules`: the scan accepts each of them as a
+  dependency of any module. The report lists every new name.
   The merge accepts up to 50 distinct additions, each up to 160 characters
   as displayed. It quotes unusual names as JSON with ASCII escapes, including
   escapes for backticks. Exceeding either limit fails the check and leaves out
   all the additions. A value other than text also counts as a problem.
   The owner's pull requests may change any entry. Each module whose entries
   they change counts as touched.
+* An allowlist entry makes a finding pass. So a pull request that is not the owner's
+  may only add entries for **disclosures** (below), and only for a version that has a
+  folder. For any other finding, the registry owner must review the exact
+  archive and submit the version and exception together in one pull request.
+  Never put a pending exception on main. Its key does not identify the archive,
+  so a different submission could reuse it. If main has such an entry for a version that it
+  doesn't have, adding that version is a problem, and a note for the owner. The owner also gets a note for
+  removing a version and leaving its entries. For pull requests from anyone
+  other than the owner, the comment lists the disclosures the author accepts
+  and their reasons, even on a pass. For long lists it gives a count of the
+  remaining entries.
 * This works when a git merge would conflict (`README.md`, or the text of
   `site/catalog.json`): the comment names the conflicting files and says the
   conflict has to be resolved, but it does not affect the verdict.
@@ -358,9 +370,9 @@ merged onto main, `result-pull-3-merged.json`), a fake droplet that keeps the
 bundle it was sent, and git repositories built in the tests. They show, among
 other things, that a stale fork that conflicts with main is checked with
 main's allowlist and catalogue and judged on its own three modules only, that
-a fork editing main's allowlist entries is refused, that nobody can rewrite a
-published version, also where the diff that GitHub shows says nothing of it, that no
-failed run ends as a
+a fork editing main's allowlist entries or accepting its own problems is refused,
+that nobody can rewrite a published version, also where the diff that GitHub shows
+says nothing of it, that no failed run ends as a
 success (also with the lines `tools/ci/validate.py` prints for a small registry),
 that a pull request which fails only as main does has to wait and one that repairs
 main does not, that no text from one is live in the comment, that the entries it

@@ -164,13 +164,13 @@ either: change it to `AGENTS.md` in the repository, not only in the archive.
   under `modules/`, `bazel_registry.json`, `site/catalog.json` and
   `security/`), and its changes to `tools/` are not run. Its data is checked as a merge
   onto main's: it may change only the modules whose directories it changes,
-  and may only add allowlist entries for those, never change main's. A finding
-  that main's own data also has counts against it only if it is about something
-  that it changes. No pull request, not
-  even the owner's, may change the files of a version that is on `main`, except
-  for the `url` in its `source.json`. A module on `main` may only be changed by
-  its `maintainers` in `metadata.json`, the owner of its `repo`, and the
-  registry's owner, and only the last may remove a version.
+  and may only add allowlist entries for disclosures of those, never change
+  main's. A finding that main's own data also has counts against it only if it
+  is about something that it changes. No pull request, not even the owner's, may
+  change the files of a version that is on `main`, except for the `url` in its
+  `source.json`. A module on `main` may only be changed by its `maintainers` in
+  `metadata.json`, the owner of its `repo`, and the registry's owner, and only
+  the last may remove a version.
 
 ## What it does not check
 
@@ -230,6 +230,15 @@ Add an entry to [`security/allowlist.json`](security/allowlist.json):
 * The `reason` is required (ten bytes or more) and should say what the code
   does and why that is expected, so that a reviewer can check it.
   `tools/validate` rejects an allowlist with an entry that lacks one.
+* In a pull request for your own module you can acknowledge its **disclosures**:
+  `cap-*`, `hatch-*`, `claim-*-undisclosed`, `build-local-path`, and
+  `tar-name-non-ascii` if the name can't pass for another. Any other finding is a
+  problem, and only a maintainer of this registry can accept one, or add a name
+  to `bcr_modules`.
+  If the module needs it, explain why in the pull request. The registry owner
+  can review the exact archive and submit the exception and version together.
+  An exception on `main` for an unpublished version could accept a different
+  archive with the same finding.
 * Never allowlist something you have not read. If a finding looks deliberate —
   a capability the module has no business having, a binary nobody can explain,
   hidden text — do not allowlist it; report it.

@@ -364,6 +364,73 @@ class MergeData(unittest.TestCase):
         self.assertIn(entry("coilson", "0.1.3", "cap-io"), json.loads(files["security/allowlist.json"])["entries"])
         self.assertEqual(json.loads(files["security/capabilities.json"])["coilson"]["0.1.3"], ["io"])
 
+    def test_a_fork_accepts_disclosures_only_and_only_of_its_own_versions(self):
+        """An entry in the allowlist makes a finding pass, whatever it is."""
+        main, _ = self.trees()
+        al = json.loads(main["security/allowlist.json"])
+        own = {"modules/new/1.0.0/source.json": b"{}", "modules/new/metadata.json": b'{"versions": ["1.0.0", "2.0.0"]}'}
+
+        def judge(e, owner=False):
+            head = dict(main, **own, **{dc.ALLOWLIST: j(dict(al, entries=al["entries"] + [e]))})
+            files, info = dc.merge_data(main, head, main, [dc.ALLOWLIST, *own], owner=owner)
+            self.assertEqual(info["notes"], [])
+            return e in json.loads(files[dc.ALLOWLIST])["entries"], info["problems"], info["accepted"]
+        for finding in ("tar-link-escape:src/evil", "build-genrule:BUILD.bazel", "new-cap-net", "provenance-unavailable", "binary:x",
+                        "claim-total-io", "whatever"):
+            applied, (problem,), accepted = judge(entry("new", "1.0.0", finding))
+            self.assertEqual((applied, accepted), (False, []))
+            self.assertIn("It accepts `new@1.0.0 %s` itself. Only a maintainer of this registry may accept that finding" % finding, problem)
+            self.assertIn("submit the exception and reviewed version together", problem)
+            self.assertNotIn("adds the entry on main", problem)
+            self.assertEqual(judge(entry("new", "1.0.0", finding), owner=True), (True, [], []))
+        for finding in ("cap-net", "hatch-axiom:a b.antt", "build-local-path:x", "claim-io-undisclosed",
+                        "tar-name-non-ascii:docs/\u00e9%E2%80%8B.md"):  # the name has these percent signs
+            self.assertEqual(judge(entry("new", "1.0.0", finding, "it is an HTTP client")),
+                             (True, [], ["It accepts `new@1.0.0 %s` itself, for this reason: `it is an HTTP client`" % finding]))
+            self.assertEqual(judge(entry("new", "1.0.0", finding), owner=True), (True, [], []))
+        # Only a version that is there can have one. An entry has to say to whoever reads it what the validator makes of it.
+        # A file in the module's own folder is no version either.
+        for version in ("1.0.0 tar-link-escape:x", "2.0.0", "", "1.0", "metadata.json"):
+            applied, (problem,), accepted = judge(entry("new", version, "cap-net"))
+            self.assertEqual((applied, accepted), (False, []))
+            self.assertIn("It adds an allowlist entry for `new@%s`, a version that is not there; that was not applied." % version, problem)
+            self.assertEqual(judge(entry("new", version, "cap-net"), owner=True), (True, [], []))
+        # One that is not even an entry is for the validator to report.
+        for e in ({"module": "new", "version": "1.0.0", "finding": 5}, {"module": "new"}):
+            self.assertEqual(judge(e), (True, [], []))
+
+    def test_an_exception_does_not_outlive_its_version(self):
+        """The owner removes a version, and somebody publishes other bytes under the same name."""
+        def tree(versions, entries):
+            files = {"modules/m/%s/source.json" % v: b"{}" for v in versions}
+            return dict(files, **{"modules/m/metadata.json": j({"versions": versions}), dc.ALLOWLIST: j({"entries": entries})})
+
+        def judge(before, after, owner=False):
+            changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
+            return dc.merge_data(before, after, before, changed, owner=owner)[1]
+        problem, disclosure = entry("m", "2", "tar-link-escape:x"), entry("m", "2", "cap-net")
+        escaped = entry("m", "2", "tar-name-non-ascii:docs/\u00e9%E2%80%8B.md")  # the name has these percent signs
+        both = tree(["1", "2"], [problem, disclosure])
+        left = tree(["1"], [problem, disclosure])
+        info = judge(both, left, owner=True)
+        self.assertEqual(info["problems"], [])
+        self.assertIn("leaves its entries in the allowlist: `m@2 tar-link-escape:x`, `m@2 cap-net`. Remove them too", info["notes"][-1])
+        info = judge(both, tree(["1"], []), owner=True)
+        self.assertNotIn("leaves its entries", str(info["notes"]))
+        (said,) = judge(left, both)["problems"]
+        self.assertIn("entries for a version that it does not have, left by an earlier one of that name: `m@2 tar-link-escape:x`. ", said)
+        info = judge(left, both, owner=True)
+        self.assertEqual(info["problems"], [])
+        self.assertIn("count for the new version too, so look at them again", info["notes"][-1])
+        # Not for a version that is there, for an entry of another one, or for one that comes together with it.
+        for before, after, owner in ((both, tree(["1", "2", "3"], [problem, disclosure]), False),
+                                     (left, tree(["1", "3"], [problem, disclosure]), False), (tree(["1"], [disclosure]), both, True),
+                                     (tree(["1"], [disclosure]), tree(["1", "2"], [disclosure]), False),
+                                     (tree(["1"], [escaped]), tree(["1", "2"], [escaped]), False),
+                                     (tree(["1"], []), both, True)):
+            info = judge(before, after, owner)
+            self.assertEqual((info["problems"], [n for n in info["notes"] if "allowlist" in n]), ([], []))
+
     def test_fork_editing_mains_allowlist_is_a_problem_and_not_applied(self):
         main, base = self.trees()
         base = dict(main)
@@ -396,11 +463,15 @@ class MergeData(unittest.TestCase):
                      "`site/catalog.json` entry of `curdle`",
                      "changes `bazel_registry.json`"):
             self.assertIn(want, problems)
-        self.assertEqual(len(info["problems"]), 8, problems)
+        self.assertEqual(len(info["problems"]), 9, problems)
+        self.assertIn("It adds `rules_cc` to `bcr_modules` in `security/allowlist.json`. Only a maintainer", info["problems"][0])
         al = json.loads(files["security/allowlist.json"])
         self.assertEqual(al["entries"], json.loads(main["security/allowlist.json"])["entries"])  # untouched
-        self.assertEqual(al["bcr_modules"], ["platforms", "rules_cc"])  # an addition is applied, and noted
+        self.assertEqual(al["bcr_modules"], ["platforms"])  # it accepts a problem, for every module
+        files, info = dc.merge_data(main, head, base, changed, owner=True)
+        self.assertEqual(json.loads(files["security/allowlist.json"])["bcr_modules"], ["rules_cc"])  # and noted
         self.assertTrue(any("rules_cc" in n for n in info["notes"]))
+        files, info = dc.merge_data(main, head, base, changed)
         self.assertEqual(files["security/capabilities.json"], main["security/capabilities.json"])
         self.assertEqual(files["site/catalog.json"], main["site/catalog.json"])
         self.assertEqual(files["bazel_registry.json"], main["bazel_registry.json"])
@@ -426,7 +497,7 @@ class MergeData(unittest.TestCase):
         """Nested too deep, or with half a surrogate pair, it used to end the check of every pull request."""
         main, base = self.trees()
         base = dict(main)
-        own = {"modules/m/metadata.json": b"{}"}
+        own = {"modules/m/metadata.json": b"{}", "modules/m/1/source.json": b"{}"}
         added = {dc.CATALOG: lambda x: x["modules"].update(m="DEEP"), dc.CAPABILITIES: lambda x: x.update(m={"1": "DEEP"}),
                  dc.ALLOWLIST: lambda x: x["entries"].append(dict(entry("m", "1", "cap-io"), more="DEEP"))}
         for depth, applied in ((90, True), (400, False), (3000, False), (300000, False)):
@@ -493,8 +564,9 @@ class MergeData(unittest.TestCase):
             head = dict(main, **{"security/allowlist.json": j(dict(al, bcr_modules=["platforms", value, "rules_cc"]))})
             for owner in (False, True):
                 files, info = dc.merge_data(main, head, base, ["security/allowlist.json"], owner=owner)
-                self.assertEqual([p[:33] for p in info["problems"]], ["It adds a value that is not text "], value)
-                self.assertEqual(json.loads(files["security/allowlist.json"])["bcr_modules"], ["platforms", "rules_cc"])
+                self.assertEqual([p[:33] for p in info["problems"]], ([] if owner else ["It adds `rules_cc` to `bcr_module"]) +
+                                 ["It adds a value that is not text "], value)
+                self.assertEqual(json.loads(files["security/allowlist.json"])["bcr_modules"], ["platforms", "rules_cc"][:1 + owner])
         for value in ("platforms", {"platforms": 1}, None, 5):
             head = dict(main, **{"security/allowlist.json": j(dict(al, bcr_modules=value))})
             files, info = dc.merge_data(main, head, base, ["security/allowlist.json"], owner=True)
@@ -1490,15 +1562,16 @@ class NothingLive(unittest.TestCase):
             dc.CATALOG: j({"modules": {"m": {}, self.BAD: {}}, self.BAD: 1}),
             dc.CAPABILITIES: j({"m": {self.BAD: ["pure"]}, self.BAD: {"1": ["io"]}}),
             dc.ALLOWLIST: j({"bcr_modules": ["b" + self.BAD], "entries": [
-                entry("m", "1", self.BAD, "another reason"), entry(self.BAD, "1", "cap-io")]})})
+                entry("m", "1", self.BAD, "another reason"), entry(self.BAD, "1", "cap-io"), entry("m", "1", "cap-" + self.BAD, self.BAD),
+                entry("m", "1", "a" + self.BAD), entry("m", self.BAD, "cap-io")]})})
         base = dict(main, **{"modules/m/1/source.json": b"[]"})
         changed = sorted(k for k in head if head[k] != base.get(k))
         _, info = dc.merge_data(main, head, base, changed)
-        self.assertEqual((len(info["problems"]), len(info["notes"])), (10, 2), info)
-        self.check(self.body({"merge_info": info}), 12)
+        self.assertEqual((len(info["problems"]), len(info["notes"]), len(info["accepted"])), (14, 1, 1), info)
+        self.check(self.body({"merge_info": info}), 17)
         for owner in (False, True):
             _, info = dc.merge_data(main, head, base, changed, owner=owner)
-            for text in info["problems"] + info["notes"]:
+            for text in info["problems"] + info["notes"] + info["accepted"]:
                 self.assertEqual(len(text.splitlines()), 1)
 
     def test_names_in_published_versions(self):
@@ -1885,10 +1958,25 @@ class RealLines(unittest.TestCase):
                              ("failure" if refused else "success",
                               "1 module: %d problem%s, 0 disclosures needed" % (refused, "" if refused == 1 else "s")))
 
+    def test_a_fork_cannot_accept_its_own_problems(self):
+        """The validator lets a finding pass if there is an entry for it, and that is a file like any other."""
+        new = self.version("new", "1.0.0", {"x cap-net": b"\x7fELF\0"})
+        accepting = entry("new", "1.0.0", "binary:x cap-net")
+        for e in (accepting, entry("new", "1.0.0 binary:x", "cap-net")):
+            state, desc, text = self.judge(new, self.allow(e))
+            self.assertEqual((state, desc), ("failure", "1 module: 2 problems, 0 disclosures needed"))
+            self.assertIn("- binary or opaque content: `new@1.0.0 binary:x cap-net`", text)
+            # The owner can, together with the version, but only with an entry that names the finding exactly.
+            self.assertEqual(self.judge(new, self.allow(e), owner=True)[0], "success" if e is accepting else "failure")
+        # One that is on main ahead of the version says nothing about these bytes.
+        self.main.update(self.allow(accepting))
+        self.assertEqual(self.judge(new)[:2], ("failure", "1 module: 1 problem, 0 disclosures needed"))
+        self.assertEqual(self.judge(new, owner=True)[0], "success")
+
     def test_a_bcr_modules_value_that_makes_main_fail_is_found_before(self):
         new = self.version("new", "1.0.0")
         self.assertEqual(self.judge(new, self.allow(bcr_modules=["platforms", 5]))[0], "failure")
-        self.assertEqual(self.judge(new, self.allow(bcr_modules=["platforms", "rules_cc"]))[0], "success")
+        self.assertEqual(self.judge(new, self.allow(bcr_modules=["platforms", "rules_cc"]))[0], "failure")
 
     def test_the_counts_of_a_real_run_add_up(self):
         """With a failure of every kind that one registry can have at once, each line is read and none is missing."""
@@ -3117,6 +3205,14 @@ class Merging(unittest.TestCase):
             self.assertIn("**Notes**\n\n- **It removes `dep@1.0.0`", body)
             self.assertLess(body.index("**It removes `other@2.0.0`"), body.index("It changes where"))
             self.assertRegex(body, r"- and \d+ more")
+
+    def test_what_a_pull_request_accepts_itself_is_in_a_comment_though_it_passes(self):
+        self.branch("pull")
+        self.commit("new", {"modules/new/metadata.json": '{"versions": ["1"]}\n', "modules/new/1/source.json": "{}\n",
+                            "security/allowlist.json": json.dumps({"entries": [entry("new", "1", "cap-net", "an HTTP client")]})})
+        state, desc, body = self.check()
+        self.assertEqual((state, desc), ("success", "1 module: 0 problems, 0 disclosures needed"))
+        self.assertIn("**Notes**\n\n- It accepts `new@1 cap-net` itself, for this reason: `an HTTP client`\n", body)
 
     def test_what_a_merge_undoes_counts_though_the_diff_does_not_show_it(self):
         """A branch whose first part is merged already can have two merge bases. The diff from the one that git picks, which

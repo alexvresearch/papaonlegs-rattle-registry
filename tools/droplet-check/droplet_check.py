@@ -203,6 +203,11 @@ def module_of(path):
     return parts[1] if len(parts) >= 2 and parts[0] == "modules" and parts[1] else None
 
 
+def folders(tree):
+    """{(module, version)} of the version folders with a file in them."""
+    return {tuple(p.split("/")[1:3]) for p in tree if module_of(p) and p.count("/") > 2}
+
+
 def folder_of(path):
     """The module folder of a path under modules/, with the version folder if the file is in one."""
     parts = path.split("/")
@@ -273,6 +278,7 @@ def merge_data(main, head, base, changed, owner=False):
              by key, and the head's new security/allowlist.json and
              security/capabilities.json entries for them added;
       info   {"touched": [modules], "problems": [...], "notes": [...],
+              "accepted": [notes on the findings it accepts itself],
               "conflicts": [module files changed on both sides],
               "changed": versions_changed(main, files),
               "upstream_changed": versions_changed(main, files, upstream=True),
@@ -283,11 +289,12 @@ def merge_data(main, head, base, changed, owner=False):
     directories it changes. Adding, changing or removing allowlist entries,
     capabilities or catalogue entries of any other module, or changing or
     removing main's own allowlist entries or capabilities, is a problem and is
-    not applied; so is a change to any other data file. The owner's pull
+    not applied; so is a change to any other data file. It may accept a finding of
+    a version of its own only if that is a disclosure (classify). The owner's pull
     requests may change any entry, and each module whose entries they change
     counts as touched. Nobody's module or version folder is applied if its name
     is not a FOLDER; removing one is."""
-    problems, notes, conflicts = [], [], []
+    problems, notes, accepted, conflicts = [], [], [], []
     files = dict(main)
     refused = {p for p in changed if module_of(p) and p in head
                and not all(FOLDER.fullmatch(n) for n in folder_of(p).split("/"))}
@@ -413,6 +420,7 @@ def merge_data(main, head, base, changed, owner=False):
             problems.append("Main's `security/allowlist.json` has no entries array, so this pull request's "
                             "entries could not be added to it.")
         else:
+            there = folders(files)
             # A replacement is dealt with below. A malformed entry has no key to replace, so only
             # remove the exact value the head deleted. Main may already have corrected it.
             added_keys = {_allow_key(e) for e in allow_added}
@@ -449,8 +457,21 @@ def merge_data(main, head, base, changed, owner=False):
                                         % code("%s@%s %s" % k))
                         continue
                     al["entries"][mains[k]] = e
+                elif not owner and k is not None and k[:2] not in there:
+                    # It could seem to be about something else than it is, or wait for a version that nobody has seen.
+                    problems.append("It adds an allowlist entry for %s, a version that is not there; that was not applied."
+                                    % code("%s@%s" % k[:2]))
+                    continue
+                elif not owner and k is not None and classify(k[2].replace("%", "%25"))[0] != "disclosure":
+                    problems.append("It accepts %s itself. Only a maintainer of this registry may accept that finding. "
+                                    "The entry was not applied. Explain why the module needs it so the registry owner "
+                                    "can submit the exception and reviewed version together." % code("%s@%s %s" % k))
+                    continue
                 else:
                     al["entries"].append(e)
+                    if not owner and k is not None:
+                        accepted.append("It accepts %s itself, for this reason: %s"
+                                        % (code("%s@%s %s" % k), code(str(e.get("reason")))))
                 applied = True
             if bcr_added:
                 have = al.get("bcr_modules") if isinstance(al.get("bcr_modules"), list) else []
@@ -462,6 +483,11 @@ def merge_data(main, head, base, changed, owner=False):
                                         "Unicode names, each up to %d characters with escapes. None of these "
                                         "additions were applied."
                                         % (len(new), BCR_ADDITIONS, BCR_WIDTH))
+                    elif not owner:
+                        # With a name there the scan passes over it in every module, so adding one accepts a problem.
+                        problems.insert(0, "It adds %s to `bcr_modules` in `security/allowlist.json`. Only a maintainer of "
+                                        "this registry may do that, so it was not applied. Explain why the module needs it."
+                                        % shown)
                     else:
                         al["bcr_modules"] = have + sorted(new)
                         notes.insert(0, "It adds %s to `bcr_modules` in `security/allowlist.json`. A maintainer should "
@@ -521,6 +547,25 @@ def merge_data(main, head, base, changed, owner=False):
         else:
             problems.append("It changes %s, which only a maintainer may change; that was not applied." % code(p))
 
+    # An exception is for the bytes that somebody looked at. Main's entries can be older than a version of that name.
+    had, has = folders(main), folders(files)
+    came, went = has - had, had - has
+    known = [_allow_key(e) for e in allow_entries(main)]
+    early = [k for k in known if k and k[:2] in came and classify(k[2].replace("%", "%25"))[0] != "disclosure"]
+    if early:
+        shown = names(["%s@%s %s" % k for k in early])
+        if owner:
+            notes.append("Main's allowlist already accepted this for a version that main did not have: %s. Those entries "
+                         "count for the new version too, so look at them again." % shown)
+        else:
+            problems.append("Main's allowlist has entries for a version that it does not have, left by an earlier one of "
+                            "that name: %s. They were not meant for this one. The registry owner has to remove them, or "
+                            "submit the version." % shown)
+    late = [k for k in map(_allow_key, allow_entries(files)) if k and k[:2] in went]
+    if late:
+        notes.append("It removes a version and leaves its entries in the allowlist: %s. Remove them too, or they count "
+                     "for the next version of that name." % names(["%s@%s %s" % k for k in late]))
+
     versions = versions_changed(main, files)
     mains = collections.Counter(map(_canon, allow_entries(main)))
     new_entries = []
@@ -529,8 +574,8 @@ def merge_data(main, head, base, changed, owner=False):
         if mains[_canon(e)] < 0:
             new_entries.append(n)
     others = versions_changed({**main, CATALOG: b"{}"}, {**files, CATALOG: b"{}"})
-    return files, {"touched": sorted(touched), "problems": problems, "notes": notes, "conflicts": conflicts,
-                   "changed": versions, "new_entries": new_entries, "upstream_changed": versions_changed(main, files, upstream=True),
+    return files, {"touched": sorted(touched), "problems": problems, "notes": notes, "accepted": accepted,
+                   "conflicts": conflicts, "changed": versions, "new_entries": new_entries, "upstream_changed": versions_changed(main, files, upstream=True),
                    "catalogue_only": sorted(m for m in versions if None in versions[m] and None not in others.get(m, ()))}
 
 
@@ -672,8 +717,6 @@ def published(main, head, base, changed, author, owner=False, owned=None):
     after = {p: data for p, data in main.items() if p not in changed}
     after.update((p, head[p]) for p in changed if p in head)
 
-    def folders(tree):
-        return {tuple(p.split("/")[1:3]) for p in tree if module_of(p) and p.count("/") > 2}
     had, has = folders(main), folders(after)
     files = {}  # {module: {version: what is different in its folder}}; "" for what is in none
     for p in sorted(set(main) | set(after)):
@@ -1517,6 +1560,7 @@ def scoped_verdict(plan, result):
     blocks.insert(0, (title, run["output"]))
     if run["upstream_exit"] != 0:
         blocks.append(("fetch_upstream.py problems (provenance)", run["upstream"]))
+    notes += bounded(merge.get("accepted", []), 4000)
     notes += bounded(result.get("notes", []), 8000, code)
     return state, desc, notes, blocks + diff_block, sections
 
