@@ -530,6 +530,10 @@ def attribute(run, baseline, touched):
         ours = [i["identity"] is None or i["identity"] in touched for i in mine]
         pr = [i for i, o in zip(mine, ours) if o]
         on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
+    # The ordinary link disclosure is only useful for internal links.
+    # Never offer an allowlist stub for a path that also escapes.
+    escapes = {(i["identity"], i["version"], i["finding"].partition(":")[2])
+               for i in pr if i["type"] == "finding" and i["finding"].partition(":")[0] == "tar-link-escape"}
     groups = {}
     for i in pr:
         g = groups.setdefault(i["identity"] or "", {"problems": [], "disclosures": [], "notes": []})
@@ -540,6 +544,10 @@ def attribute(run, baseline, touched):
             g["notes"].append("allowlist entry %s matches no finding" % code_span(key))
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
+            rule, _, path = i["finding"].partition(":")
+            if rule == "tar-link" and (i["identity"], i["version"], path) in escapes:
+                g["notes"].append("link also reported as escaping: " + code_span(i["text"]))
+                continue
             if kind == "disclosure" and escaped and not allowlist_stubs(
                     i["module"], [(i["version"], i["finding"])], escaped=True):
                 g["problems"].append("invalid UTF-8, fix upstream: " + code_span(i["text"]))

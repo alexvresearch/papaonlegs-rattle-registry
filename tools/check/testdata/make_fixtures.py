@@ -148,7 +148,7 @@ def cases():
         c["registry"]["modules/a@b/metadata.json"] = b'{"versions": ["1@2", "3@4"]}'
         c["registry"]["modules/a@b/1@2/MODULE.bazel"] = b""
 
-    yield "probe-label-separators", separated_labels, [
+    yield "probe-at-sign-in-both-fields", separated_labels, [
         "  FAIL a%40b@3%404: listed in metadata.json but has no directory",
         "  FAIL a%40b@1%402: no source.json"], []
     yield "source-present", drop(ENTRY + "source.json"), "  FAIL fx_a@1.0.0: no source.json", std
@@ -317,6 +317,7 @@ def main(out):
         c = base()
         mutate(c)
         d = os.path.join(out, name)
+        os.mkdir(d)  # Duplicate fixture names must fail before writing any files.
         write_tree(os.path.join(d, "registry"), c["registry"])
         write_tree(os.path.join(d, "artifacts"), c["artifacts"])
         write_tree(os.path.join(d, "upstream"), c["upstream"])
