@@ -12,6 +12,7 @@ repository by a local git repository built here.
 import collections
 import contextlib
 import copy
+import glob
 import gzip
 import hashlib
 import http.client
@@ -1407,17 +1408,21 @@ class RealLines(unittest.TestCase):
         return self.runs[key]
 
     def validator(self, d, files, lost):
+        # What is in `lost` got no answer, and what is not in `assets` is not there.
         gone = [json.loads(files[p])["url"] for p in files if p.endswith("/source.json") and p.split("/")[1:3] in lost]
 
         def fetch(url):
-            if url in gone or url not in self.assets:
+            if url in gone:
                 raise urllib.error.URLError("no answer")
+            if url not in self.assets:
+                raise urllib.error.HTTPError(url, 404, "", {}, None)
             return self.assets[url]
         remote.extract(dc.pack(files), d + "/data", data_only=True, compressed=False)
         got = remote.fetch_artifacts(d + "/data", d + "/artifacts", d + "/cache", fetch=fetch)
         p = subprocess.run([sys.executable, "-I", "-B", self.VALIDATE, d + "/data", "--artifacts", d + "/artifacts", "--scan"],
                            stdout=subprocess.PIPE)
-        return {"exit": p.returncode, "output": p.stdout.decode(), "unfetched": got["failed"], "unfetched_versions": got["failed_versions"]}
+        return {"exit": p.returncode, "output": p.stdout.decode(), "unfetched": got["failed"], "unfetched_versions": got["failed_versions"],
+                "unanswered": got["unanswered"]}
 
     def judge(self, *changes, owner=False, lost=(), main_lost=()):
         """(state, description, report) for a pull request that makes these changes to main's data. `lost` and
@@ -1432,7 +1437,7 @@ class RealLines(unittest.TestCase):
         plan.update(merge_info=info, mergeable=True)
         run = dict(self.validate(files, lost))
         result = {"builds": {"tools": {"ok": True, "log": ""}}, "notes": [], "unfetched": run.pop("unfetched"),
-                  "unfetched_versions": run.pop("unfetched_versions"), "runs": [run],
+                  "unfetched_versions": run.pop("unfetched_versions"), "unanswered": run.pop("unanswered"), "runs": [run],
                   "baseline": dict(self.validate(self.main, main_lost))}
         remote.clean(result, "/run")
         state, desc, _, _, sections = dc.scoped_verdict(plan, dc.address_free(result))
@@ -1473,7 +1478,18 @@ class RealLines(unittest.TestCase):
         state, desc, text = self.judge(self.version("new", "1.0.0", {"x.so": b"\x7fELF\0"}), lost=zeta)
         self.assertEqual((state, desc), ("failure", "1 module: 1 problem, 0 disclosures needed"))
         self.assertNotIn("zeta", text)
-        self.assertEqual(self.judge(new, lost=(["new", "1.0.0"],))[:2], ("failure", "1 module: 2 problems, 0 disclosures needed"))
+        nothing = ("error", "no verdict: something could not be fetched on the box for new; checked again")
+        own = (["new", "1.0.0"],)
+        self.assertEqual(self.judge(new, lost=own)[:2], nothing)
+        self.assertEqual(self.judge(dict(new, **self.allow(entry("new", "1.0.0", "cap-fs"))), lost=own)[:2], nothing)
+        # What is wrong with it apart from that still counts, and so does an artifact that is not there.
+        state, _, text = self.judge(dict(new, **{"modules/new/1.0.0/extra": b"x", "modules/new/metadata.json": b"{}"}), lost=own)
+        self.assertEqual(state, "failure")
+        self.assertNotIn("not in the cache", text)
+        url = json.loads(new["modules/new/1.0.0/source.json"])["url"]
+        asset = self.assets.pop(url)
+        self.assertEqual(self.judge(new)[:2], ("failure", "1 module: 2 problems, 0 disclosures needed"))
+        self.assets[url] = asset
         # Another version of the same module, which main has, is not.
         later = self.version("zeta", "0.2.0", older=["0.1.0"])
         self.assertEqual(self.judge(later, lost=zeta)[:2], again)
@@ -1506,7 +1522,7 @@ class RealLines(unittest.TestCase):
         net = {"src/lib.rt": b"use std::{fs, net};\npub fn f() { let _ = fs::read(\"x\"); }\n"}
         self.assertEqual(self.judge(dict(third, **self.version("duo", "3.0.0", net, older=["1.0.0", "2.0.0"])), lost=second)[0], "failure")
         self.assertEqual(self.judge(dict(third, **self.version("duo", "3.0.0", net, older=["1.0.0", "2.0.0"])))[0], "failure")
-        self.assertEqual(self.judge(third, lost=(["duo", "3.0.0"],))[0], "failure")
+        self.assertEqual(self.judge(third, lost=(["duo", "3.0.0"],))[0], "error")
         self.assertEqual(self.judge(dict(third, **self.version("duo", "3.0.0", net, older=["1.0.0", "2.0.0"])), lost=(["zeta", "0.1.0"],))[0],
                          "failure")
 
@@ -1742,12 +1758,32 @@ class EndToEnd(unittest.TestCase):
         d.metered = True
         for _ in range(dc.BURST_TRIES + 1):
             self.assertEqual(self.checker(d).run(), {"main": "unreachable", "pr/3": "unreachable"})
+            self.assertEqual(self.gh.statuses(), [(self.main[:7], "pending", "running the Rattle validator"),
+                                                  (self.main[:7], "error", dc.UNREACHABLE),
+                                                  (self.head[:7], "error", dc.UNREACHABLE)])  # once, however long it lasts
         self.assertEqual(dc.previous(self.db, "main", self.main), ("error", dc.UNREACHABLE, 0))
         self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", dc.UNREACHABLE, 1))
         self.assertEqual(len(d.bundles), dc.BURST_TRIES + 1)  # after main's, no other is asked for
-        errors = {(sha, desc) for sha, state, desc in self.gh.statuses() if state == "error"}
-        self.assertEqual(errors, {(self.main[:7], dc.UNREACHABLE), (self.head[:7], dc.UNREACHABLE)})
         self.assertEqual(self.gh.comment_writes(), [])
+        self.assertEqual(self.checker(FakeDroplet(self.result)).run(), {"main": "failure", "pr/3": "failure"})
+
+    def test_a_try_counts_once(self):
+        for desc, tried, tries in ((dc.STARTED, False, 1), ("it broke", True, 1), ("it broke", True, 2), (dc.STARTED, False, 3),
+                                   ("it broke", False, 3)):
+            dc.record(self.db, "pr/3", self.head, "error", desc, tried=tried)
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", desc, tries))
+
+    def test_an_outage_gives_no_try_back_and_ends_no_wait(self):
+        """A run that was stopped may have paid for its box, and one that failed three times waits its six hours."""
+        dc.record(self.db, "main", self.main, "error", dc.STARTED)
+        for _ in range(dc.BURST_TRIES):
+            dc.record(self.db, "pr/3", self.head, "error", dc.STARTED)
+        for d, got in ((FakeDroplet(self.result, up=False), "unreachable"), (FakeDroplet(None), "unreachable")):
+            d.metered = True
+            self.assertEqual(self.checker(d).run(), {"main": got, "pr/3": "waiting"})
+            self.assertEqual(dc.previous(self.db, "main", self.main), ("error", dc.UNREACHABLE, 1))
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", dc.STARTED, dc.BURST_TRIES))
+            self.assertTrue(dc.cooling(self.db, "pr/3", self.head))
 
     def test_unreachable_droplet_reports_error_once_and_retries(self):
         down = FakeDroplet(self.result, up=False)
@@ -1983,23 +2019,47 @@ class EndToEnd(unittest.TestCase):
             self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z' WHERE target='main'")
             fetched = []
 
-            def fetch(prs):
-                fetched.extend(prs)
-                return {n: dc.GitFailed("gone") for n in prs}
+            def fetch(prs, skip):
+                dc.Mirror.fetch(self.mirror, {})
+                due = [n for n, sha in prs.items() if not skip(n, sha)]
+                fetched.extend(due)
+                return {n: dc.GitFailed("gone") for n in due}
             with unittest.mock.patch.object(self.mirror, "fetch", fetch):
-                self.mirror.git("fetch", "-q", "origin", "+refs/heads/main:refs/heads/main") if os.path.isdir(self.mirror.path) \
-                    else dc.Mirror.fetch(self.mirror, {})
                 self.checker(d).run()
-            self.assertEqual(fetched, [2, 3] if state == "pending" else [2])
+            self.assertEqual(fetched, [2])
             self.assertEqual(dc.previous(self.db, "pr/3", self.head), (state, "as it was", 0))
 
-    def test_the_fewest_tries_go_first(self):
-        head2 = self.second()
+    def test_a_waiting_head_is_not_fetched_until_it_is_due(self):
+        self.mirror.fetch({})
+        dc.record(self.db, "pr/3", self.head, "pending", "main is failing")
+        self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z' WHERE target='main'")
+        asked, real = [], self.mirror.run
+
+        def run(*args, **more):
+            asked.append(args[-1].split(":")[0]) if args[0] == "fetch" else None
+            return real(*args, **more)
+        with unittest.mock.patch.object(self.mirror, "run", run):
+            self.checker(FakeDroplet(self.result)).run()
+            self.assertEqual(asked, ["+refs/heads/main"])
+            self.checker(FakeDroplet(self.result)).run(recheck=self.head[:7])
+        self.assertEqual(asked[1:], ["+refs/heads/main", "+refs/pull/3/head"])
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[0], "failure")
+
+    def test_the_last_one_served_goes_last(self):
+        """Whatever it pushed since: a new head doesn't bring it to the front."""
+        self.second()
         d = FakeDroplet({"error": "no result"})
-        self.assertEqual(list(self.checker(d).run()), ["pr/2", "pr/3"])
-        self.checker(d).run(only="2")
-        self.assertEqual(list(self.checker(d).run()), ["pr/3", "pr/2"])
-        self.assertEqual([dc.previous(self.db, *t)[2] for t in (("pr/2", head2), ("pr/3", self.head))], [3, 2])
+
+        def served(**when):
+            self.db.execute("DELETE FROM checks WHERE target != 'main'")
+            for n, year in when.items():
+                self.db.execute("INSERT INTO checks VALUES (?, ?, 'error', 'no result', 1, ?)",
+                                ("pr/" + n[1:], "0" * 40, "%d-01-01T00:00:00Z" % year))
+            return list(self.checker(d).run())
+        self.assertEqual(served(), ["pr/2", "pr/3"])
+        self.assertEqual(served(p2=2022, p3=2021), ["pr/3", "pr/2"])
+        self.assertEqual(served(p2=2021, p3=2022), ["pr/2", "pr/3"])
+        self.assertEqual(served(p2=2021), ["pr/3", "pr/2"])  # one that had no turn yet is the first
 
     def test_a_run_ends_before_it_is_stopped(self):
         self.second()
@@ -2013,6 +2073,18 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(self.checker(d).run(), {"pr/2": "error"})
             self.assertIn("1 left for the next run", self.logs)
             self.assertEqual(self.checker(d).run(), {"pr/3": "error"})
+            # Fetching is a part of the run.
+            fetch = self.mirror.fetch
+
+            def long(*args):
+                now[0] += dc.RUN_TIME + 1
+                return fetch(*args)
+            with unittest.mock.patch.object(self.mirror, "fetch", long):
+                self.assertEqual(self.checker(d).run(), {})
+            self.assertIn("2 left for the next run", self.logs)
+        with open(os.path.join(HERE, "systemd", "rattle-droplet-check.service")) as f:
+            hours = int(re.search(r"^TimeoutStartSec=([0-9]+)h$", f.read(), re.M).group(1))
+        self.assertLessEqual(dc.RUN_TIME + dc.BOX_TIME + 900, hours * 3600)
 
     def test_heads_have_limits_of_time_and_space(self):
         self.second()
@@ -2039,6 +2111,26 @@ class EndToEnd(unittest.TestCase):
         with self.assertRaises(dc.GitFailed):
             self.mirror.rev("refs/pull/3")  # it started again
         self.assertEqual(self.mirror.rev("main"), self.main)
+        self.assertEqual(glob.glob(glob.escape(self.mirror.path) + "*"), [self.mirror.path])
+
+    def test_a_mirror_is_whole_or_not_there(self):
+        """Whatever a run that is stopped was doing with it."""
+        self.mirror.fetch({3: self.head})
+        for name in ("rmtree", "rename"):
+            for calls in range(5):
+                real, left = {n: getattr(m, n) for n, m in (("rmtree", dc.shutil), ("rename", dc.os))}, [calls]
+
+                def stop(*args, **more):
+                    if not left[0]:
+                        raise KeyboardInterrupt
+                    left[0] -= 1
+                    return real[name](*args, **more)
+                with unittest.mock.patch.object(dc.shutil if name == "rmtree" else dc.os, name, stop), \
+                        unittest.mock.patch.object(dc, "MAX_MIRROR", 0), contextlib.suppress(KeyboardInterrupt):
+                    self.mirror.renew()
+                self.mirror.fetch({})
+                self.assertEqual(self.mirror.rev("main"), self.main)
+                self.assertEqual(glob.glob(glob.escape(self.mirror.path) + "*"), [self.mirror.path])
 
     def test_asking_for_conflicts_leaves_nothing_behind(self):
         for branch, text in (("one", "1\n" * 50), ("two", "2\n" * 50)):
@@ -2342,10 +2434,9 @@ exec bash -c "${@: -1}"
 """)
         os.chmod(stub, 0o755)
         env = {"PATH": os.path.join(self.t, "bin") + ":" + os.environ["PATH"], "HOME": self.t}
-        # This box is there at once, so nothing here fails too soon to have had one.
-        for patch in (unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(dc, "NO_BOX", 0)):
-            patch.start()
-            self.addCleanup(patch.stop)
+        patch = unittest.mock.patch.dict(os.environ, env)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.job = os.path.join(self.t, "job")
 
     def box(self):
@@ -2442,7 +2533,7 @@ class Remote(unittest.TestCase):
                     remote, BASE=base, REPORT=5, extract=mock.DEFAULT,
                     fetch_upstream=mock.Mock(return_value={"exit": 0, "output": ""}),
                     build=mock.Mock(return_value={"ok": True, "bindir": "b", "log": ""}),
-                    fetch_artifacts=mock.Mock(return_value={"fetched": 0, "reused": 0, "notes": [], "failed": [], "failed_versions": []}),
+                    fetch_artifacts=mock.Mock(return_value={"fetched": 0, "reused": 0, "notes": [], "failed": [], "failed_versions": [], "unanswered": []}),
                     live_hooks=mock.Mock(return_value=[]), sh=mock.Mock(side_effect=[(1, "x" * n) for n in lengths])):
                 result = remote.run(path, hashlib.sha256(bundle).hexdigest())
             if reports is None:
@@ -2529,21 +2620,24 @@ class Remote(unittest.TestCase):
             self.assertEqual(said, notes)
 
     def test_a_burst_that_refuses_gave_no_box(self):
-        """One that fails later may have paid for a box, and one that printed something had it."""
-        for code, out, seconds, refused in ((1, b"", 2, True), (1, b"", dc.NO_BOX, False), (1, b"x", 2, False), (0, b"", 2, False)):
-            now = [0]
-
+        """One that burst started is paid for, and one whose job printed something was there. How long it took says
+        nothing: burst may have waited for its turn."""
+        start, end = b"burst: starting fresh-1 (on DO, s, $0.036 an hour)\n", b"burst: the budget is used up"
+        for code, out, said, refused in ((1, b"", end, True), (1, b"", start + end, False), (1, b"x", end, False),
+                                         (0, b"", end, False), (None, None, None, True), (None, b"", end, True),
+                                         (None, None, start, False), (None, b"x", end, False)):
             def run(cmd, **more):
-                now[0] += seconds
-                return subprocess.CompletedProcess(cmd, code, out, b"burst: the budget is used up")
+                if code is None:
+                    raise subprocess.TimeoutExpired(cmd, more["timeout"], out, said)
+                return subprocess.CompletedProcess(cmd, code, out, said)
             burst = dc.Burst(job=os.path.join(tempfile.mkdtemp(), "job"))
-            with unittest.mock.patch.object(dc.subprocess, "run", run), \
-                    unittest.mock.patch.object(dc.time, "monotonic", lambda: now[0]):
-                result = burst.run(b"script", b"bundle")
-            if refused:
-                self.assertIsNone(result)
-            else:
-                self.assertIn("the budget is used up", result["error"])
+            with unittest.mock.patch.object(dc.subprocess, "run", run):
+                if refused:
+                    self.assertIsNone(burst.run(b"script", b"bundle"))
+                elif code is None:
+                    self.assertRaises(subprocess.TimeoutExpired, burst.run, b"script", b"bundle")
+                else:
+                    self.assertIn("the budget is used up", burst.run(b"script", b"bundle")["error"])
 
     def test_what_is_nested_deeply_does_not_grow(self):
         deep = b'{"modules": {"m": ' + b"[" * 90 + b"1," * 5000 + b"1" + b"]" * 90 + b"}}"
@@ -2557,9 +2651,10 @@ class Remote(unittest.TestCase):
         write(root, "modules/e/1/source.json", "[" * 300000)  # not a source.json at all, for the validator to say
         write(root, "modules/e/metadata.json", "[" * 300000)
 
-        def run(*waits, slow=0, error=urllib.error.URLError("no answer")):
-            """How often each was tried, each wait, and the modules without a download. b's works the third time, c's
-            never, and d's is too large, whenever it is asked for."""
+        def run(*waits, slow=0, error=urllib.error.URLError("no answer"), gone=()):
+            """How often each was tried, each wait, and the modules without a download. GitHub says of those in `gone`
+            that there is no such file. b's works the third time, c's never, and d's is too large, whenever it is
+            asked for."""
             tries, waited = collections.Counter(), []
 
             def fetch(url):
@@ -2582,17 +2677,19 @@ class Remote(unittest.TestCase):
             self.assertEqual(r["notes"], ["%s@1: download failed (%s)" % n for n in why.items()])
             self.assertEqual(r["fetched"], 4 - len(why))
             self.assertEqual(r["failed_versions"], [m + "@1" for m in r["failed"]])
+            self.assertEqual(r["unanswered"], [m + "@1" for m in r["failed"] if m not in gone])
             return dict(tries), waited, r["failed"]
         self.assertEqual(run(2, 10), ({"a": 1, "b": 3, "c": 3, "d": 1}, [2, 10, 2, 10], ["c"]))
         # A box without network waits 120 seconds in all, and then asks for nothing more.
         self.assertEqual(run(60, 60), ({"a": 1, "b": 3}, [60, 60], ["c", "d"]))
         self.assertEqual(run(60, 61), ({"a": 1, "b": 2, "c": 2}, [60, 60], ["b", "c", "d"]))
+        self.assertEqual(run(2, 10, slow=20), ({"a": 1, "b": 3, "c": 3}, [2, 10, 2, 10], ["c", "d"]))  # with c's last try
         # The time that a try took before it failed counts too, and what is not there is asked for once.
         self.assertEqual(run(2, 10, slow=60), ({"a": 1, "b": 2}, [2], ["b", "c", "d"]))
         self.assertEqual(run(2, 10, slow=36), ({"a": 1, "b": 3, "c": 1}, [2, 10], ["c", "d"]))  # c's only try used up the rest
         for code, tries in ((404, 1), (410, 1), (503, 3)):
             e = urllib.error.HTTPError("https://x.example", code, "", {}, None)
-            self.assertEqual(run(2, 10, error=e)[0], {"a": 1, "b": tries, "c": tries, "d": 1})
+            self.assertEqual(run(2, 10, error=e, gone="bc" if tries == 1 else "")[0], {"a": 1, "b": tries, "c": tries, "d": 1})
         self.assertEqual(remote.homepage_problems(root), [])
 
     def test_a_download_that_is_cut_off_has_failed(self):
@@ -2638,15 +2735,15 @@ class Remote(unittest.TestCase):
 
         def fetch_artifacts(root, out, cache):
             return {"fetched": 1, "reused": 0, "notes": [which(root) + " note"], "failed": [which(root)],
-                    "failed_versions": [which(root) + "@1"]}
+                    "failed_versions": [which(root) + "@1"], "unanswered": [which(root) + "@2"]}
         with unittest.mock.patch.multiple(
                 remote, BASE=base, fetch_artifacts=fetch_artifacts, build=lambda *a: {"ok": True, "log": "", "bindir": "/b"},
                 fetch_upstream=lambda tree, d, out, notes: {"exit": 1, "output": "FAIL %s@1.2.3.4: from 100.64.0.1" % which(d)},
                 validate=lambda b, d, art, up: {"exit": 1, "output": "%s/modules/m/1.2.3.4 is %s" % (d, which(d))}):
             r = remote.run(path, hashlib.sha256(data).hexdigest())
         self.assertEqual([x["output"] for x in r["runs"]], ["modules/m/1.2.3.4 is new"])
-        self.assertEqual((r["unfetched"], r["unfetched_versions"], r["fetch_upstream"], r["notes"]),
-                         (["new"], ["new@1"], {"exit": 1, "output": "FAIL new@1.2.3.4: from <address>"}, ["new note"]))
+        self.assertEqual((r["unfetched"], r["unfetched_versions"], r["unanswered"], r["fetch_upstream"], r["notes"]),
+                         (["new"], ["new@1"], ["new@2"], {"exit": 1, "output": "FAIL new@1.2.3.4: from <address>"}, ["new note"]))
         self.assertEqual(r["baseline"], {"exit": 1, "output": "modules/m/1.2.3.4 is old", "unfetched": ["old"], "notes": ["old note"],
                                          "fetch_upstream": {"exit": 1, "output": "FAIL old@1.2.3.4: from <address>"}})
         self.assertEqual(os.listdir(os.path.join(base, "runs")), [])

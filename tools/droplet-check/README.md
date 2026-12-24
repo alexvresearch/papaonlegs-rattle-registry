@@ -43,7 +43,8 @@ toolchain and a warm build cache, that is destroyed after that one check. So no 
 there before. The job runs as an ordinary user. The bundle, its checksums and the rules below are the same.
 Because each try costs money, a revision whose check fails to *run* three times is left alone for six hours;
 `--recheck` tries it at once. Polls that find no box available don't count, and neither does one that `burst`
-refuses, or that fails before a box is asked for (GitHub doesn't answer, say).
+refuses, or that fails before the check has started (GitHub doesn't answer, say). While `burst` goes on refusing,
+the status that says so stays as it is.
 `tools/stats/refresh-site.sh` renders the site the same way.
 
 To use an always-on machine instead, set `DROPLET_CHECK_HOST` to an ssh target such as `root@build-machine`
@@ -214,9 +215,11 @@ If a fetch still fails, in either of the two runs, a line about that module whic
 only the pull request's run prints counts for nobody: a check was not made, or main's
 run could not say the same. Without problems of its own the pull request then gets an
 `error`, and is checked again. What is about a version that it changes itself is
-its own to get right, with one exception: without the versions before it, everything
-that a version can do looks new, so those lines wait for a complete run. If only main's fetch of an unchanged version fails,
-adding a different version does not count as repairing main.
+its own to get right, with two exceptions. Without the versions before it, everything
+that a version can do looks new, so those lines wait for a complete run. And if GitHub
+gave no answer about its artifact, rather than that there is no such file, the lines
+that only say so wait too. If only main's fetch of an unchanged version fails, adding a
+different version does not count as repairing main.
 
 Main itself, and a pull request that is checked with its own tools, get such an
 `error` if everything that fails is about modules for which something could not be
@@ -231,10 +234,11 @@ of one run get a quarter of an hour together, and what is left has its turn in t
 run. The local copy of the repository is thrown away and fetched again once it is larger
 than 4 GB. The data files are counted before they are read. Going over a limit is an `error` of that
 pull request. A try is recorded before a box is paid for, so one that never ends,
-because this machine was stopped, counts too. Whoever has had the fewest tries goes first,
-and after two hours a run starts no other check, because systemd stops it after three. A
-verdict that is there stays, even if its head can no longer be fetched. If this program itself failed in a check,
-it exits with 1, and the timer's service shows that.
+because this machine was stopped, counts too. Whoever had their last turn the longest ago
+goes first, whatever they pushed since. An hour and a half into a run no other check starts,
+because one may take 75 minutes and systemd stops a run after three hours. A verdict that
+is there stays, even if its head can no longer be fetched. If this program itself failed
+in a check, it exits with 1, and the timer's service shows that.
 
 The comment groups what is the pull request's by module, with every problem before
 any disclosure. Each list, also the one of entries to paste, is cut when it gets

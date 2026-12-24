@@ -87,8 +87,9 @@ GIT_TIME = 600
 FETCH_TIME = 120         # for the head of one pull request
 FETCH_TOTAL = 900        # for the heads of one run; the rest wait for the next one
 MAX_MIRROR = 4 << 30     # bytes; a larger mirror is thrown away and fetched again
-RUN_TIME = 2 * 3600      # no new check starts later than this into a run: systemd ends one after three hours
-NO_BOX = 30              # seconds; a burst that fails sooner than this never had a box
+BOX_TIME = 75 * 60       # for one check: waiting for a box, starting it, and the 50 minutes that the job may take
+RUN_TIME = 90 * 60       # no new check starts later than this into a run: systemd ends one after three hours
+HAD_BOX = "DROPLET-CHECK-STARTED"  # the job's first line
 MAX_LISTING = 16 << 20   # names of files
 MAX_DATA = 64 << 20
 MAX_JSON = 8 << 20      # of one file; Python needs twenty times as much for some
@@ -932,6 +933,9 @@ def reads_catalogue(item):
     return item["type"] != "check" or CATALOG in item["text"]
 
 
+NO_ARTIFACT = "artifact is not in the cache, so its integrity could not be checked"
+
+
 def unfetched(run):
     """The modules of which the box says itself that it could not fetch something: a download that failed there, or a
     line of fetch_upstream.py that says so. More artifacts than it takes, or two of one name, are not among them."""
@@ -950,7 +954,8 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
     no line in an unknown form, which could be about them, names a version this pull request changes.
     Without main's own run, everything is the pull request's. What is left about a version that it does not change is
     nobody's if the box could not fetch something of that module for one of the runs: it says that a check was not
-    made, or main's run could not say it too. Returns ({module: group}, main's failing items, the modules of
+    made, or main's run could not say it too. So is what a version that it does change lacks only because GitHub gave
+    no answer about its artifact. Returns ({module: group}, main's failing items, the modules of
     nobody's items); the registry-wide group is under ""."""
     base = run_items(baseline) if baseline is not None else []
     on_main = [i for i in base if i["type"] != "stale"]
@@ -989,6 +994,13 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
     def seems_new(item):
         """Without an earlier version, whatever a version can do looks like something that it gained."""
         return item["type"] == "finding" and item["finding"].startswith(("new-cap-", "new-hatch-")) and item["module"] in gone
+    unanswered = set(run.get("unanswered", []))
+
+    def not_read(item):
+        """Does this say only that the artifact isn't there?"""
+        return "%s@%s" % (item["module"], item.get("version")) in unanswered and (
+            item["type"] == "stale" or item["type"] == "finding" and item["finding"] == "artifact-missing" or
+            item["type"] == "check" and item["text"].endswith(NO_ARTIFACT))
     diagnostics = []
     for i in run_items(run, baseline["output"] if baseline is not None else ""):
         theirs, n = affected(i), i.get("count", 1)
@@ -996,7 +1008,7 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
             left[i["key"]] -= n
             shared.add(i["key"])
             continue
-        if i["type"] != "stale" and i["module"] in not_here and (not theirs or seems_new(i)):
+        if not_read(i) or i["type"] != "stale" and i["module"] in not_here and (not theirs or seems_new(i)):
             lost.add(i["module"])
             continue
         g = groups.setdefault(i["module"] or "", {"problems": [], "disclosures": [], "notes": []})
@@ -1036,7 +1048,8 @@ def whole(run, result):
     """A validator run, with the output of the fetch_upstream.py before it and the modules a download failed for."""
     fetched = result.get("fetch_upstream") or {}
     return dict(run, upstream=fetched.get("output", ""), upstream_exit=fetched.get("exit", 0),
-                unfetched=result.get("unfetched", []), unfetched_versions=result.get("unfetched_versions", []))
+                unfetched=result.get("unfetched", []), unfetched_versions=result.get("unfetched_versions", []),
+                unanswered=result.get("unanswered", []))
 
 
 def no_verdict(modules):
@@ -1627,20 +1640,33 @@ class Mirror:
                     total += os.lstat(os.path.join(folder, f)).st_size
         return total
 
-    def fetch(self, prs):
-        """Get main, and then each {pull request: head} that is not here yet by itself and in this order, so that a
-        huge one takes nobody else's time. Returns {pull request: why its head could not be fetched}. What the limits
-        on time and space leave out is in neither place, and has its turn in a later run."""
+    def renew(self):
+        """Start again if there is no mirror, or one that has grown too large: it holds every head there ever was, and
+        is only a copy. Whenever this is stopped, there is a whole mirror or none."""
+        old, new = self.path + ".old", self.path + ".new"
         if os.path.isdir(self.path) and self.size() > MAX_MIRROR:
-            shutil.rmtree(self.path)  # it holds every head there ever was, and is only a copy
+            shutil.rmtree(old, ignore_errors=True)
+            os.rename(self.path, old)
         if not os.path.isdir(self.path):
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            subprocess.run(["git", "init", "-q", "--bare", self.path], check=True)
-            self.git("remote", "add", "origin", self.url)
+            shutil.rmtree(new, ignore_errors=True)
+            os.makedirs(new)
+            subprocess.run(["git", "init", "-q", "--bare", new], check=True)
+            subprocess.run(["git", "-C", new, "remote", "add", "origin", self.url], check=True)
+            os.rename(new, self.path)
+        shutil.rmtree(old, ignore_errors=True)
+
+    def fetch(self, prs, skip=lambda n, sha: False):
+        """Get main, and then each {pull request: head} that is not here yet by itself and in this order, so that a
+        huge one takes nobody else's time. `skip` is asked once main is here. Returns {pull request: why its head could
+        not be fetched}. What the limits on time and space leave out is in neither place, and has its turn in a later
+        run."""
+        self.renew()
         self.git("fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/heads/main")
         failed, until = {}, time.monotonic() + FETCH_TOTAL
         for n, sha in prs.items():
             ref = "refs/pull/%d" % n
+            if skip(n, sha):
+                continue
             try:
                 if self.rev(ref) == sha:
                     continue
@@ -1772,6 +1798,12 @@ def read_result(stdout, returncode, stderr):
     return {"error": "no result (exit %d): %s" % (returncode, stderr.decode(errors="replace")[-300:].strip())}
 
 
+def no_box(stdout, stderr):
+    """Did this `burst run` end without a box, because there was none or no money for one? Then nothing was paid for.
+    burst says when it starts one, and the job says that it runs."""
+    return not stdout and not re.search(rb"^burst: starting ", stderr or b"", re.M)
+
+
 class Burst:
     """A box from `burst`, new for each check and destroyed after it, so a verdict never depends on what
     ran there before. burst copies the job folder there, and queues while another job has the box.
@@ -1805,15 +1837,18 @@ class Burst:
                "$DROPLET_CHECK_OUTPUT_BASES && echo '%s  %s' | sha256sum -c --quiet && "
                "timeout 3000 python3 -I %s run bundle.tar %s") % (
             hashlib.sha256(script).hexdigest(), name, name, hashlib.sha256(bundle).hexdigest())
-        began = time.monotonic()
         try:
             # Long, because it may have to wait its turn. Killing burst stops the job on the box too.
-            p = subprocess.run(["burst", "run", "--fresh", "--size", self.size, "--", cmd], cwd=self.job,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=9000)
+            p = subprocess.run(["burst", "run", "--fresh", "--size", self.size, "--", "echo %s; %s" % (HAD_BOX, cmd)],
+                               cwd=self.job, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=BOX_TIME)
+        except subprocess.TimeoutExpired as e:
+            if no_box(e.stdout, e.stderr):
+                return None
+            raise
         finally:
             shutil.rmtree(self.job, ignore_errors=True)
-        if p.returncode != 0 and not p.stdout and time.monotonic() - began < NO_BOX:
-            return None  # refused, for want of a box or of money: nothing ran and nothing was paid for
+        if p.returncode != 0 and no_box(p.stdout, p.stderr):
+            return None
         return read_result(p.stdout, p.returncode, p.stderr)
 
 
@@ -1932,15 +1967,13 @@ def waiting(db, target, sha, main_sha, now=None):
     return (time.time() if now is None else now) - last < BURST_WAIT
 
 
-def record(db, target, sha, state, desc, tried=False):
+def record(db, target, sha, state, desc, tried=False, refund=False):
     """attempts counts the tries since the last one that gave a result. A try counts from its start, so one that never
-    ends does too, and is taken back if it turns out that there was no machine. What fails before that costs nothing
-    and doesn't count, unless the pull request made it slow (`tried`)."""
+    ends does too, and is taken back (`refund`) if it turns out that there was no machine. What fails before that
+    costs nothing and doesn't count, unless the pull request made it slow (`tried`)."""
     prev = previous(db, target, sha)
     began = prev is not None and prev[1] == STARTED
-    count = (prev[2] if prev and prev[0] == "error" else 0) + (desc == STARTED or tried and not began)
-    if desc == UNREACHABLE and began:
-        count -= 1
+    count = (prev[2] if prev and prev[0] == "error" else 0) + (desc == STARTED or tried and not began) - refund
     db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
                (target, sha, state, desc, count, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     db.commit()
@@ -2000,18 +2033,23 @@ class Checker:
 
     def targets(self, only=None, recheck=None):
         """[(target, plan-input)] still to check, oldest main commit first."""
-        def tries(p):
-            row = previous(self.db, "pr/%d" % p["number"], p["head"]["sha"])
-            return (row[2] if row else 0, p["number"])
+        def served(p):
+            row = self.db.execute("SELECT max(updated) FROM checks WHERE target=?", ("pr/%d" % p["number"],)).fetchone()
+            return (row[0] or "", p["number"])
 
-        # Whoever has had the fewest tries goes first, so that one that never ends delays the others once.
-        prs = sorted(self.gh.pages("repos/%s/pulls?state=open" % REPO), key=tries)
+        # Whoever had their last turn the longest ago goes first, whatever they pushed since, so that nobody who takes
+        # long can keep the others waiting.
+        prs = sorted(self.gh.pages("repos/%s/pulls?state=open" % REPO), key=served)
 
-        def wanted(target, sha):
-            return not done(self.db, target, sha) and not cooling(self.db, target, sha)
-        failed = self.mirror.fetch({p["number"]: p["head"]["sha"] for p in prs if recheck and (
-            str(p["number"]) == recheck or p["head"]["sha"].startswith(recheck))
-            or wanted("pr/%d" % p["number"], p["head"]["sha"])})
+        def named(n, sha):
+            return bool(recheck) and (str(n) == recheck or sha.startswith(recheck))
+
+        def due(n, sha):
+            target = "pr/%d" % n
+            return named(n, sha) or not done(self.db, target, sha) and not cooling(self.db, target, sha)
+        failed = self.mirror.fetch(
+            {p["number"]: p["head"]["sha"] for p in prs if due(p["number"], p["head"]["sha"])},
+            lambda n, sha: not named(n, sha) and waiting(self.db, "pr/%d" % n, sha, self.mirror.rev("main")))
         main = self.mirror.rev("main")
         out = []
         if recheck:
@@ -2051,11 +2089,15 @@ class Checker:
                 out.append((target, p))
         return main, out
 
-    def unavailable(self, target, sha):
+    def unavailable(self, target, sha, refused=False, said=False):
+        """There is no machine: say so, unless that is there already (`said`, for one that was `refused` when it was
+        asked for). GitHub takes a thousand statuses for one commit, and a budget can be used up for weeks."""
         prev = previous(self.db, target, sha)
-        if self.dry_run or (prev and prev[1] == UNREACHABLE):
+        if self.dry_run or not refused and prev and prev[1] == UNREACHABLE:
             return
-        record(self.db, target, sha, "error", UNREACHABLE)
+        record(self.db, target, sha, "error", UNREACHABLE, refund=refused)
+        if said:
+            return
         try:
             self.status(sha, "error", UNREACHABLE)
         except Exception as e:  # noqa: BLE001 - a failed notification costs no paid attempt
@@ -2097,7 +2139,9 @@ class Checker:
             return "unreachable"
         if not self.dry_run:
             record(self.db, target, sha, "error", STARTED)  # if this can't be saved, no box is paid for
-        self.status(sha, "pending", "running the Rattle validator")
+        said = prev is not None and prev[1] == UNREACHABLE
+        if not said:  # it may be refused again
+            self.status(sha, "pending", "running the Rattle validator")
 
         baseline = None
         if plan.get("merge"):
@@ -2117,7 +2161,7 @@ class Checker:
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             result = {"error": str(e)[:200]}
         if result is None:
-            self.unavailable(target, sha)
+            self.unavailable(target, sha, refused=True, said=said)
             return "unreachable"
         result = address_free(result)
         sections = None
@@ -2186,9 +2230,9 @@ class Checker:
         return "error"
 
     def run(self, only=None, recheck=None):
+        results, began = {}, time.monotonic()
         main, todo = self.targets(only, recheck)
         self.log("main is %s; %d to check" % (main[:7], len(todo)))
-        results, began = {}, time.monotonic()
         for target, item in todo:
             if time.monotonic() - began > RUN_TIME:
                 self.log("%d left for the next run" % (len(todo) - len(results)))
@@ -2203,6 +2247,9 @@ class Checker:
                 for t2, i2 in todo:
                     if t2 not in results:
                         sha = i2 if t2 == "main" else i2["head"]["sha"]
+                        if self.droplet.metered and cooling(self.db, t2, sha):
+                            results[t2] = "waiting"  # that goes on, whether there is a box or not
+                            continue
                         self.unavailable(t2, sha)
                         results[t2] = "unreachable"
                 break

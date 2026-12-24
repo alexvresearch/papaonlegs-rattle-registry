@@ -273,10 +273,11 @@ def fetch_artifacts(root, out, cache, fetch=download):
     Cached under sha256(integrity + " " + url); cached bytes are re-hashed and
     only reused when they still match. Bytes that do not match are still handed
     to the validator (so it reports the mismatch) but are not cached. "failed" has
-    the modules of the downloads that did not work, and "failed_versions" their versions."""
+    the modules of the downloads that did not work, "failed_versions" their versions, and "unanswered" those of which
+    GitHub did not say that there is no such file."""
     os.makedirs(out, exist_ok=True)
     os.makedirs(cache, exist_ok=True)
-    notes, failed, failed_versions, fetched, reused = [], set(), [], 0, 0
+    notes, failed, failed_versions, unanswered, fetched, reused = [], set(), [], [], 0, 0
     fetch = patient(fetch)
     entries = sources(root)
     if len(entries) > MAX_ARTIFACTS:
@@ -312,6 +313,8 @@ def fetch_artifacts(root, out, cache, fetch=download):
                 if not isinstance(e, ValueError):
                     failed.add(module)
                     failed_versions.append("%s@%s" % (module, version))
+                    if getattr(e, "code", None) not in (404, 410):
+                        unanswered.append("%s@%s" % (module, version))
                 continue
             if integrity_of(data) == integrity:
                 with open(cached + ".part", "wb") as f:
@@ -320,7 +323,7 @@ def fetch_artifacts(root, out, cache, fetch=download):
         with open(os.path.join(out, name), "wb") as f:
             f.write(data)
     return {"fetched": fetched, "reused": reused, "notes": notes, "failed": sorted(failed),
-            "failed_versions": failed_versions}
+            "failed_versions": failed_versions, "unanswered": unanswered}
 
 
 def git_env():
@@ -478,6 +481,7 @@ def run(bundle_path, want_sha):
         result["artifacts"] = {"fetched": art["fetched"], "reused": art["reused"]}
         result["notes"] += art["notes"]
         result["unfetched"], result["unfetched_versions"] = art["failed"], art["failed_versions"]
+        result["unanswered"] = art["unanswered"]
         upstream = os.path.join(run_dir, "upstream")
         result["fetch_upstream"] = fetch_upstream(tree, data, upstream, result["notes"])
         result["live_hooks"] = len(live_hooks(os.path.join(BASE, "cache", "clones")))
