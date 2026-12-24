@@ -9,6 +9,7 @@ repository by a local git repository built here.
     python3 -m unittest discover -s tools/droplet-check -v
 """
 
+import collections
 import copy
 import gzip
 import hashlib
@@ -17,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -24,6 +26,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+import urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -32,6 +35,7 @@ sys.dont_write_bytecode = True
 import droplet_check as dc  # noqa: E402
 import remote  # noqa: E402
 
+remote.WAITS = (0, 0)  # no test waits for a download that fails
 DATA = os.path.join(HERE, "testdata")
 
 
@@ -236,6 +240,40 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(state, "failure")
         self.assertIn("Python port", desc)
 
+    def test_a_run_that_fails_only_for_what_the_box_could_not_fetch_is_an_error(self):
+        """A failure is final: main stayed one for good after a single network error."""
+        scan, stale = "  unacknowledged curdle@0.1.0 provenance-unavailable\n", "  note stale allowlist entry other@1 cap-net\n"
+        gone = "  FAIL %s@0.2.1: artifact is not in the cache, so its integrity could not be checked\n"
+        fetch = {"exit": 1, "output": "FAIL curdle@0.1.0: fetch failed, so cannot archive 1 (1): no answer after 134 ms"}
+        same, differs = {"exit": 0, "output": "all 1 runs identical"}, {"exit": 1, "output": "1 of 1 run(s) differ"}
+        again = "no verdict: something could not be fetched on the box for %s; checked again"
+
+        def judge(plan, *lines, fetch=fetch, unfetched=("tar",), differential=same, **more):
+            run = failing_run(*lines, **more)
+            state, desc, _, _ = dc.verdict(plan, {"builds": {"tools": {"ok": True}}, "notes": [], "runs": [run],
+                                                  "fetch_upstream": fetch, "unfetched": list(unfetched),
+                                                  "differential": differential})
+            self.assertLessEqual(len(desc), 140)
+            return state, desc
+        for plan in (dc.plan_main("a" * 40, "k"), self.plan()):
+            self.assertEqual(judge(plan, scan + stale), ("error", again % "curdle"))
+            self.assertEqual(judge(plan, scan, gone % "tar" + gone % "a", unfetched=["tar", "a"]),
+                             ("error", again % "a, curdle, tar"))
+            five = ["tar", "a", "d", "c", "b"]
+            self.assertEqual(judge(plan, "", "".join(gone % m for m in five), unfetched=five, fetch={}),
+                             ("error", again % "a, b, c and 2 more"))
+            # Anything else that fails is a failure as before, also if the network failed as well.
+            for lines, more in (((scan + "  unacknowledged coilson@0.1.2 binary:x\n",), {}),
+                                ((scan, gone % "tar"), {"unfetched": ()}),
+                                ((scan, "  FAIL x\n"), {}),
+                                ((scan,), {"more": 1}),
+                                ((scan,), {"fetch": dict(fetch, output=fetch["output"] + "\nFAIL coilson@0.1.2: no tag v0.1.2")}),
+                                ((scan,), {"fetch": {"exit": 1, "output": "FAIL curdle@0.1.0: o/curdle has no tag v0.1.0"}}),
+                                ((scan,), {"differential": differs}), ((scan,), {"differential": None})):
+                self.assertEqual(judge(plan, *lines, **more)[0], "failure", (lines, more))
+            # What is acknowledged fails nothing.
+            self.assertEqual(judge(plan)[0], "success")
+
     def test_fence_outgrows_backticks_in_output(self):
         self.assertEqual(dc.fence("a ```` b"), "`````")
         self.assertNotIn("10.1.2.3", dc.ipv4_free("from 10.1.2.3 and 100.64.0.1"))
@@ -369,6 +407,34 @@ class MergeData(unittest.TestCase):
         files, info = dc.merge_data(main, head, base, ["site/catalog.json", "security/allowlist.json"])
         self.assertEqual(len(info["problems"]), 2)
         self.assertEqual(files["site/catalog.json"], main["site/catalog.json"])
+
+    def test_json_that_cannot_be_written_again(self):
+        """Nested too deep, or with half a surrogate pair, it used to end the check of every pull request."""
+        main, base = self.trees()
+        base = dict(main)
+        own = {"modules/m/metadata.json": b"{}"}
+        added = {dc.CATALOG: lambda x: x["modules"].update(m="DEEP"), dc.CAPABILITIES: lambda x: x.update(m={"1": "DEEP"}),
+                 dc.ALLOWLIST: lambda x: x["entries"].append(dict(entry("m", "1", "cap-io"), more="DEEP"))}
+        for depth, applied in ((90, True), (400, False), (3000, False), (300000, False)):
+            for path, add in added.items():
+                x = json.loads(main[path])
+                add(x)
+                deep = j(x).replace(b'"DEEP"', b"[" * depth + b"]" * depth)
+                files, info = dc.merge_data(main, dict(main, **own, **{path: deep}), base, [path, *own])
+                self.assertIn("modules/m/metadata.json", files)
+                if applied:
+                    self.assertEqual((json.loads(files[path]), info["problems"]), (json.loads(deep), []))
+                else:
+                    self.assertEqual(files[path], main[path])
+                    self.assertIn("nested too deep", info["problems"][0])
+        with unittest.mock.patch.object(dc, "MAX_JSON", len(main[dc.CATALOG]) - 1):
+            files, info = dc.merge_data(main, dict(main, **own, **{dc.CATALOG: b"{}"}), base, [dc.CATALOG, *own])
+        self.assertIn("too large", info["problems"][0])
+        half = json.loads(main[dc.CATALOG])
+        half["modules"]["m"] = {"proof": "\ud800 \u00e9 \udfff", "\udc00": "\U0001f600"}
+        files, info = dc.merge_data(main, dict(main, **own, **{dc.CATALOG: j(half)}), base, [dc.CATALOG, *own])
+        self.assertEqual((json.loads(files[dc.CATALOG]), info["problems"]), (half, []))
+        self.assertIn('"\\ud800 \u00e9 \\udfff"'.encode(), files[dc.CATALOG])
 
     def test_owner_may_change_mains_entries_and_those_modules_count_as_touched(self):
         main, base = self.trees()
@@ -561,7 +627,7 @@ class Attribution(unittest.TestCase):
                                       (out, {"fx%": ["1%2B2"]}, False), (out.split("\n", 1)[1], {"fx%": ["1+2"]}, False),
                                       (out.split("\n", 1)[1], {"fx%25": ["1%2B2"]}, True)):
             run = {"output": text + "FAILED - 1 unallowlisted finding(s)\nFAILED \u2014 1 problem(s)\n", "exit": 1}
-            groups, on_main = dc.attribute(run, run, changed)
+            groups, on_main, _ = dc.attribute(run, run, changed)
             self.assertEqual(len(on_main), 1)
             name = "fx%" if text is out else "fx%25"
             self.assertEqual({m: (g["label"], g["disclosures"]) for m, g in groups.items()},
@@ -569,12 +635,12 @@ class Attribution(unittest.TestCase):
 
     def test_a_name_with_other_bytes_is_compared_as_it_is(self):
         run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%FF@1 cap-net\n"}
-        groups, _ = dc.attribute(run, run, {"fx\udcff": ["1"]})
+        groups, _, _ = dc.attribute(run, run, {"fx\udcff": ["1"]})
         self.assertEqual({m: g["disclosures"] for m, g in groups.items()}, {"fx\udcff": [("1", "cap-net")]})
 
     def test_a_percent_sign_means_nothing_in_an_old_report(self):
         run = {"output": "  unacknowledged m@1 tar-name-non-ascii:docs/%FF.md\n"}
-        groups, _ = dc.attribute(run, None, {})
+        groups, _, _ = dc.attribute(run, None, {})
         self.assertEqual((groups["m"]["problems"], groups["m"]["disclosures"]), ([], [("1", "tar-name-non-ascii:docs/%FF.md")]))
 
     def test_the_comment_shows_the_reported_name_and_offers_the_real_one(self):
@@ -588,7 +654,7 @@ class Attribution(unittest.TestCase):
     def test_mix_raw_upstream_and_escaped_scan_names(self):
         run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n",
                "upstream": "FAIL fx%@1: first\nFAIL fx%25@1: second\n"}
-        groups, on_main = dc.attribute(run, None, {})
+        groups, on_main, _ = dc.attribute(run, None, {})
         self.assertEqual(on_main, [])
         self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
         self.assertEqual(groups["fx%"]["label"], "fx%25")
@@ -605,7 +671,7 @@ class Attribution(unittest.TestCase):
                          "  unacknowledged m@1 tar-link:../bad\n"
                          "  unacknowledged m@1 tar-link:inside\n"
                          "  unacknowledged m@2 tar-link:outside\n"}
-        groups, _ = dc.attribute(run, None, {})
+        groups, _, _ = dc.attribute(run, None, {})
         self.assertEqual(len(groups["m"]["problems"]), 8)
         self.assertEqual(groups["m"]["disclosures"], [])
 
@@ -628,7 +694,7 @@ class Attribution(unittest.TestCase):
             escape = dc.ESCAPED_REPORT + "\n  " + word + " m@1 tar-link-escape:docs/latest\n"
             run = {"output": escape + "  unacknowledged m@1 tar-link:docs/latest\n"}
             baseline = {"output": escape} if word == "unacknowledged" else None
-            groups, _ = dc.attribute(run, baseline, {})
+            groups, _, _ = dc.attribute(run, baseline, {})
             self.assertEqual(groups["m"]["disclosures"], [])
             self.assertEqual(len(groups["m"]["problems"]), 1)
 
@@ -661,7 +727,7 @@ class Attribution(unittest.TestCase):
     def test_structural_and_scan_labels_with_at_signs(self):
         run = {"output": "  FAIL a%40b@1%402: no source.json\n" + dc.ESCAPED_REPORT
                + "\n  unacknowledged a%40b@1%402 cap-net\n"}
-        groups, other = dc.attribute(run, None, {})
+        groups, other, _ = dc.attribute(run, None, {})
         self.assertEqual(other, [])
         self.assertEqual(len(groups["a@b"]["problems"]), 1)
         self.assertEqual(groups["a@b"]["disclosures"], [("1%402", "cap-net")])
@@ -774,6 +840,21 @@ class Attribution(unittest.TestCase):
         got, text = self.judge(stale, copy.deepcopy(stale), {"curdle": [None]})
         self.assertEqual((got[0], "note:" in text), ("success", False))
 
+    def test_a_stale_entry_after_a_fetch_recovers_is_only_a_note(self):
+        stale = failing_run("  note stale allowlist entry curdle@0.1.0 provenance-unavailable\n")
+        main = failing_run(fetch={"exit": 1, "output": "FAIL curdle@0.1.0: fetch failed for o/curdle"})
+        got, text = self.judge(stale, main)
+        self.assertEqual(got[0], "success")
+        self.assertIn("allowlist entry " + dc.code("curdle@0.1.0 provenance-unavailable") + " matches no finding", text)
+
+    def test_an_interrupted_fetch_cannot_hide_a_confirmed_failure_on_main(self):
+        shared = "  unacknowledged curdle@0.2.0 cap-net\n"
+        main = failing_run(shared, fetch={"exit": 1, "output": "FAIL curdle@0.1.0: fetch failed for o/curdle"})
+        own = "  unacknowledged rattle_parallel@0.1.0 binary:x.so\n"
+        got, text = self.judge(failing_run(shared + own), main)
+        self.assertEqual(got, ("failure", self.ONE + "; main is failing too"))
+        self.assertIn("#### main is failing", text)
+
     def test_a_line_is_excused_only_as_often_as_main_prints_it(self):
         line = "  unacknowledged curdle@0.1.0 artifact-missing\n"
         got, text = self.judge(failing_run(line * 3), failing_run(line * 2))
@@ -875,6 +956,63 @@ class Attribution(unittest.TestCase):
         got, _ = self.judge(failing_run(fetch={"exit": 1, "output": crash % "an int"}),
                             failing_run(fetch={"exit": 1, "output": crash % "a list"}))
         self.assertEqual(got, ("failure", self.ONE))
+
+    def test_a_fetch_that_fails_in_one_run_only_is_nobodys_failure(self):
+        """One run does hundreds of them. An error is tried again, and a failure would be the pull request's for good."""
+        scan = "  unacknowledged curdle@0.1.0 provenance-unavailable\n"
+
+        def lost(after, scan=scan):
+            return failing_run(scan, fetch={"exit": 1, "output": "FAIL curdle@0.1.0: fetch failed, so cannot archive 1 (1): "
+                                                                 "no answer after %d ms" % after})
+        again = ("error", "no verdict: something could not be fetched on the box for curdle; checked again")
+        tar = "  FAIL rattle_tar@0.2.1 artifact-missing\n"
+        for merged, main in ((lost(134), None), (lost(134, ""), None),  # its finding is acknowledged
+                             (lost(134), lost(12)),  # the same, but not word for word
+                             (lost(134), failing_run(tar))):
+            self.assertEqual(self.judge(merged, main)[0], again)
+        # In both runs alike, it is how main is.
+        got, text = self.judge(lost(134), lost(134))
+        self.assertEqual(got, ("pending", self.WAITS))
+        self.assertIn("#### main is failing, not this pull request", text)
+        # In main's alone it does not mean that main fails, unless something else does too.
+        self.assertEqual(self.judge(failing_run(), lost(134)), self.judge(failing_run()))
+        self.assertEqual(self.judge(failing_run(), lost(134), {"curdle": ["0.2.0"]}), self.judge(failing_run()))
+        self.assertEqual(self.judge(failing_run(tar), lost(134))[0], ("failure", self.ONE.replace("3 modules", "4 modules")))
+        self.assertEqual(self.judge(failing_run(), lost(134, scan + tar))[0], ("success", self.REPAIRS))
+        # A wait is explained, also if main's run could not fetch something else of the same module.
+        both = "  unacknowledged curdle@0.2.0 cap-net\n"
+        got, text = self.judge(failing_run(both), lost(134, scan + both))
+        self.assertEqual(got, ("pending", self.WAITS))
+        self.assertIn("#### main is failing, not this pull request", text)
+        # But what main fails on itself may not show in its run then, so it is not held against the pull request.
+        differs = failing_run("  unacknowledged curdle@0.1.0 provenance-differs:src/lib.rt\n")
+        self.assertEqual(self.judge(differs, copy.deepcopy(differs))[0], ("pending", self.WAITS))
+        for changed, state in ((None, "error"), ({"curdle": ["", "0.2.0"]}, "error"), ({"curdle": ["0.1.0"]}, "failure"),
+                               ({"curdle": [None]}, "failure")):
+            self.assertEqual(self.judge(differs, lost(134), changed)[0][0], state, changed)
+        # A pull request answers for what it changes, for what else fails, and for what was fetched and is wrong.
+        self.assertEqual(self.judge(lost(134), changed={"curdle": ["", "0.2.0"]})[0], again)
+        for changed in ({"curdle": ["0.1.0"]}, {"curdle": [None]}):
+            self.assertEqual(self.judge(lost(134), changed=changed)[0][0], "failure", changed)
+            self.assertEqual(self.judge(failing_run(), lost(134), changed)[0], ("success", self.REPAIRS))
+        (state, desc), text = self.judge(lost(134, scan + "  unacknowledged coilson@0.1.2 binary:x\n"))
+        self.assertEqual((state, desc), ("failure", "4 modules: 1 problem, 0 disclosures needed; conflicts with main"))
+        self.assertNotIn("curdle", text)
+        plan = self.plan()
+        notes = dc.scoped_verdict(plan, dict(recorded("result-pull-3-merged.json"), runs=[failing_run("  FAIL x\n")],
+                                             baseline=failing_run(), unfetched=["m2", "curdle"]))[2]
+        self.assertNotIn("Something could not be fetched", "".join(notes))  # nothing follows from it
+        notes = dc.scoped_verdict(plan, dict(recorded("result-pull-3-merged.json"), runs=[failing_run("  FAIL x\n" + scan)],
+                                             baseline=failing_run(), unfetched=["m2", "curdle"]))[2]
+        self.assertIn("Something could not be fetched on the box for `curdle`. What follows from that is not counted here.", notes)
+        gone = failing_run(scan, fetch={"exit": 1, "output": "FAIL curdle@0.1.0: o/fetch failed has no tag v0.1.0"})
+        self.assertEqual(self.judge(gone)[0][0], "failure")
+
+    def test_a_module_that_fetch_upstream_cannot_read_is_named(self):
+        (state, desc), text = self.judge(failing_run(fetch={"exit": 1, "output": "FAIL aa: metadata.json is not a JSON object"}))
+        self.assertEqual((state, desc), ("failure", "4 modules: 1 problem, 0 disclosures needed; conflicts with main"))
+        self.assertIn("#### `aa`", text)
+        self.assertIn("- provenance: `aa: metadata.json is not a JSON object`", text)
 
     def test_without_mains_own_run_everything_counts(self):
         result = dict(recorded("result-pull-3-merged.json"), runs=[failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n")])
@@ -1024,7 +1162,7 @@ class Attribution(unittest.TestCase):
         self.assertEqual(dc.failing_items("  allowed m@1.0.0 cap-net\n"), [])
         items = dc.failing_items("  FAIL m@1.0.0: no source.json\n", "FAIL m@1.0.0: abc is on no branch or tag of o/r\n")
         self.assertEqual([(i["type"], i["module"]) for i in items], [("check", "m"), ("upstream", "m")])
-        groups, _ = dc.attribute({"output": "", "upstream": "FAIL m@1.0.0: abc is on no branch or tag of o/r\n"},
+        groups, _, _ = dc.attribute({"output": "", "upstream": "FAIL m@1.0.0: abc is on no branch or tag of o/r\n"},
                                  None, {})
         self.assertTrue(groups["m"]["problems"][0].startswith("mirror pin not on a ref"))
 
@@ -1218,7 +1356,7 @@ class RealLines(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="droplet-check-real-")
         self.addCleanup(shutil.rmtree, self.t)
-        self.assets = {}  # what each URL downloads; any other is gone
+        self.assets = {}  # what each URL downloads; any other fails
         self.runs = {}
         self.main = {"bazel_registry.json": b"{}\n", dc.CATALOG: j({"modules": {}}), dc.CAPABILITIES: b"{}\n",
                      dc.ALLOWLIST: j({"bcr_modules": ["platforms"], "entries": []})}
@@ -1245,22 +1383,30 @@ class RealLines(unittest.TestCase):
         """The release artifact of a version of main's is gone, so main fails: two lines."""
         del self.assets[json.loads(self.main["modules/%s/%s/source.json" % (module, version)])["url"]]
 
-    def validate(self, files):
-        """The validator's run on this data. Main's own is asked for again and again, and run once."""
-        key = hashlib.sha256(repr((sorted(files.items()), sorted(self.assets))).encode()).hexdigest()
+    def validate(self, files, lost=()):
+        """The validator's run on this data, where the downloads for the modules in `lost` fail. Main's own is asked
+        for again and again, and run once."""
+        key = hashlib.sha256(repr((sorted(files.items()), sorted(self.assets), lost)).encode()).hexdigest()
         if key not in self.runs:
-            self.runs[key] = self.validator(os.path.join(self.t, key), files)
+            self.runs[key] = self.validator(os.path.join(self.t, key), files, lost)
         return self.runs[key]
 
-    def validator(self, d, files):
+    def validator(self, d, files, lost):
+        gone = [json.loads(files[p])["url"] for p in files if p.endswith("/source.json") and p.split("/")[1:3] in lost]
+
+        def fetch(url):
+            if url in gone or url not in self.assets:
+                raise urllib.error.URLError("no answer")
+            return self.assets[url]
         remote.extract(dc.pack(files), d + "/data", data_only=True, compressed=False)
-        remote.fetch_artifacts(d + "/data", d + "/artifacts", d + "/cache", fetch=self.assets.__getitem__)
+        got = remote.fetch_artifacts(d + "/data", d + "/artifacts", d + "/cache", fetch=fetch)
         p = subprocess.run([sys.executable, "-I", "-B", self.VALIDATE, d + "/data", "--artifacts", d + "/artifacts", "--scan"],
                            stdout=subprocess.PIPE)
-        return {"exit": p.returncode, "output": p.stdout.decode()}
+        return {"exit": p.returncode, "output": p.stdout.decode(), "unfetched": got["failed"]}
 
-    def judge(self, *changes, owner=False):
-        """(state, description, report) for a pull request that makes these changes to main's data."""
+    def judge(self, *changes, owner=False, lost=(), main_lost=()):
+        """(state, description, report) for a pull request that makes these changes to main's data. `lost` and
+        `main_lost` are the [module, version]s that could not be downloaded in only one of the two runs."""
         head = dict(self.main)
         for c in changes:
             head.update(c)
@@ -1269,8 +1415,9 @@ class RealLines(unittest.TestCase):
         files, info = dc.merge_data(self.main, head, self.main, changed, owner=owner)
         plan = dc.plan_pr(recorded("pull-3.json"), [], "9" * 40, "k", "k2")
         plan.update(merge_info=info, mergeable=True)
-        result = {"builds": {"tools": {"ok": True, "log": ""}}, "notes": [], "runs": [dict(self.validate(files))],
-                  "baseline": dict(self.validate(self.main))}
+        run = dict(self.validate(files, lost))
+        result = {"builds": {"tools": {"ok": True, "log": ""}}, "notes": [], "unfetched": run.pop("unfetched"), "runs": [run],
+                  "baseline": dict(self.validate(self.main, main_lost))}
         remote.clean(result, "/run")
         state, desc, _, _, sections = dc.scoped_verdict(plan, dc.address_free(result))
         return state, desc, "\n".join(sections)
@@ -1296,6 +1443,59 @@ class RealLines(unittest.TestCase):
                             ({"x.so": b"\x7fELF\0"}, ("failure", "1 module: 1 problem, 0 disclosures needed; main is "
                                                                  "failing too"))):
             self.assertEqual(self.judge(self.version("zeta", "0.1.0", files))[:2], want)
+
+    def test_a_download_that_fails_in_one_run_only_is_nobodys_failure(self):
+        new, zeta = self.version("new", "1.0.0"), (["zeta", "0.1.0"],)
+        again = ("error", "no verdict: something could not be fetched on the box for zeta; checked again")
+        self.assertEqual(self.judge(new, lost=zeta)[:2], again)
+        self.assertEqual(self.judge(new, main_lost=zeta), self.judge(new))
+        self.assertEqual(self.judge(new, lost=zeta, main_lost=zeta)[0], "pending")
+        # What main lacks may be what the one that changes the module repairs.
+        self.assertEqual(self.judge(self.version("zeta", "0.1.0", {"README": b"again\n"}), main_lost=zeta)[:2],
+                         ("success", "1 module: 0 problems, 0 disclosures needed; main is failing, and passes with this PR merged"))
+        # The pull request's own problems are its own, and only those; so is its own download.
+        state, desc, text = self.judge(self.version("new", "1.0.0", {"x.so": b"\x7fELF\0"}), lost=zeta)
+        self.assertEqual((state, desc), ("failure", "1 module: 1 problem, 0 disclosures needed"))
+        self.assertNotIn("zeta", text)
+        self.assertEqual(self.judge(new, lost=(["new", "1.0.0"],))[:2], ("failure", "1 module: 2 problems, 0 disclosures needed"))
+        # Another version of the same module, which main has, is not.
+        later = self.version("zeta", "0.2.0", older=["0.1.0"])
+        self.assertEqual(self.judge(later, lost=zeta)[:2], again)
+        self.assertEqual(self.judge(later, main_lost=zeta), self.judge(later))
+        # Bytes that are not the recorded ones are main's own fault, and its run cannot say so without them.
+        at = "modules/zeta/0.1.0/source.json"
+        self.main[at] = j(dict(json.loads(self.main[at]), integrity="sha256-" + "A" * 43 + "="))
+        self.assertEqual(self.judge(new)[0], "pending")
+        self.assertEqual(self.judge(new, main_lost=zeta)[:2], again)
+
+    def test_without_one_version_the_next_seems_to_gain_what_it_can_do(self):
+        source = {"src/lib.rt": b"use std::fs;\npub fn f() { let _ = fs::read(\"x\"); }\n"}
+        self.main.update(self.version("duo", "1.0.0", source))
+        self.main.update(self.version("duo", "2.0.0", source, older=["1.0.0"]))
+        entries = [entry("duo", v, f) for v in ("1.0.0", "2.0.0") for f in ("cap-fs", "cap-io")]
+        self.main.update(self.allow(*entries))
+        new, first = self.version("new", "1.0.0"), (["duo", "1.0.0"],)
+        self.assertEqual(self.judge(new)[0], "success")
+        self.assertIn("duo@2.0.0 new-cap-fs", self.validate(self.main, first)["output"])
+        self.assertEqual(self.judge(new, lost=first)[:2],
+                         ("error", "no verdict: something could not be fetched on the box for duo; checked again"))
+
+    def test_what_a_pull_request_crowds_out_is_its_own_doing(self):
+        """Nothing failed on the network then."""
+        with unittest.mock.patch.object(remote, "MAX_ARTIFACTS", 2):
+            state, _, text = self.judge(self.version("new", "1.0.0"))
+        self.assertEqual(state, "failure")
+        self.assertIn("#### `zeta`", text)
+        # The same file name as zeta's artifact, in a module that comes later.
+        name = json.loads(self.main["modules/zeta/0.1.0/source.json"])["url"].rsplit("/", 1)[1]
+        new = self.version("zz", "1.0.0")
+        source = json.loads(new["modules/zz/1.0.0/source.json"])
+        data = self.assets[source["url"]]
+        source["url"] = "https://github.com/o/other/releases/download/v1/" + name
+        self.assets[source["url"]] = data
+        state, _, text = self.judge(dict(new, **{"modules/zz/1.0.0/source.json": j(source)}))
+        self.assertEqual(state, "failure")
+        self.assertIn("#### `zeta`", text)
 
     def test_a_version_that_main_fails_on_cannot_be_swapped(self):
         """The checks of it that main fails did not run for the pull request either, but its bytes are other ones."""
@@ -1512,6 +1712,20 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len([s for s in self.gh.statuses() if s[1] == "error"]), 2)  # not posted again
         self.assertEqual(self.checker(FakeDroplet(self.result)).run(), {"main": "failure", "pr/3": "failure"})
 
+    def test_refused_outage_status_does_not_stop_the_poll_or_cost_a_try(self):
+        checker = self.checker(FakeDroplet(self.result, up=False))
+        status = checker.status
+
+        def refuse(sha, state, desc, url=None):
+            if sha != self.main:
+                raise RuntimeError("status refused")
+            return status(sha, state, desc, url)
+
+        checker.status = refuse
+        self.assertEqual(checker.run(), {"main": "unreachable", "pr/3": "unreachable"})
+        for target, sha in (("main", self.main), ("pr/3", self.head)):
+            self.assertEqual(dc.previous(self.db, target, sha), ("error", dc.UNREACHABLE, 0))
+
     def test_a_metered_box_is_not_paid_for_again_and_again(self):
         broken = FakeDroplet({"error": "no result"})
         broken.metered = True
@@ -1536,6 +1750,93 @@ class EndToEnd(unittest.TestCase):
         self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")
         self.assertEqual(self.checker(down).run(only="main"), {"main": "unreachable"})
         self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})  # not another wait first
+
+    def test_only_the_head_of_main_is_tried_for_ever(self):
+        """While an asset of main's is gone every commit of main is an error, and each try of one takes ten minutes."""
+        dc.record(self.db, "main", "0" * 40, "success", "")
+        for n in "12":
+            write(self.up, "modules/m/metadata.json", '{"versions": ["1.0.%s"]}\n' % n)
+            git("commit", "-q", "-a", "-m", n, cwd=self.up)
+        head, broken = git("rev-parse", "HEAD", cwd=self.up), FakeDroplet({"error": "no result"})
+        broken.metered = True
+        for paid in [3 * (n + 1) for n in range(dc.BURST_TRIES)] + [3 * dc.BURST_TRIES + 1]:
+            self.gh.writes.clear()
+            self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")
+            self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})
+            self.assertEqual(len(broken.bundles), paid)
+        self.assertEqual({s[0] for s in self.gh.statuses()}, {head[:7]})
+
+    def second(self):
+        """Another pull request, #2. GitHub lists the newest first, so it comes after #3."""
+        git("checkout", "-q", "-b", "fork2", self.main, cwd=self.up)
+        write(self.up, "modules/m4/metadata.json", '{"versions": []}\n')
+        git("add", ".", cwd=self.up)
+        git("commit", "-q", "-m", "fork2", cwd=self.up)
+        head = git("rev-parse", "HEAD", cwd=self.up)
+        git("update-ref", "refs/pull/2/head", head, cwd=self.up)
+        git("checkout", "-q", "main", cwd=self.up)
+        repo = "repos/%s/" % dc.REPO
+        listed = copy.deepcopy(self.gh.responses[repo + "pulls?state=open"][0])
+        listed["number"], listed["head"]["sha"] = 2, head
+        self.gh.responses[repo + "pulls?state=open"].append(listed)
+        self.gh.responses[repo + "pulls/2"] = dict(copy.deepcopy(self.gh.responses[repo + "pulls/3"]), number=2, mergeable=True)
+        self.gh.responses[repo + "pulls/2"]["head"]["sha"] = head
+        self.gh.responses[repo + "pulls/2/files"] = [{"filename": "modules/m4/metadata.json"}]
+        self.gh.responses[repo + "issues/2/comments"] = []
+        dc.record(self.db, "main", self.main, "success", "")
+        return head
+
+    def test_one_pull_request_cannot_stop_the_others(self):
+        """Whatever goes wrong with #3, #2 is checked, and #3 is not paid for again and again."""
+        self.second()
+        real, files = self.gh.api, self.mirror.data_files
+
+        def refusing(part):
+            def api(method, path, body=None):
+                if part in path:
+                    raise RuntimeError("gh api: Body is too long\nor so")
+                return real(method, path, body)
+            return unittest.mock.patch.object(self.gh, "api", api)
+
+        def data_files(sha):
+            if sha == self.head:
+                raise RuntimeError("data paths exceed 5 bytes")
+            return files(sha)
+        for broken, paid in ((unittest.mock.patch.object(self.mirror, "data_files", data_files), 0), (refusing("/pulls/3/files"), 0),
+                             (refusing("/issues/3/comments"), dc.BURST_TRIES), (refusing("/statuses/" + self.head), 0)):
+            self.db.execute("DELETE FROM checks WHERE target != 'main'")
+            self.gh.writes.clear()
+            d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()))
+            d.metered = True
+            with broken:
+                polls = [self.checker(d).run() for _ in range(dc.BURST_TRIES + 1)]
+            self.assertEqual(polls, [{"pr/3": "error", "pr/2": "success"}] + [{"pr/3": "error"}] * (dc.BURST_TRIES - 1)
+                             + [{"pr/3": "waiting"}])
+            self.assertEqual(len(d.bundles), 1 + paid)
+            state, desc, tries = dc.previous(self.db, "pr/3", self.head)
+            self.assertEqual((state, tries), ("error", dc.BURST_TRIES))
+            self.assertRegex(desc, r"^the check itself broke: RuntimeError: (data paths exceed 5 bytes|gh api: Body is too long\\nor so)$")
+            said = [s for s in self.gh.statuses() if s[0] == self.head[:7]]
+            self.assertEqual(said[-1:], [] if paid == 0 and not said else [(self.head[:7], "error", desc)])
+        self.assertEqual(said, [])  # the last one could not say it
+        self.assertTrue(any("Traceback" in line for line in self.logs))
+
+    def test_a_dry_run_that_breaks_records_and_posts_nothing(self):
+        self.second()
+        checker = dc.Checker(self.gh, FakeDroplet(None), self.mirror, self.db, log=self.logs.append, script=dc.remote_script(),
+                             dry_run=True)
+        with unittest.mock.patch.object(checker.droplet, "run", side_effect=ValueError("no JSON")):
+            self.assertEqual(checker.run(), {"pr/3": "error", "pr/2": "error"})
+        self.assertEqual((self.gh.writes, dc.previous(self.db, "pr/3", self.head)), ([], None))
+
+    def test_an_error_of_the_state_file_ends_the_run(self):
+        """Without it, nothing would stop the next run from paying again."""
+        self.second()
+        d = FakeDroplet(self.result)
+        with unittest.mock.patch.object(dc, "record", side_effect=sqlite3.OperationalError("disk full")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.checker(d).run()
+        self.assertEqual(len(d.bundles), 1)
 
     def test_state_file_is_private(self):
         path = os.path.join(self.t, "state", "droplet-check.db")
@@ -1840,7 +2141,7 @@ class Remote(unittest.TestCase):
                     remote, BASE=base, REPORT=5, extract=mock.DEFAULT,
                     fetch_upstream=mock.Mock(return_value={"exit": 0, "output": ""}),
                     build=mock.Mock(return_value={"ok": True, "bindir": "b", "log": ""}),
-                    fetch_artifacts=mock.Mock(return_value={"fetched": 0, "reused": 0, "notes": []}),
+                    fetch_artifacts=mock.Mock(return_value={"fetched": 0, "reused": 0, "notes": [], "failed": []}),
                     live_hooks=mock.Mock(return_value=[]), sh=mock.Mock(side_effect=[(1, "x" * n) for n in lengths])):
                 result = remote.run(path, hashlib.sha256(bundle).hexdigest())
             if reports is None:
@@ -1911,6 +2212,71 @@ class Remote(unittest.TestCase):
         r = remote.fetch_artifacts(root, tempfile.mkdtemp(), cache, fetch)
         self.assertEqual((r["fetched"], r["reused"]), (1, 1))
         self.assertNotIn("https://example.com/b.tar.gz", calls)
+
+    def test_a_download_is_tried_three_times(self):
+        root = tempfile.mkdtemp()
+        for m in "abcd":
+            write(root, "modules/%s/1/source.json" % m, json.dumps(
+                {"url": "https://github.com/o/r/releases/download/v1/%s.tar.gz" % m, "integrity": "x"}))
+        write(root, "modules/e/1/source.json", "[" * 300000)  # not a source.json at all, for the validator to say
+        write(root, "modules/e/metadata.json", "[" * 300000)
+
+        def run(*waits):
+            """How often each was tried, each wait, and the modules without a download. b's works the third time, c's
+            never, and d's is too large, whenever it is asked for."""
+            tries, waited = collections.Counter(), []
+
+            def fetch(url):
+                m = url[-8]
+                tries[m] += 1
+                if m == "d":
+                    raise ValueError("larger than 5 bytes")
+                if m == "c" or m == "b" and tries[m] < 3:
+                    raise urllib.error.URLError("no answer")
+                return b"x"
+            with unittest.mock.patch.object(remote, "WAITS", waits), \
+                    unittest.mock.patch.object(remote.time, "sleep", waited.append):
+                r = remote.fetch_artifacts(root, tempfile.mkdtemp(), tempfile.mkdtemp(), fetch)
+            self.assertEqual(r["notes"], ["%s@1: download failed (URLError)" % m for m in r["failed"]]
+                             + ["d@1: download failed (ValueError)"])
+            self.assertEqual(r["fetched"], 3 - len(r["failed"]))
+            return dict(tries), waited, r["failed"]
+        self.assertEqual(run(2, 10), ({"a": 1, "b": 3, "c": 3, "d": 1}, [2, 10, 2, 10], ["c"]))
+        # A box without network waits 120 seconds in all, and then goes on without.
+        self.assertEqual(run(60, 60), ({"a": 1, "b": 3, "c": 1, "d": 1}, [60, 60], ["c"]))
+        self.assertEqual(run(60, 61), ({"a": 1, "b": 2, "c": 2, "d": 1}, [60, 60], ["b", "c"]))
+        self.assertEqual(remote.homepage_problems(root), [])
+
+    def test_what_a_run_sends_back(self):
+        """remote.run itself, with everything that needs a box replaced."""
+        base = tempfile.mkdtemp()
+        plan = {"target": "pr/3", "sha": "a" * 40, "tools_key": "k", "tools_label": "main's", "workspace": "w", "output_base": "o",
+                "differential": False}
+        tools = io.BytesIO()
+        with tarfile.open(fileobj=tools, mode="w:gz") as t:
+            t.addfile(tarfile.TarInfo("MODULE.bazel"), io.BytesIO())
+        data = dc.bundle(plan, tools.getvalue(), dc.pack({"modules/m/1/a": b"new"}), baseline=dc.pack({"modules/m/1/a": b"old"}))
+        path = os.path.join(base, "bundle.tar")
+        with open(path, "wb") as f:
+            f.write(data)
+
+        def which(d):
+            with open(os.path.join(d, "modules/m/1/a")) as f:
+                return f.read()
+
+        def fetch_artifacts(root, out, cache):
+            return {"fetched": 1, "reused": 0, "notes": [which(root) + " note"], "failed": [which(root)]}
+        with unittest.mock.patch.multiple(
+                remote, BASE=base, fetch_artifacts=fetch_artifacts, build=lambda *a: {"ok": True, "log": "", "bindir": "/b"},
+                fetch_upstream=lambda tree, d, out, notes: {"exit": 1, "output": "FAIL %s@1.2.3.4: from 100.64.0.1" % which(d)},
+                validate=lambda b, d, art, up: {"exit": 1, "output": "%s/modules/m/1.2.3.4 is %s" % (d, which(d))}):
+            r = remote.run(path, hashlib.sha256(data).hexdigest())
+        self.assertEqual([x["output"] for x in r["runs"]], ["modules/m/1.2.3.4 is new"])
+        self.assertEqual((r["unfetched"], r["fetch_upstream"], r["notes"]),
+                         (["new"], {"exit": 1, "output": "FAIL new@1.2.3.4: from <address>"}, ["new note"]))
+        self.assertEqual(r["baseline"], {"exit": 1, "output": "modules/m/1.2.3.4 is old", "unfetched": ["old"], "notes": ["old note"],
+                                         "fetch_upstream": {"exit": 1, "output": "FAIL old@1.2.3.4: from <address>"}})
+        self.assertEqual(os.listdir(os.path.join(base, "runs")), [])
 
     def test_homepages_that_climb_out_of_the_clone_cache_are_refused(self):
         root = tempfile.mkdtemp()

@@ -31,6 +31,13 @@ are kept there and reused (CI caches them between runs). Use a dedicated
 cache directory. An occupied path must contain a clone with the expected
 origin. The fetcher never removes a path supplied by module metadata.
 
+An unreadable module, a missing pin or a failed Git command gets a FAIL line
+and the check continues with the next module or version. A Git command that
+fails while talking to the server gets up to three attempts. The waits before
+retries (2 seconds, then 10) share a 120-second budget across this invocation.
+If a wait would exceed the remaining budget the command fails immediately.
+Network failures start their diagnostic with "fetch failed".
+
     python3 -I tools/scan/fetch_upstream.py <registry-root> <out-dir>
         [--cache <dir>] [--github-base <url>]
 
@@ -45,14 +52,50 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 PREFIX = "upstream"
 GITHUB = "https://github.com"
+WAITS = [2, 10]     # seconds before the second and the third try
+patience = [120]    # seconds left to wait in this run, so that one without network still ends
+
+
+def talking(e):
+    """Did this git command fail while it talked to the server? `git archive` does too: the clones have no files."""
+    # An invalid tree diagnostic can repeat these words from the requested path.
+    return e.cmd[1] in ("ls-remote", "clone", "fetch") or bool(re.search(
+        rb"^fatal: could not fetch [0-9a-f]+ from promisor remote(?: .*)?$", e.stderr, re.MULTILINE))
+
+
+def said(e):
+    """What a failed git command printed, on one line."""
+    return " ".join(e.stderr.decode(errors="replace").split())
 
 
 def git(*args, cwd=None):
-    return subprocess.run(["git", *args], cwd=cwd, check=True,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+    for wait in WAITS + [None]:
+        try:
+            return subprocess.run(["git", *args], cwd=cwd, check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+        except subprocess.CalledProcessError as e:
+            if wait is None or wait > patience[0] or not talking(e):
+                raise
+        patience[0] -= wait
+        time.sleep(wait)
+
+
+def homepage_of(path):
+    """The homepage in a module's metadata.json, or ValueError if the file has none to read."""
+    try:
+        with open(path, "rb") as f:
+            homepage = json.load(f).get("homepage", "")
+    except OSError:
+        raise ValueError("there is no metadata.json") from None
+    except (ValueError, RecursionError, AttributeError):
+        raise ValueError("metadata.json is not a JSON object") from None
+    if not isinstance(homepage, str):
+        raise ValueError("the homepage in metadata.json is not text")
+    return homepage
 
 
 def resolve(url, tag):
@@ -140,8 +183,12 @@ def main(root, out, cache=None, github=GITHUB):
     for module in sorted(os.listdir(mods)):
         if not os.path.isdir(os.path.join(mods, module)):
             continue
-        with open(os.path.join(mods, module, "metadata.json"), "rb") as f:
-            homepage = json.load(f).get("homepage", "")
+        try:
+            homepage = homepage_of(os.path.join(mods, module, "metadata.json"))
+        except ValueError as e:
+            print("FAIL %s: %s" % (module, e))
+            status = 1
+            continue
         # Match github_path in both validators. Owner and repository become
         # cache directories, so allow leading dots but never an all-dot part.
         m = re.fullmatch(r"https://github\.com/([A-Za-z0-9._+-]+)/([A-Za-z0-9._+-]+)"
@@ -155,6 +202,10 @@ def main(root, out, cache=None, github=GITHUB):
         url = "%s/%s/%s.git" % (github, owner, repo)
         key = owner + "/" + repo
         entry = catalog.get(module, {})
+        if not isinstance(entry, dict):
+            print("FAIL %s: its entry in site/catalog.json is not an object" % module)
+            status = 1
+            continue
         for version in sorted(os.listdir(os.path.join(mods, module))):
             if not os.path.isdir(os.path.join(mods, module, version)):
                 continue
@@ -172,7 +223,10 @@ def main(root, out, cache=None, github=GITHUB):
                 try:
                     sha = resolve(url, ref)
                 except subprocess.CalledProcessError as e:
-                    sha = None
+                    print("FAIL %s@%s: fetch failed, so the commit of tag %s of %s is not known: %s"
+                          % (module, version, ref, key, said(e)))
+                    status = 1
+                    continue
                 if not sha:
                     print("FAIL %s@%s: %s has no tag %s" % (module, version, key, ref))
                     status = 1
@@ -196,8 +250,8 @@ def main(root, out, cache=None, github=GITHUB):
                     continue
                 data = git("archive", "--format=tar", "--prefix=%s/" % PREFIX, tree, cwd=d)
             except subprocess.CalledProcessError as e:
-                print("FAIL %s@%s: cannot archive %s (%s): %s" % (module, version, tree, ref,
-                                                                  e.stderr.decode(errors="replace").strip()))
+                print("FAIL %s@%s: %scannot archive %s (%s): %s" % (
+                    module, version, "fetch failed, so " if talking(e) else "", tree, ref, said(e)))
                 status = 1
                 continue
             base = os.path.join(out, "%s@%s" % (module, version))

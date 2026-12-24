@@ -52,6 +52,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import traceback
 import unicodedata
 import urllib.parse
 
@@ -73,6 +74,7 @@ LOCK_PATH = os.path.join(STATE_DIR, "droplet-check.lock")
 MIRROR = os.path.expanduser("~/.cache/rattle-registry/droplet-check/repo.git")
 MAIN_BACKFILL = 10
 MAX_DATA = 64 << 20
+MAX_JSON = 8 << 20      # of one file; Python needs twenty times as much for some
 BLOCK = 20000
 COMMENT = 65000         # bytes; GitHub takes 65,536 characters
 BCR_ADDITIONS = 50
@@ -187,9 +189,12 @@ def folder_of(path):
 
 
 def _json(data):
-    """Parsed JSON, None for a missing file; raises ValueError."""
+    """Parsed JSON, None for a missing file; raises ValueError, also for data that would only break something later:
+    too large for this machine once parsed, or nested so deep that it could be read and not written again."""
     if data is None:
         return None
+    if len(data) > MAX_JSON:
+        raise ValueError("too large")
     try:
         x = json.loads(data.decode("utf-8"))
     except RecursionError:
@@ -203,7 +208,9 @@ def _json(data):
 
 
 def _dump(obj):
-    return (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    # JSON can spell half a surrogate pair and UTF-8 cannot: it stays spelled out, for the validator to judge.
+    text = re.sub("[\ud800-\udfff]", lambda m: "\\u%04x" % ord(m.group()), json.dumps(obj, indent=2, ensure_ascii=False))
+    return (text + "\n").encode("utf-8")
 
 
 def _canon(obj):
@@ -258,8 +265,8 @@ def merge_data(main, head, base, changed, owner=False):
         try:
             return _json(tree.get(path)), True
         except ValueError:
-            problems.append("`%s` at this pull request's %s is not valid JSON, so none of its changes were "
-                            "applied." % (path, what))
+            problems.append("`%s` at this pull request's %s is not valid JSON, or too large or nested too deep for "
+                            "this check, so none of its changes were applied." % (path, what))
             return None, False
 
     def obj(x, key=None):
@@ -595,7 +602,6 @@ OTHER = re.compile(r"  (ok  |allowed|note) |scan \S+: caps=|%s( \(see SECURITY\.
 FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S.*)$")
 CHECK_FAIL = re.compile(r"^  FAIL ([^\s@:]+)(?:@([^\s:]+))?: (.*)$")
 STALE = re.compile(r"^  note stale allowlist entry ([^ @]+)@([^ ]+) (.+)$")
-UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 # These labels are also legal module names. Only the registry-wide messages
 # use these prefixes. The allowlist also has a count of malformed entries.
 GLOBAL_LABELS = {
@@ -611,6 +617,9 @@ MALFORMED_ENTRIES = re.compile(r"^  FAIL allowlist: (?:([0-9]{1,20})( entr\(y/ie
 BAD_BCR = "; bcr_modules is not a list of strings"  # at the end of the line that counts the malformed entries
 
 RAW_VERSION = re.compile(r"^  FAIL ([^\s@:]+)@(.*): (.*)$", re.DOTALL)
+UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@:]+)(?:@([^\s:]+))?: (.*)$")
+# How the text of a fetch line starts if the network failed, and not what was asked for.
+NOT_FETCHED = "fetch failed"
 DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
                "tar-name-non-ascii")
 
@@ -790,9 +799,9 @@ def failing_items(output, upstream=""):
     for line in (upstream or "").split("\n"):
         m = UPSTREAM_FAIL.match(line)
         if m:
-            mod, ver, text = m.groups()
+            mod, ver, _ = m.groups()
             items.append({"type": "upstream", "module": mod, "version": ver,
-                          "key": "upstream " + line.strip(), "text": "%s@%s: %s" % (mod, ver, text)})
+                          "key": "upstream " + line.strip(), "text": line.strip()[len("FAIL "):]})
         elif line.startswith("FAIL"):
             items.append({"type": "unread", "module": None, "key": "unread " + line, "text": line.strip()})
     return items
@@ -905,6 +914,13 @@ def reads_catalogue(item):
     return item["type"] != "check" or CATALOG in item["text"]
 
 
+def unfetched(run):
+    """The modules of which the box says itself that it could not fetch something: a download that failed there, or a
+    line of fetch_upstream.py that says so. More artifacts than it takes, or two of one name, are not among them."""
+    lines = filter(None, map(UPSTREAM_FAIL.match, run.get("upstream", "").split("\n")))
+    return set(run.get("unfetched", [])) | {m.group(1) for m in lines if m.group(3).startswith(NOT_FETCHED)}
+
+
 def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), new_entries=()):
     """Split what the merged tree's run failed on into this pull request's part and main's.
 
@@ -914,8 +930,10 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
     `catalogue_only`, a change to all versions counts only for lines that can depend on the catalogue. An allowlist
     entry is main's only if its place is not in `new_entries`, and failures that no line tells of are main's only if
     no line in an unknown form, which could be about them, names a version this pull request changes.
-    Without main's own run, everything is the pull request's. Returns
-    ({module: group}, main's failing items); the registry-wide group is under ""."""
+    Without main's own run, everything is the pull request's. What is left about a version that it does not change is
+    nobody's if the box could not fetch something of that module for one of the runs: it says that a check was not
+    made, or main's run could not say it too. Returns ({module: group}, main's failing items, the modules of
+    nobody's items); the registry-wide group is under ""."""
     base = run_items(baseline) if baseline is not None else []
     on_main = [i for i in base if i["type"] != "stale"]
     left = collections.Counter()
@@ -930,24 +948,33 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
     def names_a_change(text):
         words = re.findall(r"[\w.+-]+(?:@[\w.+-]+)?", text)
         return any(w in named or w.split("@")[0] in named for word in words for w in (word, word.rstrip(".")))
+
+    def affected(item):
+        """Does this line depend on something that the pull request changes?"""
+        module, version = item["module"], item.get("version") or ""
+        versions = changed.get(module, ())
+        if item["type"] == "upstream":
+            return ("%s@%s" % (module, version), False) in fetched or (module + "@", True) in fetched
+        if item["type"] == "run":
+            return any(map(names_a_change, item["about"]))
+        if module in catalogue_only and item["type"] == "finding" and item["finding"].startswith("provenance-"):
+            # Of a catalogue entry, only what the fetch reads too decides where a version comes from.
+            return version in versions or None in upstream_changed.get(module, ())
+        return item.get("place") in new_entries or version in versions or None in versions and (
+            module not in catalogue_only or reads_catalogue(item))
+
     report_escaped = is_escaped(run)
-    groups = {}
+    groups, lost, shared = {}, set(), set()
+    not_here = unfetched(run) | (unfetched(baseline) if baseline is not None else set())
     diagnostics = []
     for i in run_items(run, baseline["output"] if baseline is not None else ""):
-        versions = changed.get(i["module"], ())
-        if i["type"] == "upstream":
-            theirs = ("%s@%s" % (i["module"], i["version"]), False) in fetched or (i["module"] + "@", True) in fetched
-        elif i["type"] == "run":
-            theirs = any(map(names_a_change, i["about"]))
-        elif i["module"] in catalogue_only and i["type"] == "finding" and i["finding"].startswith("provenance-"):
-            # Of a catalogue entry, only what the fetch reads too decides where a version comes from.
-            theirs = i["version"] in versions or None in upstream_changed.get(i["module"], ())
-        else:
-            theirs = i.get("place") in new_entries or (i.get("version") or "") in versions or None in versions and (
-                i["module"] not in catalogue_only or reads_catalogue(i))
-        n = i.get("count", 1)
+        theirs, n = affected(i), i.get("count", 1)
         if left[i["key"]] >= n and (i["type"] == "stale" or not theirs):
             left[i["key"]] -= n
+            shared.add(i["key"])
+            continue
+        if i["type"] != "stale" and i["module"] in not_here and not theirs:
+            lost.add(i["module"])
             continue
         g = groups.setdefault(i["module"] or "", {"problems": [], "disclosures": [], "notes": []})
         if "label" in i:
@@ -976,7 +1003,24 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
             g["problems"].append("%s: %s" % (what, code(i["text"])))
     if diagnostics:
         groups[""]["problems"][:0] = diagnostics
-    return groups, on_main
+    for item in on_main:
+        item["confirmed"] = item["key"] in shared
+        item["affected"] = affected(item)
+    return groups, on_main, lost
+
+
+def whole(run, result):
+    """A validator run, with the output of the fetch_upstream.py before it and the modules a download failed for."""
+    fetched = result.get("fetch_upstream") or {}
+    return dict(run, upstream=fetched.get("output", ""), upstream_exit=fetched.get("exit", 0),
+                unfetched=result.get("unfetched", []))
+
+
+def no_verdict(modules):
+    """The description of an error that comes only from what the box could not fetch for these modules."""
+    more = " and %d more" % (len(modules) - 3) if len(modules) > 3 else ""
+    return "no verdict: something could not be fetched on the box for %s%s; checked again" % (
+        ", ".join(sorted(modules)[:3]), more)
 
 
 def unescaped(text):
@@ -1105,19 +1149,21 @@ def scoped_verdict(plan, result):
     if not runs:
         return "error", "the validator did not run", notes, blocks, []
 
-    def whole(r, fetched):
-        return dict(r, upstream=(fetched or {}).get("output", ""), upstream_exit=(fetched or {}).get("exit", 0))
-    run = whole(runs[0], result.get("fetch_upstream"))
+    run = whole(runs[0], result)
     passes = run["exit"] == 0 and summary_line(run["output"])[0] == "PASS"
     baseline = result.get("baseline")
     if baseline is not None:
-        baseline = whole(baseline, baseline.get("fetch_upstream"))
+        baseline = whole(baseline, baseline)
         if not passes and summary_line(baseline["output"])[0] is None:
             return ("error", "the validator did not finish on main's own data (exit %s)" % baseline.get("exit"), notes,
                     blocks, [])
     main_fails = baseline is not None and (baseline.get("exit") != 0 or summary_line(baseline["output"])[0] == "FAILED")
-    groups, on_main = attribute(run, baseline, merge.get("changed") or {}, merge.get("upstream_changed"),
-                                merge.get("catalogue_only") or (), merge.get("new_entries") or ())
+    changed = merge.get("changed") or {}
+    groups, on_main, lost = attribute(run, baseline, changed, merge.get("upstream_changed"),
+                                      merge.get("catalogue_only") or (), merge.get("new_entries") or ())
+    if lost:
+        notes.append("Something could not be fetched on the box for %s. What follows from that is not counted here."
+                     % names(sorted(lost), 5))
     if nonplain or merge["problems"]:
         registry = groups.setdefault("", {"problems": [], "disclosures": [], "notes": []})
         registry["problems"][:0] = [nonplain] if nonplain else []
@@ -1161,9 +1207,18 @@ def scoped_verdict(plan, result):
                 desc += "; Python port differs"
             diff_block.append(("tools/ci/differential.py: Rattle binary vs the Python port", diff["output"]))
     # A run that failed is never a success, whatever the lines above were taken for: if none of them is the pull
-    # request's, it has no verdict yet. One that passed is a success even if main fails, or nothing could repair main.
-    state = "failure" if not ok else "success" if passes else "pending"
-    if state == "pending":
+    # request's, it has no verdict yet, and none if the box could not fetch what it needs. One that passed is a
+    # success even if main fails, or nothing could repair main.
+    state = "failure" if not ok else "error" if lost else "success" if passes else "pending"
+    if main_fails and state != "pending":
+        # A fetch lost only on main is not a repair by a PR that adds a different version.
+        # Preserve failures confirmed by both runs and ones whose inputs actually changed.
+        missing = unfetched(baseline) - unfetched(run)
+        on_main = [i for i in on_main if i["confirmed"] or i["affected"] or i["module"] not in missing]
+        main_fails = bool(on_main)
+    if state == "error":
+        desc = no_verdict(lost)
+    elif state == "pending":
         desc += "; main is failing, not this PR: checked again once main passes"
     elif main_fails:
         desc += "; main is failing too" if state == "failure" else "; main is failing, and passes with this PR merged"
@@ -1306,6 +1361,11 @@ def verdict(plan, result):
         if notes:
             desc += ", with notes"
         return "success", desc, notes, blocks
+    if not ok and diff_ok:
+        run = whole(first, result)
+        failed = {i["module"] for i in run_items(run) if i["type"] != "stale"}
+        if failed <= unfetched(run):
+            return "error", no_verdict(failed), notes, blocks
     if not ok:
         desc = "FAILED: %s problem(s), %s" % (n, tools) if word == "FAILED" else "FAILED (exit %d), %s" % (first["exit"], tools)
     else:
@@ -1833,7 +1893,9 @@ class Checker:
             for sha in chain:
                 if done(self.db, "main", sha):
                     break
-                todo.append(sha)
+                before = previous(self.db, "main", sha)
+                if sha == main or before is None or before[2] < BURST_TRIES:
+                    todo.append(sha)  # whether main passes is up to its head, so only that is tried for ever
                 if not seen:
                     break  # first run: main's head only, no backfill of history
             out += [("main", s) for s in reversed(todo) if ("main", s) not in out]
@@ -1847,7 +1909,22 @@ class Checker:
                 out.append((target, p))
         return main, out
 
+    def unavailable(self, target, sha):
+        prev = previous(self.db, target, sha)
+        if self.dry_run or (prev and prev[1] == UNREACHABLE):
+            return
+        record(self.db, target, sha, "error", UNREACHABLE)
+        try:
+            self.status(sha, "error", UNREACHABLE)
+        except Exception as e:  # noqa: BLE001 - a failed notification costs no paid attempt
+            self.log("%s %s: could not post the outage status (%s)" % (target, sha[:7], type(e).__name__))
+
     def check(self, target, item, main_sha):
+        sha = item if target == "main" else item["head"]["sha"]
+        prev = previous(self.db, target, sha)
+        if self.droplet.metered and cooling(self.db, target, sha):
+            self.log("%s %s failed to run %d times; waiting before the next try" % (target, sha[:7], prev[2]))
+            return "waiting"
         main_key = self.mirror.tools_key(main_sha)
         if target == "main":
             plan = plan_main(item, self.mirror.tools_key(item))
@@ -1872,17 +1949,9 @@ class Checker:
                 return
             plan = plan_pr(detail, files, main_sha, main_key, self.mirror.tools_key(sha))
         plan["target"] = target
-        sha = plan["sha"]
         self.log("check %s %s (%s tools, %s)" % (target, sha[:7], plan["tools_label"], plan["trust"]))
-
-        prev = previous(self.db, target, sha)
-        if self.droplet.metered and cooling(self.db, target, sha):
-            self.log("%s %s failed to run %d times; waiting before the next try" % (target, sha[:7], prev[2]))
-            return "waiting"
         if not self.droplet.reachable():
-            if not (prev and prev[1] == UNREACHABLE):
-                self.status(sha, "error", UNREACHABLE)
-            record(self.db, target, sha, "error", UNREACHABLE)
+            self.unavailable(target, sha)
             return "unreachable"
         self.status(sha, "pending", "running the Rattle validator")
 
@@ -1943,22 +2012,36 @@ class Checker:
             main_sha[:7], ", ".join(info["touched"]) or "none", len(info["problems"])))
         return pack(files), odd, pack(main_files)
 
+    def broken(self, target, item, error):
+        """Record that this check broke, and say so if that works. It counts as a try, because a box may have been
+        paid for: after BURST_TRIES of them it waits like any other error."""
+        sha = item if target == "main" else item["head"]["sha"]
+        self.log("%s %s: the check broke\n%s" % (target, sha[:7], printable(traceback.format_exc(), "\n")))
+        if not self.dry_run:
+            desc = "the check itself broke: %s" % printable("%s: %s" % (type(error).__name__, error))[:100]
+            record(self.db, target, sha, "error", desc)
+            try:
+                self.status(sha, "error", desc)
+            except Exception as e:  # noqa: BLE001
+                self.log("... and that could not be posted: %s" % printable(str(e)))
+        return "error"
+
     def run(self, only=None, recheck=None):
         main, todo = self.targets(only, recheck)
         self.log("main is %s; %d to check" % (main[:7], len(todo)))
         results = {}
         for target, item in todo:
-            r = self.check(target, item, main)
+            try:
+                r = self.check(target, item, main)
+            except Exception as e:  # noqa: BLE001 - one pull request must not stop the check of the others
+                r = self.broken(target, item, e)
             results[target] = r
             if r == "unreachable":
                 # Mark the rest too, so each shows why it has no verdict yet.
                 for t2, i2 in todo:
                     if t2 not in results:
                         sha = i2 if t2 == "main" else i2["head"]["sha"]
-                        prev = previous(self.db, t2, sha)
-                        if not (prev and prev[1] == UNREACHABLE):
-                            self.status(sha, "error", UNREACHABLE)
-                        record(self.db, t2, sha, "error", UNREACHABLE)
+                        self.unavailable(t2, sha)
                         results[t2] = "unreachable"
                 break
         return results

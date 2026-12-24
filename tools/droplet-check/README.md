@@ -100,8 +100,8 @@ is not running what it claims to.
   (below).
 * **Only the status changes on an error.** The check reports `error` if it cannot
   reach the build machine, the droplet run fails, main's tools fail to build,
-  the validator never runs, or the merged run fails and the validator never
-  finishes on main's data. An earlier comment can still describe a previous
+  the check breaks, a download fails, the validator never runs, or the merged
+  run fails and the validator never finishes on main's data. An earlier comment can still describe a previous
   revision. Check the status of the current commit. Pushes to `main` also get
   only a status.
 * A failure, a wait for main, or a pass with notes gets **one comment per pull
@@ -201,6 +201,25 @@ the same way, that shared interruption alone does not make the pull request
 wait. It can still get `success` when the validator passes and no other
 problem remains. That status does not establish that the fetch completed.
 
+**One pull request cannot stop the others, or answer for them.** Whatever goes
+wrong with one, in its data or in posting about it, is recorded as its `error`, and
+the next is checked. A failed artifact download or Git fetch operation gets up
+to three attempts. The waits before retries are 2 seconds and then 10 seconds.
+For each run, artifact downloads share a 120-second wait budget and the upstream
+script has a separate 120 seconds. A retry is skipped if its wait would exceed
+the remaining budget. An oversized artifact is rejected immediately.
+If a fetch still fails, in either of the two runs, a line about that module which
+only the pull request's run prints counts for nobody: a check was not made, or main's
+run could not say the same. Without problems of its own the pull request then gets an
+`error`, and is checked again. But what is about a version that it changes itself is
+its own to get right. If only main's fetch of an unchanged version fails,
+adding a different version does not count as repairing main.
+
+Main itself, and a pull request that is checked with its own tools, get such an
+`error` if everything that fails is about modules for which something could not be
+fetched. An asset that is gone for good looks the same, so it is an `error` there
+too, and not a `failure`.
+
 The comment groups what is the pull request's by module, with every problem before
 any disclosure. Each list, also the one of entries to paste, is cut when it gets
 long, and says how many more there are; if the whole is still too long for GitHub, its end is left out and the top
@@ -225,7 +244,9 @@ needed; conflicts with main`.
 directory) records each `(target, sha)` checked. A `success` or a `failure` is
 final. On the first run only main's head is checked; after that, every
 first-parent commit pushed to main since the last one checked (up to ten per
-run).
+run). An older commit that ends in an `error` gets at most three attempts.
+Backfill stops at a completed commit, even if an older one still has attempts
+left. Checks of the current head continue until it has a verdict.
 
 ```
 python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py status
@@ -291,10 +312,11 @@ a fork editing main's allowlist entries is refused, that no failed run ends as a
 success (also with the lines `tools/ci/validate.py` prints for a small registry),
 that a pull request which fails only as main does has to wait and one that repairs
 main does not, that no text from one is live in the comment, that the entries it
-offers make the next run pass, that a fork pull request that changes `tools/` is
-shipped main's tools and only plain data files, that each SHA is checked once, that
-the PR comment is edited rather than reposted, and that an unreachable droplet is
-reported once and retried. `remote.py`'s guards
+offers make the next run pass, that a pull request which breaks the check does not
+stop the next one, that a fork pull request that changes `tools/` is shipped main's
+tools and only plain data files, that each SHA is checked once, that the PR comment
+is edited rather than reposted, and that an unreachable droplet is reported once and
+retried. `remote.py`'s guards
 (extraction, URL allow-list, homepages, hooks) are tested without a droplet.
 What is not covered by tests: the real `tailscale ssh` transport and the
 Bazel build, which are exercised by real runs only.
