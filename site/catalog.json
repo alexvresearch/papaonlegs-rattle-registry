@@ -1540,16 +1540,20 @@
       ],
       "licence": "Apache-2.0",
       "repo": "by77er/rattle-transport",
+      "author_approval": "https://github.com/by77er/rattle-transport/issues/1#issuecomment-8035663317",
       "tests": "none of its own (traits only); used by upstream's rattle-tls and rattle-h2",
       "deps": [
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "defe5589d9ad3d44cb751a6d877e367ecaa6b927 (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_pin": {
+        "0.0.0-20261221": "defe5589d9ad3d44cb751a6d877e367ecaa6b927 (the registry added the version to MODULE.bazel, see MIRROR.patch)",
+        "0.1.0": "ae14c39e2d4f3d3bde0e6ab04fcce929b25b9eb4 (upstream tag v0.1.0, unmodified)"
+      },
       "mirror_patch": {
         "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
       },
-      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Traits only, no implementation: @rattle_transport//transport:rattle_transport declares no crate-level mark and imports std::io only for the io::Result in the trait signatures (the scan counts that as IO; the crate performs none itself). Its MODULE.bazel depends on rules_rust 0.74.0 and rules_shell 0.8.0 (the versions Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings with register_toolchains, both marked dev_dependency = True, so Bazel ignores them in a consumer; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, adding it changed no resolved version, neither Rust toolchain selection, nor what was fetched. It keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. Research code by its author's own account, not for production."
+      "caveats": "0.1.0 is upstream's own version, mirrored unmodified, and its library is the same code as in 0.0.0-20261221. 0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declared none at that commit, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Traits only, no implementation: @rattle_transport//transport:rattle_transport declares no crate-level mark and imports std::io only for the io::Result in the trait signatures (the scan counts that as IO; the crate performs none itself). Its MODULE.bazel depends on rules_rust 0.74.0 and rules_shell 0.8.0 (the versions Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings with register_toolchains, both marked dev_dependency = True, so Bazel ignores them in a consumer; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, adding it changed no resolved version, neither Rust toolchain selection, nor what was fetched. It keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. Research code by its author's own account, not for production."
     },
     "rattle_service": {
       "description": "Services and layers with proofs, knowing no protocol or runtime: authorization, body limits, concurrency slots, timeouts, request ids, header setting, turning errors into responses, and logging, each asking for what it needs through a small trait.",
@@ -1560,16 +1564,20 @@
       ],
       "licence": "Apache-2.0",
       "repo": "by77er/rattle-service",
+      "author_approval": "https://github.com/by77er/rattle-transport/issues/1#issuecomment-8035663317",
       "tests": "contracts proved on every build; tests/layers drives every layer through an example stack (sh_test); tests/mutations.py",
       "deps": [
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "13d8ddbb924e3299cc3fb9790bf3c5f0ab6a3a0c (upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261221, see MIRROR.patch)",
+      "mirror_pin": {
+        "0.0.0-20261221": "13d8ddbb924e3299cc3fb9790bf3c5f0ab6a3a0c (the registry added the version to MODULE.bazel, see MIRROR.patch)",
+        "0.1.0": "f86928c4741c59a4b781b893d7dea9b27965756a (upstream tag v0.1.0, unmodified)"
+      },
       "mirror_patch": {
         "0.0.0-20261221": "MODULE.bazel declares version 0.0.0-20261221, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
       },
-      "caveats": "0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_service//service:rattle_service declares no crate-level mark and does no IO. service/src/shares.rt has one unsafe impl, of std::algebra::Algebra for a ghost Shares type (Rattle marks every algebra unsafe; its laws are proved in proofs/Shares.antt). The archive also carries examples/ and tests/layers, a binary built with proved = False and run by an sh_test through tests/run.sh; neither is part of the library. Its MODULE.bazel depends on rules_rust 0.74.0 and rules_shell 0.8.0 (the versions Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings with register_toolchains, both marked dev_dependency = True, so Bazel ignores them in a consumer; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, adding it changed no resolved version, neither Rust toolchain selection, nor what was fetched. It keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. Research code by its author's own account, not for production."
+      "caveats": "0.1.0 is upstream's own version, mirrored unmodified, and its library is the same code as in 0.0.0-20261221. 0.0.0-20261221 is a version this registry assigned from the pinned commit's committer date (2026-12-21, UTC), not an upstream release: upstream's MODULE.bazel declared none at that commit, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_service//service:rattle_service declares no crate-level mark and does no IO. service/src/shares.rt has one unsafe impl, of std::algebra::Algebra for a ghost Shares type (Rattle marks every algebra unsafe; its laws are proved in proofs/Shares.antt). The archive also carries examples/ and tests/layers, a binary built with proved = False and run by an sh_test through tests/run.sh; neither is part of the library. Its MODULE.bazel depends on rules_rust 0.74.0 and rules_shell 0.8.0 (the versions Rattle itself uses) and repeats Rattle's nightly rust.toolchain settings with register_toolchains, both marked dev_dependency = True, so Bazel ignores them in a consumer; checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module, adding it changed no resolved version, neither Rust toolchain selection, nor what was fetched. It keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. Research code by its author's own account, not for production."
     },
     "coilback": {
       "description": "Hex and Base64 (RFC 4648) in plain Rattle (#![total]): lower-case hex, strict padded Base64 and unpadded URL-safe Base64, with proved contracts that each decoder takes nothing but what its encoder writes and gives the bytes back.",
