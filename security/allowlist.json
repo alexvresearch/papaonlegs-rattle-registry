@@ -3678,6 +3678,294 @@
       "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "build-cc-deps:compare/rattle/BUILD.bazel",
+      "reason": "cc_deps = [] on the unproved //compare/rattle:rattle crate, which rattle_exports and a cc_binary (tags manual) turn into a shared object for the smoltcp comparison. Empty: no C code is linked. Not part of a library crate."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "build-cc-deps:drivers/xdp/BUILD.bazel",
+      "reason": "cc_deps = [\":open\"] links drivers/xdp/open.c, the C function that opens an AF_XDP socket and maps its rings and buffer. Its contract is the module's one axiom, xdp::xdp_open. Only //drivers/xdp and what depends on it link this. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "build-cc-deps:drivers/xdp/echo/BUILD.bazel",
+      "reason": "cc_deps = [] on //drivers/xdp/echo, a test program for the AF_XDP driver. Empty: it adds no C code to the open.c of //drivers/xdp."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "build-cc-deps:examples/shared/BUILD.bazel",
+      "reason": "cc_deps = [] on //examples/shared, an example host that uses the AF_XDP driver. Empty: it adds no C code to the open.c of //drivers/xdp."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path ../rattle/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no versioned toolchain, so every module must point at a checkout this way."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "cap-dialect",
+      "reason": "compare/src/**/*.rs and compare/stack/src/**/*.rs, the Cargo programs that compare the stack with smoltcp and Linux, and ffi/rust, a Cargo crate that wraps the C interface. Bazel builds none of them, and no Rattle crate is Rust dialect. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "cap-env",
+      "reason": "The timing programs in compare/, //drivers/xdp/echo and the examples read their arguments with std::env; the Cargo comparison programs read RATTLE_SO, RATTLE_WHOLE, RATTLE_GROUPS, SMOLTCP and debugging switches, and ffi/rust/build.rs reads RATTLE_NETWORK_DIR. No library crate reads the environment. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "cap-fs",
+      "reason": "compare/src/main.rs and compare/src/transport.rs read smoltcp's fuzz corpus with std::fs. Other files are counted because an extern \"C\" file uses the word open, which is the stack's own function and not a file system call; in drivers/xdp it is the function that opens an AF_XDP socket. No library crate reads or writes files. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "The drivers' IO on descriptors through std::os::linux (drivers/tap, drivers/random, drivers/xdp/line), and the timing programs, tests and examples that print. The protocol crates do no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "cap-net",
+      "reason": "std::net is used only for its address types: Ipv4Addr and Ipv6Addr in examples/, and IpAddr and SocketAddr in ffi/rust, the Rust wrapper. Nothing opens a socket with it. Other files are counted because an extern \"C\" file uses the words connect, accept or bind, which are the stack's own TCP and UDP operations, exported to C (ffi/) or to the smoltcp comparison (compare/). The drivers do reach the network: drivers/tap through a TAP descriptor, drivers/xdp through an AF_XDP socket. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "cap-os",
+      "reason": "std::os::linux in drivers/tap (a TAP descriptor that the caller attached), drivers/random (random numbers from the kernel), drivers/xdp/line (the AF_XDP socket, its wake-ups and its XDP program's map) and the examples. No protocol crate imports it. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "cap-process",
+      "reason": "Two Cargo comparison programs start processes with std::process::Command: compare/stack/src/main.rs runs itself and the program named by $RATTLE_WHOLE, and compare/stack/src/bin/multicast.rs runs itself and the program named by $RATTLE_GROUPS. drivers/random calls std::process::exit if the kernel gives no random numbers, and test programs and examples exit with it. No Rattle crate starts a process. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "cap-unsafe",
+      "reason": "drivers/xdp and drivers/xdp/rings (raw pointers into the rings and buffer shared with Linux; the rings crate is proved), the no_mangle C exports in ffi/src/exports.rt, the Rust wrapper ffi/rust, and compare/. The protocol crates wire, tcp, udp, net, link, fragments and multicast have none. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-axioms:drivers/xdp/echo/BUILD.bazel",
+      "reason": "axioms = [\"xdp::xdp_open\"] on //drivers/xdp/echo, a test program: it accepts the contract of the one foreign function of //drivers/xdp, as any program that uses that driver must. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-axioms:examples/shared/BUILD.bazel",
+      "reason": "axioms = [\"xdp::xdp_open\"] on //examples/shared, an example host: it accepts the contract of the one foreign function of //drivers/xdp, as any program that uses that driver must. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/buffers.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/endpoint.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/groups.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/host.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/lib.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/parts.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/stack.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/state.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/station.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/tcp.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/timer.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/rattle/src/transport.rt",
+      "reason": "The unproved comparison shim //compare/rattle:rattle (proved = False): extern \"C\" functions that export the proved crates to the smoltcp comparison as a shared object. Not part of a library crate. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/src/buffers.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/src/endpoint.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/src/endpoint/cookies.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/src/main.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/src/state.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/src/tcp.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/src/timer.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/src/transport.rs",
+      "reason": "Cargo comparison program (compare/Cargo.toml): declares the shim's extern \"C\" functions and calls them with unsafe through the loaded shared object. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/stack/src/attacks.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/stack/src/fragments.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/stack/src/frames.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/stack/src/groups.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/stack/src/groups/attacks.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/stack/src/main.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:compare/stack/src/tests.rs",
+      "reason": "Cargo program compare/stack (its own Cargo.toml) comparing whole stacks: extern \"C\" calls into the shim with unsafe. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:drivers/xdp/src/lib.rt",
+      "reason": "Declares extern \"C\" xdp_open (drivers/xdp/open.c), whose contract is the module's one axiom. It opens and binds an AF_XDP socket and maps its rings and buffer. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:ffi/rust/src/sys.rs",
+      "reason": "The Rust wrapper of the C interface (Cargo, ffi/rust): declares the functions of ffi/include/rattle_network.h. Never built by Bazel. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-ffi:ffi/src/exports.rt",
+      "reason": "The C interface: no_mangle extern \"C\" functions that the module defines and C calls. They are proved for any arguments, and it calls no foreign function. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-proved-false:compare/calls/BUILD.bazel",
+      "reason": "proved = False on //compare/calls:calls only, a program that times calls of the C interface. Not a library crate."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "hatch-proved-false:compare/rattle/BUILD.bazel",
+      "reason": "proved = False on //compare/rattle:rattle only, the comparison shim exporting the stack to C; the library crates are built with proofs on."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "new-hatch-axioms",
+      "reason": "New in 0.2.0 with the AF_XDP driver: one axiom, the contract of xdp_open (drivers/xdp/open.c), because Rattle's model has no memory shared with the kernel. drivers/xdp/rings/specs/Kernel.antt says what it assumes, in nine statements. A program that doesn't use //drivers/xdp needs no axiom of this module. Disclosed in catalog caveats."
+    },
+    {
       "module": "boros",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",

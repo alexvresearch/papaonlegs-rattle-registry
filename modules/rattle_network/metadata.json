@@ -1,9 +1,17 @@
 {
     "homepage": "https://github.com/roflcopterpanda/rattle-network",
-    "maintainers": [],
+    "maintainers": [
+        {
+            "github": "PandaWill",
+            "github_user_id": 7403300
+        }
+    ],
     "repository": [],
-    "yanked_versions": {},
+    "yanked_versions": {
+        "0.0.0-20261222": "Has bugs that 0.2.0 fixes, some of which strangers can use; withdrawn at the author's request. See the 0.2.0 release notes."
+    },
     "versions": [
-        "0.0.0-20261222"
+        "0.0.0-20261222",
+        "0.2.0"
     ]
 }

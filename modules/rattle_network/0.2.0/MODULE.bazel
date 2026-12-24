@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+
+"""A formally verified TCP/UDP network stack for IPv4 and IPv6, in Rattle. Not ready for production."""
+
+module(
+    name = "rattle_network",
+    version = "0.2.0",
+)
+
+bazel_dep(name = "rules_cc", version = "0.2.18")
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
