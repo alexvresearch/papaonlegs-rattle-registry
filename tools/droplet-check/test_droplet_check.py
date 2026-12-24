@@ -92,6 +92,8 @@ class FakeGitHub:
 
     def __init__(self, responses):
         self.responses = responses
+        self.responses.setdefault("repos/bazelbuild/bazel-central-registry/git/trees/main:modules",
+                                  {"truncated": False, "tree": [{"type": "tree", "path": "rules_cc"}]})
         self.writes = []
         self.next_comment = 1000
 
