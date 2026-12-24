@@ -52,7 +52,8 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     `--action_env`/`--remote_cache`/foreign `--registry`, a Trojan Source
     branch, a zero-width identifier, a Cyrillic homoglyph, a build file, a
     source file and a proof with one odd byte in a comment, two that start like
-    a binary, a `genrule` in an `.scl` file, a prelude, the same files under names in another case, under a name outside
+    a binary, a `genrule` in an `.scl` file, a prelude, an included
+    `.MODULE.bazel` file, the same files under names in another case, under a name outside
     ASCII and behind links, names that would end a line of the report, a
     dependency behind a string, a symlink and a hard link escaping the prefix, `..` and absolute paths, setuid, a device node, an
     executable non-script, content after the end of the archive, a corrupt
@@ -76,8 +77,8 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     `tools/check/testdata`);
   * by the archive fuzzer, which runs GNU tar and Python tarfile, plus
     BusyBox and bsdtar when installed. Each successful extraction must
-    match the scanner. The fuzzer counts refusals separately and fails on
-    a signal. Bazel and the Rattle comparison are opt-in. After a change
+    match the scanner. The fuzzer counts refusals separately, unless other
+    files were unpacked by then, and fails on a signal or a timeout. Bazel and the Rattle comparison are opt-in. After a change
     to the archive reader, run this from the repository root on a fresh
     Linux box with the validator built.
 

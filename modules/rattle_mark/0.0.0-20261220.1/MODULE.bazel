@@ -1,0 +1,10 @@
+"""rattle-mark: Markdown to safe HTML, in Rattle."""
+
+# Modified by rattle-registry (github.com/papaonlegs/rattle-registry) on 2026-12-23: the only
+# change to this file is the version argument below. rattle_mark declares no version upstream, so the
+# registry assigned 0.0.0-20261220.1, from the committer date (2026-12-20 UTC) of the mirrored commit
+# 7d15993; the .1 marks its second copy of that commit. It is not an upstream release. See MIRROR.patch.
+module(name = "rattle_mark", version = "0.0.0-20261220.1")
+
+# Rattle has no registry yet, so user.bazelrc points at a local checkout with --override_module.
+bazel_dep(name = "rattle")

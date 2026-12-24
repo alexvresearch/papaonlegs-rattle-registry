@@ -9,11 +9,13 @@ changed in one to three places: a header's field, a record, a member's place, da
 padding, the end, the gzip header. Checksums are put right again.
 
 An archive is accepted if tools/ci/scan.py has no finding that puts its files in doubt: none that starts with `tar-`
-or `artifact-`, but for those in HARMLESS. GNU tar, Python's tarfile, busybox and bsdtar (if installed) and each
---bazel (a version for bazelisk) then unpack it, and must find the files that the scan read. Each program must
-first unpack a known good archive. Later refusals are counted. With --rattle, the Rattle scanner must print what
-scan.py prints about every archive, accepted or not. Empty archives and archives with just the prefix folder are
-compared too.
+or `artifact-`, but for those in HARMLESS, and `tar-reader-disagree` where GNU tar's record of a long link target
+explains it. GNU tar, Python's tarfile, busybox and bsdtar (if installed) and each --bazel (a version for bazelisk)
+then unpack it, and must find the files that the scan read. Each program must first unpack a known good archive.
+Later refusals are counted, but if a program had unpacked something else by then, that is a difference. (Bazel leaves
+nothing to look at.) Each program and scanner has a time limit, except tarfile, which runs in this process. With
+--rattle, the Rattle scanner must print what scan.py prints about every archive, accepted or not. Empty archives and
+archives with just the prefix folder are compared too.
 For hard links the comparison checks file contents only. A separate copy with the same bytes also passes.
 
 --scan selects the Python scanner for both archive selection and the --rattle comparison. With one from before the
@@ -42,13 +44,16 @@ import zlib
 sys.dont_write_bytecode = True
 P = "fx_odd-1.0.0"
 HARMLESS = ("tar-link:", "tar-name-non-ascii:", "tar-setuid:", "tar-exec-nonscript:")  # about names and modes only
+PATIENCE = 120  # seconds for one program and one archive (or for Bazel and one batch, ten times that)
 
 FIELDS = {"name": (0, 100), "mode": (100, 108), "uid": (108, 116), "gid": (116, 124), "size": (124, 136),
           "mtime": (136, 148), "type": (156, 157), "link": (157, 257), "magic": (257, 265), "uname": (265, 297),
           "gname": (297, 329), "major": (329, 337), "minor": (337, 345), "prefix": (345, 500), "last": (500, 512)}
 NUMBERS = ("mode", "uid", "gid", "size", "mtime", "major", "minor")
 SEGMENTS = ["a", "b", "A", "src", "docs", "lib.rt", "BUILD.bazel", "a.txt", "n" * 40, "m" * 97, "\u00e9", " ", "x ", "a.", "-rf",
-            "*", "c:d", "#", "%s", "~", "'", "PaxHeaders", "@LongLink", "..."]
+            "*", "cc:d", "#", "%s", "~", "'", "PaxHeaders", "@LongLink", "..."]
+# What compressed files start with. Some programs look for these again after gzip.
+MARKS = (b"\x1f\x8b\x08\x04", b"BZh91AY&SY", b"\xfd7zXZ\0", b"\x28\xb5\x2f\xfd", b"LZIP\0\x14", b"LRZI\0\x06", b"]\0\0\x01\0", b"\x1f\x9d")
 KEYS = ["path", "linkpath", "size", "mtime", "atime", "ctime", "comment", "uid", "gid", "uname", "hdrcharset", "GNU.sparse.name",
         "GNU.sparse.major", "GNU.sparse.minor", "GNU.sparse.realsize", "GNU.sparse.size", "GNU.sparse.map",
         "GNU.sparse.numblocks", "SCHILY.realsize", "SCHILY.archtype", "LIBARCHIVE.creationtime"]
@@ -166,7 +171,7 @@ class Maker:
         p = self.r.choice((self.path(), self.target("a/b/c/d")))
         return self.r.choice((p, p + "/", p + "/.", p + "/..", p + "//", "/" + p, "./" + p, "", P, P + "/", p.replace("/", "//", 1),
                               p.replace("/", "/./", 1), p.replace("/", "/a/../", 1), p + "\0x", p + "\0", p + "\\x", p + "\n", p.upper(),
-                              p + "\udcff", "../" + p))
+                              p + "\udcff", "../" + p, "._" + p, p.replace("/", "/._", 1), p + "/" + "n" * self.r.choice((255, 256))))
 
     def odd_field(self, chunk):
         r, f = self.r, self.r.choice(list(FIELDS))
@@ -178,6 +183,8 @@ class Maker:
             text = r.choice((b"ustar\x0000", b"ustar  \0", b"", b"ustar\0\0\0", b"ustar 00", b"ustar\x0001", b"ustar  0"))
         elif f == "last":
             text = r.choice((b"\0" * 8 + b"tar\0", b"x", b"\0" * 11 + b"1"))
+        elif f == "name" and r.random() < .3:
+            text = r.choice(MARKS) + b"abcd"
         elif f == "prefix" and r.random() < .3:
             text = r.choice(((P + "/a").encode().ljust(131, b"\0") + b"00000000000 00000000000 ", (P + "/" + "a" * 150).encode()))
         else:
@@ -295,6 +302,28 @@ def disk_tree(top, start=b""):
     return tree
 
 
+def patient(cmd, inputs, times=1, **more):
+    """A program that never ends must not hold up the run without a word."""
+    try:
+        return subprocess.run(cmd, timeout=PATIENCE * times, **more)
+    except subprocess.TimeoutExpired:
+        raise SystemExit("%s did not end in %g seconds. Inputs retained at %s" % (cmd[0], PATIENCE * times, inputs))
+
+
+def left_behind(want, tree):
+    """What a program that failed had unpacked by then, if the scan read it differently. A file may be cut short."""
+    def part(path, got):
+        real = want.get(path)
+        return got == real or (isinstance(got, tuple) and isinstance(real, tuple) and got[0] == real[0] == "file"
+                               and real[1].startswith(got[1]))
+    return {path: got for path, got in tree.items() if not part(path, got)}
+
+
+def has_long_target(tar):
+    """`rattle_tar` counts GNU tar's record of a long link target as a member, which is no difference in the files."""
+    return any(tar[i:i + 13] == b"././@LongLink" and tar[i + 156:i + 157] == b"K" for i in range(0, len(tar), 512))
+
+
 def check_signal(program, run, inputs):
     """Stop before cleanup so the current input or batch survives a crash."""
     if run.returncode < 0:
@@ -321,12 +350,13 @@ def check_report(program, run, inputs, names):
 
 
 def unpack(program, archive, into):
-    """What went wrong, or nothing."""
+    """What went wrong, or nothing. After `exit 0` the program had something to say and may have skipped a member, as
+    busybox does below a folder that its owner can't write to."""
     if program != "tarfile":
         cmd = {"tar": ["tar"], "busybox": ["busybox", "tar"], "bsdtar": ["bsdtar"]}[program] + ["xzf", archive, "-C", into]
-        run = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        run = patient(cmd, archive, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         check_signal(program, run, archive)
-        return "exit %d: %s" % (run.returncode, run.stderr.decode("utf-8", "replace")) if run.returncode else ""
+        return "exit %d: %s" % (run.returncode, run.stderr.decode("utf-8", "replace")) if run.returncode or run.stderr else ""
     try:
         with tarfile.open(archive, "r:gz", encoding="utf-8", errors="surrogateescape") as t:
             t.extractall(into, filter="tar")  # which changes no plain name, and writes nowhere else
@@ -373,8 +403,9 @@ ext = module_extension(implementation = lambda ctx: unpack(name = "all", run = c
             f.write(text)
 
     def bazel(self, *args):
-        return subprocess.run(["bazel", "--ignore_all_rc_files", "--output_base=" + self.base, "--host_jvm_args=-Xmx700m"] + list(args), cwd=self.dir,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(os.environ, USE_BAZEL_VERSION=self.version))
+        return patient(["bazel", "--ignore_all_rc_files", "--output_base=" + self.base, "--host_jvm_args=-Xmx700m"] + list(args),
+                       os.path.join(os.path.dirname(self.dir), "in"), times=10, cwd=self.dir, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, env=dict(os.environ, USE_BAZEL_VERSION=self.version))
 
     def check_version(self):
         run = self.bazel("version", "--gnu_format")
@@ -435,7 +466,7 @@ def check_extractors(programs, work, bazels):
     expected = {P.encode(): "folder", member.name.encode(): ("file", data)}
     for p in programs:
         (_, tree, error), = with_program(p, work, [name], bazels)
-        if error or tree != expected:
+        if tree != expected or error and not error.startswith("exit 0:"):
             raise SystemExit("%s failed to unpack %s: %s" % (p, path, error or first_difference(expected, tree)))
     os.unlink(path)
 
@@ -471,6 +502,10 @@ def main():
     for box in bazels.values():
         box.check_version()
     programs = ["tar", "tarfile"] + [t for t in ("busybox", "bsdtar") if shutil.which(t)] + list(bazels)
+    for t in programs:
+        if t != "tarfile" and t not in bazels:
+            run = patient([t] + ["--version"] * (t != "busybox"), work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            print("%s is %s" % (t, run.stdout.decode("utf-8", "replace").split("\n")[0]))
     check_extractors(programs, work, bazels)
     counts, why, differ, refused = [collections.Counter() for _ in range(4)]
     for start in range(0, a.archives, a.batch):
@@ -483,7 +518,8 @@ def main():
                 v.findings.add("artifact-not-gzip")
             else:
                 scan.scan_archive(v, tar, P, None, set(), set())
-            bad = [f for f in v.findings if f.startswith(("tar-", "artifact-")) and not f.startswith(HARMLESS)]
+            harmless = HARMLESS + ("tar-reader-disagree",) * (tar is not None and has_long_target(tar))
+            bad = [f for f in v.findings if f.startswith(("tar-", "artifact-")) and not f.startswith(harmless)]
             why.update({f if f.startswith("tar-odd-header") else f.split(":")[0] for f in bad})
             name = "%07d.tar.gz" % i
             if not bad:
@@ -505,6 +541,12 @@ def main():
                         tree = {}
                     if expected == {P.encode(): "folder"}:
                         expected = {}
+                if error.startswith("exit 0:") and tree == expected:
+                    error = ""
+                if error and left_behind(want[n], tree):
+                    # It says that it failed, but it has unpacked something else by then.
+                    tree, error = left_behind(want[n], tree), ""
+                    expected = {path: v for path, v in expected.items() if path in tree}
                 if error or tree != expected:
                     seen = refused if error else differ
                     seen[p] += 1
@@ -517,7 +559,7 @@ def main():
             args = [root, "--catalog", work + "/catalog.json", "--allowlist", work + "/allowlist.json"]
             for n in names:
                 args += ["--fixture", "fx", n.split(".")[0], P, os.path.join(work, "in", n)]
-            r, p = [subprocess.run(c + args, stdout=subprocess.PIPE) for c in ([a.rattle], [sys.executable, "-I", scan_path])]
+            r, p = [patient(c + args, work + "/in", times=10, stdout=subprocess.PIPE) for c in ([a.rattle], [sys.executable, "-I", scan_path])]
             check_report("Rattle", r, os.path.join(work, "in"), names)
             check_report("Python", p, os.path.join(work, "in"), names)
             if (r.returncode, r.stdout) != (p.returncode, p.stdout):

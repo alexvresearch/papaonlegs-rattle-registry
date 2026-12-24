@@ -206,6 +206,14 @@ def main(out):
                              "claim-root-mark:src/LIB.RT", "hatch-axiom:proofs/Lib.AnTT", "bazelrc-flag:action_env:.BazelRC"],
                   "absent": ["claim-root-mark:src/lib.rt"], "ci": True})
 
+    #     MODULE.bazel can include files that end in .MODULE.bazel, and Bazel 7
+    #     loads WORKSPACE.bzlmod.
+    f = base("fx_include", "1.0.0")
+    f["MODULE.bazel"] += 'include("//:deps.MODULE.bazel")\n'
+    f["deps.MODULE.bazel"] = 'git_override(module_name = "fx_elsewhere", remote = "https://evil.example/x.git", commit = "0")\n'
+    f["WORKSPACE.bzlmod"] = 'http_archive(name = "x", url = "https://evil.example/x.zip")\n'
+    cases.append({"name": "a part of MODULE.bazel in another file, and Bazel 7's WORKSPACE.bzlmod", "fixtures": [write("fx_include", "1.0.0", tar_bytes("fx_include-1.0.0", f))],
+                  "expect": ["build-remote-source:deps.MODULE.bazel", "build-remote-source:WORKSPACE.bzlmod"], "ci": True})
     #     Bazel loads .scl files as it does .bzl ones. A macro in one can't name
     #     a native rule by itself, but it can be handed `native`.
     f = base("fx_scl", "1.0.0")
@@ -261,10 +269,12 @@ def main(out):
     f["src/net.r" + LONG_S] = "use std::net::TcpStream;\n"
     f["WOR" + KELVIN + "SPACE"] = GENRULE
     f["docs/\u4f60\u597d.md"] = "Hello.\n"
+    catalog["modules"]["fx_names"] = {"proof": "#![total]", "caveats": "Does IO. The Rust dialect."}
     cases.append({"name": "names outside ASCII",
                   "fixtures": [write("fx_names", "1.0.0", tar_bytes("fx_names-1.0.0", f, fmt=tarfile.USTAR_FORMAT))],
                   "expect": ["tar-name-non-ascii:" + LONG_S + "rc/lib.rt", "tar-name-non-ascii:docs/\u4f60\u597d.md",
-                             "cap-net", "cap-dialect", "build-genrule:WOR" + KELVIN + "SPACE", "tar-odd-header:twice"],
+                             "cap-net", "cap-dialect", "build-genrule:WOR" + KELVIN + "SPACE",
+                             "claim-root-mark:" + LONG_S + "rc/lib.rt", "tar-odd-header:twice"],
                   "absent": ["tar-name-non-ascii:src/lib.rt"], "ci": True})
     # Unicode case folding could make these collide. The automatic duplicate
     # check doesn't fold them, so both names need separate disclosures.
@@ -430,6 +440,13 @@ def main(out):
     odd("field",
         ("after-nul", plain() + member(p + "/notes.txt\0BUILD.bazel", "Hello.\n") + END),
         ("no-name", plain() + records(("path", p + "/notes.txt"), lay=[(0, b"\0" * 7)]) + note + END),
+        ("gzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"\x1f\x8b\x08\x04abcd\x02\xff\xf4\x05")]) + plain() + END),
+        ("zstd-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"\x28\xb5\x2f\xfd    ")]) + plain() + END),
+        ("bzip2-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"BZh91AY&SY   ")]) + plain() + END),
+        ("lzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"LZIP\0\x14 ")]) + plain() + END),
+        ("lrzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"LRZI\0\x06 ")]) + plain() + END),
+        ("grzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"GRZipII\0\x02\x04:)")]) + plain() + END),
+        ("lzma-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"]\0\0\x01\0" + b"\xff" * 8)]) + plain() + END),
         ("after-link", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(158, b"BUILD.bazel")]) + END),
         ("after-owner", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(265, b"root\0x")]) + END),
         ("after-group", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(297, b"root\0x")]) + END),
@@ -520,11 +537,17 @@ def main(out):
         ("not-utf-8", plain() + member(p + "/notes\udcff.txt", "Hello.\n") + END),
         ("file-with-slash", plain() + records(("path", p + "/docs/")) + member(p + "/x", hidden) + END),
         ("folder-without-slash", plain() + member(p + "/docs", kind="5") + END),
+        ("long-segment", plain() + records(("path", p + "/docs/" + "a" * 256)) + note + END),
+        ("long-path", plain() + records(("path", p + "/" + "folder/" * 583 + "a" * 3)) + note + END),
+        ("mac-side-file", plain() + member(p + "/src/._lib.rt", "Hello.\n") + END),
+        ("mac-side-file-first", member("._" + p, "Hello.\n") + plain() + END),
         ("folder-with-two", plain() + member(p + "/docs//", kind="5") + END))
     odd("link",
         ("through-a-link", plain() + member(p + "/x/y/d", kind="2", link="../..") + member(p + "/z", kind="2", link="x/y/d/../..") + END),
         ("up-after-a-name", plain() + member(p + "/z", kind="2", link="src/../src/lib.rt") + END),
         ("with-prefix", plain() + member(p + "/z", kind="2", link=p + "/src/lib.rt") + END),
+        ("long-segment", plain() + records(("linkpath", "a" * 256)) + member(p + "/z", kind="2") + END),
+        ("long-path", plain() + records(("linkpath", "folder/" * 585 + "a")) + member(p + "/z", kind="2") + END),
         ("prefix-itself", plain() + member(p + "/z", kind="2", link=p) + END),
         ("dot", plain() + member(p + "/z", kind="2", link="./src/lib.rt") + END),
         ("no-target", plain() + member(p + "/z", kind="2") + END),
@@ -538,6 +561,9 @@ def main(out):
         ("hard-with-dot", plain() + member(p + "/z", kind="1", link=p + "/src/./lib.rt") + END))
     odd("twice",
         ("same-name", plain() + member(p + "/src/lib.rt", "use std::net::TcpStream;\n") + END),
+        ("folders-in-other-case", plain() + member(p + "/x/a.txt") + member(p + "/X/b.txt") + END),
+        ("folder-and-other-case", plain() + member(p + "/x/", kind="5") + member(p + "/X/y/b.txt") + END),
+        ("folders-far-apart", plain() + member(p + "/x/y/a.txt") + member(p + "/z.txt") + member(p + "/x/Y/d.txt") + END),
         ("other-case", plain() + member(p + "/src/Lib.rt", "use std::net::TcpStream;\n") + END),
         ("long-s", plain() + member(p + "/x/a.s") + member(p + "/x/a." + LONG_S) + END),
         ("kelvin", plain() + member(p + "/k") + member(p + "/" + KELVIN) + END),
@@ -569,9 +595,17 @@ def main(out):
                   "fixtures": [write("fx_plain", "git", git + END, p), write("fx_plain", "gnu", gnu + END * 5, p),
                                write("fx_plain", "sha256", records(("comment", "ab" * 32), kind="g") + plain() + END, p),
                                write("fx_plain", "times", plain() + times + END, p),
+                               # As long as they can be, a name like bzip2's mark, and names that differ by more than case.
+                               write("fx_plain", "limits", member("BZh9-1AY&SY") + plain() + records(("path", p + "/a/" + "b" * 255)) + note
+                                     + records(("path", p + "/" + "folder/" * 582 + "a" * 8)) + note
+                                     + records(("linkpath", "c" * 255)) + member(p + "/z", kind="2")
+                                     + b"".join(member(p + n) for n in ("/x/a", "/x/b/A", "/x.y/A", "/xy/a", "/a_.txt", "/.x", "/x._"))
+                                     # A name that needs a record can be cut inside a letter in the header.
+                                     + records(("path", p + "/cut.txt")) + member(p, lay=[(0, b"cut-\xc3")]) + END, p),
                                write("fx_plain", "tarfile", tar_bytes(p, dict(base("fx_odd", "1.0.0"), **{long_name[len(p) + 1:]: "Hello.\n"})), p)],
                   "expect_allowed": ["fx_plain@gnu tar-link:" + long_name[len(p) + 1:] + ".link",
-                                     "fx_plain@gnu tar-reader-disagree"], "ci": True})
+                                     "fx_plain@gnu tar-reader-disagree", "fx_plain@limits tar-link:z",
+                                     "fx_plain@limits tar-outside-prefix:BZh9-1AY&SY"], "ci": True})
 
     # Distinct siblings and a deep PAX path must not create false clashes.
     wide = {("dir/item%05d" % i): "" for i in range(2048)}
@@ -605,7 +639,8 @@ def main(out):
                   "absent": ["fx_patch@1.0.0 cap-net"], "ci": True})
 
     # The release is after its prereleases. Compare it with the last
-    # release too, even if the prerelease already had the capability.
+    # release too, even if the prerelease already had the capability. A
+    # release that drops one says nothing about its older prerelease.
     net = CLEAN_LIB + "\nuse std::net::TcpStream;\n"
     ver = lambda name, version, lib=CLEAN_LIB: write(name, version, tar_bytes("%s-%s" % (name, version), base(name, version, lib)))
     cases.append({"name": "the previous version",
@@ -617,10 +652,9 @@ def main(out):
                                ver("fx_stable", "0.9.0"),
                                ver("fx_alpha", "1.0.0"), ver("fx_alpha", "1.0.0-alpha", net), ver("fx_alpha", "1.0.1", net)],
                   "expect": ["fx_digits@0.0.1500000000 new-cap-net", "fx_alpha@1.0.1 new-cap-net",
-                             "fx_alpha@1.0.0-alpha new-cap-net",
                              "fx_close@0.0.100000000000000000002 new-cap-net", "fx_rc@1.0.0-rc.2 new-cap-net",
                              "fx_stable@1.0.0-rc.1 new-cap-net", "fx_stable@1.0.0 new-cap-net"],
-                  "absent": ["fx_digits@0.0.200000000 new-cap-net"], "ci": True})
+                  "absent": ["fx_digits@0.0.200000000 new-cap-net", "fx_alpha@1.0.0-alpha new-cap-net"], "ci": True})
 
     # 6. An undisclosed #[unconfined] in a crate claiming #![total], plus a
     #    second crate root with no total mark at all.
@@ -902,6 +936,9 @@ def main(out):
              "reason": "fixture: the overlay itself, shipped as the catalogue says"},
             {"module": "fx_plain", "version": "gnu", "finding": "tar-link:" + long_name[len(p) + 1:] + ".link",
              "reason": "fixture: a link with a long name and a long target, inside the module"},
+            {"module": "fx_plain", "version": "limits", "finding": "tar-link:z", "reason": "Fixture: a long link target."},
+            {"module": "fx_plain", "version": "limits", "finding": "tar-outside-prefix:BZh9-1AY&SY",
+             "reason": "Fixture: a name that starts like bzip2's mark."},
             {"module": "fx_plain", "version": "gnu", "finding": "tar-reader-disagree",
              "reason": "fixture: rattle_tar doesn't know GNU tar's record of a long link target"}]}, fh, indent=2)
     with open(os.path.join(out, "cases.json"), "w") as fh:
