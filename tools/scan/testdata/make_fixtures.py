@@ -440,6 +440,9 @@ def main(out):
     odd("field",
         ("after-nul", plain() + member(p + "/notes.txt\0BUILD.bazel", "Hello.\n") + END),
         ("no-name", plain() + records(("path", p + "/notes.txt"), lay=[(0, b"\0" * 7)]) + note + END),
+        ("gzip-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"\x1f\x8b\x08\x04abcd\x02\xff\xf4\x05")]) + plain() + END),
+        ("zstd-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"\x28\xb5\x2f\xfd    ")]) + plain() + END),
+        ("bzip2-in-the-first-name", records(("path", p + "/docs/"), lay=[(0, b"BZh91AY&SY   ")]) + plain() + END),
         ("after-link", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(158, b"BUILD.bazel")]) + END),
         ("after-owner", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(265, b"root\0x")]) + END),
         ("after-group", plain() + member(p + "/notes.txt", "Hello.\n", lay=[(297, b"root\0x")]) + END),
@@ -530,11 +533,17 @@ def main(out):
         ("not-utf-8", plain() + member(p + "/notes\udcff.txt", "Hello.\n") + END),
         ("file-with-slash", plain() + records(("path", p + "/docs/")) + member(p + "/x", hidden) + END),
         ("folder-without-slash", plain() + member(p + "/docs", kind="5") + END),
+        ("long-segment", plain() + records(("path", p + "/docs/" + "a" * 256)) + note + END),
+        ("long-path", plain() + records(("path", p + "/" + "folder/" * 583 + "a" * 3)) + note + END),
+        ("mac-side-file", plain() + member(p + "/src/._lib.rt", "Hello.\n") + END),
+        ("mac-side-file-first", member("._" + p, "Hello.\n") + plain() + END),
         ("folder-with-two", plain() + member(p + "/docs//", kind="5") + END))
     odd("link",
         ("through-a-link", plain() + member(p + "/x/y/d", kind="2", link="../..") + member(p + "/z", kind="2", link="x/y/d/../..") + END),
         ("up-after-a-name", plain() + member(p + "/z", kind="2", link="src/../src/lib.rt") + END),
         ("with-prefix", plain() + member(p + "/z", kind="2", link=p + "/src/lib.rt") + END),
+        ("long-segment", plain() + records(("linkpath", "a" * 256)) + member(p + "/z", kind="2") + END),
+        ("long-path", plain() + records(("linkpath", "folder/" * 585 + "a")) + member(p + "/z", kind="2") + END),
         ("prefix-itself", plain() + member(p + "/z", kind="2", link=p) + END),
         ("dot", plain() + member(p + "/z", kind="2", link="./src/lib.rt") + END),
         ("no-target", plain() + member(p + "/z", kind="2") + END),
@@ -548,6 +557,9 @@ def main(out):
         ("hard-with-dot", plain() + member(p + "/z", kind="1", link=p + "/src/./lib.rt") + END))
     odd("twice",
         ("same-name", plain() + member(p + "/src/lib.rt", "use std::net::TcpStream;\n") + END),
+        ("folders-in-other-case", plain() + member(p + "/x/a.txt") + member(p + "/X/b.txt") + END),
+        ("folder-and-other-case", plain() + member(p + "/x/", kind="5") + member(p + "/X/y/b.txt") + END),
+        ("folders-far-apart", plain() + member(p + "/x/y/a.txt") + member(p + "/z.txt") + member(p + "/x/Y/d.txt") + END),
         ("other-case", plain() + member(p + "/src/Lib.rt", "use std::net::TcpStream;\n") + END),
         ("long-s", plain() + member(p + "/x/a.s") + member(p + "/x/a." + LONG_S) + END),
         ("kelvin", plain() + member(p + "/k") + member(p + "/" + KELVIN) + END),
@@ -579,9 +591,17 @@ def main(out):
                   "fixtures": [write("fx_plain", "git", git + END, p), write("fx_plain", "gnu", gnu + END * 5, p),
                                write("fx_plain", "sha256", records(("comment", "ab" * 32), kind="g") + plain() + END, p),
                                write("fx_plain", "times", plain() + times + END, p),
+                               # As long as they can be, a name like bzip2's mark, and names that differ by more than case.
+                               write("fx_plain", "limits", member("BZh9-1AY&SY") + plain() + records(("path", p + "/a/" + "b" * 255)) + note
+                                     + records(("path", p + "/" + "folder/" * 582 + "a" * 8)) + note
+                                     + records(("linkpath", "c" * 255)) + member(p + "/z", kind="2")
+                                     + b"".join(member(p + n) for n in ("/x/a", "/x/b/A", "/x.y/A", "/xy/a", "/a_.txt", "/.x", "/x._"))
+                                     # A name that needs a record can be cut inside a letter in the header.
+                                     + records(("path", p + "/cut.txt")) + member(p, lay=[(0, b"cut-\xc3")]) + END, p),
                                write("fx_plain", "tarfile", tar_bytes(p, dict(base("fx_odd", "1.0.0"), **{long_name[len(p) + 1:]: "Hello.\n"})), p)],
                   "expect_allowed": ["fx_plain@gnu tar-link:" + long_name[len(p) + 1:] + ".link",
-                                     "fx_plain@gnu tar-reader-disagree"], "ci": True})
+                                     "fx_plain@gnu tar-reader-disagree", "fx_plain@limits tar-link:z",
+                                     "fx_plain@limits tar-outside-prefix:BZh9-1AY&SY"], "ci": True})
 
     # Distinct siblings and a deep PAX path must not create false clashes.
     wide = {("dir/item%05d" % i): "" for i in range(2048)}
@@ -889,6 +909,9 @@ def main(out):
              "reason": "fixture: the overlay itself, shipped as the catalogue says"},
             {"module": "fx_plain", "version": "gnu", "finding": "tar-link:" + long_name[len(p) + 1:] + ".link",
              "reason": "fixture: a link with a long name and a long target, inside the module"},
+            {"module": "fx_plain", "version": "limits", "finding": "tar-link:z", "reason": "Fixture: a long link target."},
+            {"module": "fx_plain", "version": "limits", "finding": "tar-outside-prefix:BZh9-1AY&SY",
+             "reason": "Fixture: a name that starts like bzip2's mark."},
             {"module": "fx_plain", "version": "gnu", "finding": "tar-reader-disagree",
              "reason": "fixture: rattle_tar doesn't know GNU tar's record of a long link target"}]}, fh, indent=2)
     with open(os.path.join(out, "cases.json"), "w") as fh:
