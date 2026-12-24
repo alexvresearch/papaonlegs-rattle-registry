@@ -228,6 +228,21 @@ def _json(data):
     raise ValueError("nested too deep")
 
 
+def obj(x, key=None):
+    """This, or what is under this key of it, if that is a JSON object, and an empty one otherwise."""
+    if key is not None:
+        x = x.get(key) if isinstance(x, dict) else None
+    return x if isinstance(x, dict) else {}
+
+
+def obj_in(tree, path, key=None):
+    """The same for what a file of a tree holds."""
+    try:
+        return obj(_json(tree.get(path)), key)
+    except ValueError:
+        return {}
+
+
 def _dump(obj):
     # JSON can spell half a surrogate pair and UTF-8 cannot: it stays spelled out, for the validator to judge.
     # No indentation: with it, a small file that is nested deeply grows a hundredfold.
@@ -248,9 +263,9 @@ def _allow_key(e):
 def merge_data(main, head, base, changed, owner=False):
     """Lay a pull request's data changes over main's data.
 
-    main, head and base are {path: bytes} of the plain data files of main, the
-    pull request's head and their merge base; changed is every path the diff
-    base..head touches. Returns (files, info):
+    main, head, base and changed are Checker.trees': the plain data files of
+    main as {path: bytes}, two trees whose difference is what the pull request
+    changes, and every path that differs between these. Returns (files, info):
 
       files  main's data, with every changed file under modules/<m>/ taken from
              the head (or removed, if the head removed it), the head's
@@ -287,19 +302,14 @@ def merge_data(main, head, base, changed, owner=False):
         try:
             return _json(tree.get(path)), True
         except ValueError:
-            problems.append("`%s` at this pull request's %s is not valid JSON, or too large or nested too deep for "
-                            "this check, so none of its changes were applied." % (path, what))
+            problems.append("`%s` %s this pull request's changes is not valid JSON, or too large or nested too deep "
+                            "for this check, so none of them were applied." % (path, what))
             return None, False
-
-    def obj(x, key=None):
-        if key is not None:
-            x = x.get(key) if isinstance(x, dict) else None
-        return x if isinstance(x, dict) else {}
 
     # Which entries of the shared files the head changes (base..head).
     cat_changes = {}
     if CATALOG in changed:
-        (cat_h, ok_h), (cat_b, ok_b) = load(head, CATALOG, "head"), load(base, CATALOG, "merge base")
+        (cat_h, ok_h), (cat_b, ok_b) = load(head, CATALOG, "with"), load(base, CATALOG, "without")
         if ok_h and ok_b:
             hm, bm = obj(cat_h, "modules"), obj(cat_b, "modules")
             for m in sorted(set(hm) | set(bm)):
@@ -313,7 +323,7 @@ def merge_data(main, head, base, changed, owner=False):
 
     allow_added, allow_removed, bcr_added, bcr_removed = [], [], [], []
     if ALLOWLIST in changed:
-        (al_h, ok_h), (al_b, ok_b) = load(head, ALLOWLIST, "head"), load(base, ALLOWLIST, "merge base")
+        (al_h, ok_h), (al_b, ok_b) = load(head, ALLOWLIST, "with"), load(base, ALLOWLIST, "without")
         if ok_h and ok_b and al_h is None:
             problems.append("It deletes `security/allowlist.json`; that was not applied.")
         elif ok_h and ok_b:
@@ -345,7 +355,7 @@ def merge_data(main, head, base, changed, owner=False):
 
     cap_changes = {}
     if CAPABILITIES in changed:
-        (cap_h, ok_h), (cap_b, ok_b) = load(head, CAPABILITIES, "head"), load(base, CAPABILITIES, "merge base")
+        (cap_h, ok_h), (cap_b, ok_b) = load(head, CAPABILITIES, "with"), load(base, CAPABILITIES, "without")
         if ok_h and ok_b:
             for m in sorted(set(obj(cap_h)) | set(obj(cap_b))):
                 vh, vb = obj(obj(cap_h).get(m)), obj(obj(cap_b).get(m))
@@ -542,16 +552,9 @@ def versions_changed(main, merged, *, upstream=False):
     def add(module, *versions):
         out.setdefault(module, set()).update(versions)
 
-    def read(tree, path):
-        try:
-            x = _json(tree.get(path))
-        except ValueError:
-            x = None
-        return x if isinstance(x, dict) else {}
-
     def both(path, key=None):
         for tree in (main, merged):
-            x = read(tree, path)
+            x = obj_in(tree, path)
             yield x if key is None else x.get(key)
 
     for p in set(main) | set(merged):
@@ -601,6 +604,186 @@ def versions_changed(main, merged, *, upstream=False):
             if _canon(va.get(v)) != _canon(vb.get(v)):
                 add(m, v)
     return {m: sorted(vs, key=lambda v: (v is not None, v)) for m, vs in out.items()}
+
+
+# ---------------------------------------------------------------------------
+# What a pull request does to what main has published (pure; tested)
+# ---------------------------------------------------------------------------
+
+WITHDRAWAL = "**It removes "
+
+
+def only_the_url(old, new):
+    """Does this source.json differ from main's in the value of `url` and in nothing else? Compared as text, so that no
+    reader of JSON can find more in it than this one, such as a key that is there twice."""
+    def around_url(data):
+        url = obj(_json(data)).get("url")
+        if not isinstance(url, str):
+            raise ValueError
+        # The object is valid. Walk its top-level members to locate the exact string token. The same
+        # text might occur in another value, a key, or a nested object.
+        text = data.decode("utf-8")
+        decoder = json.JSONDecoder()
+
+        def skip(i):
+            while text[i] in " \t\n\r":
+                i += 1
+            return i
+
+        i = skip(skip(0) + 1)  # opening brace
+        around = None
+        while True:
+            key, i = decoder.raw_decode(text, i)
+            start = skip(skip(i) + 1)  # colon
+            _, i = decoder.raw_decode(text, start)
+            if key == "url":
+                if around is not None:
+                    raise ValueError  # ambiguous even if both spellings give the same value
+                around = text[:start], text[i:]
+            i = skip(i)
+            if text[i] == "}":
+                return url.encode("utf-8"), around
+            i = skip(i + 1)  # comma
+
+    try:
+        a, before = around_url(old)
+        b, after = around_url(new)
+        return a != b and before == after
+    except ValueError:
+        return False
+
+
+def named_owner(repo, login):
+    """Is this the login in the name of this repository?"""
+    return isinstance(repo, str) and bool(login) and repo.split("/")[0].lower() == login.lower()
+
+
+def published(main, head, base, changed, author, owner=False, owned=None):
+    """What a pull request does to the modules that main has: (problems, notes, the versions it removes).
+
+    main, head, base and changed are merge_data's, and author is who opened it, as GitHub gives them. Whoever uses a
+    version has pinned its hash, so its files stay as they are, byte for byte, whoever asks. Only the `url` in
+    source.json may change, which is noted. The owner may remove a version, and change anything in the module's
+    metadata.json and its `repo` in the catalogue: that is noted. Others may only add versions and yank them, and only
+    to a module of theirs: main names them in its `maintainers`, by id, or by login if it has no id for them, or they
+    own its `repo`."""
+    problems, notes, removed = [], [], []
+    changed = set(changed)
+    after = {p: data for p, data in main.items() if p not in changed}
+    after.update((p, head[p]) for p in changed if p in head)
+
+    def folders(tree):
+        return {tuple(p.split("/")[1:3]) for p in tree if module_of(p) and p.count("/") > 2}
+    had, has = folders(main), folders(after)
+    files = {}  # {module: {version: what is different in its folder}}; "" for what is in none
+    for p in sorted(set(main) | set(after)):
+        if module_of(p) and main.get(p) != after.get(p):
+            parts = p.split("/")
+            files.setdefault(parts[1], {}).setdefault(parts[2] if len(parts) > 3 else "", []).append(p)
+
+    def dirs(tree):
+        """The module and version folders with something in them."""
+        return {"/".join(p.split("/")[1:n]) for p in tree if module_of(p) for n in (2, 3) if p.count("/") >= n}
+    there = {n.lower(): n for n in dirs(main) & dirs(after)}
+    for n in sorted(dirs(after) - dirs(main)):
+        same = there.setdefault(n.lower(), n)
+        if same != n and ("/" not in n or n.split("/")[0] == same.split("/")[0]):
+            problems.append("It adds the folder %s, and %s %s. On a disk that does not tell upper from lower case, "
+                            "such as a Mac's, they are the same." % (
+                                code("modules/" + n), "main has" if same in dirs(main) else "also", code("modules/" + same)))
+
+    def different(old, was, new):
+        """The keys that the pull request changes the value of, and not to what main has by now."""
+        def value(d, k):
+            return _canon(d[k]) if k in d else None  # distinct from the JSON text "null"
+        return [k for k in sorted(set(was) | set(new)) if value(new, k) not in (value(was, k), value(old, k))]
+
+    def versions(meta):
+        x = meta.get("versions")
+        return [v for v in x if isinstance(v, str)] if isinstance(x, list) else []
+
+    repos = [{m: e["repo"] for m, e in obj_in(t, CATALOG, "modules").items() if "repo" in obj(e)}
+             for t in (main, base, after)]
+    login = (author.get("login") or "").lower()
+
+    def show_repo(entries, m):
+        return code(_canon(entries[m])) if m in entries else "no value"
+
+    def theirs(m, meta):
+        people = meta.get("maintainers")
+        people = [x for x in people if isinstance(x, dict)] if isinstance(people, list) else []
+        if any(x.get("github_user_id") is not None and x["github_user_id"] == author.get("id") for x in people):
+            return True
+        same = [x for x in people if isinstance(x.get("github"), str) and x["github"].lower() == login]
+        if any(x.get("github_user_id") is not None for x in same):
+            return False  # somebody else has this login now
+        repo = repos[0].get(m)
+        return bool(login) and (bool(same) or named_owner(repo, login) and (owned is None or repo in owned))
+
+    def problem_or_note(what, to_others, to_owner=""):
+        (notes if owner else problems).append(what + (to_owner if owner else to_others))
+
+    repointed = set(different(*repos))
+    # Like merge_data, count a change of mode too, even though it changes no bytes in a published version.
+    touched = {m for m in (module_of(p) for p in changed) if m}
+    if owner:
+        touched.update(repointed)
+    for m in sorted({module_of(p) for p in main} & touched):
+        path = "modules/%s/metadata.json" % m
+        old, was, new = (obj_in(t, path) for t in (main, base, after))
+        if not owner and not theirs(m, old):
+            problems.append("It changes %s, which main has already, and %s is not among its `maintainers` in main's `%s`, "
+                            "nor the owner of its `repo` (%s). If the module is theirs, a maintainer of this registry adds "
+                            "them to `maintainers` on main, and has this pull request checked again."
+                            % (code(m), code(author.get("login") or "its author"), path, code(_canon(repos[0].get(m)))))
+        before, now = versions(was), versions(new)
+        before_set, now_set = set(before), set(now)
+        gone = (before_set & set(versions(old))) - now_set
+        for v, paths in files.get(m, {}).items():
+            source = "modules/%s/%s/source.json" % (m, v)
+            if (m, v) not in had:
+                continue  # new, or no version
+            if (m, v) not in has:
+                gone.add(v)
+            elif paths == [source] and only_the_url(main.get(source), after.get(source)):
+                notes.append("It changes where %s is downloaded from, and nothing else about it: %s, and before that %s."
+                             % tuple(code(x) for x in ("%s@%s" % (m, v), _json(after[source])["url"], _json(main[source])["url"])))
+            else:
+                problems.append("It changes %s, which main has published (%s). Whoever uses that version has pinned its "
+                                "hash, so its files stay as they are: publish a new version instead. Only the `url` in "
+                                "`source.json` may change." % (code("%s@%s" % (m, v)), names([p.split("/", 3)[3] for p in paths])))
+        if gone:
+            removed += ["%s@%s" % (m, v) for v in sorted(gone)]
+            problem_or_note(WITHDRAWAL + "%s, which main has published.** " % names(removed[-len(gone):]),
+                            "A version is withdrawn by adding it to `yanked_versions` in `%s`; only a maintainer of this "
+                            "registry removes one." % path,
+                            "Whoever uses it can then no longer fetch it. That is meant for a malicious version, or one whose "
+                            "author asks for it; any other is withdrawn with `yanked_versions`.")
+            if path not in after and m not in repos[2]:
+                continue  # removing the entire module is already reported as a withdrawal
+        # Of metadata.json, `versions` may grow, and `yanked_versions` too.
+        keys = different(old, was, new)
+        yanked = [obj(x, "yanked_versions") for x in (old, was, new)]
+        yanks = different(*yanked)
+        if (now == new.get("versions") and len(now) == len(now_set)
+                and [v for v in now if v in before_set] == [v for v in before if v in now_set]):
+            keys = [k for k in keys if k != "versions"]
+        if isinstance(new.get("yanked_versions"), dict) and not any(v in y for v in yanks for y in yanked[:2]):
+            keys = [k for k in keys if k != "yanked_versions"]
+            if yanks:
+                notes.append("It yanks %s, so Bazel refuses to build with it: %s."
+                             % (names(["%s@%s" % (m, v) for v in yanks]), names([_canon(yanked[2][v]) for v in yanks])))
+        if path in main and path not in after:
+            problem_or_note("It removes `%s`." % path, " That is for a maintainer of this registry to change.")
+        elif keys:
+            problem_or_note("It changes %s in `%s`." % (names(keys), path),
+                            " For a module that main has, a pull request may only add versions there, and yank them; anything "
+                            "else is for a maintainer of this registry to change.")
+        if m in repointed:
+            problem_or_note("It changes the `repo` of %s in `site/catalog.json` from %s to %s."
+                            % (code(m), show_repo(repos[0], m), show_repo(repos[2], m)),
+                            " That is for a maintainer of this registry to change.")
+    return problems, notes, removed
 
 
 # ---------------------------------------------------------------------------
@@ -1154,8 +1337,20 @@ def bounded(items, room=12000, render=str):
     return out
 
 
+def plan_notes(plan):
+    """Give withdrawals first place without spending the other notices' budget."""
+    withdrawals, others = [], []
+    for note in plan["notes"]:
+        (withdrawals if note.startswith(WITHDRAWAL) else others).append(note)
+    return bounded(withdrawals) + bounded(others)
+
+
 def bullets(items, room=12000):
     return ["- " + item for item in bounded(items, room)]
+
+
+def problems_heading(problems):
+    return "**Problems** (%d): these have to be fixed, or explained to a maintainer." % len(problems)
 
 
 def plural(n, word):
@@ -1167,7 +1362,7 @@ def scoped_verdict(plan, result):
     as a data-level merge onto main. sections are the markdown lines of the
     per-module report."""
     merge = plan.get("merge_info") or {"touched": [], "problems": [], "notes": [], "conflicts": []}
-    notes = bounded(plan["notes"]) + bounded(merge["notes"])
+    notes = plan_notes(plan) + bounded(merge["notes"])
     nonplain = plan.get("nonplain")
     blocks = []
     if result is None:
@@ -1274,8 +1469,7 @@ def scoped_verdict(plan, result):
         # What was not applied has room of its own: the lines before it are as long as a pull request makes them.
         lists = [part for part in (g["problems"], g.get("merge")) if part]
         if lists:
-            sections += heading(m) + ["", "**Problems** (%d): these have to be fixed, or explained to a maintainer."
-                                      % sum(map(len, lists)), ""]
+            sections += heading(m) + ["", problems_heading(sum(lists, [])), ""]
             for part in lists:
                 sections += bullets(part)
     if state == "success" and not any(g["notes"] for g in groups.values()):
@@ -1349,7 +1543,7 @@ def verdict(plan, result):
     """(state, description, notes, blocks) for a remote result.
 
     state is a commit-status state; blocks are (title, text) shown collapsed."""
-    notes = bounded(plan["notes"])
+    notes = plan_notes(plan)
     blocks = []
     if result is None:
         return "error", UNREACHABLE, notes, blocks
@@ -1735,12 +1929,17 @@ class Mirror:
             raise GitFailed(str(e)) from None
 
     def merge_base(self, a, b):
-        try:
-            return self.git("merge-base", a, b).decode().strip() or None
-        except GitFailed as e:
-            if e.code == 1:
-                return None
-            raise  # that says nothing about their history
+        """Only a clean exit 1 means no common history. The fallback cannot see deletions."""
+        code, out, said = self.run("merge-base", a, b)
+        if code == 1 and not out and not said:
+            return None
+        if code == 0 and not said and re.fullmatch(rb"[0-9a-f]{40}\n?", out):
+            return out.decode().strip()
+        raise GitFailed("git merge-base: " + (said or "unexpected result (exit %d)" % code), code)
+
+    def several_bases(self, a, b):
+        """Whether they have more than one merge base, so that the diff from one can hide what merging would undo."""
+        return self.git("merge-base", "--all", a, b).count(b"\n") > 1
 
     def changed(self, base, head):
         """Every path the diff base..head adds, changes or removes (renames as both)."""
@@ -1748,15 +1947,13 @@ class Mirror:
                        limit=MAX_LISTING)
         return sorted(p.decode("utf-8", "replace") for p in out.split(b"\0") if p)
 
-    def conflicted(self, a, b):
-        """The files a merge of a and b would conflict in ([] if none), or None
-        if this git cannot say."""
-        with self.scratch():
-            code, out, _ = self.run("merge-tree", "--write-tree", "--name-only", "--no-messages", a, b, limit=MAX_LISTING)
+    def merge(self, a, b):
+        """What git makes of merging b into a: (the tree, []), or (None, the files that conflict)."""
+        code, out, said = self.run("merge-tree", "--write-tree", "--name-only", "--no-messages", a, b, limit=MAX_LISTING)
         if code not in (0, 1):
-            return None
-        lines = [l for l in out.decode("utf-8", "replace").split("\n") if l]
-        return lines[1:] if code == 1 else []
+            raise GitFailed("git merge-tree: %s" % (said or "exit %d" % code), code)
+        tree, *files = [l for l in out.decode("utf-8", "replace").split("\n") if l]
+        return None if code else tree, files
 
     def mains_files(self, sha):
         """data_files of main. If those are too large, that is no pull request's doing."""
@@ -2239,9 +2436,18 @@ class Checker:
         if not said:  # it may be refused again
             self.status(sha, "pending", "running the Rattle validator")
 
-        baseline = None
+        baseline, problems, removed, owner = None, [], [], plan["trust"] == "owner"
+        if pr is not None:
+            trees, odd, plan["conflicted_files"] = self.trees(main_sha, sha)
+            author = detail.get("user") or {}
+            problems, notes, removed = published(*trees, author, owner=owner, owned=() if owner else self.owned(trees, author))
+            if plan["conflicted_files"] and self.mirror.several_bases(main_sha, sha):
+                problems.append("It conflicts with main, and git finds more than one point where the two parted, so it can't "
+                                "be told what merging it would undo. Merge main into it and resolve the conflict.")
+            plan["notes"] += notes
         if plan.get("merge"):
-            data, odd, baseline = self.merged(plan, sha, main_sha)
+            files, plan["merge_info"] = merge_data(*trees, owner=owner)
+            data, baseline = pack(files), pack(trees[0])
         else:
             data, odd = self.mirror.data_tar(sha)
         if odd:
@@ -2249,7 +2455,11 @@ class Checker:
             if plan.get("merge"):
                 plan["nonplain"] = warning
             else:
-                plan["notes"].insert(0, warning)
+                problems.insert(0, warning)
+        if plan.get("merge"):
+            plan["merge_info"]["problems"] += problems
+            self.log("merge onto main %s: touched %s, %d problem(s)" % (main_sha[:7], ", ".join(
+                plan["merge_info"]["touched"]) or "none", len(plan["merge_info"]["problems"]) + bool(odd)))
         tools = self.mirror.archive(plan["tools_sha"])
         main_tgz = self.mirror.archive(main_sha) if plan["compare_main"] else None
         try:
@@ -2271,6 +2481,11 @@ class Checker:
             state, desc, notes, blocks, sections = scoped_verdict(plan, result)
         else:
             state, desc, notes, blocks = verdict(plan, result)
+            if problems:
+                sections = ["", problems_heading(problems), ""] + bullets(problems)
+                if state == "success":
+                    state = "failure"
+                    desc = "FAILED: " + ("data paths hold symlinks or submodules" if odd else "it changes what main has published")
         main_row, mains = previous(self.db, "main", main_sha), state == "pending" or plan.get("mains")
         if state == "pending" and main_row and main_row[0] == "success":
             # Main passed by itself, and isn't checked again: there is nothing to wait for.
@@ -2279,8 +2494,8 @@ class Checker:
                 names(plan.get("main_failing") or ["see the log"], 3))
             for line in plan.get("main_lines") or ():
                 self.log("main: %s" % printable(line))
-        if odd and state == "success":
-            state, desc = "failure", "FAILED: data paths hold symlinks or submodules"
+        if removed and state != "error":
+            desc = "removes %s%s; %s" % (", ".join(removed[:2]), " and %d more" % (len(removed) - 2) if removed[2:] else "", desc)
         if self.dry_run:
             self.log(comment_body(plan, state, desc, notes, blocks, sections))
         url = None
@@ -2296,26 +2511,46 @@ class Checker:
                 self.answered(target)
         return state
 
-    def merged(self, plan, sha, main_sha):
-        """(merged data tar, non-plain entries of the head, main's data tar) for a
-        pull request checked as a data-level merge onto main; fills
-        plan["merge_info"] and plan["conflicted_files"]."""
-        main_files, _ = self.mirror.mains_files(main_sha)
-        head_files, odd = self.mirror.data_files(sha)
+    def owned(self, trees, author):
+        """The `repo` of each module that this changes and that is the author's by GitHub's word too. Main has only the
+        name, and whoever gives up a login leaves it for anybody, while GitHub sends the old name on to the new one."""
+        mods = {module_of(p) for p in trees[3]} - {None}
+        repos = {r for r in (obj(obj_in(trees[0], CATALOG, "modules").get(m)).get("repo") for m in mods) if isinstance(r, str)}
+        out = set()
+        for repo in sorted(r for r in repos if named_owner(r, author.get("login"))):
+            if not re.fullmatch(r"[A-Za-z0-9-]+/(?!\.+$)[A-Za-z0-9._-]+", repo):
+                continue
+            try:
+                there = self.gh.api("GET", "repos/" + repo)
+            except RuntimeError as e:
+                if "HTTP 404" not in str(e):
+                    raise
+                continue
+            if there["owner"]["id"] == author.get("id") and there["full_name"].lower() == repo.lower():
+                out.add(repo)
+        return out
+
+    def trees(self, main_sha, sha):
+        """What a pull request changes: ((main, head, base, changed) for merge_data and published, the entries of head
+        that are not plain files, the files that conflict).
+
+        head is what git makes of merging the pull request, and base main itself. The diff from their merge base, which
+        GitHub shows, is not enough: a branch can have several, and then the one that git picks can leave out that a
+        merge undoes what main has got since. Only if the merge conflicts, so that nobody can merge it as it is, head is
+        the pull request's own and base the merge base."""
+        main, _ = self.mirror.mains_files(main_sha)
         base = self.mirror.merge_base(main_sha, sha)
         if base is None:
-            # No common history: everything the head has is a change.
-            base_files, changed = {}, sorted(set(head_files) | {o.rsplit(" (", 1)[0] for o in odd})
-        else:
-            base_files, _ = self.mirror.data_files(base)
-            changed = self.mirror.changed(base, sha)
-        files, info = merge_data(main_files, head_files, base_files, changed, owner=plan["trust"] == "owner")
-        plan["merge_info"] = info
-        plan["merge_base"] = base
-        plan["conflicted_files"] = self.mirror.conflicted(main_sha, sha) or []
-        self.log("merge onto main %s: touched %s, %d problem(s)" % (
-            main_sha[:7], ", ".join(info["touched"]) or "none", len(info["problems"])))
-        return pack(files), odd, pack(main_files)
+            # No common history, so git would not merge it. It is judged as if its files were laid over main's.
+            head, odd = self.mirror.data_files(sha)
+            return (main, head, main, sorted(set(head) | {o.rsplit(" (", 1)[0] for o in odd})), odd, []
+        with self.mirror.scratch():  # the tree is there only in here
+            tree, conflicts = self.mirror.merge(main_sha, sha)
+            if tree is not None:
+                head, odd = self.mirror.data_files(tree)
+                return (main, head, main, self.mirror.changed(main_sha, tree)), odd, []
+        head, odd = self.mirror.data_files(sha)
+        return (main, head, self.mirror.data_files(base)[0], self.mirror.changed(base, sha)), odd, conflicts
 
     def settled(self, target, sha, state, desc):
         """This error, or a failure if there have been enough: each try can take an hour of a box and of the queue. An
