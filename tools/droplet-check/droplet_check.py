@@ -442,20 +442,53 @@ DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsaf
                "tar-name-non-ascii")
 
 
+# Characters that show nothing although Unicode counts them as marks, letters or symbols.
+UNSEEN = r"\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\U000e0100-\U000e01ef"
+# U+FE0F turns a symbol into an emoji, as keyboards write it. Behind anything else it shows nothing either.
+EMOJI = r"(?<![\u203c-\u3299\U0001f000-\U0001faff])\ufe0f(?!\u20e3)"
+# Those that a disk takes for plain ones, or that look like a plain letter or digit, or like `-`, `.`, `/` or `_`, only
+# in another style. Left out are those that ordinary names have: a sharp s, double-struck letters, full-width marks.
+PLAIN = "".join((
+    r"\u0132\u0133\u01c4-\u01cc\u01f1-\u01f3\u0261",                      # two letters in one character, and another g
+    r"\u017f\u212a\u037e\u1fef\ufb00-\ufb06",                             # a Mac's disk folds or normalizes these
+    r"\u2010\u2011\u2024\u2025\u2044\u2212\u2215\u2571\u27cb\u29f8\ufe33\ufe34\ufe4d-\ufe4f\ufe52\ufe63\uff0d-\uff0f\uff3f",  # marks
+    r"\uff21-\uff3a\uff41-\uff5a\u216c-\u216f\u217c-\u217f",                # full-width letters, Roman L C D M
+    r"\U0001d400-\U0001d537\U0001d56c-\U0001d6a3",                      # mathematical letters, and those of them
+    r"\u210a-\u210c\u210e\u2110-\u2113\u211b\u211c\u2128\u212c\u212d\u212f-\u2131\u2133\u2134\u2139",  # with older codes
+    r"\U0001d7ce-\U0001d7d7\U0001d7e2-\U0001d7ff\U0001fbf0-\U0001fbf9"))   # digits
+# Greek and Cyrillic letters that look like Latin ones. They count in a word that has a plain letter too, and a word of
+# only such Cyrillic ones counts by itself. `_` ends a word, as in `λ_calculus`.
+GREEK = (r"\u0391\u0392\u0395-\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7\u03b1\u03b9\u03ba\u03bd\u03bf\u03c1\u03c5\u03c7"
+         r"\u03f2\u03f3\u03f9")
+CYRILLIC = (r"\u0405\u0406\u0408\u0410\u0412\u0415\u0417\u041a\u041c-\u041e\u0420-\u0425\u0430\u0433\u0435\u043a\u043e\u043f\u0440\u0441\u0443\u0445"
+            r"\u0455\u0456\u0458\u04ae\u04af\u04bb\u04c0\u04cf\u0501\u050c\u051a-\u051d")
+TWIN = re.compile("[%s%s]" % (GREEK, CYRILLIC))
+# Roman numerals and full-width digits count next to a plain letter only: Chinese and Japanese names have them.
+NUMERAL = r"[\u2160-\u217f\uff10-\uff19]"
+# The dot over an i or j shows nothing.
+LOOKALIKE = re.compile("[%s%s]|%s|[ij]\\u0307|[a-zA-Z]%s|%s[a-zA-Z]|(?:^|[:/])[%s]+(?:[./]|$)"
+                       % (UNSEEN, PLAIN, EMOJI, NUMERAL, NUMERAL, CYRILLIC))
+
+
 def lookalike(name):
-    """Could a disk or a reader take this name for another one? True if it hides
-    a character, or has one that stands for a plain ASCII one."""
-    return any(c.isascii() and not c.isprintable() or not c.isascii() and (
-        unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ"
-        or any(x.isascii() for x in unicodedata.normalize("NFKC", c.casefold()))) for c in name)
+    """Could a disk or a reader take this name for another one? True if it hides a character, has one that passes for a
+    plain one, or mixes in a letter that looks like one of ours."""
+    return bool(LOOKALIKE.search(name)) or any(
+        re.search("[a-zA-Z]", word) and TWIN.search(word) for word in re.split(r"[\x00-/:-@\[-`{-\x7f]", name)) or any(
+        not c.isprintable() if c.isascii() else unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ"
+        for c in name)
 
 
 def classify(finding):
     """("disclosure", None), or ("problem", what kind), for a scan finding id."""
     rule = finding.split(":", 1)[0]
-    # The name is as printed, so what it hides may be percent-escaped.
-    if rule == "tar-name-non-ascii" and lookalike(urllib.parse.unquote(finding, errors="surrogateescape")):
-        return "problem", "a name that can pass for another"
+    if rule == "tar-name-non-ascii":
+        # The name is as printed, so what it hides may be percent-escaped.
+        name = urllib.parse.unquote(finding, errors="surrogateescape")
+        if lookalike(name):
+            odd = sorted({c for c in name if not (c.isascii() and c.isprintable())})
+            more = " and more" if len(odd) > 5 else ""
+            return "problem", "a name that can pass for another, with %s%s" % (", ".join("U+%04X" % ord(c) for c in odd[:5]), more)
     if rule.startswith("cap-") or rule.startswith("hatch-") or rule in DISCLOSURES:
         return "disclosure", None
     # A report names each link but cannot tell us where a chain resolves.

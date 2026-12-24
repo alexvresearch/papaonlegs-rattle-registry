@@ -209,6 +209,9 @@ jobs:
       - name: A mirror pin must be on an upstream branch or tag, not only fetchable
         run: python3 -I tools/scan/testdata/test_fetch_upstream.py .
 
+      - name: The archive fuzzer notices what it is there for
+        run: python3 -I tools/scan/testdata/test_fuzz_tar.py
+
       - name: Every check rejects its broken registry
         run: python3 -I tools/check/testdata/run_fixtures.py "$RUNNER_TEMP/check-fixtures" --python .
 

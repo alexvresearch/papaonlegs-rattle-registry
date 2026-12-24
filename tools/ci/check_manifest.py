@@ -66,7 +66,10 @@ def main(argv):
     rattle_ids = set(re.findall(r'"([a-z][a-z0-9_]*-(?:[a-z0-9_-]*)?:?)"', src))
     rattle_ids |= set(re.findall(r'add\(&mut \w+, "([a-z_-]+)"', src))
     rattle_ids |= set(re.findall(r'failed\("([a-z_-]+)"\)', src))
-    rattle_ids |= set("tar-odd-header:" + what for what in re.findall(r'\bodd\(&mut \w+, "([a-z-]+)"\)', src))
+    odd_calls = re.findall(r'\bodd\(&mut \w+, "([a-z-]+)"\)', src)
+    rattle_ids |= set("tar-odd-header:" + what for what in odd_calls)
+    if len(re.findall(r"(?<!fn )\bodd\(", src)) != len(odd_calls):
+        problems.append("tools/scan calls odd() in a form that this check cannot read")
     rattle_ids |= set(s for s in shell if re.fullmatch(r"[a-z]+-[a-z-]+", s))
     # The suffix of each tar diagnostic is part of its ID. In particular,
     # “names” cannot stand in for “name” in either implementation.

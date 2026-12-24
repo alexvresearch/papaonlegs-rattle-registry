@@ -12,6 +12,24 @@
   ],
   "entries": [
     {
+      "module": "argsmith",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The usual local_path_override for rattle (path ../rattle), so the author can build against a checkout. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "argsmith",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt (the library), src/main.rt (the demo) and tests/run.rt (the smoke program) all declare #![dialect(Rust)]. Disclosed in catalog caveats."
+    },
+    {
+      "module": "argsmith",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "src/lib.rt: parse_env reads the program's own arguments with std::env::args and next_bytes, to parse them. No environment variable is read. Disclosed in catalog caveats."
+    },
+    {
       "module": "coilregex",
       "version": "0.1.0",
       "finding": "cap-dialect",
@@ -846,6 +864,54 @@
       "reason": "Line 18 (1307 bytes) is one import line of the spec: `from ... use` with about 75 'Name as KName' aliases (Above as KAbove, Below as KBelow, ...). Read: identifiers only, no hidden content."
     },
     {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "build-local-path:conformance/MODULE.bazel",
+      "reason": "conformance is a Bazel module of its own that takes basilisk from path .., this same archive. No target of can.basilisk depends on it."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "build-local-path:examples/basic_auth/MODULE.bazel",
+      "reason": "examples/basic_auth is a Bazel module of its own that takes basilisk from path ../.., this same archive. No target of can.basilisk depends on it."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "conformance/src/main.rt, the web-platform-tests runner, declares #![dialect(Rust)]. The library is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "conformance/src/main.rt reads the test cases from standard input (std::io). The library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "can.buzztail",
+      "version": "1.0.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "can.hexbite",
+      "version": "1.0.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "can.tincan",
+      "version": "1.0.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
       "module": "html5_parser",
       "version": "0.0.0-20261220",
       "finding": "provenance-differs:MODULE.bazel",
@@ -904,24 +970,6 @@
       "version": "0.0.0-20261221",
       "finding": "cap-io",
       "reason": "cli/src/{main,bench,many,primitives}.rs: the //cli:cli driver reads cases from stdin and writes answers to stdout with std::io. Not part of any library crate, none of which imports std::io. Disclosed in catalog caveats."
-    },
-    {
-      "module": "rattle_queue",
-      "version": "0.1.0",
-      "finding": "build-dep-external:rattle_bytes",
-      "reason": "bazel_dep(rattle_bytes, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator and failure tests only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
-    },
-    {
-      "module": "rattle_queue",
-      "version": "0.1.0",
-      "finding": "build-dep-external:rattle_cli",
-      "reason": "bazel_dep(rattle_cli, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
-    },
-    {
-      "module": "rattle_queue",
-      "version": "0.1.0",
-      "finding": "build-dep-external:rattle_parse",
-      "reason": "bazel_dep(rattle_parse, 0.1.0, dev_dependency = True) in MODULE.bazel, for the simulator only. Bazel ignores dev dependencies of a non-root module, so a consumer never resolves it; checked by building @rattle_queue//:rattle_queue from a clean consumer."
     },
     {
       "module": "rattle_queue",
@@ -1017,7 +1065,7 @@
       "module": "rattle_mark",
       "version": "0.0.0-20261220",
       "finding": "cap-dialect",
-      "reason": "Rust-dialect .rs files: src/inline.rs, linkref.rs, render.rs, table.rs, tables.rs, tree.rs and unicode.rs are modules of the #![total] library crate (src/lib.rt), so the build proves them total like the rest; tools/batch/main.rs and tools/tests_tail.rs are the port's helper program and test template, which Bazel never builds. Disclosed in catalog caveats."
+      "reason": "Every module of the #![total] library crate except its root src/lib.rt: src/autolink.rt, block.rt, html.rt, page.rt, reader.rt, url.rt, util.rt and writer.rt declare #![dialect(Rust)], and src/inline.rs, linkref.rs, render.rs, table.rs, tables.rs, tree.rs and unicode.rs are .rs files. The build proves them total like the rest. So is src/tests.rt, the tests; tools/batch/main.rs and tools/tests_tail.rs are the port's helper program and test template, which Bazel never builds. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_mark",
@@ -1034,6 +1082,48 @@
     {
       "module": "rattle_mark",
       "version": "0.0.0-20261220",
+      "finding": "blob:tools/tables/ent_gen.go",
+      "reason": "Generated Go source (\"Code generated by _tools; DO NOT EDIT.\") holding the HTML5 named character references as packed literals: the names in one string, \\x-escaped length indexes, code points and UTF-8 bytes (read: AElig=198, AMP=38, Aacute=193 ...). tools/tables/main.go reads it to write src/tables.rs; Bazel never builds tools/."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220.1",
+      "finding": "provenance-differs:MODULE.bazel",
+      "reason": "Documented mirror overlay (mirror-2026.12.23 release notes, MIRROR.patch): upstream's MODULE.bazel declares no version; the only change is version = \"0.0.0-20261220.1\" in module() plus a four-line comment saying the registry made it on 2026-12-23. Diff checked against upstream 7d15993 and matches MIRROR.patch exactly."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220.1",
+      "finding": "provenance-extra:MIRROR.patch",
+      "reason": "Documented mirror overlay (mirror-2026.12.23 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220.1",
+      "finding": "provenance-extra:LICENSE-GOLDMARK",
+      "reason": "Documented mirror overlay (mirror-2026.12.23 release notes, MIRROR.patch): goldmark v1.8.5's LICENSE file (MIT, Yusuke Inuzuka), byte for byte. Upstream copies goldmark's tables (src/tables.rs, tools/tables/ent_gen.go and fold_gen.go) without the notice that licence asks for, so the registry adds it."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220.1",
+      "finding": "cap-dialect",
+      "reason": "Every module of the #![total] library crate except its root src/lib.rt: src/autolink.rt, block.rt, html.rt, page.rt, reader.rt, url.rt, util.rt and writer.rt declare #![dialect(Rust)], and src/inline.rs, linkref.rs, render.rs, table.rs, tables.rs, tree.rs and unicode.rs are .rs files. The build proves them total like the rest. So is src/tests.rt, the tests; tools/batch/main.rs and tools/tests_tail.rs are the port's helper program and test template, which Bazel never builds. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220.1",
+      "finding": "cap-io",
+      "reason": "stdin/stdout only, in tools/batch/main.rs (std::io read_to_end and write_all): the renderer as a batch program that tools/gentests.py ran beside the Go oracle to write the tests. Not built by Bazel and not part of @rattle_mark//:rattle_mark, which imports no std IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220.1",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "rattle_mark.quick and quick_test: the same crate with proofs off, for fast test runs while writing a proof; visibility is //visibility:private and the BUILD comment says nothing may depend on it. The public library rattle_mark keeps proofs on."
+    },
+    {
+      "module": "rattle_mark",
+      "version": "0.0.0-20261220.1",
       "finding": "blob:tools/tables/ent_gen.go",
       "reason": "Generated Go source (\"Code generated by _tools; DO NOT EDIT.\") holding the HTML5 named character references as packed literals: the names in one string, \\x-escaped length indexes, code points and UTF-8 bytes (read: AElig=198, AMP=38, Aacute=193 ...). tools/tables/main.go reads it to write src/tables.rs; Bazel never builds tools/."
     },
@@ -2052,6 +2142,18 @@
       "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
     },
     {
+      "module": "rattle_rng",
+      "version": "0.1.0-preview.4",
+      "finding": "cap-dialect",
+      "reason": "src/stream.rs, src/samples.rs and src/portable32.rs (the streams and cursors, float conversions, partition and the version with 32-bit arithmetic) and replay/src/main.rs (the example) are .rs files, so Rust dialect. They have no unsafe and no extern. The crate's root, src/lib.rt, is plain Rattle, so the library is confined and does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_rng",
+      "version": "0.1.0-preview.4",
+      "finding": "hatch-ffi:tests/stats/bridge.rs",
+      "reason": "Exports two C functions, init_stream and draw_at (#[unsafe(no_mangle)] extern \"C\"), so that tests/stats/testu01.c, which feeds the TestU01 statistics programs, can call the library. No Bazel target uses it: only upstream's scripts/stats.py compiles it, with rustc. The library and the replay example have no extern items."
+    },
+    {
       "module": "ironwire",
       "version": "0.0.0-20261222",
       "finding": "provenance-differs:MODULE.bazel",
@@ -2486,12 +2588,6 @@
     {
       "module": "rattlestack_core",
       "version": "0.0.0-20261222",
-      "finding": "build-dep-external:rattlestack_core",
-      "reason": "From examples/standalone/MODULE.bazel, a separate example module (name consumer) that depends on rattlestack_core itself to show use from outside; it is not this module's MODULE.bazel and Bazel never reads it for a consumer."
-    },
-    {
-      "module": "rattlestack_core",
-      "version": "0.0.0-20261222",
       "finding": "build-local-path:examples/standalone/MODULE.bazel",
       "reason": "The standalone example module's local_path_override pointing rattlestack_core at ../.. (the repository root). Not part of this module's build; Bazel never reads it for a consumer."
     },
@@ -2518,12 +2614,6 @@
       "version": "0.0.0-20261221",
       "finding": "provenance-extra:MIRROR.patch",
       "reason": "Documented mirror overlay (mirror-2026.12.22-4 release notes, MIRROR.patch): the overlay itself as a unified diff with a header naming the upstream commit and the registry-assigned version."
-    },
-    {
-      "module": "rattle_gtpu",
-      "version": "0.0.0-20261221",
-      "finding": "build-dep-external:rattle_gtpu",
-      "reason": "From research/speed/rattle/MODULE.bazel, a separate benchmark module (gtpu_bench) that depends on rattle_gtpu itself via local_path_override /gtpu inside upstream's container; not this module's MODULE.bazel, and Bazel never reads it for a consumer."
     },
     {
       "module": "rattle_gtpu",
@@ -3424,6 +3514,102 @@
       "version": "0.0.0-20261222",
       "finding": "text-mixed-script:docs/tutorial/05_函数契约与类型不变量.md",
       "reason": "Chinese tutorial on contracts: the only mixed word is n（λ, Latin n with a full-width parenthesis and the Greek λ of a lambda in running text. Not a homoglyph. Documentation only."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "build-local-path:tests/consumer/MODULE.bazel",
+      "reason": "tests/consumer is a separate sample application that checks the library can be imported; its local_path_override points at the checkout next to it. The module's own MODULE.bazel has no override."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "The whole public library is Rust dialect: every file under src/ is #![dialect(Rust)], as the catalogue caveats say."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-env",
+      "reason": "Only benchmarks/*.rt read std::env::args, to choose a workload. Nothing under src/ reads arguments or the environment."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-fs",
+      "reason": "src/scan/files.rt opens the CSV, JSON Lines, Arrow or Parquet path the caller passes to a *_path scan, for reading. The other file access is in benchmarks/, examples/ and tests/, on their own data files."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.1.1",
+      "finding": "cap-io",
+      "reason": "The CSV, JSON Lines, Arrow IPC and Parquet codecs read and write through Read, Seek and Write values the caller supplies; that is their purpose."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The public library (src/) and the proved gather sub-crate are Rust dialect, as the catalogue caveats say. The proved layout sub-crate is plain Rattle."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only benchmarks/query.rt and benchmarks/search.rt read std::env::args, to choose a workload. The library does not read arguments or the environment."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "The public target //:parallel is not proved: scheduling, callbacks and sorting are tested against sequential references. //layout and //gather are separate targets whose proofs are checked. The catalogue caveats say so."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "The public library (src/) is Rust dialect, as the catalogue caveats say. The proved holdout sub-crate it calls is #![total] plain Rattle."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only the benchmark programs in benchmarks/ read std::env::args, to choose a workload. The library does not read arguments or the environment."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "Only sample programs touch files: integrations/train.rt reads integrations/parts.csv, then saves and reloads a model file, and examples/forest.rt saves and reloads one. Nothing under src/ or holdout/ opens files."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.0",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "The public target //:learning is not proved: the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "Same library as 0.1.0 (only the benchmarks moved to benches/): the public library (src/) and the proved gather sub-crate are Rust dialect, as the catalogue caveats say. The proved layout sub-crate is plain Rattle."
+    },
+    {
+      "module": "rattle_parallel",
+      "version": "0.1.1",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "Same BUILD.bazel as 0.1.0: the public target //:parallel is not proved; scheduling, callbacks and sorting are tested against sequential references. //layout and //gather are separate targets whose proofs are checked. The catalogue caveats say so; 0.2.0 drops proved = False."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "Same library as 0.1.0 (only benchmarks and the integration example moved, to benches/ and examples/integrations/): the public library (src/) is Rust dialect, as the catalogue caveats say. The proved holdout sub-crate it calls is #![total] plain Rattle."
+    },
+    {
+      "module": "rattle_machine_learning",
+      "version": "0.1.1",
+      "finding": "hatch-proved-false:BUILD.bazel",
+      "reason": "Same BUILD.bazel as 0.1.0: the public target //:learning is not proved; the models are tested, including numerical comparisons against scikit-learn. //holdout is a separate target whose proofs are checked. The catalogue caveats say so; 0.2.0 drops proved = False."
     },
     {
       "module": "fang",
