@@ -187,12 +187,33 @@ def integrity_of(data):
     return "sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode()
 
 
-def scrub(text, *prefixes):
+def scrub(text, *prefixes, addresses=True):
     """Drop run-directory prefixes and anything shaped like an IPv4 address."""
     for p in prefixes:
         if p:
             text = text.replace(p.rstrip("/") + "/", "")
-    return IPV4.sub("<address>", text)
+    return IPV4.sub("<address>", text) if addresses else text
+
+
+def clean(result, run_dir):
+    """Scrub everything in a result that can name this machine: logs, git's messages, errors. The validator's
+    output names only what is in the data, and stays exact but for the run directory: a version or a folder can
+    look like an address, and the allowlist entries people paste are made from it."""
+    for r in result["runs"]:
+        r["output"] = scrub(r["output"], run_dir + "/data", run_dir, addresses=False)
+    if result.get("baseline"):
+        b = result["baseline"]
+        b["output"] = scrub(b["output"], run_dir + "/baseline", run_dir, addresses=False)
+        if b.get("fetch_upstream"):
+            b["fetch_upstream"]["output"] = scrub(b["fetch_upstream"]["output"], run_dir + "/baseline",
+                                                  run_dir + "/tree", run_dir)
+        b["notes"] = [scrub(n, run_dir) for n in b.get("notes", [])]
+    for k in ("differential", "fetch_upstream"):
+        if result.get(k):
+            result[k]["output"] = scrub(result[k]["output"], run_dir + "/data", run_dir + "/tree", run_dir)
+    for b in result.get("builds", {}).values():
+        b["log"] = scrub(b["log"], BASE)
+    result["notes"] = [scrub(n, run_dir) for n in result["notes"]]
 
 
 # ---------------------------------------------------------------------------
@@ -342,7 +363,7 @@ def fetch_upstream(tools_tree, data, out, notes):
     rc, log = sh([sys.executable, "-I", os.path.join(tools_tree, "tools", "scan", "fetch_upstream.py"),
                   data, out, "--cache", os.path.join(BASE, "cache", "clones")],
                  env=git_env(), timeout=1800)
-    return {"exit": rc, "output": "\n".join(l for l in log.splitlines() if not l.startswith("ok "))}
+    return {"exit": rc, "output": "\n".join(l for l in log.rstrip("\n").split("\n") if not l.startswith("ok "))}
 
 
 def validate(binary, data, artifacts, upstream):
@@ -443,21 +464,7 @@ def run(bundle_path, want_sha):
                 result["differential"] = {"exit": rc, "output": out}
         return result
     finally:
-        for r in result["runs"]:
-            r["output"] = scrub(r["output"], run_dir + "/data", run_dir)
-        if result.get("baseline"):
-            b = result["baseline"]
-            b["output"] = scrub(b["output"], run_dir + "/baseline", run_dir)
-            if b.get("fetch_upstream"):
-                b["fetch_upstream"]["output"] = scrub(b["fetch_upstream"]["output"], run_dir + "/baseline",
-                                                      run_dir + "/tree", run_dir)
-            b["notes"] = [scrub(n, run_dir) for n in b.get("notes", [])]
-        for k in ("differential", "fetch_upstream"):
-            if result.get(k):
-                result[k]["output"] = scrub(result[k]["output"], run_dir + "/data", run_dir + "/tree", run_dir)
-        for b in result.get("builds", {}).values():
-            b["log"] = scrub(b["log"], BASE)
-        result["notes"] = [scrub(n, run_dir) for n in result["notes"]]
+        clean(result, run_dir)
         shutil.rmtree(run_dir, ignore_errors=True)
         try:
             os.unlink(bundle_path)

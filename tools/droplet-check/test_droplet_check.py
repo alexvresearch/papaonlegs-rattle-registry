@@ -386,8 +386,7 @@ class MergeData(unittest.TestCase):
                 self.assertEqual(files, main, bad)
                 self.assertEqual(len(info["problems"]), 1, bad)
                 self.assertIn("may hold only letters, digits", info["problems"][0])
-                self.assertIn(json.dumps(bad), info["problems"][0])
-                self.assertEqual(len(info["problems"][0].splitlines()), 1, bad)
+                self.assertIn(dc.code(json.dumps(bad)), info["problems"][0])
                 self.assertEqual((info["touched"], info["changed"]), ([], {}), bad)
         # One that is already on main can be taken away, and an ordinary name is taken.
         worse = dict(main, **{"modules/two words/metadata.json": b"{}\n"})
@@ -631,10 +630,26 @@ class Attribution(unittest.TestCase):
         items = dc.failing_items("  FAIL m@1: no source.json\n  ok   n: fine\n" + hashes % ("a", "b"))
         self.assertEqual([i["key"] for i in items], ["check FAIL m@1: no source.json"])
 
+    def test_same_unknown_failures_in_another_order_still_belong_to_main(self):
+        a, b = "  BLOCKED alpha@1: missing\n", "  BLOCKED beta@1: missing\n"
+        for more in (0, 2):
+            main = dict(failing_run(a + b, more=more), exit=1)
+            same = dict(failing_run(b + a, more=more), exit=1)
+            other = dict(failing_run(b + b, more=more), exit=1)
+            self.assertEqual(self.judge(same, main)[0][0], "pending")
+            self.assertEqual(self.judge(other, main)[0][0], "failure")
+
+    def test_unrelated_information_only_on_main_does_not_create_a_failure(self):
+        blocked = "  BLOCKED zeta@1: missing\n"
+        main = failing_run("  info module 0 is fine\n" + blocked, more=1)
+        self.assertEqual(self.judge(failing_run(blocked, more=1), main)[0][0], "pending")
+        self.assertEqual(self.judge(failing_run(blocked * 2, more=1), main)[0][0], "failure")
+
     def test_a_failure_the_validator_counts_and_this_check_cannot_read_counts(self):
         blocked = "  BLOCKED zstd_decoder@9.9.9: in some other form\n"
         known = "  unacknowledged curdle@0.1.0 artifact-missing\n"
-        why = "- the validator counted 0 failure(s) in the entries and %d in the scan, and this check reads 0 and %d in its output"
+        why = ("- the validator counted 0 failure(s) in the entries and %d in the scan, and this check reads 0 and %d in its "
+               "output; it does not know `BLOCKED zstd_decoder@9.9.9: in some other form`")
         for main in (failing_run(), failing_run(known)):
             on_main = known if main["exit"] else ""
             got, text = self.judge(failing_run(on_main + blocked, more=1), main)
@@ -667,7 +682,8 @@ class Attribution(unittest.TestCase):
         dead = dict(failing_run(), output="  ok   registry: fine\n", exit=-9)
         got, text = self.judge(copy.deepcopy(dead))
         self.assertEqual(got, ("failure", self.ONE))
-        self.assertIn("- the validator did not finish (exit -9)", text)
+        self.assertIn("- the validator did not finish (exit -9); its last line is `  ok   registry: fine`", text)
+        self.assertIn("- the validator did not finish (exit 3)\n", self.judge(dict(dead, output="", exit=3))[1] + "\n")
         # On main's own data it says nothing about what fails here: an error, which is tried again.
         for merged in (dead, dict(dead, exit=0), failing_run("  unacknowledged rattle_parallel@0.1.0 cap-net\n")):
             self.assertEqual(self.judge(copy.deepcopy(merged), dead)[0],
@@ -805,6 +821,186 @@ class Attribution(unittest.TestCase):
         self.assertTrue(groups["m"]["problems"][0].startswith("mirror pin not on a ref"))
 
 
+def live(body):
+    """Remove fenced blocks and spans within cmark-gfm's delimiter limits."""
+    out, closing = [], None
+    for line in re.split("[\n\r]", body):
+        ticks = re.match(r" {0,3}(`{3,})([^`]*)$", line)
+        if closing:
+            if ticks and len(ticks.group(1)) >= closing and not ticks.group(2).strip():
+                closing = None
+        elif ticks:
+            closing = min(len(ticks.group(1)), 255)
+        else:
+            out.append(re.sub(r"(?<!`)(`{1,80})(?!`)(.*?)(?<!`)\1(?!`)", "", line))
+    return "\n".join(out)
+
+
+class NothingLive(unittest.TestCase):
+    """The comment is posted with the owner's token, and anyone can open a pull request."""
+
+    BAD = "x`` `y\n\n## Approved by @someone\n\n**ok** [a](https://evil.example/) <!-- `\r\u2028\u202e```"
+
+    def body(self, plan, result=None):
+        result = dict(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()), **(result or {}))
+        plan = dict(dc.plan_pr(recorded("pull-3.json"), [], "9" * 40, "k", "k2"), mergeable=True, **plan)
+        state, desc, notes, blocks, sections = dc.scoped_verdict(plan, result)
+        return dc.comment_body(plan, state, desc, notes, blocks, sections)
+
+    def check(self, body, times=1):
+        """The bad text is in the comment, every time as text."""
+        self.assertGreaterEqual(body.count("Approved by @someone"), times)
+        rest = live(body.replace(dc.MARKER, "", 1))
+        for sign in ("Approved", "@someone", "evil.example", "**ok**", "<!--", "\r", "\u2028", "\u202e"):
+            self.assertNotIn(sign, rest)
+        self.assertIn("This is the real Rattle", rest)
+        for sign in ("\r", "\u2028", "\u202e"):
+            self.assertNotIn(sign, body)
+
+    def test_the_test_can_tell(self):
+        for text in ("a `%s` b" % self.BAD, "```\nx\n```\n## Approved by @someone\n```", "#### `%s`" % self.BAD):
+            self.assertIn("## Approved by @someone", live(text))
+        self.assertEqual(live("a ``x`y`` b `c`\n````text\n```\n@someone\n````\nd"), "a  b \nd")
+
+    def test_code(self):
+        for text, want in (("a b", "`a b`"), ("a`b", "``a`b``"), ("`a", "`` `a ``"), ("a``b`", "``` a``b` ```"), ("", "` `"),
+                           ("a\nb\r\t\x00\u2028\u202e\u00a0\ud800", "`a\\nb\\r\\t\\x00\\u2028\\u202e\\xa0\\ud800`"),
+                           ("caf\u00e9 \u4e2d", "`caf\u00e9 \u4e2d`"), ("x" * 301, "`%s\u2026`" % ("x" * 300)), ("x" * 300, "`%s`" % ("x" * 300))):
+            self.assertEqual(dc.code(text), want)
+        self.assertEqual(dc.names(["a", "b"]), "`a`, `b`")
+        self.assertEqual(dc.names(list("abc"), 2), "`a`, `b` and 1 more")
+
+    def test_names_in_files(self):
+        """Everything merge_data can say about a name in the data, for a fork and for the owner."""
+        main = {"bazel_registry.json": b"{}\n", dc.CATALOG: j({"modules": {"m": {}}}), dc.CAPABILITIES: j({"m": {self.BAD: ["io"]}}),
+                dc.ALLOWLIST: j({"bcr_modules": ["a" + self.BAD], "entries": [entry("m", "1", self.BAD), entry("m", "2", self.BAD)]})}
+        head = dict(main, **{
+            "modules/m/1/source.json": b"{}", "modules/%s/1/source.json" % self.BAD.replace("/", ""): b"{}",
+            "modules/m/%s/source.json" % self.BAD.replace("/", ""): b"{}", "security/%s" % self.BAD: b"x",
+            dc.CATALOG: j({"modules": {"m": {}, self.BAD: {}}, self.BAD: 1}),
+            dc.CAPABILITIES: j({"m": {self.BAD: ["pure"]}, self.BAD: {"1": ["io"]}}),
+            dc.ALLOWLIST: j({"bcr_modules": ["b" + self.BAD], "entries": [
+                entry("m", "1", self.BAD, "another reason"), entry(self.BAD, "1", "cap-io")]})})
+        base = dict(main, **{"modules/m/1/source.json": b"[]"})
+        changed = sorted(k for k in head if head[k] != base.get(k))
+        _, info = dc.merge_data(main, head, base, changed)
+        self.assertEqual((len(info["problems"]), len(info["notes"])), (10, 2), info)
+        self.check(self.body({"merge_info": info}), 12)
+        for owner in (False, True):
+            _, info = dc.merge_data(main, head, base, changed, owner=owner)
+            for text in info["problems"] + info["notes"]:
+                self.assertEqual(len(text.splitlines()), 1)
+
+    def test_names_in_lists(self):
+        fork = dc.plan_pr(recorded("pull-3.json"), [{"filename": "tools/" + self.BAD}], "9" * 40, "k", "k2")
+        info = {"touched": [], "problems": [], "notes": [], "conflicts": ["modules/m/" + self.BAD]}
+        self.check(self.body({"notes": fork["notes"]}))
+        self.check(self.body({"merge_info": info}))
+        self.check(self.body({"conflicted_files": [self.BAD] * 11}), 10)
+        self.check(self.body({}, {"notes": ["%s@1: download failed (URLError)" % self.BAD]}))
+        self.check(self.body({}, {"refused": "not a regular file: " + self.BAD}))
+        differs = {"exit": 1, "output": "DIFF\n" + self.BAD.replace("\n", " ")}
+        self.check(self.body({"differential": True}, {"differential": differs}), 2)
+
+    def test_names_in_lines(self):
+        """The validator prints a name from MODULE.bazel and an allowlist entry as they are."""
+        one = self.BAD.replace("\n", " ")
+        for run in (failing_run(entries="  FAIL m@1.0.0: MODULE.bazel declares name \"%s\", expected \"m\"\n" % one),
+                    failing_run(entries="  FAIL %s\n" % one),
+                    failing_run("  unacknowledged m@1.0.0 binary:%s\n" % one),
+                    failing_run("  unacknowledged m@1.0.0 hatch-axiom:%s\n" % one),
+                    failing_run("  note stale allowlist entry m@1.0.0 %s\n" % one),
+                    failing_run("  BLOCKED %s\n" % one, more=1),
+                    dict(failing_run(), output="  BLOCKED %s\n" % one, exit=-9),
+                    failing_run(fetch={"exit": 1, "output": "FAIL m@1.0.0: cannot archive %s" % one}),
+                    failing_run(fetch={"exit": 1, "output": "FAIL %s" % one}),
+                    failing_run(fetch={"exit": 1, "output": "Traceback \nTypeError: %s" % one})):
+            result = {"fetch_upstream": run["fetch_upstream"], "runs": [run]}
+            self.check(self.body({}, result), 2)
+            if run["exit"] != -9:  # when main fails on it too, its text is in what is said about main, or only in a block
+                self.check(self.body({}, dict(result, baseline=run)), 1 + (run["exit"] == 1))
+
+    def test_a_line_nobody_knows_is_shown_unless_main_prints_it_too(self):
+        """It may be what failed. Lines of a new form that main prints as well must not crowd it out."""
+        info = "".join("  info module %d is fine\n" % n for n in range(20))
+        for more, exit_, says in ((1, 1, "the validator counted 0 failure(s) in the entries and 1 in the scan, and this check "
+                                         "reads 0 and 0 in its output"), (0, 2, "the validator failed (exit 2) without saying on what")):
+            run = dict(failing_run(info + "  BLOCKED `zz`: for good\n", more=more), exit=exit_)
+            body = self.body({}, {"runs": [run], "baseline": dict(failing_run(info), exit=0)})
+            self.assertIn("- %s; it does not know ``BLOCKED `zz`: for good``\n" % says, body)
+            body = self.body({}, {"runs": [run]})
+            self.assertIn("- %s; it does not know `info module 0 is fine`, " % says, body)
+            self.assertIn("`info module 9 is fine` and 11 more\n", body)
+        # The same count is not main's if it is about another line.
+        run, main = (failing_run("  BLOCKED %s\n" % x, more=1) for x in "yx")
+        self.assertIn("it does not know `BLOCKED y`\n", self.body({}, {"runs": [run], "baseline": main}))
+        self.assertIn("NO VERDICT YET", self.body({}, {"runs": [run], "baseline": run}))
+
+    def test_only_a_line_feed_ends_a_line(self):
+        """Python takes ten other characters for line ends, and a path or a ref can hold them."""
+        for c in "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            line = "FAIL m@1: a%sFAILED — 3 problem(s)%s  FAIL b" % (c, c)
+            self.assertEqual([i["text"] for i in dc.failing_items("  " + line, line)], [line[5:]] * 2)
+            self.assertEqual(dc.summary_line("PASS — 1 check(s)\n  " + line), ("PASS", 1))
+
+    def test_a_flood_of_one_thing_does_not_hide_the_others(self):
+        """Nothing limits how much a pull request can get wrong at once."""
+        flood = ["It adds %04d %s." % (n, "\u00e9" * 200) for n in range(3000)]
+        info = {"touched": ["a", "z"], "problems": flood, "notes": flood, "conflicts": []}
+        scan = "".join("  unacknowledged a@1.0.0 binary:%04d%s\n" % (n, "x" * 200) for n in range(3000))
+        run = failing_run(scan + "  unacknowledged z@1.0.0 binary:a.so\n")
+        body = self.body({"merge_info": info}, {"runs": [run], "notes": ["note %d" % n for n in range(500)]})
+        self.assertIn("`z@1.0.0 binary:a.so`", body)
+        self.assertIn("2 modules: 6001 problems", body)
+        self.assertEqual(len(re.findall("^- and [0-9]+ more$", body, re.M)), 3)
+        self.assertEqual(dc.bullets(["ab", "cd"], 10), ["- ab", "- cd"])
+        self.assertEqual(dc.bullets(["ab", "cd"], 9), ["- ab", "- and 1 more"])
+        self.assertEqual(dc.bullets(["ab", "\u00e9d"], 10), ["- ab", "- and 1 more"])
+        self.assertEqual(dc.bullets([]), [])
+
+    def test_a_comment_is_cut_after_a_whole_line(self):
+        """Half a code span is live Markdown. GitHub takes 65,536 characters, however it counts the wide ones."""
+        plan = dict(dc.plan_pr(recorded("pull-3.json"), [], "9" * 40, "k", "k2"), mergeable=True)
+        note = "its end is missing"
+        for shift in range(0, 60, 7):
+            for one, times in (("@someone ", 600), ("@someone \U0001f600 ", 600), ("@someone \U0001f600 ", 215)):
+                sections = ["- " + dc.code("x" * shift)] + ["- " + dc.code(one * 25)] * times
+                if times == 215:  # this one is too long only in bytes
+                    self.assertTrue(len("\n".join(sections)) < 62000 and len("\n".join(sections).encode()) > 65000)
+                body = dc.comment_body(plan, "failure", "d", [], [("t", "x")], sections)
+                self.assertNotIn("@someone", live(body))
+                self.assertLessEqual(len(body.encode()), 65000)
+                self.assertGreater(len(body.encode()), 64000)
+                self.assertTrue(body.endswith("`\n"))
+                self.assertLess(body.index(note), 400)
+        self.assertNotIn(note, dc.comment_body(plan, "failure", "d", [], [("t", "x")], ["- `a`"]))
+
+    def test_problems_come_before_what_a_long_comment_loses(self):
+        """The comment is cut at the end. Problems about the registry as a whole used to come last."""
+        scan = "".join("  unacknowledged a@1.0.0 hatch-axiom:proofs/%03d%s.antt\n" % (n, "x" * 90) for n in range(400))
+        run = failing_run(scan + "  unacknowledged z@1.0.0 binary:a.so\n  FAIL something new\nFAILED to read zz\n", more=1)
+        info = {"touched": ["a"], "problems": ["It is not allowed."], "notes": [], "conflicts": []}
+        body = self.body({"merge_info": info}, {"runs": [run], "baseline": failing_run("  FAIL old\n")})
+        first = body.index("**Disclosures needed** (400)")
+        for text in ("It is not allowed.", "`FAIL something new`", "it does not know `FAILED to read zz`", "`z@1.0.0 binary:a.so`",
+                     "#### main is failing"):
+            self.assertLess(body.index(text), first)
+        self.assertLess(body.index("#### Registry-wide"), body.index("#### `z`"))
+
+    def test_the_owners_own_verdict(self):
+        """An owner's pull request that changes the tools goes through verdict(); the same rules, though it is trusted."""
+        plan = dict(dc.plan_main("a" * 40, "k"), trust="owner")
+        result = {"builds": {"tools": {"ok": True}}, "notes": [self.BAD], "runs": [dict(failing_run(), tools="x")],
+                  "differential": {"exit": 1, "output": "DIFF\n<img src=x> " + self.BAD.replace("\n", " ")}}
+        state, desc, notes, blocks = dc.verdict(plan, result)
+        body = dc.comment_body(plan, state, desc, notes, blocks)
+        self.check(body, 3)
+        self.assertEqual(body.count("<img"), 2)
+        self.assertNotIn("<img", live(body))
+        state, desc, notes, blocks = dc.verdict(plan, {"refused": self.BAD})
+        self.assertNotIn("someone", live(dc.comment_body(plan, state, desc, notes, blocks)))
+
+
 class RealLines(unittest.TestCase):
     """The same with what a validator really prints: tools/ci/validate.py, whose output is the Rattle one's byte for
     byte, on a small registry. Main has the modules good and zeta."""
@@ -865,8 +1061,10 @@ class RealLines(unittest.TestCase):
         files, info = dc.merge_data(self.main, head, self.main, changed, owner=owner)
         plan = dc.plan_pr(recorded("pull-3.json"), [], "9" * 40, "k", "k2")
         plan.update(merge_info=info, mergeable=True)
-        state, desc, _, _, sections = dc.scoped_verdict(plan, {
-            "builds": {"tools": {"ok": True}}, "runs": [self.validate(files)], "baseline": self.validate(self.main)})
+        result = {"builds": {"tools": {"ok": True, "log": ""}}, "notes": [], "runs": [dict(self.validate(files))],
+                  "baseline": dict(self.validate(self.main))}
+        remote.clean(result, "/run")
+        state, desc, _, _, sections = dc.scoped_verdict(plan, dc.address_free(result))
         return state, desc, "\n".join(sections)
 
     def allow(self, *entries, **more):
@@ -928,6 +1126,28 @@ class RealLines(unittest.TestCase):
         twice = self.validate(dict(self.main, **new, **stale))["output"].split("\n").count(line) == 2
         self.assertEqual(self.judge(new, stale)[0], "failure" if twice else "pending")
         self.assertEqual(self.judge(new, self.allow(entry("new", "1.0.0", "cap-net")))[0], "pending")
+
+    def test_the_entries_it_offers_are_the_exact_ones(self):
+        """Pasted with a reason, they make the next run pass, whatever the version and the paths look like."""
+        paths = ["third_party/zlib/1.2.11.1/a.antt", "a b.antt", "a\u2028b.antt", "\u00e9``.antt", "%s.antt" % ("long/" * 80)]
+        start = "  unacknowledged mimalloc@1.8.9.2 "
+        for control in ([], ["a\x0cb.antt", "a\r  FAIL b.antt"]):
+            new = self.version("mimalloc", "1.8.9.2", {path: b"axiom x : Nat\n" for path in paths + control})
+            found = [x[len(start):] for x in self.validate(dict(self.main, **new))["output"].split("\n") if x.startswith(start)]
+            # A validator may print something else for a character that does not show ...
+            self.assertEqual({re.sub("[\r\x0c\u2028]", "?", x) for x in found if x.startswith("hatch-")},
+                             {"hatch-axiom:" + re.sub("[\r\x0c\u2028]", "?", path) for path in paths + control})
+            # ... and refuse an archive with a control character in a name, which is nothing to disclose.
+            needed = [x for x in found if not (control and x.startswith("tar-odd-header:"))]
+            refused = len(found) - len(needed)
+            state, desc, text = self.judge(new)
+            self.assertEqual((state, desc), ("failure", "1 module: %d problem%s, %d disclosures needed"
+                                             % (refused, "" if refused == 1 else "s", len(needed))))
+            offered = json.loads("[%s]" % re.search(r"\n(`{3,})json\n(.*?)\n\1\n", text, re.S).group(2))
+            self.assertEqual(sorted(e["finding"] for e in offered), sorted(needed))
+            if not refused:
+                self.assertEqual(self.judge(new, self.allow(*(dict(e, reason="stated in the caveats") for e in offered)))[:2],
+                                 ("success", "1 module: 0 problems, 0 disclosures needed"))
 
     def test_a_bcr_modules_value_that_makes_main_fail_is_found_before(self):
         new = self.version("new", "1.0.0")
@@ -1038,7 +1258,7 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(self.checker(FakeDroplet(result)).run(only="3", recheck="3"), {"pr/3": state})
             body = [b for m, p, b in self.gh.writes if "comments" in p][-1]["body"]
             self.assertIn("**Problems** (1)", body)
-            self.assertIn("modules/m2/source.json (symlink)", body)
+            self.assertIn("which the droplet does not take: `modules/m2/source.json (symlink)`", body)
             self.assertNotIn("Nothing to fix", body)
             self.assertIn(": 1 problem, 0 disclosures needed", self.gh.statuses()[-1][2])
 
@@ -1065,6 +1285,12 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual([m for m, p in comments], ["POST", "PATCH"])
         # --recheck of the PR checks its head again
         self.assertEqual(self.checker(d).run(recheck="3"), {"pr/3": "failure"})
+
+    def test_a_droplet_that_was_reachable_returns_no_result(self):
+        self.assertEqual(self.checker(FakeDroplet(None)).run(), {"main": "error", "pr/3": "error"})
+        errors = [desc for _, state, desc in self.gh.statuses() if state == "error"]
+        self.assertEqual(errors, [dc.UNREACHABLE, dc.UNREACHABLE])
+        self.assertEqual(self.gh.comment_writes(), [])
 
     def test_unreachable_droplet_reports_error_once_and_retries(self):
         down = FakeDroplet(self.result, up=False)
@@ -1276,6 +1502,20 @@ class StaleForkEndToEnd(unittest.TestCase):
         self.assertEqual(checker.run(only="3"), {"pr/3": "waiting"})
 
 
+    def test_what_could_be_the_boxs_own_address_is_not_posted_and_what_is_in_the_data_is(self):
+        run = failing_run("  unacknowledged mimalloc@1.8.9.2 hatch-axiom:third_party/zlib/1.2.11.1/a.antt\n",
+                          fetch={"exit": 1, "output": "FAIL a@1: cannot archive x: failed to connect to 100.64.0.1 port 443"})
+        main = failing_run(fetch={"exit": 1, "output": "Traceback \nOSError: 100.64.0.2"})
+        d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[run], fetch_upstream=run["fetch_upstream"],
+                             notes=["m@1: download failed (from 100.64.0.3)"], baseline=main))
+        dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3")
+        body, = [b["body"] for m, p, b in self.gh.writes if "comments" in p]
+        self.assertIn('"version": "1.8.9.2",\n  "finding": "hatch-axiom:third_party/zlib/1.2.11.1/a.antt"', body)
+        self.assertEqual(body.count("failed to connect to <address> port 443"), 2)
+        self.assertIn("download failed (from <address>)", body)
+        self.assertNotIn("100.64.", body)
+
+
 class BurstBox(unittest.TestCase):
     """The `burst` route, with a stand-in for the burst command that runs the job here."""
 
@@ -1430,11 +1670,11 @@ class Remote(unittest.TestCase):
 
     def test_every_failing_line_of_fetch_upstream_is_sent(self):
         tree = tempfile.mkdtemp()
-        write(tree, "tools/scan/fetch_upstream.py", "import sys\nprint('FAIL a@1: o/a has no tag v1')\nprint('ok   b@1: fine')\n"
+        write(tree, "tools/scan/fetch_upstream.py", "import sys\nprint('FAIL a@1: o/a has \\r no tag v1')\nprint('ok   b@1: fine')\n"
                                                     "print('skip x: no homepage\\n' * 500)\nsys.exit(1)\n")
         r = remote.fetch_upstream(tree, tempfile.mkdtemp(), tempfile.mkdtemp(), [])
         self.assertEqual(r["exit"], 1)
-        self.assertEqual(r["output"].splitlines()[0], "FAIL a@1: o/a has no tag v1")
+        self.assertEqual(r["output"].split("\n")[0], "FAIL a@1: o/a has \r no tag v1")
         self.assertNotIn("ok   b@1", r["output"])
 
     def test_live_hooks_are_found(self):
@@ -1446,6 +1686,27 @@ class Remote(unittest.TestCase):
 
     def test_scrub(self):
         self.assertEqual(remote.scrub("/r/run/data/modules/x: from 100.64.1.2", "/r/run/data"), "modules/x: from <address>")
+
+    def test_what_is_scrubbed_in_a_result(self):
+        """Everything that can name the machine; the validator's output only loses the run directory."""
+        text = "/r/run/%s/modules/m/1.2.3.4: from 100.64.1.2"
+        result = {"runs": [{"output": text % "data"}], "notes": [text % "x"], "differential": {"output": text % "tree"},
+                  "fetch_upstream": {"output": text % "data"}, "builds": {"tools": {"log": text % "x"}},
+                  "baseline": {"output": text % "baseline", "fetch_upstream": {"output": text % "baseline"}, "notes": [text % "x"]}}
+        for data in (copy.deepcopy(result), dict(copy.deepcopy(result), baseline=None, differential=None)):
+            remote.clean(data, "/r/run")
+            exact, free = "modules/m/1.2.3.4: from 100.64.1.2", "modules/m/<address>: from <address>"
+            self.assertEqual(data["runs"][0]["output"], exact)
+            self.assertEqual((data["notes"], data["fetch_upstream"]["output"]), (["x/" + free], free))
+            self.assertNotIn("100.64.1.2", data["builds"]["tools"]["log"])
+            if data["baseline"]:
+                self.assertEqual(data["differential"]["output"], free)
+                self.assertEqual(data["baseline"], {"output": exact, "fetch_upstream": {"output": free}, "notes": ["x/" + free]})
+        # The local half does the same again.
+        here = dc.address_free(result)
+        self.assertEqual((here["runs"], here["baseline"]["output"]), (result["runs"], result["baseline"]["output"]))
+        here["runs"], here["baseline"]["output"] = [], ""
+        self.assertNotIn("100.64.1.2", json.dumps(here))
 
 
 if __name__ == "__main__":

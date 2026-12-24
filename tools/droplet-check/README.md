@@ -106,11 +106,25 @@ is not running what it claims to.
   only a status.
 * A failure, a wait for main, or a pass with notes gets **one comment per pull
   request**. Notes can cover a conflict with main, tool changes the check did
-  not run or refused artifact URLs. The comment includes the first and last
-  10,000 characters of the validator's output, collapsed. Later revisions edit
-  the same comment. A clean pass updates an existing comment without creating one.
-* Run-directory paths and anything shaped like an IPv4 address are scrubbed
-  from what is posted. Nothing from the stats database is read.
+  not run or refused artifact URLs. The comment includes the
+  validator's output, collapsed. Of a long one it shows up to 10,000 characters
+  at each end and says how many of the output's characters it leaves out. Later
+  revisions edit the same comment. A clean pass updates an existing comment
+  without creating one.
+* Run-directory paths are removed from what is posted, and so is anything shaped
+  like an IPv4 address in the texts that could hold the machine's own: logs, git's
+  messages, errors. The address filter skips the validator's output because a
+  version such as `1.8.9.2` looks like an address too.
+  Nothing from the stats database is read.
+* The comment is posted with the owner's token, and anyone can open a pull
+  request. The check puts names and diagnostics from the data in code spans
+  or fenced blocks. It escapes line breaks in spans, characters Python treats
+  as nonprintable (except tabs and newlines in logs), and every 80th consecutive
+  backtick. The JSON entries to paste still decode to the original values.
+* The check limits the notes from each source separately. It lists non-file
+  entries and unfinished checks before individual merge problems. Long lists
+  give the number omitted. If the report still exceeds 65,000 bytes, a warning
+  at the top says that the end is missing.
 
 ## Data-level merge onto main, and what a pull request is responsible for
 
@@ -138,9 +152,13 @@ of main's fixes. So a pull request checked with main's tools is checked as
   touch, nor change or remove main's own entries of a module it does touch,
   nor remove a `bcr_modules` name, nor change `bazel_registry.json` or any
   other file under `security/`: each is reported as a problem and not applied.
-  A `bcr_modules` addition is applied, and noted for a maintainer; a value in it
-  that is not text is a problem. The owner's pull requests may change any entry;
-  each module whose entries they change counts as touched.
+  The report lists every new `bcr_modules` name for a maintainer to confirm.
+  The merge accepts up to 50 distinct additions, each up to 160 characters
+  as displayed. It quotes unusual names as JSON with ASCII escapes, including
+  escapes for backticks. Exceeding either limit fails the check and leaves out
+  all the additions. A value other than text also counts as a problem.
+  The owner's pull requests may change any entry. Each module whose entries
+  they change counts as touched.
 * This works when a git merge would conflict (`README.md`, or the text of
   `site/catalog.json`): the comment names the conflicting files and says the
   conflict has to be resolved, but it does not affect the verdict.
@@ -158,7 +176,8 @@ missing tag or pin. The pull request answers for the remaining failures.
 
 * every other failing line, also one in a form this check does not know;
 * a validator that does not finish, or counts other failures than the lines read
-  here;
+  here (the comment shows the lines in no known form that main's run does not
+  print);
 * a `fetch_upstream.py` that does not finish, unless main's own ends the same way.
   When the droplet refuses to start it, the check compares each reason separately.
 
@@ -176,7 +195,10 @@ the same way, that shared interruption alone does not make the pull request
 wait. It can still get `success` when the validator passes and no other
 problem remains. That status does not establish that the fetch completed.
 
-The comment groups what is the pull request's by module, as
+The comment groups what is the pull request's by module, with every problem before
+any disclosure. Each list is cut when it gets long, and says how many more there
+are; if the whole is still too long for GitHub, its end is left out and the top
+says so:
 
 * **Problems**: integrity and structure, provenance, a mirror pin on no
   branch or tag, archive and tar tricks, binaries and opaque content, text
@@ -184,8 +206,8 @@ The comment groups what is the pull request's by module, as
   hatches gained since the previous version;
 * **Disclosures needed**: `cap-*`, `claim-*-undisclosed`, `hatch-*` and
   `build-local-path`, each with the exact `security/allowlist.json` entry to
-  paste, its `reason` left for the contributor to write, and a link to
-  SECURITY.md.
+  paste (unless a path in it holds a line break), its `reason` left for the
+  contributor to write, and a link to SECURITY.md.
 
 and the status says, for example, `3 modules: 0 problems, 12 disclosures
 needed; conflicts with main`.
@@ -260,10 +282,11 @@ main's allowlist and catalogue and judged on its own three modules only, that
 a fork editing main's allowlist entries is refused, that no failed run ends as a
 success (also with the lines `tools/ci/validate.py` prints for a small registry),
 that a pull request which fails only as main does has to wait and one that repairs
-main does not, that a fork pull request that changes `tools/` is shipped main's
-tools and only plain data files, that each SHA is checked once, that the PR comment
-is edited rather than reposted, and that an unreachable droplet is reported once and
-retried. `remote.py`'s guards
+main does not, that no text from one is live in the comment, that the entries it
+offers make the next run pass, that a fork pull request that changes `tools/` is
+shipped main's tools and only plain data files, that each SHA is checked once, that
+the PR comment is edited rather than reposted, and that an unreachable droplet is
+reported once and retried. `remote.py`'s guards
 (extraction, URL allow-list, homepages, hooks) are tested without a droplet.
 What is not covered by tests: the real `tailscale ssh` transport and the
 Bazel build, which are exercised by real runs only.
