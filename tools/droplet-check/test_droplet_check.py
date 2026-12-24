@@ -562,12 +562,15 @@ class Attribution(unittest.TestCase):
         plan["conflicted_files"] = ["README.md", "site/catalog.json"]
         return plan
 
-    def judge(self, merged, main=None, changed=None):
+    def judge(self, merged, main=None, changed=None, *, main_lines=None):
         """((state, description), the report) for a run on the merged data and one on main's own."""
         main = main or failing_run()
         result = dict(recorded("result-pull-3-merged.json"), runs=[merged], baseline=main,
                       fetch_upstream=merged["fetch_upstream"])
-        state, desc, _, _, sections = dc.scoped_verdict(self.plan(changed=changed), result)
+        state, desc, _, blocks, sections = dc.scoped_verdict(self.plan(changed=changed), result)
+        if main_lines is not None:
+            listed = dict(blocks).get("what main's own data fails on", "")
+            self.assertCountEqual(listed.splitlines(), main_lines)
         self.assertLessEqual(len(desc), 140)
         return (state, desc), "\n".join(sections)
 
@@ -981,9 +984,19 @@ class Attribution(unittest.TestCase):
         self.assertEqual(self.judge(failing_run(), lost(134, scan + tar))[0], ("success", self.REPAIRS))
         # A wait is explained, also if main's run could not fetch something else of the same module.
         both = "  unacknowledged curdle@0.2.0 cap-net\n"
-        got, text = self.judge(failing_run(both), lost(134, scan + both))
+        reported = ["curdle@0.1.0 provenance-unavailable",
+                    "curdle@0.1.0: fetch failed, so cannot archive 1 (1): no answer after 134 ms"]
+        got, text = self.judge(failing_run(both), lost(134, scan + both),
+                               main_lines=reported + ["curdle@0.2.0 cap-net"])
         self.assertEqual(got, ("pending", self.WAITS))
         self.assertIn("#### main is failing, not this pull request", text)
+        # Both downloads failed. Main's own log keeps its timing even when the
+        # pull request has a separate problem and the two fetch messages differ.
+        own = "  unacknowledged rattle_parallel@0.1.0 binary:x.so\n"
+        got, text = self.judge(lost(12, scan + own), lost(134), main_lines=reported)
+        self.assertEqual(got, ("failure", self.ONE + "; main is failing too"))
+        self.assertIn("#### `rattle_parallel`", text)
+        self.assertNotIn("#### `curdle`", text)
         # But what main fails on itself may not show in its run then, so it is not held against the pull request.
         differs = failing_run("  unacknowledged curdle@0.1.0 provenance-differs:src/lib.rt\n")
         self.assertEqual(self.judge(differs, copy.deepcopy(differs))[0], ("pending", self.WAITS))
