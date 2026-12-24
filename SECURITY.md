@@ -41,7 +41,8 @@ build-time execution, claim mismatches) are problems to fix. The
 module.
 
 The report percent-encodes the bytes of control characters, U+2028, U+2029,
-bidi controls and zero-width characters so a name stays on one line. It also
+bidi controls and the zero-width characters U+200B–U+200D, U+2060 and
+U+FEFF so a name stays on one line. It also
 encodes literal percent signs and, for invalid UTF-8, every non-ASCII byte.
 This keeps different findings distinct. For example, a newline appears as %0A
 and the literal text %0A appears as %250A. Use the original name in JSON.

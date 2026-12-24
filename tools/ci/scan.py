@@ -566,8 +566,8 @@ def is_text(data):
 
 def unshown(c):
     """Controls, line ends and the invisible characters flagged by text_tricks."""
-    return (c < 32 or 127 <= c < 160 or c in (0x2028, 0x2029, 0x2060, 0xFEFF)
-            or 0x200B <= c <= 0x200D or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069)
+    return (c < 32 or 127 <= c < 160 or c in (0x061C, 0x2028, 0x2029, 0x2060, 0xFEFF)
+            or 0x200B <= c <= 0x200F or 0x202A <= c <= 0x202E or 0x2066 <= c <= 0x2069)
 
 
 def as_text(raw, separators=" :"):
