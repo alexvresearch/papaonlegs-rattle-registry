@@ -167,6 +167,14 @@ pub fn listed(haystack: &Vec<Vec<u8>>, needle: &[u8]) -> bool {
     found
 }
 
+/// Only a readable versions array can say a version is absent.
+pub fn unlisted(versions: &Option<Vec<Vec<u8>>>, version: &[u8]) -> bool {
+    match versions {
+        Some(list) => !listed(list, version),
+        None => false,
+    }
+}
+
 /// Does `text` hold `needle` at `at`?
 fn matches_at(text: &[u8], at: usize, needle: &[u8]) -> bool {
     if needle.len() > text.len() || at > text.len() - needle.len() {
@@ -1100,8 +1108,8 @@ pub fn allowlist_shape(bytes: &[u8]) -> AllowlistShape {
 /// the author's own releases or have pins of their own.
 #[derive(Drop)]
 pub struct MirrorPinShape {
-    /// Only one of `mirror: true` and `mirror_pin` is there, or `mirror` is
-    /// neither true nor false.
+    /// Only one of `mirror: true` and `mirror_pin` is there, `mirror` is
+    /// neither true nor false, or a mirror has an empty versions array.
     pub disagree: bool,
     /// `mirror_pin` is neither text nor an object with at least one member,
     /// all text; or one of its texts does not name exactly one commit.
@@ -1109,8 +1117,8 @@ pub struct MirrorPinShape {
     /// Keys of `mirror_pin` that are not a version `metadata.json` lists,
     /// once each, in the order they first appear.
     pub unknown: Vec<Vec<u8>>,
-    /// Keys of `mirror_patch` that are a listed version but not a mirror,
-    /// once each, in the order they first appear.
+    /// Keys of `mirror_patch` with no mirror, excluding versions already
+    /// reported as absent from metadata.
     pub unmirrored: Vec<Vec<u8>>,
     /// Whether there is a catalogue to say which versions are mirrors. A
     /// module it has no entry for has none.
@@ -1206,11 +1214,54 @@ fn push_once(list: &mut Vec<Vec<u8>>, key: &[u8]) {
     }
 }
 
+/// An explicit `mirror: false` alone declares no mirrors.
+fn has_mirror_data(entry: &Json) -> bool {
+    let declared = match entry.get("mirror") {
+        None => false,
+        Some(Json::Bool(b)) => *b,
+        Some(_) => true,
+    };
+    declared || entry.get("mirror_pin").is_some() || entry.get("mirror_patch").is_some()
+}
+
+/// Catalogue entries that declare mirror data without a module directory.
+/// Read the last value for each name and report it once, in catalogue order.
+pub fn orphan_mirrors(catalog: &[u8], known: &Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let tree = match read(catalog) {
+        Some(t) => t,
+        None => return out,
+    };
+    let modules = match tree.get("modules") {
+        Some(m) => m,
+        None => return out,
+    };
+    match modules {
+        Json::Object(entries) => {
+            for item in entries.iter() {
+                let name = item.0.as_str();
+                if !listed(known, name.as_bytes()) {
+                    let declared = match modules.get(name) {
+                        Some(entry) => has_mirror_data(entry),
+                        None => false,
+                    };
+                    if declared {
+                        push_once(&mut out, name.as_bytes());
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// Check `mirror` and `mirror_pin` for `module`, and that `mirror_patch`
 /// describes only versions that are mirrors. A catalogue that does not parse,
 /// or has no entry for the module, has nothing to check here; tools/validate
-/// reports an unparseable catalogue by itself.
-pub fn mirror_pin_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -> MirrorPinShape {
+/// reports an unparseable catalogue by itself. Missing or invalid metadata
+/// leaves membership unknown, but the declarations must still agree.
+pub fn mirror_pin_shape(catalog: &[u8], module: &str, versions: &Option<Vec<Vec<u8>>>) -> MirrorPinShape {
     let mut shape = MirrorPinShape {
         disagree: false,
         wrong_form: false,
@@ -1263,7 +1314,11 @@ pub fn mirror_pin_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -
             false
         }
     };
-    if mirror != pinned || (mirror && versions.len() == 0) {
+    let empty = match versions {
+        Some(list) => list.len() == 0,
+        None => false,
+    };
+    if mirror != pinned || (mirror && empty) {
         shape.disagree = true;
     }
     match pin {
@@ -1284,7 +1339,7 @@ pub fn mirror_pin_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -
                         }
                         None => {}
                     }
-                    if !listed(versions, key.as_bytes()) {
+                    if unlisted(versions, key.as_bytes()) {
                         push_once(&mut shape.unknown, key.as_bytes());
                     }
                     push_once(&mut shape.covered, key.as_bytes());
@@ -1306,7 +1361,7 @@ pub fn mirror_pin_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -
                     Some(p) => pin_covers(p, key),
                     None => mirror,
                 };
-                if !mirrored && listed(versions, key.as_bytes()) {
+                if !mirrored && !unlisted(versions, key.as_bytes()) {
                     push_once(&mut shape.unmirrored, key.as_bytes());
                 }
             }
@@ -1333,7 +1388,7 @@ pub struct MirrorPatchShape {
 /// A catalogue that does not parse, or has no entry for the module, has
 /// nothing to check here; tools/validate reports an unparseable catalogue by
 /// itself.
-pub fn mirror_patch_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>) -> MirrorPatchShape {
+pub fn mirror_patch_shape(catalog: &[u8], module: &str, versions: &Option<Vec<Vec<u8>>>) -> MirrorPatchShape {
     let mut shape = MirrorPatchShape {
         wrong_form: false,
         unknown: Vec::new(),
@@ -1367,7 +1422,7 @@ pub fn mirror_patch_shape(catalog: &[u8], module: &str, versions: &Vec<Vec<u8>>)
                     None => {}
                 }
                 let k = key.as_bytes();
-                if !listed(versions, k) {
+                if unlisted(versions, k) {
                     let mut seen: bool = false;
                     for u in shape.unknown.iter() {
                         if constant_time_eq(u.as_slice(), k) {

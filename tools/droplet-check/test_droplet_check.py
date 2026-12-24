@@ -459,6 +459,15 @@ class Attribution(unittest.TestCase):
         self.assertEqual(groups["fx%25"]["problems"], ["provenance: fx%25@1: second"])
         self.assertEqual(groups["fx%25"]["disclosures"], [])
 
+    def test_suggest_only_internal_links(self):
+        run = {"output": "  unacknowledged m@1 tar-link:outside\n"
+                         "  unacknowledged m@1 tar-link-escape:outside\n"
+                         "  unacknowledged m@1 tar-link:inside\n"
+                         "  unacknowledged m@2 tar-link:outside\n"}
+        groups, _ = dc.attribute(run, None, ["m"])
+        self.assertEqual(len(groups["m"]["problems"]), 1)
+        self.assertEqual(groups["m"]["disclosures"], [("1", "tar-link:inside"), ("2", "tar-link:outside")])
+
     def test_invalid_name_requires_upstream_fix(self):
         result = recorded("result-pull-3-merged.json")
         result["runs"][0]["output"] = (dc.ESCAPED_REPORT + "\n"
@@ -481,6 +490,17 @@ class Attribution(unittest.TestCase):
     def test_structural_label_cannot_look_like_a_disclosure(self):
         item, = dc.failing_items("  FAIL m@9%20tar-link%3Ax: listed in metadata.json but has no directory\n")
         self.assertEqual((item["module"], item["type"]), ("m", "check"))
+
+        old, = dc.failing_items("  FAIL m@9 tar-link:x: listed in metadata.json but has no directory\n")
+        self.assertEqual((old["module"], old["type"]), ("m", "check"))
+
+    def test_structural_and_scan_labels_with_at_signs(self):
+        run = {"output": "  FAIL a%40b@1%402: no source.json\n" + dc.ESCAPED_REPORT
+               + "\n  unacknowledged a%40b@1%402 cap-net\n"}
+        groups, other = dc.attribute(run, None, ["a@b"])
+        self.assertEqual(other, [])
+        self.assertEqual(len(groups["a@b"]["problems"]), 1)
+        self.assertEqual(groups["a@b"]["disclosures"], [("1%402", "cap-net")])
 
     def test_quote_reported_paths_with_backticks(self):
         result = recorded("result-pull-3-merged.json")
@@ -926,6 +946,12 @@ class Remote(unittest.TestCase):
         self.assertFalse(remote.redirect_allowed("http://objects.githubusercontent.com/x"))
         self.assertFalse(remote.redirect_allowed("https://100.64.0.1/x"))
         self.assertFalse(remote.redirect_allowed("https://githubusercontent.com.evil.example/x"))
+
+    def test_release_tags_and_asset_names_must_be_plain(self):
+        base = "https://github.com/owner/.repo/releases/download/"
+        for part in ("", ".", "..", "...", "v1%2Frc", "%2e%2e", "a/b", "v1:rc", "a@b", "é", "x\n"):
+            for url in (base + part + "/a.tar.gz", base + "v1/" + part):
+                self.assertFalse(remote.artifact_url_allowed(url), url)
 
     def test_fetch_artifacts_caches_only_verified_bytes(self):
         root, out, cache = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()

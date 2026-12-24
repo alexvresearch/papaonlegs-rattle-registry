@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the fuzzer's work directory and scanner comparison without running Bazel or unpacking archives.
+"""Exercise the fuzzer without running Bazel. Only the known good control archive gets unpacked.
 
     python3 -I tools/scan/testdata/test_fuzz_tar.py
 """
@@ -7,6 +7,7 @@
 from contextlib import redirect_stdout
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -28,11 +29,15 @@ def Version(module, version):
     return SimpleNamespace(findings=set())
 """
 
-REPORT = """import sys
+REPORT_ROWS = """import sys
 if __name__ == "__main__":
+    print("Report uses percent-escaped names.")
     for i, arg in enumerate(sys.argv):
         if arg == "--fixture":
-            print("scan fx@%s: caps=pure unconfined=0 partial=0" % sys.argv[i + 2])
+            version = sys.argv[i + 2]
+            print("scan fx@%s: caps=pure unconfined=0 partial=0" % version)
+"""
+REPORT = REPORT_ROWS + """    print()
     print("PASS - 0 allowlisted finding(s), no unallowlisted finding")
 """
 
@@ -61,6 +66,25 @@ class FuzzTarTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "signal 9.*input.tar.gz"):
                 fuzz.unpack("tar", "input.tar.gz", self.work)
 
+    def test_fifo_counts_as_a_difference_even_after_an_error(self):
+        (self.work / "out").mkdir()
+
+        def partial(program, archive, into):
+            os.mkfifo(Path(into) / "pipe")
+            return "failed after creating a pipe"
+
+        with mock.patch.object(fuzz, "unpack", partial), mock.patch("builtins.open", side_effect=AssertionError("opened FIFO")):
+            self.assertEqual(list(fuzz.with_program("tar", self.work, ["input"], {})),
+                             [("input", {b"pipe": "special file"}, "")])
+
+    def test_control_rejects_both_a_broken_extractor_and_a_no_op(self):
+        for error in ("tar: applet not found", ""):
+            with self.subTest(error=error), mock.patch.object(fuzz, "unpack", return_value=error):
+                argv = [str(FUZZ), str(ROOT), str(self.work), "--archives", "1"]
+                with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
+                    with self.assertRaisesRegex(SystemExit, "tar failed to unpack .*control.tar.gz"):
+                        fuzz.main()
+
     def test_bazel_refusal_requires_an_extraction_error_naming_one_input(self):
         box = fuzz.Bazel(str(self.work), "test")
         names = ["0000000.tar.gz", "0000001.tar.gz"]
@@ -86,10 +110,13 @@ class FuzzTarTest(unittest.TestCase):
         folder = fx.gz(fx.member(fuzz.P + "/", kind="5") + fx.END)
         names = ["0000000.tar.gz", "0000001.tar.gz", "0000002.tar.gz"]
         seen = []
+        real_unpack = fuzz.unpack
 
         def unpack(program, archive, into):
             name = Path(archive).name
             seen.append((program, name))
+            if name == "control.tar.gz":
+                return real_unpack("tarfile", archive, into)
             prefix = Path(into) / fuzz.P
             if name == names[1]:
                 prefix.mkdir()
@@ -101,8 +128,14 @@ class FuzzTarTest(unittest.TestCase):
 
         def bazel(box, action, *args):
             if action == "query":
-                self.assertEqual((Path(box.dir) / "list.txt").read_text().splitlines(), names)
+                batch = (Path(box.dir) / "list.txt").read_text().splitlines()
                 repo = Path(box.base) / "external/+ext+all"
+                if box.runs == 1:
+                    self.assertEqual(batch, ["control.tar.gz"])
+                    control = Path(box.dir).parent / "in" / batch[0]
+                    self.assertEqual(real_unpack("tarfile", control, repo / batch[0]), "")
+                    return subprocess.CompletedProcess([], 0)
+                self.assertEqual(batch, names)
                 # No output for the prefix-only input. An empty wrapper for
                 # the first empty input and a hidden child for the second.
                 (repo / names[0] / fuzz.P).mkdir(parents=True)
@@ -116,7 +149,8 @@ class FuzzTarTest(unittest.TestCase):
                 mock.patch.object(fuzz.Maker, "archive", side_effect=[empty, folder, empty]), \
                 mock.patch.object(fuzz, "unpack", unpack), mock.patch.object(fuzz.Bazel, "bazel", bazel), redirect_stdout(out):
             self.assertEqual(fuzz.main(), 1)
-        self.assertEqual(seen, [(p, n) for p in ("tar", "tarfile") for n in names])
+        self.assertEqual(seen, [("tar", "control.tar.gz"), ("tarfile", "control.tar.gz")] +
+                         [(p, n) for p in ("tar", "tarfile") for n in names])
         self.assertIn("3 archives, 3 accepted", out.getvalue())
         saved, = self.work.glob("fuzz-tar-*/differ")
         self.assertEqual(sorted(p.name for p in saved.iterdir()),
@@ -124,13 +158,14 @@ class FuzzTarTest(unittest.TestCase):
 
     def test_matching_scanner_failures_keep_inputs(self):
         for script, reason in [
-            ("    raise SystemExit(2)", "exited with status 2"),
-            ("    pass", "report missing or incomplete"),
-            ("    print('usage')\n    raise SystemExit(1)", "report missing or incomplete"),
-            ("    print('scan fx@0000000: caps=pure')\n    print('PASS - truncated')", "report missing or incomplete"),
+            ('if __name__ == "__main__": raise SystemExit(2)', "exited with status 2"),
+            ("", "report missing or incomplete"),
+            ('if __name__ == "__main__":\n    print("usage")\n    raise SystemExit(1)', "report missing or incomplete"),
+            (REPORT_ROWS + '    print("PASS - truncated")', "report missing or incomplete"),
+            (REPORT.replace(" unconfined=0 partial=0", ""), "report missing or incomplete"),
         ]:
             with self.subTest(script=script):
-                self.scanners('if __name__ == "__main__":\n' + script + "\n")
+                self.scanners(script + "\n")
                 result = self.fuzz()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(reason, result.stdout)
@@ -138,8 +173,11 @@ class FuzzTarTest(unittest.TestCase):
                 self.assertEqual(len(list(inputs.glob("*.tar.gz"))), 2)
 
     def test_matching_scans_can_report_findings(self):
-        self.scanners(REPORT.replace("PASS - 0 allowlisted finding(s), no unallowlisted finding",
-                                     "FAILED - 1 unallowlisted finding(s)") + "    raise SystemExit(1)\n")
+        self.scanners(REPORT_ROWS + """    print("  unacknowledged fx@%s artifact-not-gzip" % version)
+    print()
+    print("FAILED - 1 unallowlisted finding(s)")
+    raise SystemExit(1)
+""")
         result = self.fuzz()
         self.assertEqual(result.returncode, 0, result.stdout)
 
