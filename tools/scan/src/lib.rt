@@ -245,23 +245,13 @@ pub fn member(set: &Vec<Vec<u8>>, item: &[u8]) -> bool {
 }
 
 /// Insert `item` into a sorted set, keeping it sorted and without duplicates.
+/// It searches by halves: an archive decides how many findings there are.
 pub fn insert(set: &mut Vec<Vec<u8>>, item: &[u8]) {
-    if member(set, item) {
-        return;
+    let key = owned(item);
+    match set.binary_search(&key) {
+        Ok(_) => {}
+        Err(i) => set.insert(i, key),
     }
-    let mut merged: Vec<Vec<u8>> = Vec::new();
-    let mut placed: bool = false;
-    for e in set.iter() {
-        if !placed && bytes_less(item, e.as_slice()) {
-            merged.push(owned(item));
-            placed = true;
-        }
-        merged.push(owned(e.as_slice()));
-    }
-    if !placed {
-        merged.push(owned(item));
-    }
-    *set = merged;
 }
 
 // ---------------------------------------------------------------------------
@@ -494,6 +484,16 @@ fn plain_fields(h: &[u8], form: u8) -> bool {
         && all_zero(sub(h, 500, 512))
 }
 
+/// The name in the first header, which are the archive's first bytes. A program
+/// that looks for compression by itself, as bsdtar does, looks there again after
+/// gzip: with the right bytes it unpacks another archive that stands in the data.
+/// A name in plain text can start no compressed file but bzip2's.
+fn plain_start(h: &[u8]) -> bool {
+    let name = cstr(sub(h, 0, 100));
+    let n = name.as_slice();
+    plain_bytes(n) && !(n.starts_with("BZh".as_bytes()) && same(sub(n, 4, 10), "1AY&SY".as_bytes()))
+}
+
 /// UTF-8 without control characters or a backslash, and not empty. A name in a
 /// PAX record is UTF-8 to some readers and plain bytes to others, a NUL ends it
 /// for some, and a backslash is a `/` on Windows.
@@ -532,12 +532,32 @@ fn plain_path(path: &[u8]) -> bool {
     ok
 }
 
+/// No longer than Linux takes a path, or a name in one. With a longer one some
+/// programs give up, and others go on with the name in the header.
+fn plain_length(path: &[u8]) -> bool {
+    let mut seg: usize = 0;
+    let mut ok: bool = path.len() <= 4095;
+    for &c in path.iter() {
+        seg = if c == 47 { 0 } else { seg.saturating_add(1) };
+        if seg > 255 {
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// `._x` is where a Mac's tar keeps what belongs to `x`, and there it unpacks
+/// into `x`, not into a file of its own.
+fn side_file(path: &[u8]) -> bool {
+    path.starts_with("._".as_bytes()) || contains(path, "/._".as_bytes())
+}
+
 /// A member's name: a plain path, with one `/` at its end if the member is a
 /// folder and none if not. To Bazel's reader the `/` alone can make a folder.
 fn plain_name(name: &[u8], folder: bool) -> bool {
     let slash = name.ends_with("/".as_bytes());
     let path = if slash { sub(name, 0, name.len().saturating_sub(1)) } else { name };
-    plain_bytes(name) && plain_path(path) && slash == folder
+    plain_bytes(name) && plain_path(path) && slash == folder && plain_length(name) && !side_file(name)
 }
 
 /// Seconds since 1970, with a fraction or without.
@@ -640,7 +660,7 @@ fn plain_target(target: &[u8]) -> bool {
             ok = false;
         }
     }
-    ok && plain_bytes(target)
+    ok && plain_bytes(target) && plain_length(target)
 }
 
 /// A hard link names a file before it, letter for letter. A symbolic link has a
@@ -661,18 +681,66 @@ fn plain_links(members: &Vec<Member>, prefix: &[u8]) -> bool {
     true
 }
 
-/// Reject duplicate names (compared as `lower` gives them) and children of non-directories.
+fn segments(path: &[u8]) -> Vec<Vec<u8>> {
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    let mut seg: Vec<u8> = Vec::new();
+    for &c in path.iter() {
+        if c == 47 {
+            all.push(seg);
+            seg = Vec::new();
+        } else {
+            seg.push(c);
+        }
+    }
+    all.push(seg);
+    all
+}
+
+/// The folders that two paths have in common are written the same in both. A
+/// disk that ignores case makes one folder of `src/` and `SRC/`.
+fn same_folders(a: &[u8], b: &[u8]) -> bool {
+    let other = segments(b);
+    let mut i: usize = 0;
+    for x in segments(a).iter() {
+        match other.get(i) {
+            Some(y) => {
+                if !same(lower(x.as_slice()).as_slice(), lower(y.as_slice()).as_slice()) {
+                    return true;
+                }
+                if !same(x.as_slice(), y.as_slice()) {
+                    return false;
+                }
+            }
+            None => return true,
+        }
+        i = i.saturating_add(1);
+    }
+    true
+}
+
+/// Reject duplicate names (compared as `lower` gives them), children of
+/// non-directories, and folders that differ only in case. Paths with a folder in
+/// common stand next to each other, so comparing neighbours is enough.
 /// End every key with a slash so a parent sorts immediately before its first
 /// child, even with siblings like 'a.txt' between 'a' and 'a/b' in byte order.
 /// Only adjacent keys need comparing, regardless of the depth of the path.
 fn clash(members: &Vec<Member>) -> bool {
     let mut names: BTreeMap<Vec<u8>, bool> = BTreeMap::new();
+    let mut real: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
     for m in members.iter() {
         let mut key = lower(trim_slash(m.name.as_slice()));
         key.push(47);
+        let _ = real.insert(owned(key.as_slice()), owned(trim_slash(m.name.as_slice())));
         if names.insert(key, m.kind == 53).is_some() {
             return true;
         }
+    }
+    let mut last: Vec<u8> = Vec::new();
+    for (_, name) in real.iter() {
+        if last.len() > 0 && !same_folders(last.as_slice(), name.as_slice()) {
+            return true;
+        }
+        last = owned(name.as_slice());
     }
     let mut prev: Vec<u8> = Vec::new();
     for (name, folder) in names.iter() {
@@ -729,7 +797,7 @@ pub fn walk(tar: &[u8]) -> Walk {
                 if !plain_numbers(h) {
                     odd(&mut problems, "number");
                 }
-                if !plain_fields(h, form) {
+                if !plain_fields(h, form) || (pos == 0 && !plain_start(h)) {
                     odd(&mut problems, "field");
                 }
                 let kind = at(h, 156);
@@ -1450,14 +1518,16 @@ fn is_foreign(rel: &[u8]) -> bool {
         || ends(l, ".s") || ends(l, ".asm")
 }
 
-/// Bazel loads tools/build_rules/prelude_bazel into every BUILD file.
+/// Bazel loads tools/build_rules/prelude_bazel into every BUILD file, and
+/// MODULE.bazel can include files that end in .MODULE.bazel.
 pub fn is_starlark(rel: &[u8]) -> bool {
     let low = lower(basename(rel));
     let b = low.as_slice();
     same(b, "build".as_bytes()) || same(b, "build.bazel".as_bytes())
         || same(b, "module.bazel".as_bytes()) || same(b, "workspace".as_bytes())
-        || same(b, "workspace.bazel".as_bytes()) || same(b, "prelude_bazel".as_bytes())
-        || ends(b, ".bzl") || ends(b, ".scl")
+        || same(b, "workspace.bazel".as_bytes()) || same(b, "workspace.bzlmod".as_bytes())
+        || same(b, "prelude_bazel".as_bytes())
+        || ends(b, ".bzl") || ends(b, ".scl") || ends(b, ".module.bazel")
 }
 
 fn is_bazelrc(rel: &[u8]) -> bool {
@@ -2582,38 +2652,6 @@ pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize, releases_
         j = j.saturating_add(1);
     }
     best
-}
-
-/// For a prerelease, the first job that holds its own release.
-pub fn own_release(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize) -> Option<usize> {
-    let mi = item(mods, i);
-    let vi = item(vers, i);
-    if release(vi) {
-        return None;
-    }
-    let mut base: Vec<u8> = Vec::new();
-    let mut before: bool = true;
-    for &c in vi.iter() {
-        if c == b'-' {
-            before = false;
-        }
-        if before {
-            base.push(c);
-        }
-    }
-    let own = base.as_slice();
-    let mut found: Option<usize> = None;
-    let mut j: usize = 0;
-    for mj in mods.iter() {
-        let vj = item(vers, j);
-        if found.is_none() && same(mj.as_slice(), mi) && release(vj) && !version_less(vj, own)
-            && !version_less(own, vj)
-        {
-            found = Some(j);
-        }
-        j = j.saturating_add(1);
-    }
-    found
 }
 
 /// Gunzip and scan, or the finding that says why not.

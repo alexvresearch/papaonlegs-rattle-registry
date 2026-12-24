@@ -8,7 +8,8 @@ deliberately has no self-hosted runner. It runs on every pull request and every
 push to main, through tools/ci/validate.py, and covers every rule of the scan on
 every artifact:
 
-  1. build-time code execution in MODULE.bazel / BUILD / .bzl / .scl / .bazelrc
+  1. build-time code execution in MODULE.bazel (and the files it includes) /
+     WORKSPACE / BUILD / .bzl / .scl / .bazelrc
   2. the capability greps (fs, net, process, env, os, io, unsafe, dialect),
      the proof-mark claims in site/catalog.json, and the version-to-version
      capability diff
@@ -248,6 +249,16 @@ def plain_fields(h, form):
             and (form == POSIX or not any(h[345:500])) and not any(h[500:512]))
 
 
+def plain_start(h):
+    """The name in the first header, which are the archive's first bytes. A
+    program that looks for compression by itself, as bsdtar does, looks there
+    again after gzip: with the right bytes it unpacks another archive that
+    stands in the data. A name in plain text can start no compressed file but
+    bzip2's."""
+    name = cstr(h[0:100])
+    return plain_bytes(name) and not (name[:3] == b"BZh" and name[4:10] == b"1AY&SY")
+
+
 def plain_bytes(text):
     """UTF-8 without control characters or a backslash, and not empty. A name
     in a PAX record is UTF-8 to some readers and plain bytes to others, a NUL
@@ -265,11 +276,24 @@ def plain_path(path):
     return all(seg_kind(seg) == 2 for seg in path.split(b"/"))
 
 
+def plain_length(path):
+    """No longer than Linux takes a path, or a name in one. With a longer one some
+    programs give up, and others go on with the name in the header."""
+    return len(path) <= 4095 and all(len(seg) <= 255 for seg in path.split(b"/"))
+
+
+def side_file(path):
+    """`._x` is where a Mac's tar keeps what belongs to `x`, and there it unpacks
+    into `x`, not into a file of its own."""
+    return any(seg[:2] == b"._" for seg in path.split(b"/"))
+
+
 def plain_name(name, folder):
     """A member's name: a plain path, with one `/` at its end if the member is a
     folder and none if not. To Bazel's reader the `/` alone can make a folder."""
     path = name[:-1] if name[-1:] == b"/" else name
-    return plain_bytes(name) and plain_path(path) and (path != name) == folder
+    return plain_bytes(name) and plain_path(path) and (path != name) == folder \
+        and plain_length(name) and not side_file(name)
 
 
 def plain_time(text):
@@ -329,7 +353,7 @@ def plain_target(target):
     name goes up from wherever that name leads, which its text doesn't say if
     the name is a link itself."""
     kinds = [seg_kind(seg) for seg in target.split(b"/")]
-    return plain_bytes(target) and 0 not in kinds and kinds == sorted(kinds)
+    return plain_bytes(target) and 0 not in kinds and kinds == sorted(kinds) and plain_length(target)
 
 
 def plain_links(members, prefix):
@@ -347,16 +371,34 @@ def plain_links(members, prefix):
     return True
 
 
+def same_folders(a, b):
+    """The folders that two paths have in common are written the same in both.
+    A disk that ignores case makes one folder of `src/` and `SRC/`."""
+    for x, y in zip(a.split(b"/"), b.split(b"/")):
+        if folded(x) != folded(y):
+            return True
+        if x != y:
+            return False
+    return True
+
+
 def clash(members):
-    """Reject duplicates (names compared as `folded`) and children of non-directories.
+    """Reject duplicates (names compared as `folded`), children of non-directories,
+    and folders that differ only in case. Paths with a folder in common stand
+    next to each other, so comparing neighbours is enough.
     A trailing slash makes a parent sort immediately before its first child.
     This avoids copying and hashing each path prefix separately."""
     kinds = {}
+    real = {}
     for m in members:
         name = folded(m["name"].rstrip(b"/")) + b"/"
         if name in kinds:
             return True
         kinds[name] = m["kind"]
+        real[name] = m["name"].rstrip(b"/")
+    ordered = [real[name] for name in sorted(real)]
+    if not all(map(same_folders, ordered, ordered[1:])):
+        return True
     prev = None
     for name in sorted(kinds):
         if prev is not None and name.startswith(prev):
@@ -397,7 +439,7 @@ def walk(tar):
             problems.append("tar-odd-header:magic")
         if not plain_numbers(h):
             problems.append("tar-odd-header:number")
-        if not plain_fields(h, form):
+        if not plain_fields(h, form) or (at == 0 and not plain_start(h)):
             problems.append("tar-odd-header:field")
         kind = h[156]
         size = octal(h[124:136])
@@ -855,9 +897,10 @@ def is_code(rel):
 
 def is_starlark(rel):
     b = folded(basename(rel))
-    # Bazel loads tools/build_rules/prelude_bazel into every BUILD file.
+    # Bazel loads tools/build_rules/prelude_bazel into every BUILD file, and
+    # MODULE.bazel can include files that end in .MODULE.bazel.
     return b in (b"build", b"build.bazel", b"module.bazel", b"workspace",
-                 b"workspace.bazel", b"prelude_bazel") or b.endswith((b".bzl", b".scl"))
+                 b"workspace.bazel", b"workspace.bzlmod", b"prelude_bazel") or b.endswith((b".bzl", b".scl", b".module.bazel"))
 
 
 def is_foreign(rel):
@@ -1384,8 +1427,7 @@ def mirror_provenance(entry, found):
 
 def diff_versions(versions):
     """Compare to the highest strictly lower version, keeping the first
-    of any ties. A release also compares to the last lower release, and a
-    prerelease to its own release: it may be published after that."""
+    of any ties. A release also compares to the last lower release."""
     ordered = sorted(((version_key(v.version), v) for v in versions), key=lambda pair: pair[0])
     prev = first = last_key = last_release = None
     for key, cur in ordered:
@@ -1393,12 +1435,7 @@ def diff_versions(versions):
             if last_key is not None and last_key[1]:
                 last_release = first
             prev, first, last_key = first, cur, key
-        if key[1]:
-            also = last_release
-        else:
-            own = version_key(cur.version.partition("-")[0])
-            also = next((v for k, v in ordered if k == own), None)
-        for before in (prev, also):
+        for before in (prev, last_release if key[1] else None):
             if before is None:
                 continue
             for c in cur.caps - before.caps:

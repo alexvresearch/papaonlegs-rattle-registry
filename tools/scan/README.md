@@ -66,7 +66,8 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     `--action_env`/`--remote_cache`/foreign `--registry`, a Trojan Source
     branch, a zero-width identifier, a Cyrillic homoglyph, a build file, a
     source file and a proof with one odd byte in a comment, two that start like
-    a binary, a `genrule` in an `.scl` file, a prelude, the same files under names in another case, under a name outside
+    a binary, a `genrule` in an `.scl` file, a prelude, an included
+    `.MODULE.bazel` file, the same files under names in another case, under a name outside
     ASCII and behind links, names that would end a line of the report, a
     dependency behind a string, a symlink and a hard link escaping the prefix, `..` and absolute paths, setuid, a device node, an
     executable non-script, content after the end of the archive, a corrupt
