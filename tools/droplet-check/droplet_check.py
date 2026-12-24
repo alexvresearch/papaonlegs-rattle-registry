@@ -81,6 +81,9 @@ STARTED = "started, and no result yet"  # what stays on record if this program o
 FETCH_TIMEOUT = "no verdict: fetch_upstream.py exceeded its time limit"
 BCR_UNAVAILABLE = "could not read the complete Bazel Central Registry module list, checking again next poll"
 BCR_CONFLICT = "FAILED: new module name conflicts with the Bazel Central Registry"
+POLICY_UNAVAILABLE = "could not verify current listing permissions, checking again next poll"
+NOT_TRIED = 2  # in place of 1: there was no time left to look at what this pass rests on
+POLICY_DENIED = "FAILED: listing permissions or published data changed, see the PR comment"
 NO_JOB = (UNREACHABLE, BCR_UNAVAILABLE, BCR_CONFLICT)
 DATA_REFUSED = "the droplet could not safely extract the data"
 REMOTE_BASE = "/root/registry-check"
@@ -97,6 +100,9 @@ GIT_TIME = 600
 FETCH_TIME = 120         # for the head of one pull request
 FETCH_TOTAL = 900        # for the heads of one run; the rest wait for the next one
 STALE_LOCK = 300         # a git lock that is older was left behind; the next run starts ten minutes later
+REFRESH_TIME = 120       # for looking again at what one saved pass rests on
+REFRESH_TOTAL = 900      # for all of them in one run; the rest wait for the next one, without their pass
+MAX_STATUSES = 900       # for one commit: GitHub takes a thousand, and the last one must not be a pass by chance
 MAX_MIRROR = 4 << 30     # bytes; a larger mirror is thrown away and fetched again
 BOX_TIME = 105 * 60      # for one check: waiting for a box, starting it, and the 50 minutes that the job may take
 RUN_TIME = 60 * 60       # no new check starts later than this into a run: systemd ends one after three hours
@@ -237,6 +243,34 @@ def module_of(path):
     """The module a data path belongs to, or None if it is not under modules/."""
     parts = path.split("/")
     return parts[1] if len(parts) >= 2 and parts[0] == "modules" and parts[1] else None
+
+
+def unreadable(main, changed):
+    """The first file of main's own data that a judgement about these changes needs and that can't be read, or None."""
+    touched = {module_of(p) for p in changed} - {None}
+    for path in (CATALOG, ALLOWLIST, CAPABILITIES, *("modules/%s/metadata.json" % m for m in sorted(touched))):
+        if path in main:
+            try:
+                data = _json(main[path], strict=True)
+            except ValueError:
+                return path
+            if not isinstance(data, dict) or not path.startswith("modules/") and shared_problem(path, data):
+                return path
+    return None
+
+
+def withdrawn(before, main, proposed, base, changed):
+    """Has main taken back an exception since `before` that this pass may rest on? One of its modules had it, or it is
+    a name in `bcr_modules`, which any module may use. One that the pull request brings itself doesn't count."""
+    touched = {module_of(p) for p in changed} - {None}
+
+    def exceptions(tree):
+        allowlist = obj_in(tree, ALLOWLIST)
+        names, entries = allowlist.get("bcr_modules"), allowlist.get("entries")
+        keys = {_allow_key(e) for e in entries} if isinstance(entries, list) else set()
+        return ({n for n in names if isinstance(n, str)} if isinstance(names, list) else set()) | {
+            k for k in keys if k and k[0] in touched}
+    return bool(exceptions(before) - exceptions(main) - (exceptions(proposed) - exceptions(base)))
 
 
 def added_modules(main, proposed, changed):
@@ -2319,10 +2353,11 @@ def end(p):
 class Mirror:
     def __init__(self, path=MIRROR, url="https://github.com/%s.git" % REPO):
         self.path, self.url, self.env = path, url, {}
+        self.deadline = None  # when every command has to be done, whatever its own limit
 
     def run(self, *args, data=b"", limit=GIT_OUTPUT, timeout=GIT_TIME):
         """(exit status, output, error output) of a git command that keeps to the limits, or GitFailed."""
-        out, until = bytearray(), time.monotonic() + timeout
+        out, until = bytearray(), min(time.monotonic() + timeout, self.deadline or float("inf"))
         with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as said:
             given.write(data)
             given.seek(0)
@@ -2443,8 +2478,21 @@ class Mirror:
     def first_parent(self, sha, n):
         return self.git("rev-list", "--first-parent", "-n", str(n), sha).decode().split()
 
+    def has(self, sha):
+        """Is this commit here?"""
+        code, _, said = self.run("rev-parse", "--verify", "-q", sha + "^{commit}")
+        if code not in (0, 1):
+            raise GitFailed("git rev-parse: " + (said or "exit %d" % code), code)
+        return code == 0
+
     def on_main(self, sha):
-        return subprocess.run(["git", "-C", self.path, "merge-base", "--is-ancestor", sha, "main"]).returncode == 0
+        if not self.has(sha):
+            return False  # all of main is here, but not every pull request can be fetched
+        result = subprocess.run(["git", "-C", self.path, "merge-base", "--is-ancestor", sha, "main"],
+                                timeout=600, stderr=subprocess.PIPE)
+        if result.returncode not in (0, 1):
+            raise RuntimeError("could not determine whether %s is on main" % sha[:7])
+        return result.returncode == 0
 
     def tools_key(self, sha):
         parts = []
@@ -2719,11 +2767,25 @@ def open_db(path=DB_PATH):
     # All errors of a pull request that main isn't the reason for.
     db.execute("CREATE TABLE IF NOT EXISTS errors (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS deferred_main (sha TEXT PRIMARY KEY)")
+    # A successful run and permission to reuse it are separate facts. A
+    # temporary policy lookup error cannot consume a build or start a cooldown.
+    db.execute("""CREATE TABLE IF NOT EXISTS permissions (
+        target TEXT NOT NULL, sha TEXT NOT NULL, inputs TEXT, additions TEXT, changed TEXT,
+        unavailable INTEGER NOT NULL, PRIMARY KEY (target, sha))""")
     # Keep one rendered report per check. A PR can return to an older head.
     db.execute("""CREATE TABLE IF NOT EXISTS reports (
         target TEXT NOT NULL, sha TEXT NOT NULL, body TEXT, create_comment INTEGER NOT NULL,
         need_comment INTEGER NOT NULL, need_status INTEGER NOT NULL, url TEXT, PRIMARY KEY (target, sha))""")
-    db.commit()
+    # The checker posts one context. GitHub shares its status across all PRs
+    # with this SHA, even though their reports and permissions are independent.
+    # NULL means the last write might have succeeded without a reply.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='commit_status'").fetchone():
+            db.execute("CREATE TABLE commit_status (sha TEXT PRIMARY KEY, owners TEXT NOT NULL, state TEXT, "
+                       "writes INTEGER NOT NULL)")
+            db.execute("""INSERT INTO commit_status SELECT sha, CASE COUNT(*) WHEN 1 THEN MIN(target) ELSE '' END,
+                          CASE COUNT(*) WHEN 1 THEN MIN(state) END, 0 FROM checks GROUP BY sha""")
     return db
 
 
@@ -2761,7 +2823,14 @@ def waiting(db, target, sha, main_sha, now=None):
     return (time.time() if now is None else now) - last < BURST_WAIT
 
 
-def record(db, target, sha, state, desc, tried=False, refund=False, *, report=False, body=None, create=False):
+def permission_inputs(main, pr):
+    """Change the format version when the rules for admitting authors change."""
+    user, head = pr.get("user") or {}, pr.get("head") or {}
+    return json.dumps([1, main, user.get("id"), user.get("login"), (head.get("repo") or {}).get("full_name")])
+
+
+def record(db, target, sha, state, desc, tried=False, refund=False, *, report=False, body=None, create=False,
+           permissions=None):
     """Save a check and any delivery work in one transaction. attempts counts the tries since the last one that gave a
     result. A try counts from its start, so one that never ends does too, and is taken back (`refund`) if it turns out
     that there was no machine. What fails before that costs nothing and doesn't count, unless the pull request is the
@@ -2772,8 +2841,11 @@ def record(db, target, sha, state, desc, tried=False, refund=False, *, report=Fa
     with db:
         db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
                    (target, sha, state, desc, attempts, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
-        # A status belongs to a SHA and context, even when two PRs share that SHA.
-        db.execute("UPDATE reports SET need_status=0 WHERE sha=? AND need_status", (sha,))
+        db.execute("DELETE FROM permissions WHERE target=? AND sha=?", (target, sha))
+        if permissions is not None:
+            inputs, additions, changed = permissions
+            db.execute("INSERT INTO permissions VALUES (?,?,?,?,?,0)",
+                       (target, sha, inputs, json.dumps(sorted(additions)), json.dumps(sorted(changed))))
         db.execute("DELETE FROM reports WHERE target=? AND sha=?", (target, sha))
         # Once a newer head passes, ordinary backfill stops there. Keep deferred
         # commits reachable for their remaining attempts, even after a paid error.
@@ -2781,15 +2853,6 @@ def record(db, target, sha, state, desc, tried=False, refund=False, *, report=Fa
             db.execute("DELETE FROM deferred_main WHERE sha=?", (sha,))
         if report:
             db.execute("INSERT INTO reports VALUES (?,?,?,?,?,1,NULL)", (target, sha, body, create, body is not None))
-
-
-def restore_status(db, sha):
-    """Requeue the latest saved verdict in the caller's transaction, even after a database upgrade."""
-    # record replaces the check on each result. Older databases have no corresponding
-    # reports, so use the insertion order of checks and create a status-only row if needed.
-    db.execute("""INSERT INTO reports
-        SELECT target, sha, NULL, 0, 0, 1, NULL FROM checks WHERE sha=? ORDER BY rowid DESC LIMIT 1
-        ON CONFLICT(target, sha) DO UPDATE SET need_status=1""", (sha,))
 
 
 def posted(db, target, sha, desc):
@@ -2827,6 +2890,108 @@ class Checker:
             reply = self.gh.api("POST", "repos/%s/statuses/%s" % (REPO, sha), body)
             if not isinstance(reply, dict):
                 raise ValueError("invalid status reply")
+
+    def on_main(self, sha):
+        """An unsuccessful Git lookup cannot transfer a commit to a PR."""
+        if sha not in self._ancestry:
+            try:
+                self._ancestry[sha] = self.mirror.on_main(sha)
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                self.log("%s: cannot confirm main ancestry, deferring status" % sha[:7])
+                self._ancestry[sha] = None
+        return self._ancestry[sha]
+
+    def shared_state(self, sha, running=None):
+        """The one state of a commit, and the numbers of the open pull requests that have it."""
+        states = {}
+        for target in self._members[sha]:
+            row = previous(self.db, target, sha)
+            if target == running or row is None:
+                state = "pending"
+            elif self.db.execute("SELECT 1 FROM permissions WHERE target=? AND sha=? AND unavailable",
+                                 (target, sha)).fetchone():
+                state = "error"
+            else:
+                state = row[0]
+            states.setdefault(state, []).append(int(target.split("/")[1]))
+        return next((s, sorted(states[s])) for s in ("failure", "error", "pending", "success") if s in states)
+
+    def last_status(self, sha):
+        return self.db.execute("SELECT owners, state FROM commit_status WHERE sha=?", (sha,)).fetchone()
+
+    def writes(self, sha):
+        return (self.db.execute("SELECT writes FROM commit_status WHERE sha=?", (sha,)).fetchone() or [0])[0]
+
+    def publish(self, target, sha, state, desc, url=None, *, running=False):
+        """Resolve the SHA immediately before each write, including running and retry statuses."""
+        if self.dry_run:
+            return self.status(sha, state, desc, url)
+        owners = "main"
+        if target != "main":
+            authority = self.on_main(sha)
+            if authority is None:
+                raise RuntimeError("unknown status owner")
+            if authority:
+                return  # Only a main run may change the status. PR comments are independent.
+            members = self._members[sha]
+            owners = ",".join(sorted(members))
+            if len(members) > 1:
+                state, numbers = self.shared_state(sha, target if running else None)
+                if self.last_status(sha) == (owners, state):
+                    return
+                desc = "Shared commit: %s for %s%s of %d open pull requests" % (
+                    state, ", ".join("#%d" % n for n in numbers[:5]),
+                    " and %d more" % (len(numbers) - 5) if numbers[5:] else "", len(members))
+                url = None
+            if self.writes(sha) >= MAX_STATUSES:
+                if (self.last_status(sha) or [None, None])[1] == "error":
+                    return
+                state, desc, url = "error", "GitHub takes no more statuses for this commit: push another one", None
+        # A lost acknowledgement must invalidate even a previously confirmed
+        # result. After a crash, recompute from current owners and verdicts.
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO commit_status VALUES (?,?,NULL,?)", (sha, owners, self.writes(sha) + 1))
+        self.status(sha, state, desc, url)
+        with self.db:
+            self.db.execute("UPDATE commit_status SET state=? WHERE sha=?", (state, sha))
+
+    def reconcile(self, heads):
+        """Queue ownership changes even when every current check has already finished."""
+        # targets() delivers a main status only if the commit is on main.
+        rows = self.db.execute("""SELECT c.sha FROM checks c JOIN commit_status s USING(sha)
+                                WHERE c.target='main' AND s.owners!='main'""").fetchall()
+        with self.db:
+            for sha, in rows:
+                self.queue_status(("main", sha))
+        for sha in set(heads.values()):
+            if self.on_main(sha) is not False:
+                continue
+            members = self._members[sha]
+            last = self.last_status(sha)
+            owners = ",".join(sorted(members))
+            if len(members) > 1:
+                if last == (owners, self.shared_state(sha)[0]):
+                    continue
+            elif not last or (last[0] == owners and last[1] is not None
+                              and not (last[1] == "success" != self.shared_state(sha)[0])):
+                continue  # a pass without a verdict behind it is withdrawn below, as a recheck that was put off leaves it
+            for target in members:
+                if target in heads and previous(self.db, target, sha):
+                    with self.db:
+                        self.queue_status((target, sha))
+                    break
+            else:
+                # The selected PR is new or being rechecked. Withdraw any old
+                # green before planning its build, even if planning is deferred.
+                if last and last[1] in (None, "success"):
+                    target = next(t for t in members if t in heads)
+                    try:
+                        self.publish(target, sha, "pending", "waiting for the Rattle validator", running=True)
+                    except sqlite3.Error:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        self.log("%s: status still due (%s)" % (sha[:7], type(e).__name__))
+                        self.broke = True
 
     def comment(self, pr, sha, body, create):
         """Use the cached ID, or find our own report. A missing reply need not mean a missing write."""
@@ -2877,6 +3042,9 @@ class Checker:
         body, create, comment, status, url = self.db.execute(
             "SELECT body, create_comment, need_comment, need_status, url FROM reports WHERE target=? AND sha=?", key
         ).fetchone()
+        if self.db.execute("SELECT 1 FROM permissions WHERE target=? AND sha=? AND unavailable", key).fetchone():
+            state, desc = "error", POLICY_UNAVAILABLE
+            status_only = True  # hold the cached success comment until we have permission again
         if status_only:
             # The SHA is still current elsewhere, but this PR no longer owns its report.
             comment, url = False, None
@@ -2910,7 +3078,7 @@ class Checker:
                 comment = False
         if status:
             try:
-                self.status(sha, state, desc, url)
+                self.publish(target, sha, state, desc, url)
             except sqlite3.Error:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -2948,9 +3116,17 @@ class Checker:
 
         def skip(n, sha):
             return not named(n, sha) and waiting(self.db, "pr/%d" % n, sha, self.mirror.rev("main"))
-        failed = self.mirror.fetch({p["number"]: p["head"]["sha"] for p in prs if due(p["number"], p["head"]["sha"])},
-                                   skip, self.had_turn)
+
+        def passed(n, sha):
+            return (previous(self.db, "pr/%d" % n, sha) or [None])[0] == "success"
+        # Those that passed come last: refresh_permissions reads them again, and they are here unless the mirror is new.
+        failed = self.mirror.fetch({p["number"]: p["head"]["sha"] for which in (due, passed) for p in prs
+                                    if which(p["number"], p["head"]["sha"])}, skip, self.had_turn)
         main = self.mirror.rev("main")
+        self._ancestry = {main: True}
+        self._members = {}
+        for p in prs:
+            self._members.setdefault(p["head"]["sha"], set()).add("pr/%d" % p["number"])
         heads = {"pr/%d" % p["number"]: p["head"]["sha"] for p in prs if only in (None, str(p["number"]))}
         out, forced, deliveries = [], set(), []
         if recheck:
@@ -2972,36 +3148,35 @@ class Checker:
                     args += ("main" if only == "main" else "pr/" + only,)
             if not self.dry_run:
                 with self.db:
-                    outstanding = self.db.execute("SELECT sha FROM reports WHERE need_status AND " + where, args).fetchall()
                     self.db.execute("DELETE FROM reports WHERE " + where, args)
                     self.db.execute("DELETE FROM checks WHERE " + where, args)
                     self.db.execute("DELETE FROM misses WHERE " + where, args)
                     self.db.execute("DELETE FROM errors WHERE " + where, args)
+                    self.db.execute("DELETE FROM permissions WHERE " + where, args)
                     # A newer commit that passed cuts off the usual backfill, also if this try comes to nothing.
                     self.db.executemany("INSERT OR IGNORE INTO deferred_main VALUES (?)", [(s,) for _, s in out])
-                    # A running status superseded the previous report on this SHA, too. If a
-                    # restricted recheck drops its replacement, restore the newest surviving one.
-                    for sha, in outstanding:
-                        restore_status(self.db, sha)
         if not self.dry_run:
+            # A restricted poll still depends on the eligibility of every
+            # author sharing a selected head. Deliver only selected reports.
             selected = set(heads.values())
-            if only in (None, "main"):
-                selected.add(main)
-            rows = self.db.execute("SELECT target, sha, need_status FROM reports WHERE need_comment OR need_status")
-            for target, sha, status in rows:
+            # First those that got no look last time, and last those that broke it: they may do so every time.
+            missed = {(target, sha): {NOT_TRIED: 0, 0: 1}.get(n, 2) for target, sha, n in
+                      self.db.execute("SELECT target, sha, unavailable FROM permissions")}
+            until, self._main_data = time.monotonic() + REFRESH_TOTAL, {}
+            for p in sorted(prs, key=lambda p: missed.get(("pr/%d" % p["number"], p["head"]["sha"]), 1)):
+                if p["head"]["sha"] in selected:
+                    self.refresh_permissions("pr/%d" % p["number"], p, main, time.monotonic() > until)
+            self.reconcile(heads)
+            for target, sha in self.db.execute("SELECT target, sha FROM reports WHERE need_comment OR need_status"):
                 if heads.get(target) == sha:
                     deliveries.append((target, sha, False))
-                elif status and only is None and sha in selected:
+                elif target == "main" and only in (None, "main") and self.on_main(sha):
                     deliveries.append((target, sha, True))
-                elif status and only in (None, "main") and (target == "main" or
-                                                            (only is None and previous(self.db, "main", sha))):
-                    if sha == main or self.mirror.on_main(sha):
-                        deliveries.append((target, sha, True))
         if only in (None, "main"):
             # A later head may have passed in the meantime, cutting off the usual backfill.
             deferred = set()
             for sha, in self.db.execute("SELECT sha FROM deferred_main ORDER BY rowid"):
-                if sha == main or self.mirror.on_main(sha):
+                if self.on_main(sha):
                     deferred.add(sha)
                     if ("main", sha) not in out:
                         out.append(("main", sha))
@@ -3087,10 +3262,120 @@ class Checker:
             self.db.executemany("INSERT INTO authors VALUES (?,?)", last[1])
             self.db.commit()
 
-    def check_names(self, target, sha, added, prev):
-        """Return an early verdict, or None to go ahead with the validator."""
+    def main_data(self, sha):
+        """Mirror.data_files of a commit of main: many passes were saved with the same one."""
+        if sha not in self._main_data:
+            self._main_data[sha] = self.mirror.data_files(sha)
+        return self._main_data[sha]
+
+    def refresh_permissions(self, target, item, main, late=False):
+        """Re-evaluate listing policy locally, never the paid validator. If main has moved so that the scan and the
+        build could now end differently, the pass is dropped, and the pull request is checked again in its turn."""
+        sha = item["head"]["sha"]
+        key = target, sha
+        prev = previous(self.db, *key)
+        if prev is None or prev[0] != "success":
+            return
+        inputs = permission_inputs(main, item)
+        old = self.db.execute("SELECT inputs, additions, changed, unavailable FROM permissions WHERE target=? AND sha=?",
+                              key).fetchone()
+        prior, names, paths, unavailable = old or (None, None, None, 0)
+        if prior == inputs and not unavailable:
+            return
+        again = None
+        self.mirror.deadline = time.monotonic() + REFRESH_TIME
+        try:
+            if late:
+                raise RuntimeError("no time left in this run")
+            if self.mirror.rev("refs/pull/%d" % item["number"]) != sha:
+                raise RuntimeError("head moved during fetch")
+            detail = self.gh.api("GET", "repos/%s/pulls/%d" % (REPO, item["number"]))
+            if (detail.get("state") != "open" or detail["head"]["sha"] != sha
+                    or permission_inputs(main, detail) != inputs or not (detail.get("user") or {}).get("login")):
+                raise RuntimeError("pull request changed while checking permissions")
+            trees, odd, conflicts = self.trees(main, sha)
+            # A slip of the owner's on main is not the author's fault, and must not be final.
+            broken = ", ".join(self.main_data(main)[1]) or unreadable(trees[0], trees[3])
+            if broken:
+                if not is_owner_pr(detail) or conflicts or odd or unreadable(trees[1], trees[3]):
+                    raise RuntimeError("main itself is broken: %s" % broken)
+                return self.drop(key, "main is broken, and this repairs it")
+            owner = is_owner_pr(detail)
+            problems, _, _ = published(*trees, detail["user"], owner=owner, once=self.mirror.removed(main),
+                                       owned=() if owner else self.owned(trees, detail["user"], main))
+            if not owner:
+                problems += merge_data(*trees)[1]["problems"] + beside_the_data(trees[3], owner)[0]
+            if odd:
+                problems.append("The proposed registry data includes files that are not regular files.")
+            if prior:
+                _, before, _, login, repo = json.loads(prior)
+                if owner != (login == OWNER and repo == REPO):
+                    problems.append("The owner of the PR or its source repository changed the tools used for validation.")
+                # A branch can hold a change of main's from before it was merged, and undo it: until then git shows neither.
+                if not conflicts and not set(trees[3]) <= set(json.loads(paths)):
+                    again = "merging it now changes other files"
+                elif not self.mirror.has(before) or withdrawn(self.main_data(before)[0], *trees):
+                    again = "main has taken back an exception"
+            if paths is None:
+                again = "nobody knows which files it changed then"  # it passed before they were saved
+            additions = added_modules(trees[0], trees[1], trees[3])
+            current = json.dumps(sorted(additions))
+            if not problems and not again and current != names:
+                conflicts = self.name_conflicts(additions)
+                if conflicts is None:
+                    raise RuntimeError("incomplete BCR response")
+                for local, upstream in conflicts:
+                    problems.append("New module %s conflicts with %s in the Bazel Central Registry."
+                                    % (code(local), code(upstream)))
+        except Exception as exc:  # noqa: BLE001 - an incomplete policy check is retried without a build
+            self.log("%s %s: permissions unavailable (%s)" % (target, sha[:7], printable("%s: %s" % (type(exc).__name__, exc))[:200]))
+            with self.db:
+                if not (late and unavailable):
+                    self.db.execute("INSERT OR REPLACE INTO permissions VALUES (?,?,?,?,?,?)",
+                                    (*key, prior, names, paths, NOT_TRIED if late else 1))
+                if not unavailable:
+                    self.queue_status(key)
+            return
+        finally:
+            self.mirror.deadline = None
+        if problems:
+            body = "\n".join([MARKER, "### Registry permissions: FAILED", "",
+                              "Revision `%s` against main `%s`" % (sha[:7], main[:7]), "",
+                              *bullets(problems), "",
+                              "After correcting the listing, ask a registry maintainer to run `--recheck %d`."
+                              % item["number"], ""])
+            # Retire any undelivered pass together with saving the denial.
+            # Permission returning on main alone must never promote it to green.
+            with self.db:
+                self.db.execute("DELETE FROM permissions WHERE target=? AND sha=?", key)
+                self.db.execute("UPDATE checks SET state='failure', description=?, updated=? WHERE target=? AND sha=?",
+                                (POLICY_DENIED, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), *key))
+                self.db.execute("INSERT OR REPLACE INTO reports VALUES (?,?,?,1,1,1,NULL)", (*key, body))
+            return
+        if again:
+            return self.drop(key, again)
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO permissions VALUES (?,?,?,?,?,0)",
+                            (*key, inputs, current, paths or json.dumps(sorted(trees[3]))))
+            if unavailable:
+                self.queue_status(key)
+
+    def drop(self, key, why):
+        """This pass has lost its grounds."""
+        self.log("%s %s: %s, so it is checked again" % (key[0], key[1][:7], why))
+        with self.db:
+            for table in ("checks", "permissions", "reports"):
+                self.db.execute("DELETE FROM %s WHERE target=? AND sha=?" % table, key)
+
+    def queue_status(self, key):
+        """Keep the original comment and URL, including on database upgrades."""
+        self.db.execute("INSERT INTO reports VALUES (?,?,NULL,0,0,1,NULL) "
+                        "ON CONFLICT(target,sha) DO UPDATE SET need_status=1", key)
+
+    def name_conflicts(self, added):
+        """None means the comparison could not finish. An empty list means it passed."""
         if not added:
-            return None
+            return []
         if self._bcr is None:
             try:
                 self._bcr = bcr_index(self.gh.api("GET", BCR_TREE))
@@ -3098,16 +3383,23 @@ class Checker:
                 self.log("Bazel Central Registry lookup failed (%s)" % type(e).__name__)
                 self._bcr = {}  # Share the outage as well as a good answer for this poll.
         if not self._bcr:
+            return None
+        conflicts = []
+        for name in sorted(added):
+            match = self._bcr.get(folded_name(name))
+            if match is not None:
+                conflicts.append((name, match))
+        return conflicts
+
+    def check_names(self, target, sha, added, prev):
+        """Return an early verdict, or None to go ahead with the validator."""
+        conflicts = self.name_conflicts(added)
+        if conflicts is None:
             state, desc, body = "error", BCR_UNAVAILABLE, None
-        else:
-            conflicts = []
-            for name in sorted(added):
-                match = self._bcr.get(folded_name(name))
-                if match is not None:
-                    conflicts.append((name, match))
-            if not conflicts:
-                return None
+        elif conflicts:
             state, desc, body = "failure", BCR_CONFLICT, name_conflict_report(sha, conflicts)
+        else:
+            return None
         if self.dry_run:
             self.log(body or desc)
         elif not (state == "error" and prev and prev[1] == desc):
@@ -3160,7 +3452,8 @@ class Checker:
             trees, odd, conflicts = self.trees(main_sha, sha)
             author = detail.get("user") or {}
             owned = () if is_owner_pr(detail) else self.owned(trees, author, main_sha)  # if GitHub gives no answer, nothing is paid for yet
-            early = self.check_names(target, sha, added_modules(trees[0], trees[1], trees[3]), prev)
+            added = added_modules(trees[0], trees[1], trees[3])
+            early = self.check_names(target, sha, added, prev)
             if early is not None:
                 if not self._bcr:
                     self.no_turn(pr, last)  # nobody's place in the queue depends on another registry
@@ -3174,7 +3467,7 @@ class Checker:
         said = posted(self.db, target, sha, UNREACHABLE)
         try:
             if not said:
-                self.status(sha, "pending", "running the Rattle validator")
+                self.publish(target, sha, "pending", "running the Rattle validator", running=True)
         except sqlite3.Error:
             raise
         except Exception as e:  # noqa: BLE001
@@ -3185,7 +3478,7 @@ class Checker:
                         # GitHub may have accepted pending before the reply was lost.
                         # The head is retried anyway, but once it moves no more attempts
                         # are allowed for this commit. Preserve a status retry in either case.
-                        restore_status(self.db, sha)
+                        self.queue_status(("main", sha))
                     else:
                         self.db.execute("INSERT OR IGNORE INTO deferred_main VALUES (?)", (sha,))
             self.broke = True
@@ -3294,7 +3587,9 @@ class Checker:
             body = comment_body(plan, state, desc, notes, blocks, sections)
         elif pr is not None and not mains:  # what main needs is not the pull request's to bring back
             state, desc = self.settled(target, sha, state, desc)
-        record(self.db, target, sha, state, desc, report=True, body=body, create=state != "success" or bool(notes))
+        permission = (permission_inputs(main_sha, detail), added, trees[3]) if pr is not None and state == "success" else None
+        record(self.db, target, sha, state, desc, report=True, body=body, create=state != "success" or bool(notes),
+               permissions=permission)
         if not self.dry_run and state in ("success", "failure") and not desc.startswith(GAVE_UP.split("%")[0]):
             self.answered(target)
         return self.deliver(target, sha)

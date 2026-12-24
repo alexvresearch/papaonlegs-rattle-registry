@@ -432,29 +432,6 @@ class Delivery(unittest.TestCase):
         self.assertEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [NEXT])
         self.assertEqual(self.box.run.call_count, 1)
 
-    def test_the_newest_check_of_the_same_commit_is_restored(self):
-        self.gh.head = MAIN
-        self.gh.refuse.add("fix this")
-        self.poll()
-        dc.record(self.db, "pr/4", MAIN, "failure", "an older one")
-        dc.record(self.db, "main", MAIN, "success", "the newest one")
-        dc.record(self.db, "pr/5", "d" * 40, "failure", "of another commit")
-        self.db.execute("UPDATE reports SET need_status=1")  # as it was before those three
-        self.db.commit()
-        self.gh.head = NEXT
-        self.gh.refuse.clear()
-        self.poll(recheck="3")
-        self.poll("main")
-        self.assertEqual([b["description"] for s, b in self.gh.statuses if s == MAIN][-1], "the newest one")
-
-    def test_a_shared_commit_gets_the_status_that_is_still_due(self):
-        """Also if the pull request that it comes from is closed by now."""
-        dc.record(self.db, "main", MAIN, "success", "done")
-        dc.record(self.db, "pr/3", HEAD, "success", "fine")
-        dc.record(self.db, "pr/4", HEAD, "failure", "a problem", report=True)
-        self.poll(None)
-        self.assertEqual([(s, b["description"]) for s, b in self.gh.statuses], [(HEAD, "a problem")])
-
     def test_a_status_for_a_shared_commit_leaves_the_comment_alone(self):
         self.gh.head = MAIN
         self.gh.refuse.update(("passed", "fix this", "POST"))
@@ -463,7 +440,7 @@ class Delivery(unittest.TestCase):
         self.gh.refuse.clear()
         self.poll()
         self.poll(None)
-        self.assertEqual([b["state"] for s, b in self.gh.statuses if s == MAIN][-1], "failure")
+        self.assertEqual([b["state"] for s, b in self.gh.statuses if s == MAIN][-1], "success")  # main's own
         self.assertEqual(self.poll(None), {})
         self.assertEqual(self.gh.writes, [("POST", 1)])
 
@@ -485,23 +462,23 @@ class Delivery(unittest.TestCase):
 
     def test_restricted_recheck_restores_a_migrated_verdict(self):
         dc.record(self.db, "main", MAIN, "success", "before upgrade")
-        self.gh.head = MAIN
-        self.gh.refuse.add("fix this")
-        self.poll()
+        # A previous version posted PR pending over main but lost the
+        # replacement. Simulate upgrading with that PR report still queued.
+        dc.record(self.db, "pr/3", MAIN, "failure", "fix this", report=True)
+        self.db.execute("DROP TABLE commit_status")
         self.gh.head = NEXT
-        self.gh.refuse.clear()
         self.poll(recheck="3")
-        self.assertEqual([b["state"] for s, b in self.gh.statuses if s == MAIN], ["pending"])
+        self.assertEqual([s for s, b in self.gh.statuses if s == MAIN], [])
         self.gh.refuse.add("before upgrade")
         self.poll("main")
         self.gh.refuse.clear()
         self.poll("main")
         statuses = [b for s, b in self.gh.statuses if s == MAIN]
-        self.assertEqual([b["state"] for b in statuses], ["pending", "success"])
+        self.assertEqual([b["state"] for b in statuses], ["success"])
         self.assertEqual(statuses[-1]["description"], "before upgrade")
         self.assertNotIn("target_url", statuses[-1])
         self.assertEqual(self.poll(None), {})
-        self.assertEqual(self.box.run.call_count, 2)
+        self.assertEqual(self.box.run.call_count, 1)
 
     def test_deferred_checks_share_the_main_spending_limit(self):
         self.gh.refuse.add("running the Rattle validator")
@@ -643,11 +620,11 @@ class Delivery(unittest.TestCase):
         self.mirror.first_parent.return_value = [NEXT, MAIN]
         self.gh.refuse.clear()
         self.poll(None)
-        self.assertEqual([b for s, b in self.gh.statuses if s == MAIN][-1]["state"], "failure")
+        self.assertEqual([b["state"] for s, b in self.gh.statuses if s == MAIN], ["pending", "success"])
         self.assertEqual(self.box.run.call_count, 4)
 
     def test_restricted_run_preserves_a_different_targets_url(self):
-        self.gh.head = MAIN
+        self.gh.head = HEAD
         self.poll("main")
         self.gh.refuse.add("fix this")
         self.poll()
@@ -664,7 +641,7 @@ class Delivery(unittest.TestCase):
         self.gh.refuse.clear()
         self.poll(None)
         statuses = [b for s, b in self.gh.statuses if s == MAIN]
-        self.assertEqual(statuses[-1]["state"], "failure")
+        self.assertEqual([b["state"] for b in statuses], ["pending", "success"])
         self.assertNotIn("target_url", statuses[-1])
         self.assertEqual(self.box.run.call_count, 3)
 
@@ -718,13 +695,13 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.box.run.call_count, 1)
 
     def test_existing_database_upgrades_without_losing_checks_or_comment_ids(self):
-        dc.record(self.db, "pr/3", HEAD, "success", "old")
+        dc.record(self.db, "pr/3", HEAD, "failure", "old")
         self.db.execute("DROP TABLE reports")
         self.db.execute("INSERT INTO comments VALUES(3, 123)")
         self.db.commit()
         self.assertEqual(self.poll(), {})
         self.assertEqual(self.db.execute("SELECT * FROM comments").fetchall(), [(3, 123)])
-        self.assertEqual(dc.previous(self.db, "pr/3", HEAD), ("success", "old", 0))
+        self.assertEqual(dc.previous(self.db, "pr/3", HEAD), ("failure", "old", 0))
         self.assertFalse(self.box.run.called)
 
     def test_outbox_insert_and_verdict_are_atomic(self):

@@ -66,6 +66,7 @@ class ModuleNames(unittest.TestCase):
         self.mirror.fetch.return_value = {}
         self.mirror.rev.side_effect = lambda ref: MAIN if ref == "main" else HEAD
         self.mirror.first_parent.return_value = [MAIN]
+        self.mirror.on_main.side_effect = lambda sha: sha == MAIN
         self.mirror.tools_key.return_value = "tools"
         self.mirror.archive.return_value = b"tools"
         self.mirror.merge_base.return_value = BASE
@@ -152,6 +153,35 @@ class ModuleNames(unittest.TestCase):
         self.assertEqual(self.poll(), {"pr/3": "success"})
         self.assertEqual(self.poll(only="main"), {"main": "success"})
         self.assertEqual(self.gh.lookups, [])
+
+    def advance(self, sha, main):
+        self.files[sha] = main
+        self.mirror.rev.side_effect = lambda ref: sha if ref == "main" else HEAD
+
+    def test_refresh_reuses_the_same_additions_until_they_change(self):
+        self.files[HEAD] = self.files[MERGED] = modules("example")
+        self.assertEqual(self.poll(), {"pr/3": "success"})
+        self.advance("4" * 40, {})
+        self.gh.reply = RuntimeError("offline")
+        self.assertEqual(self.poll(), {})
+        self.assertEqual(len(self.gh.lookups), 1)
+        self.box.run.assert_called_once()
+
+    def test_refresh_retries_a_new_name_without_another_build(self):
+        self.files[HEAD] = self.files[MERGED] = self.files[MAIN] = modules("rules-cc")
+        self.assertEqual(self.poll(), {"pr/3": "success"})
+        self.assertEqual(self.gh.lookups, [])
+        # The same proposed tree now adds a name that used to be on main.
+        self.advance("4" * 40, {})
+        self.gh.reply = RuntimeError("offline")
+        self.assertEqual(self.poll(), {"pr/3": "error"})
+        self.assertEqual(self.gh.statuses[-1][1]["state"], "error")
+        self.gh.reply = listing("rules_cc")
+        self.assertEqual(self.poll(), {"pr/3": "failure"})
+        self.assertIn("rules-cc", self.gh.comments[1]["body"])
+        self.assertIn("rules_cc", self.gh.comments[1]["body"])
+        self.assertEqual(len(self.gh.lookups), 2)
+        self.box.run.assert_called_once()
 
     def test_an_existing_module_edit_or_removal_needs_no_lookup(self):
         self.files[MAIN] = self.files[BASE] = modules("re2", "rules_cc")
