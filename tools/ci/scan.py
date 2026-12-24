@@ -632,7 +632,7 @@ def is_starlark(rel):
     # Bazel loads tools/build_rules/prelude_bazel into every BUILD file, and
     # MODULE.bazel can include files that end in .MODULE.bazel.
     return b in (b"build", b"build.bazel", b"module.bazel", b"workspace",
-                 b"workspace.bazel", b"prelude_bazel") or b.endswith((b".bzl", b".scl", b".module.bazel"))
+                 b"workspace.bazel", b"workspace.bzlmod", b"prelude_bazel") or b.endswith((b".bzl", b".scl", b".module.bazel"))
 
 
 def is_foreign(rel):

@@ -1091,7 +1091,8 @@ pub fn is_starlark(rel: &[u8]) -> bool {
     let b = low.as_slice();
     same(b, "build".as_bytes()) || same(b, "build.bazel".as_bytes())
         || same(b, "module.bazel".as_bytes()) || same(b, "workspace".as_bytes())
-        || same(b, "workspace.bazel".as_bytes()) || same(b, "prelude_bazel".as_bytes())
+        || same(b, "workspace.bazel".as_bytes()) || same(b, "workspace.bzlmod".as_bytes())
+        || same(b, "prelude_bazel".as_bytes())
         || ends(b, ".bzl") || ends(b, ".scl") || ends(b, ".module.bazel")
 }
 

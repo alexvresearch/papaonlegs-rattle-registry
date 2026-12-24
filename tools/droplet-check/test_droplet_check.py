@@ -604,7 +604,7 @@ class Attribution(unittest.TestCase):
     def test_a_name_that_can_pass_for_another_is_a_problem(self):
         for name in ("src/lib.r\u017f", "WOR\u212aSPACE", "\uff42uild", "a\u00a0b\u00e9", "\u00e9%E2%80%8B", "\u00e9%0A",
                      "BUILD\ufe0f.bazel", "src/lib\u3164.rt", "a\u2800b", "x\U000e0100", "src/l\u0456b.rt", "\u0412UILD", "\u0430_1b",
-                     "src\uff0flib.rt", "lib\uff0ert", "con\ufb01g.rt", "\U0001d5c5ib.rt"):
+                     "src\uff0flib.rt", "lib\uff0ert", "con\ufb01g.rt", "src\u2044lib.rt", "src\u2215lib.rt", "lib\u2024rt", "\U0001d5c5ib.rt"):
             self.assertEqual(dc.classify("tar-name-non-ascii:" + name),
                              ("problem", "a name that can pass for another"), ascii(name))
         for name in ("docs/01_\u521d\u8bc6Rattle.md", "caf\u00e9.md", "\u03b1.antt", "\u00e9 100%25", "%FF.md",

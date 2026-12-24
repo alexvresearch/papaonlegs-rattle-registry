@@ -446,7 +446,7 @@ DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsaf
 UNSEEN = "\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef"
 # Those that a Mac's disk takes for plain letters, except the ones that ordinary words have (such as a sharp s), and
 # those that look like a plain letter, `-`, `.`, `/` or `_`, only wider or in another style.
-PLAIN = "\u017f\u212a\ufb00-\ufb06\uff0d-\uff0f\uff21-\uff3a\uff3f\uff41-\uff5a\U0001d400-\U0001d537\U0001d56c-\U0001d6a3"
+PLAIN = "\u017f\u2024\u2044\u212a\u2215\ufb00-\ufb06\uff0d-\uff0f\uff21-\uff3a\uff3f\uff41-\uff5a\U0001d400-\U0001d537\U0001d56c-\U0001d6a3"
 # As in the scan's text-mixed-script: a word of ASCII letters with Greek or Cyrillic ones among them.
 MIXED = "[a-zA-Z][0-9_]*[\u0370-\u04ff]|[\u0370-\u04ff][0-9_]*[a-zA-Z]"
 LOOKALIKE = re.compile("[%s%s]|%s" % (UNSEEN, PLAIN, MIXED))
