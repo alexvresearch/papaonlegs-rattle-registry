@@ -350,6 +350,17 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.box.run.call_count, dc.BURST_TRIES)
         self.assertTrue(dc.cooling(self.db, "pr/3", HEAD))
 
+    def test_partial_logs_on_error_stay_out_of_github(self):
+        run = {"exit": 124, "timeout": 1200, "output": "private log\nTime limit of 1200 seconds reached\n"}
+        result = {"builds": {"tools": {"ok": True}}, "runs": [run], "baseline": run}
+        self.decision = dc.scoped_verdict(dc.plan_pr(self.gh.detail(), [], MAIN, "k", "k"), result)
+        self.assertIn("private log", self.decision[3][0][1])
+        self.poll()
+        self.assertEqual(self.gh.statuses[-1][1]["state"], "error")
+        self.assertIn("timed out", self.gh.statuses[-1][1]["description"])
+        self.assertNotIn("private log", str(self.gh.statuses))
+        self.assertEqual(self.gh.writes, [])
+
     def test_newer_status_on_shared_sha_wins(self):
         self.gh.head = MAIN
         self.gh.refuse.add("fix this")

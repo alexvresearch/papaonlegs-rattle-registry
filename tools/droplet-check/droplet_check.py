@@ -76,6 +76,8 @@ MOST_ERRORS = 20         # and after this many it has, though no other check had
 GAVE_UP = "no result in %d tries: push again, or ask a maintainer for another. "
 UNREACHABLE = "build machine unreachable"
 STARTED = "started, and no result yet"  # what stays on record if this program or its machine dies during a check
+FETCH_TIMEOUT = "no verdict: fetch_upstream.py exceeded its time limit"
+DATA_REFUSED = "the droplet could not safely extract the data"
 REMOTE_BASE = "/root/registry-check"
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.path.expanduser("~/.local/share/rattle-registry")
@@ -1239,7 +1241,7 @@ def run_items(run, main_output=None):
     structure = (n if word == "FAILED" else 0) - (scan > 0)
     if not start:  # no heading to tell them apart by
         before, in_scan = max(before + in_scan - scan, 0), min(before + in_scan, scan)
-    if word is None:
+    if word is None or run.get("timeout"):
         last = output.rstrip("\n").split("\n")[-1]
         add("unfinished", "the validator did not finish (exit %s)%s"
             % (run.get("exit"), "; its last line is " + code(last) if last else ""))
@@ -1402,8 +1404,8 @@ def whole(run, result):
     """A validator run, with the output of the fetch_upstream.py before it and the modules a download failed for."""
     fetched = result.get("fetch_upstream") or {}
     return dict(run, upstream=fetched.get("output", ""), upstream_exit=fetched.get("exit", 0),
-                unfetched=result.get("unfetched", []), unfetched_versions=result.get("unfetched_versions", []),
-                unanswered=result.get("unanswered", []))
+                upstream_timeout=fetched.get("timeout"), unanswered=result.get("unanswered", []),
+                unfetched=result.get("unfetched", []), unfetched_versions=result.get("unfetched_versions", []))
 
 
 def no_verdict(modules):
@@ -1539,7 +1541,7 @@ def scoped_verdict(plan, result):
         return "error", "droplet run failed: " + result["error"], notes, blocks, []
     if result.get("refused"):
         reason = [code(result["refused"])] + ([nonplain] if nonplain else [])
-        return "failure", "data refused: not plain files", reason + notes, blocks, []
+        return "failure", DATA_REFUSED, reason + notes, blocks, []
     builds = result.get("builds", {})
     if not builds.get("tools", {}).get("ok"):
         blocks.append(("Bazel build of the tools (last lines)", builds.get("tools", {}).get("log", "")))
@@ -1548,20 +1550,48 @@ def scoped_verdict(plan, result):
     if result.get("live_hooks"):
         notes.append("The droplet's clone cache has %d git hook(s) that are not samples; a maintainer should look."
                      % result["live_hooks"])
+    if (result.get("fetch_upstream") or {}).get("timeout"):
+        # How long it takes is up to the network, and what it didn't get to looks like a failure of the data.
+        blocks.append(("fetch_upstream.py problems (provenance)", result["fetch_upstream"].get("output", "")))
+        return "error", FETCH_TIMEOUT, notes, blocks, []
     runs = result.get("runs", [])
     if not runs:
         return "error", "the validator did not run", notes, blocks, []
 
     run = whole(runs[0], result)
+    title = "Rattle `tools/validate --artifacts --scan --upstream` on the merged data, %s tools" % plan["tools_label"]
+    blocks.append((title, run["output"]))
+    if run["upstream_exit"] != 0:
+        blocks.append(("fetch_upstream.py problems (provenance)", run["upstream"]))
     passes = run["exit"] == 0 and summary_line(run["output"])[0] == "PASS"
     baseline = result.get("baseline")
+    main_fails = False
     if baseline is not None:
         baseline = whole(baseline, baseline)
-        if not passes and summary_line(baseline["output"])[0] is None:
-            plan["mains"] = True
-            return ("error", "the validator did not finish on main's own data (exit %s)" % baseline.get("exit"), notes,
-                    blocks, [])
-    main_fails = baseline is not None and (baseline.get("exit") != 0 or summary_line(baseline["output"])[0] == "FAILED")
+    if baseline is not None and baseline["upstream_timeout"]:
+        # What main's own data fails is not known then.
+        if not passes or run["upstream_exit"] != 0 or reports_failures(run["output"]):
+            plan["mains"] = not run["upstream_timeout"]
+            return "error", FETCH_TIMEOUT, notes, blocks, []
+        notes.append("No completed comparison because fetch_upstream.py exceeded its time limit on main's own data.")
+        baseline = None
+    if baseline is not None:
+        if baseline.get("timeout") or baseline.get("exit", 0) < 0 or summary_line(baseline["output"])[0] is None:
+            # Keep both logs for a dry run. Only the description goes to GitHub on error.
+            blocks.append(("unfinished validator run on main's own data", baseline["output"]))
+            if baseline.get("timeout"):
+                data = "both the merged data and main's own data" if run.get("timeout") else "main's own data"
+                desc = "the validator timed out on " + data
+            else:
+                desc = "the validator did not finish on main's own data"
+                if isinstance(baseline.get("exit"), int):
+                    desc += " (exit %d)" % baseline["exit"]
+            if not passes or reports_failures(run["output"]):
+                plan["mains"] = True
+                return "error", desc, notes, blocks, []
+            notes.append("No completed comparison because " + desc + ".")
+        else:
+            main_fails = baseline.get("exit") != 0 or summary_line(baseline["output"])[0] == "FAILED"
     changed = merge.get("changed") or {}
     groups, on_main, lost = attribute(run, baseline, changed, merge.get("upstream_changed"),
                                       merge.get("catalogue_only") or (), merge.get("new_entries") or ())
@@ -1681,10 +1711,6 @@ def scoped_verdict(plan, result):
         if g["notes"]:
             sections += [""] + bullets(["note: " + n for n in g["notes"]])
 
-    title = "Rattle `tools/validate --artifacts --scan --upstream` on the merged data, %s tools" % plan["tools_label"]
-    blocks.insert(0, (title, run["output"]))
-    if run["upstream_exit"] != 0:
-        blocks.append(("fetch_upstream.py problems (provenance)", run["upstream"]))
     notes += bounded(merge.get("accepted", []), 4000)
     notes += bounded(result.get("notes", []), 8000, code)
     return state, desc, notes, blocks + diff_block, sections
@@ -1719,7 +1745,7 @@ def verdict(plan, result):
     if result.get("error"):
         return "error", "droplet run failed: " + result["error"], notes, blocks
     if result.get("refused"):
-        return "failure", "data refused: not plain files", notes + [code(result["refused"])], blocks
+        return "failure", DATA_REFUSED, notes + [code(result["refused"])], blocks
     builds = result.get("builds", {})
     if not builds.get("tools", {}).get("ok"):
         log = builds.get("tools", {}).get("log", "")
@@ -1734,6 +1760,8 @@ def verdict(plan, result):
     fu = result.get("fetch_upstream") or {}
     if fu.get("exit"):
         blocks.append(("fetch_upstream.py problems (provenance)", fu.get("output", "")))
+    if fu.get("timeout"):
+        return "error", FETCH_TIMEOUT, notes, blocks
     runs = result.get("runs", [])
     if not runs:
         return "error", "the validator did not run", notes, blocks
@@ -1741,13 +1769,29 @@ def verdict(plan, result):
     word, n = summary_line(first["output"])
     title = "Rattle `tools/validate --artifacts --scan --upstream`, %s tools" % plan["tools_label"]
     blocks.insert(0, (title, first["output"]))
-    ok = first["exit"] == 0
+    contradictory = word == "PASS" and reports_failures(first["output"])
+    ok = first["exit"] == 0 and word == "PASS" and not first.get("timeout") and not contradictory
     if len(runs) > 1:
         other = runs[1]
         w2, _ = summary_line(other["output"])
-        if (other["exit"] == 0) != ok:
+        other_contradictory = w2 == "PASS" and reports_failures(other["output"])
+        if first.get("timeout") or other.get("timeout"):
+            who = "main's validator" if other.get("timeout") else "this pull request's validator"
+            if first.get("timeout") and other.get("timeout"):
+                who = "both validators"
+            notes.append("The comparison did not finish because %s timed out." % who)
+        elif not word or not w2:
+            notes.append("The comparison did not finish because a validator returned no summary.")
+        elif first["exit"] < 0 or other["exit"] < 0:
+            notes.append("The comparison did not finish because a validator was stopped by a signal.")
+        elif contradictory or other_contradictory:
+            who = "main's validator" if other_contradictory else "this pull request's validator"
+            if contradictory and other_contradictory:
+                who = "both validators"
+            notes.append("The comparison is inconclusive because %s reported failures despite a PASS summary." % who)
+        elif (other["exit"] == 0 and w2 == "PASS") != ok:
             notes.append("main's tools disagree with this pull request's tools on this data: main's say **%s**. "
-                         "The verdict above is from the pull request's own tools." % (w2 or "exit %d" % other["exit"]))
+                         "The verdict above is from the pull request's own tools." % w2)
         blocks.append(("for comparison: the same data under main's tools", other["output"]))
     diff = result.get("differential")
     diff_ok = True
@@ -1763,19 +1807,29 @@ def verdict(plan, result):
             blocks.append(("tools/ci/differential.py: Rattle binary vs the Python port", diff["output"]))
     notes += bounded(result.get("notes", []), 8000, code)
     tools = "main's tools" if plan["tools_label"] == "main's" else "PR's own tools"
+    # On main the box can be at fault, too, and a failure there is final: nobody can push a new head for it.
+    unfinished = "error" if plan["trust"] == "main" else "failure"
+    if first.get("timeout"):
+        return unfinished, "the validator timed out, " + tools, notes, blocks
+    if first["exit"] < 0:
+        return unfinished, "the validator stopped on signal %d, %s" % (-first["exit"], tools), notes, blocks
     if ok and diff_ok:
-        desc = "PASS: %s checks, %s" % (n, tools) if n is not None else "PASS, " + tools
+        desc = "PASS: %s checks, %s" % (n, tools)
         if notes:
             desc += ", with notes"
         return "success", desc, notes, blocks
     if not ok and diff_ok:
         run = whole(first, result)
         failed = {i["module"] for i in run_items(run) if i["type"] != "stale"}
-        if failed <= unfetched(run):
+        if failed and failed <= unfetched(run):
             plan["mains"] = "touched" in plan and not failed & plan["touched"]
             return "error", no_verdict(failed), notes, blocks
-    if not ok:
+    if contradictory:
+        desc = "FAILED: validator reported failures despite a PASS summary, " + tools
+    elif not ok:
         desc = "FAILED: %s problem(s), %s" % (n, tools) if word == "FAILED" else "FAILED (exit %d), %s" % (first["exit"], tools)
+        if word is None and first["exit"] == 0:
+            desc = "FAILED: validator returned no summary, " + tools
     else:
         desc = "validator passes, but the Python port differs"
     if any("conflicts with main" in x for x in notes):

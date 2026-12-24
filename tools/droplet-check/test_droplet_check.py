@@ -1162,12 +1162,22 @@ class Attribution(unittest.TestCase):
         """With it merged every check passes. If main had to pass first, nothing could ever repair it."""
         clean = "\nNothing to fix: every module this pull request touches checks out."
         self.assertEqual(self.judge(failing_run()), (("success", self.NOTHING), clean))
-        for main in (failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n"),
-                     dict(failing_run(), output="  ok   registry: fine\n", exit=-9)):
-            got, text = self.judge(failing_run(), main)
-            self.assertEqual(got, ("success", self.REPAIRS))
-            self.assertEqual(text, clean + "\n\n#### main is failing\n\nMain's own data fails the same tools (1 line, "
-                                           "below), but with this pull request merged everything passes.")
+        main = failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n")
+        got, text = self.judge(failing_run(), main)
+        self.assertEqual(got, ("success", self.REPAIRS))
+        self.assertEqual(text, clean + "\n\n#### main is failing\n\nMain's own data fails the same tools (1 line, "
+                                       "below), but with this pull request merged everything passes.")
+
+    def test_a_killed_comparison_cannot_establish_a_repair(self):
+        main = dict(failing_run(), output="  ok   registry: fine\n", exit=-9)
+        merged = failing_run()
+        result = dict(recorded("result-pull-3-merged.json"), runs=[merged], baseline=main,
+                      fetch_upstream=merged["fetch_upstream"])
+        state, desc, notes, blocks, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual((state, desc), ("success", self.NOTHING))
+        self.assertIn("the validator did not finish on main's own data (exit -9)", "\n".join(notes))
+        self.assertIn(("unfinished validator run on main's own data", main["output"]), blocks)
+        self.assertNotIn("#### main is failing", sections)
 
     def test_a_failed_run_is_never_a_success_even_if_an_exit_status_or_a_last_line_says_so(self):
         failed, silent = failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n"), dict(failing_run(), exit=1)
@@ -4128,7 +4138,7 @@ class Remote(unittest.TestCase):
                     "failed_versions": [which(root) + "@1"], "unanswered": [which(root) + "@2"]}
         with unittest.mock.patch.multiple(
                 remote, BASE=base, fetch_artifacts=fetch_artifacts, build=lambda *a: {"ok": True, "log": "", "bindir": "/b"},
-                fetch_upstream=lambda tree, d, out, notes: {"exit": 1, "output": "FAIL %s@1.2.3.4: from 100.64.0.1" % which(d)},
+                fetch_upstream=lambda tree, d, out, notes, *limit: {"exit": 1, "output": "FAIL %s@1.2.3.4: from 100.64.0.1" % which(d)},
                 validate=lambda b, d, art, up: {"exit": 1, "output": "%s/modules/m/1.2.3.4 is %s" % (d, which(d))}):
             r = remote.run(path, hashlib.sha256(data).hexdigest())
         self.assertEqual([x["output"] for x in r["runs"]], ["modules/m/1.2.3.4 is new"])
