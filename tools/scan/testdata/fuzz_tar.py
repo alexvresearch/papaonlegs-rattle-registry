@@ -240,7 +240,7 @@ class Maker:
         raw = gzip.compress(b"".join(b"".join(c) for c in chunks) + end, 1, mtime=0)
         if r.random() < .03:  # a second gzip member, bytes after the first, header fields that few programs write
             extra = raw[:3] + b"\x1e" + raw[4:10] + b"\x02\0abname\0comment\0"
-            raw = r.choice((raw + gzip.compress(b"\0" * 512, 1), raw + b"\0" * 9, raw + b"x", raw[:-1],
+            raw = r.choice((raw + gzip.compress(b"\0" * 512, 1, mtime=0), raw + b"\0" * 9, raw + b"x", raw[:-1],
                             extra + (zlib.crc32(extra) & 0xFFFF).to_bytes(2, "little") + raw[10:]))
         return raw
 
@@ -250,13 +250,29 @@ class Maker:
 # ---------------------------------------------------------------------------
 
 def scan_tree(scan, tar):
-    tree = {}
+    tree, links = {}, {}
     for m in scan.walk(tar)[0]:
         name = m["name"].rstrip(b"/")
         for i, c in enumerate(name):
             if c == 47 and i:
                 tree.setdefault(name[:i], "folder")
-        tree[name] = {53: "folder", 50: ("link", m["link"]), 49: tree.get(m["link"])}.get(m["kind"], ("file", m["data"]))
+        if m["kind"] == 49:
+            links[name] = m["link"]
+            tree[name] = "unresolved hard link"
+        else:
+            links.pop(name, None)
+            tree[name] = {53: "folder", 50: ("link", m["link"])}.get(m["kind"], ("file", m["data"]))
+    # An older scanner selected with --scan can accept forward references.
+    # Resolve chains once, leaving a distinct value for a cycle or absent target.
+    while links:
+        key = next(iter(links))
+        chain = []
+        while key in links:
+            chain.append(key)
+            key = links.pop(key)
+        target = tree.get(key, "unresolved hard link")
+        for name in chain:
+            tree[name] = target
     return tree
 
 
@@ -358,7 +374,15 @@ ext = module_extension(implementation = lambda ctx: unpack(name = "all", run = c
 
     def bazel(self, *args):
         return subprocess.run(["bazel", "--ignore_all_rc_files", "--output_base=" + self.base, "--host_jvm_args=-Xmx700m"] + list(args), cwd=self.dir,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=dict(os.environ, USE_BAZEL_VERSION=self.version))
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(os.environ, USE_BAZEL_VERSION=self.version))
+
+    def check_version(self):
+        run = self.bazel("version", "--gnu_format")
+        expected = "bazel " + self.version
+        actual = run.stdout.decode("utf-8", "replace").strip()
+        if run.returncode or actual != expected:
+            raise SystemExit("Expected %s, got %r (exit %d). %s" %
+                             (expected, actual, run.returncode, run.stderr.decode("utf-8", "replace")[-500:]))
 
     def unpack(self, names):
         left = list(names)
@@ -395,7 +419,7 @@ ext = module_extension(implementation = lambda ctx: unpack(name = "all", run = c
 
 def first_difference(want, got):
     show = lambda v: "nothing" if v is None else v if isinstance(v, str) else "%s %r" % (v[0], v[1][:60])
-    k = min(k for k in set(want) | set(got) if want.get(k) != got.get(k))
+    k = min(k for k in set(want) | set(got) if k not in want or k not in got or want[k] != got[k])
     return "%r: the scan has %s, it unpacks %s" % (k, show(want.get(k)), show(got.get(k)))
 
 
@@ -443,6 +467,8 @@ def main():
             with open(os.path.join(work, name), "w") as f:
                 f.write(text)
     bazels = {"bazel " + v: Bazel(work, v) for v in a.bazel}
+    for box in bazels.values():
+        box.check_version()
     programs = ["tar", "tarfile"] + [t for t in ("busybox", "bsdtar") if shutil.which(t)] + list(bazels)
     check_extractors(programs, work, bazels)
     counts, why, differ, refused = [collections.Counter() for _ in range(4)]
