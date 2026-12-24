@@ -679,6 +679,9 @@ def cases():
     yield "probe-lone-surrogate", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "note": "\\ud800"}'), \
         "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
     # Names from the registry's files stay on their line of the report.
+    yield "probe-bidi-marks", put("modules/%s/metadata.json" % M, json.dumps(
+        {"versions": ["1.0.0", "v\u061c\u200e\u200f"]}).encode()), \
+        "  FAIL fx_a@v%D8%9C%E2%80%8E%E2%80%8F: listed in metadata.json but has no directory", std
     yield "probe-line-ends", put("modules/%s/metadata.json" % M, json.dumps(
         {"versions": ["1.0.0", "9\n  ok   fx_a@9: fine", "8\u2028x"]}).encode()), \
         ["  FAIL fx_a@9%0A%20%20ok%20%20%20fx_a%409%3A%20fine: listed in metadata.json but has no directory",
