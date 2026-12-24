@@ -140,9 +140,9 @@ of main's fixes. So a pull request checked with main's tools is checked as
   taken from the head (or removed, if the head removed it); every other file
   is main's. Files are read from git objects only, plain files only. A module or
   version folder with anything but letters, digits, `.`, `_`, `+` and `-` in its
-  name is reported as a problem and not applied: the validator prints names as
-  they are, and one with a space or a line break in it makes a line say something
-  else than it means.
+  name is reported as a problem and not applied: `fetch_upstream.py` prints names
+  as they are, and one with a space or a line break in it makes a line say
+  something else than it means.
 * `site/catalog.json`: main's, with the head's entries for the touched modules
   laid over it key by key (only entries the head changed since the merge
   base).

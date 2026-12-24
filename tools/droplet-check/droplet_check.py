@@ -169,8 +169,8 @@ def plan_main(sha, key):
 CATALOG = "site/catalog.json"
 ALLOWLIST = "security/allowlist.json"
 CAPABILITIES = "security/capabilities.json"
-# The module and version folders taken from a pull request. The validator prints these names as they are: with a
-# space or a line break in one, its lines no longer say what they are about.
+# The module and version folders taken from a pull request. fetch_upstream.py prints these names as they are, and so
+# does an older validator: with a space or a line break in one, its lines no longer say what they are about.
 FOLDER = re.compile(r"[A-Za-z0-9._+-]+")
 
 
@@ -594,7 +594,7 @@ OTHER = re.compile(r"  (ok  |allowed|note) |scan \S+: caps=|%s( \(see SECURITY\.
 # A finding id ends with the line: the path in it may contain spaces.
 FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S.*)$")
 CHECK_FAIL = re.compile(r"^  FAIL ([^\s@:]+)(?:@([^\s:]+))?: (.*)$")
-STALE = re.compile(r"^  note stale allowlist entry ([^\s@]+)@(\S+) (\S.*)$")
+STALE = re.compile(r"^  note stale allowlist entry ([^ @]+)@([^ ]+) (.+)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 # These labels are also legal module names. Only the registry-wide messages
 # use these prefixes. The allowlist also has a count of malformed entries.
@@ -682,8 +682,8 @@ def classify(finding):
 
 def scan_start(lines):
     """Where the scan's part of a validator's output starts (0 if there is no heading: all of it could be)."""
-    # Metadata is printed verbatim before the heading. A version can contain
-    # a newline and even an exact copy of the heading.
+    # An older validator prints metadata verbatim before the heading. A version
+    # can contain a newline and even an exact copy of the heading.
     headings = (SCAN_HEADING, SCAN_HEADING + " (see SECURITY.md)")
     return next((n for n in reversed(range(len(lines))) if lines[n] in headings), 0)
 
@@ -994,8 +994,8 @@ def allowlist_stub(module, disclosures, room=BLOCK, *, report_escaped=False):
     out = []
     for v, f in disclosures:
         entry = ""
-        if len(f) <= room:  # what is too long as it is printed need not be written out first
-            m, v, f = (unescaped(x) if report_escaped else x for x in (module, v, f))
+        m, v, f = (unescaped(x) if report_escaped else x for x in (module, v, f))
+        if len(f) <= room:  # an entry is longer than its finding
             entry = printable(json.dumps({"module": m, "version": v, "finding": f, "reason": ""}, indent=2), "\n")
         room -= len(entry.encode()) + 2
         if not entry or room < 0:

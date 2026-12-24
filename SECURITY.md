@@ -99,8 +99,9 @@ field so the separator remains unambiguous. Fix invalid UTF-8 upstream.
   under `modules/`, `bazel_registry.json`, `site/catalog.json` and
   `security/`), and its changes to `tools/` are not run. Its data is checked as a merge
   onto main's: it may change only the modules whose directories it changes,
-  and may only add allowlist entries for those, never change main's; findings
-  that main's own data also has are not counted against it.
+  and may only add allowlist entries for those, never change main's. A finding
+  that main's own data also has counts against it only if it is about something
+  that it changes.
 
 ## What it does not check
 

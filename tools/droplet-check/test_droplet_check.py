@@ -537,6 +537,16 @@ class Attribution(unittest.TestCase):
         self.assertIn('"finding": "hatch-axiom:two words.antt"', "\n".join(sections))
         self.assertIn("tar-link:old link", "\n".join(sections))
 
+    def test_a_stale_entry_with_another_space_is_mentioned(self):
+        for version in ("1.0.0\u00a0", "\u20281", "1:0"):
+            item, = dc.failing_items("  note stale allowlist entry m@%s cap-net\n" % version)
+            self.assertEqual((item["type"], item["module"], item["version"], item["finding"]), ("stale", "m", version, "cap-net"))
+
+    def test_an_entry_is_measured_as_it_is_written(self):
+        name = "hatch-axiom:" + "%" * 7000
+        stub, left = dc.allowlist_stub("m", [("1", name.replace("%", "%25")), ("1", "cap-net")], report_escaped=True)
+        self.assertEqual(([e["finding"] for e in json.loads("[%s]" % stub)], left), ([name, "cap-net"], 0))
+
     def test_allowlist_stubs_decode_report_bytes_once(self):
         findings = [("1", "tar-link:a%250Ab"), ("1", "tar-link:a%0Ab")]
         entries = json.loads("[%s]" % dc.allowlist_stub("m", findings, report_escaped=True)[0])
@@ -1328,7 +1338,7 @@ class RealLines(unittest.TestCase):
         """Pasted with a reason, they make the next run pass, whatever the version and the paths look like."""
         paths = ["third_party/zlib/1.2.11.1/a.antt", "a b.antt", "100%.antt", "100%25.antt", "\u00e9``.antt", "%s.antt" % ("long/" * 80)]
         start = "  unacknowledged mimalloc@1.8.9.2 "
-        for control in ([], ["a\x0cb.antt", "a\r  FAIL b.antt", "a\u2028b.antt"]):
+        for control in ([], ["a\u2028b.antt"], ["a\x0cb.antt", "a\r  FAIL b.antt"]):
             new = self.version("mimalloc", "1.8.9.2", {path: b"axiom x : Nat\n" for path in paths + control})
             printed = self.validate(dict(self.main, **new))
             real = dc.unescaped if dc.is_escaped(printed) else str
@@ -1345,9 +1355,9 @@ class RealLines(unittest.TestCase):
                                              % (refused, "" if refused == 1 else "s", len(needed))))
             offered = json.loads("[%s]" % re.search(r"\n(`{3,})json\n(.*?)\n\1\n", text, re.S).group(2))
             self.assertEqual(sorted(e["finding"] for e in offered), sorted(needed))
-            if not refused:
-                self.assertEqual(self.judge(new, self.allow(*(dict(e, reason="stated in the caveats") for e in offered)))[:2],
-                                 ("success", "1 module: 0 problems, 0 disclosures needed"))
+            self.assertEqual(self.judge(new, self.allow(*(dict(e, reason="stated in the caveats") for e in offered)))[:2],
+                             ("failure" if refused else "success",
+                              "1 module: %d problem%s, 0 disclosures needed" % (refused, "" if refused == 1 else "s")))
 
     def test_a_bcr_modules_value_that_makes_main_fail_is_found_before(self):
         new = self.version("new", "1.0.0")
@@ -1813,6 +1823,14 @@ class Remote(unittest.TestCase):
         names = ("data.tar", "tools.tar.gz", "baseline.tar", "main.tar.gz")
         job = {"id": "x", "sha256": {}, "tools_key": "k", "main_key": "k", "workspace": "w", "output_base": "o", "tools_label": "l"}
         bundle = self.tar([("job.json", "file", json.dumps(job).encode())] + [(n, "file", b"") for n in names])
+        with mock.patch.object(remote, "REPORT", 5), mock.patch.object(remote, "homepage_problems", return_value=[]):
+            for log, fits in (("x" * 5, True), ("x" * 6, False)):
+                with mock.patch.object(remote, "sh", return_value=(1, log)):
+                    if fits:
+                        self.assertEqual(remote.fetch_upstream(base, base, base, []), {"exit": 1, "output": log})
+                    else:
+                        with self.assertRaisesRegex(remote.ReportTooLong, r"^the report of fetch_upstream.py is too long \(6 char"):
+                            remote.fetch_upstream(base, base, base, [])
         for lengths, reports in (([5, 5, 5], 2), ([6], None), ([5, 6], None), ([5, 5, 6], None)):
             path = os.path.join(base, "bundle")
             with open(path, "wb") as f:

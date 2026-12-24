@@ -356,6 +356,15 @@ def prune_bins(keep):
         shutil.rmtree(os.path.join(d, e), ignore_errors=True)
 
 
+class ReportTooLong(Exception):
+    """Archives decide how long a report is, and the machine that reads the result is small."""
+
+
+def limited(what, out):
+    if len(out) > REPORT:
+        raise ReportTooLong("%s is too long (%d characters)" % (what, len(out)))
+
+
 def fetch_upstream(tools_tree, data, out, notes):
     bad = homepage_problems(data)
     if bad:
@@ -364,17 +373,13 @@ def fetch_upstream(tools_tree, data, out, notes):
     rc, log = sh([sys.executable, "-I", os.path.join(tools_tree, "tools", "scan", "fetch_upstream.py"),
                   data, out, "--cache", os.path.join(BASE, "cache", "clones")],
                  env=git_env(), timeout=1800)
+    limited("the report of fetch_upstream.py", log)
     return {"exit": rc, "output": "\n".join(l for l in log.rstrip("\n").split("\n") if not l.startswith("ok "))}
-
-
-class ReportTooLong(Exception):
-    """Archives decide how long a report is, and the machine that reads the result is small."""
 
 
 def validate(binary, data, artifacts, upstream):
     rc, out = sh([binary, data, "--artifacts", artifacts, "--scan", "--upstream", upstream], timeout=1200)
-    if len(out) > REPORT:
-        raise ReportTooLong("the validator's report is too long (%d characters)" % len(out))
+    limited("the validator's report", out)
     return {"exit": rc, "output": out}
 
 
