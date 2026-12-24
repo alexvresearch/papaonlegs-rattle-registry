@@ -459,6 +459,15 @@ class Attribution(unittest.TestCase):
         self.assertEqual(groups["fx%25"]["problems"], ["provenance: fx%25@1: second"])
         self.assertEqual(groups["fx%25"]["disclosures"], [])
 
+    def test_suggest_only_internal_links(self):
+        run = {"output": "  unacknowledged m@1 tar-link:outside\n"
+                         "  unacknowledged m@1 tar-link-escape:outside\n"
+                         "  unacknowledged m@1 tar-link:inside\n"
+                         "  unacknowledged m@2 tar-link:outside\n"}
+        groups, _ = dc.attribute(run, None, ["m"])
+        self.assertEqual(len(groups["m"]["problems"]), 1)
+        self.assertEqual(groups["m"]["disclosures"], [("1", "tar-link:inside"), ("2", "tar-link:outside")])
+
     def test_invalid_name_requires_upstream_fix(self):
         result = recorded("result-pull-3-merged.json")
         result["runs"][0]["output"] = (dc.ESCAPED_REPORT + "\n"
