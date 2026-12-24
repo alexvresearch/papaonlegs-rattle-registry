@@ -1,6 +1,6 @@
 {
     "homepage": "https://github.com/bigthonk/exograph/tree/main/rattle/rt/crates/exo_http",
-    "maintainers": [],
+    "maintainers": [{"github":"bigthonk","github_user_id":32309364}],
     "repository": [],
     "yanked_versions": {},
     "versions": [
