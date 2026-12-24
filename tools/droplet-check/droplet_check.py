@@ -46,6 +46,7 @@ import glob
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import resource
@@ -245,7 +246,40 @@ def folder_of(path):
     return "/".join(parts[1:3] if len(parts) > 3 else parts[1:2])
 
 
-def _json(data):
+def _finite(number):
+    x = float(number)
+    if not math.isfinite(x):
+        raise ValueError("non-finite number")
+    return x
+
+
+class _Fields:
+    """Keep object pairs until each value has passed the depth and UTF-8 checks."""
+    __slots__ = ("pairs",)
+
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+
+def _checked(value, depth=0):
+    if depth >= 100:
+        raise ValueError("nested too deep")
+    if isinstance(value, _Fields):
+        result = {}
+        for key, item in value.pairs:
+            key.encode("utf-8")
+            result.pop(key, None)  # As in tools/ci/compat.py, the last occurrence wins.
+            result[key] = _checked(item, depth + 1)
+        return result
+    if isinstance(value, list):
+        for i, item in enumerate(value):
+            value[i] = _checked(item, depth + 1)
+    elif isinstance(value, str):
+        value.encode("utf-8")
+    return value
+
+
+def _json(data, *, strict=False):
     """Parsed JSON, None for a missing file; raises ValueError, also for data that would only break something later:
     too large for this machine once parsed, or nested so deep that it could be read and not written again."""
     if data is None:
@@ -253,6 +287,9 @@ def _json(data):
     if len(data) > MAX_JSON:
         raise ValueError("too large")
     try:
+        if strict:
+            return _checked(json.loads(data.decode("utf-8"), parse_constant=_finite, parse_float=_finite,
+                                       object_pairs_hook=_Fields))
         x = json.loads(data.decode("utf-8"))
     except RecursionError:
         raise ValueError("nested too deep") from None
@@ -282,12 +319,127 @@ def obj_in(tree, path, key=None):
 def _dump(obj):
     # JSON can spell half a surrogate pair and UTF-8 cannot: it stays spelled out, for the validator to judge.
     # No indentation: with it, a small file that is nested deeply grows a hundredfold.
-    text = re.sub("[\ud800-\udfff]", lambda m: "\\u%04x" % ord(m.group()), json.dumps(obj, ensure_ascii=False))
+    text = re.sub("[\ud800-\udfff]", lambda m: "\\u%04x" % ord(m.group()), json.dumps(obj, ensure_ascii=False, allow_nan=False))
     return (text + "\n").encode("utf-8")
 
 
 def _canon(obj):
     return json.dumps(obj, sort_keys=True, ensure_ascii=False)
+
+
+def shared_problem(path, data):
+    """A missing value in a diff means deletion. Reject shapes that would be read as missing."""
+    if not isinstance(data, dict):
+        return "must be a JSON object"
+    if path == CATALOG:
+        if not isinstance(data.get("modules"), dict):
+            return "must have a modules object"
+        for m, entry in data["modules"].items():
+            if not isinstance(entry, dict):
+                return "must have an object for %s" % code(m)
+            pin = entry.get("mirror_pin", "")
+            pins = list(pin.values()) if isinstance(pin, dict) else [pin]
+            if entry.get("mirror") and not (pins and all(isinstance(x, str) for x in pins)):
+                return "must give %s a mirror pin that is text, or has text for each version" % code(m)
+    elif path == ALLOWLIST:
+        if not isinstance(data.get("entries"), list):
+            return "must have an entries array"
+        if not isinstance(data.get("bcr_modules", []), list):
+            return "makes " + code("bcr_modules") + " something other than a list of names"
+    else:
+        for m, versions in data.items():
+            if not isinstance(versions, dict) or not versions:
+                return "must have a nonempty version map for %s" % code(m)
+            for v, caps in versions.items():
+                if not isinstance(caps, list) or not caps or not all(isinstance(x, str) for x in caps):
+                    return "must list the capabilities of %s as text" % code("%s@%s" % (m, v))
+    return None
+
+
+def proposed_file(path, head):
+    """Read a changed shared file in full, checking its shape before looking at individual entries."""
+    if path not in head:
+        raise ValueError("It deletes " + code(path) + ".")
+    try:
+        new = _json(head[path], strict=True)
+    except ValueError:
+        raise ValueError("%s with this pull request's changes is not valid JSON, or too large or nested too deep "
+                         "for this check." % code(path)) from None
+    problem = shared_problem(path, new)
+    if problem:
+        raise ValueError("%s %s." % (code(path), problem))
+    return new
+
+
+def shared_change(path, head, base, main, owner):
+    """Check the proposed file before reducing it to per-entry edits."""
+    new = proposed_file(path, head)
+    repair = owner and path in base and base[path] == main.get(path)
+    try:
+        old = _json(base.get(path), strict=True)
+    except ValueError:
+        if not repair:
+            raise ValueError("%s without this pull request's changes is not valid JSON, or too large or nested too deep "
+                             "for this check." % code(path)) from None
+        old = None
+    replace = path in base and shared_problem(path, old) is not None
+    if replace and not repair:
+        raise ValueError("Only the owner can replace a malformed %s, and only if main still has the same file."
+                         % code(path))
+    if path == ALLOWLIST:
+        extra = set(new) - {"entries", "bcr_modules", "_comment"}
+        changed = [k for k in sorted(extra) if k not in obj(old) or _canon(new[k]) != _canon(old[k])]
+        if changed:
+            raise ValueError("It changes unrecognized keys in %s (%s)." % (code(path), names(changed)))
+    return new, old, replace
+
+
+def comment_changed(new, old):
+    return ("_comment" in new) != ("_comment" in obj(old)) or _canon(new.get("_comment")) != _canon(obj(old).get("_comment"))
+
+
+def checked_bcr_names(allowlist):
+    names = allowlist.get("bcr_modules", [])
+    if not all(isinstance(x, str) for x in names):
+        raise ValueError("The `bcr_modules` in %s must all be text." % code(ALLOWLIST))
+    return names
+
+
+def whole_file_notes(path, new, old, replace):
+    """An owner repair or a run with the owner's own tools uses the file in full."""
+    notes = []
+    if path == ALLOWLIST:
+        additions = set(checked_bcr_names(new))
+        if not replace:
+            additions -= {x for x in obj(old).get("bcr_modules", []) if isinstance(x, str)}
+        if additions:
+            shown = bcr_names(additions)
+            if shown is None:
+                raise ValueError("There are too many or too long `bcr_modules` names in %s." % code(path))
+            notes.append("The %sallowlist names %s in `bcr_modules`. A maintainer should confirm each is needed."
+                         % ("repaired " if replace else "", shown))
+    if path in (CATALOG, ALLOWLIST) and comment_changed(new, old):
+        notes.append("It changes `_comment` in %s." % code(path))
+    if replace:
+        notes.append("It replaces a malformed %s." % code(path))
+    return notes
+
+
+def repaired_modules(path, new, old):
+    """Count changed entries even when the whole file has to be replaced."""
+    if path == ALLOWLIST:
+        # A whole-file replacement can add or remove one occurrence of an otherwise identical entry.
+        counts = collections.Counter()
+        for data, delta in ((old, -1), (new, 1)):
+            entries = obj(data).get("entries")
+            if isinstance(entries, list):
+                for e in entries:
+                    if isinstance(e, dict) and isinstance(e.get("module"), str):
+                        counts[e["module"], _canon(e)] += delta
+        return {m for (m, _), count in counts.items() if count}
+    key = "modules" if path == CATALOG else None
+    a, b = obj(old, key), obj(new, key)
+    return {m for m in a.keys() | b.keys() if m not in a or m not in b or _canon(a[m]) != _canon(b[m])}
 
 
 def _allow_key(e):
@@ -336,70 +488,82 @@ def merge_data(main, head, base, changed, owner=False):
     changed = [p for p in changed if p not in refused]
     touched = {m for m in (module_of(p) for p in changed) if m}
 
-    def load(tree, path, what):
+    pairs, current = {}, {}
+    for path in (CATALOG, ALLOWLIST, CAPABILITIES):
+        if path not in changed:
+            continue
         try:
-            return _json(tree.get(path)), True
-        except ValueError:
-            problems.append("`%s` %s this pull request's changes is not valid JSON, or too large or nested too deep "
-                            "for this check, so none of them were applied." % (path, what))
-            return None, False
+            new, old, replace = shared_change(path, head, base, main, owner)
+            if replace:
+                notes[:0] = whole_file_notes(path, new, old, replace)
+                touched |= repaired_modules(path, new, old)
+                files[path] = head[path]
+                continue
+        except ValueError as e:
+            problems.append("%s That was not applied." % e)
+            continue
+        # A conflicting merge uses the branch point for the diff, but applies it to main today.
+        current[path] = old
+        if main.get(path) != base.get(path):
+            try:
+                current[path] = _json(main.get(path), strict=True)
+            except ValueError:
+                current[path] = None
+            if path in main and shared_problem(path, current[path]):
+                problems.append("Main has changed %s and its current file is malformed. These edits were not applied."
+                                % code(path))
+                continue
+        pairs[path] = new, old
 
     # Which entries of the shared files the head changes (base..head).
     cat_changes = {}
-    if CATALOG in changed:
-        (cat_h, ok_h), (cat_b, ok_b) = load(head, CATALOG, "with"), load(base, CATALOG, "without")
-        if ok_h and ok_b:
-            hm, bm = obj(cat_h, "modules"), obj(cat_b, "modules")
-            for m in sorted(set(hm) | set(bm)):
-                if _canon(hm.get(m)) != _canon(bm.get(m)):
-                    cat_changes[m] = hm.get(m)
-            others = sorted(k for k in set(obj(cat_h)) | set(obj(cat_b))
-                            if k != "modules" and _canon(obj(cat_h).get(k)) != _canon(obj(cat_b).get(k)))
-            if others:
-                notes.append("Its changes to `site/catalog.json` outside `modules` (%s) were not applied."
-                             % names(others))
+    if CATALOG in pairs:
+        cat_h, cat_b = pairs[CATALOG]
+        hm, bm = obj(cat_h, "modules"), obj(cat_b, "modules")
+        for m in sorted(set(hm) | set(bm)):
+            if m not in hm or m not in bm or _canon(hm[m]) != _canon(bm[m]):
+                cat_changes[m] = hm.get(m)
+        others = sorted(k for k in set(obj(cat_h)) | set(obj(cat_b))
+                        if k != "modules" and (k not in cat_h or k not in obj(cat_b) or _canon(cat_h[k]) != _canon(cat_b[k])))
+        if others:
+            notes.append("Its changes to `site/catalog.json` outside `modules` (%s) were not applied."
+                         % names(others))
 
     allow_added, allow_removed, bcr_added, bcr_removed = [], [], [], []
-    if ALLOWLIST in changed:
-        (al_h, ok_h), (al_b, ok_b) = load(head, ALLOWLIST, "with"), load(base, ALLOWLIST, "without")
-        if ok_h and ok_b and al_h is None:
-            problems.append("It deletes `security/allowlist.json`; that was not applied.")
-        elif ok_h and ok_b:
-            def entries(a):
-                e = a.get("entries") if isinstance(a, dict) else None
-                return e if isinstance(e, list) else []
+    if ALLOWLIST in pairs:
+        al_h, al_b = pairs[ALLOWLIST]
+        if comment_changed(al_h, al_b):
+            notes.append("Changes to `_comment` in `security/allowlist.json` were left out.")
 
-            def bcr(a):
-                b = a.get("bcr_modules", []) if isinstance(a, dict) else []
-                return b if isinstance(b, list) else None
+        def entries(a):
+            e = a.get("entries") if isinstance(a, dict) else None
+            return e if isinstance(e, list) else []
 
-            def beyond(xs, ys):
-                have = {_canon(y) for y in ys}
-                return [x for x in xs if _canon(x) not in have]
-            he, be = entries(al_h), entries(al_b)
-            allow_added, allow_removed = beyond(he, be), beyond(be, he)
-            if bcr(al_h) is None and bcr(al_b) is not None:
-                problems.append("It makes `bcr_modules` in `security/allowlist.json` something other than a list of "
-                                "names; that was not applied.")
-            else:
-                hb, bb = bcr(al_h) or [], bcr(al_b) or []
-                bcr_added, bcr_removed = beyond(hb, bb), beyond(bb, hb)
-                # The validator fails on a value that is not text, so it is not left out quietly.
-                for x in bcr_added:
-                    if not isinstance(x, str):
-                        problems.append("It adds a value that is not text to `bcr_modules` in "
-                                        "`security/allowlist.json`; that was not applied.")
-                bcr_added = [x for x in bcr_added if isinstance(x, str)]
+        def bcr(a):
+            b = a.get("bcr_modules", []) if isinstance(a, dict) else []
+            return b if isinstance(b, list) else None
 
+        def beyond(xs, ys):
+            have = {_canon(y) for y in ys}
+            return [x for x in xs if _canon(x) not in have]
+        he, be = entries(al_h), entries(al_b)
+        allow_added, allow_removed = beyond(he, be), beyond(be, he)
+        hb, bb = bcr(al_h) or [], bcr(al_b) or []
+        bcr_added, bcr_removed = beyond(hb, bb), beyond(bb, hb)
+        # The validator fails on a value that is not text, so it is not left out quietly.
+        for x in bcr_added:
+            if not isinstance(x, str):
+                problems.append("It adds a value that is not text to `bcr_modules` in "
+                                "`security/allowlist.json`; that was not applied.")
+        bcr_added = [x for x in bcr_added if isinstance(x, str)]
     cap_changes = {}
-    if CAPABILITIES in changed:
-        (cap_h, ok_h), (cap_b, ok_b) = load(head, CAPABILITIES, "with"), load(base, CAPABILITIES, "without")
-        if ok_h and ok_b:
-            for m in sorted(set(obj(cap_h)) | set(obj(cap_b))):
-                vh, vb = obj(obj(cap_h).get(m)), obj(obj(cap_b).get(m))
-                for v in sorted(set(vh) | set(vb)):
-                    if _canon(vh.get(v)) != _canon(vb.get(v)):
-                        cap_changes.setdefault(m, {})[v] = vh.get(v)
+    if CAPABILITIES in pairs:
+        cap_h, cap_b = pairs[CAPABILITIES]
+        for m in sorted(set(obj(cap_h)) | set(obj(cap_b))):
+            vh, vb = obj(obj(cap_h).get(m)), obj(obj(cap_b).get(m))
+            for v in sorted(set(vh) | set(vb)):
+                if v not in vh or v not in vb or _canon(vh[v]) != _canon(vb[v]):
+                    cap_changes.setdefault(m, {})[v] = vh.get(v)
 
     if owner:
         touched |= set(cat_changes) | set(cap_changes)
@@ -419,10 +583,7 @@ def merge_data(main, head, base, changed, owner=False):
 
     # site/catalog.json: the touched modules' entries, key by key.
     if cat_changes:
-        try:
-            cat = _json(main.get(CATALOG))
-        except ValueError:
-            cat = None
+        cat = current[CATALOG]
         if not (isinstance(cat, dict) and isinstance(cat.get("modules"), dict)):
             problems.append("Main's `site/catalog.json` has no modules object, so this pull request's catalogue "
                             "entries could not be laid over it.")
@@ -443,10 +604,7 @@ def merge_data(main, head, base, changed, owner=False):
 
     # security/allowlist.json: new entries for the touched modules only.
     if allow_added or allow_removed or bcr_added or bcr_removed:
-        try:
-            al = _json(main.get(ALLOWLIST))
-        except ValueError:
-            al = None
+        al = current[ALLOWLIST]
         if not (isinstance(al, dict) and isinstance(al.get("entries"), list)):
             problems.append("Main's `security/allowlist.json` has no entries array, so this pull request's "
                             "entries could not be added to it.")
@@ -537,11 +695,7 @@ def merge_data(main, head, base, changed, owner=False):
 
     # security/capabilities.json: the touched modules' new versions only.
     if cap_changes:
-        try:
-            caps = _json(main.get(CAPABILITIES))
-        except ValueError:
-            caps = None
-        caps = caps if isinstance(caps, dict) else {}
+        caps = obj(current[CAPABILITIES])
         applied = False
         for m, versions in cap_changes.items():
             for v, value in versions.items():
@@ -556,6 +710,8 @@ def merge_data(main, head, base, changed, owner=False):
                 elif not same:
                     if value is None:
                         obj(caps.get(m)).pop(v, None)
+                        if not caps.get(m):
+                            caps.pop(m, None)
                     else:
                         if not isinstance(caps.get(m), dict):
                             caps[m] = {}
@@ -664,10 +820,22 @@ def versions_changed(main, merged, *, upstream=False):
             entry = {k: entry[k] for k in ("mirror", "mirror_pin") if k in entry}
         return _canon(entry)
 
+    def pin(entry, version):
+        value = obj(entry).get("mirror_pin") if obj(entry).get("mirror") else None
+        return _canon(value.get(version) if isinstance(value, dict) else value)
+
     a, b = (x if isinstance(x, dict) else {} for x in both(CATALOG, "modules"))
+    folders = {}  # {module: its version folders}, once for all, because there can be very many of either
+    for p in (*main, *merged) if upstream else ():
+        if p.count("/") > 2 and module_of(p):
+            folders.setdefault(module_of(p), set()).add(p.split("/")[2])
     for m in set(a) | set(b):
         if catalog_value(a, m) != catalog_value(b, m) or (not upstream and (m in a) != (m in b)):
-            add(m, None)
+            if upstream and any(isinstance(obj(x.get(m)).get("mirror_pin"), dict) for x in (a, b)):
+                # With a pin for each version, a new one says nothing about the others.
+                add(m, *(v for v in folders.get(m, ()) if pin(a.get(m), v) != pin(b.get(m), v)))
+            else:
+                add(m, None)
     if upstream:
         return {m: sorted(vs, key=lambda v: (v is not None, v)) for m, vs in out.items()}
     a, b = ({_canon(e): e for e in x if _allow_key(e)} if isinstance(x, list) else {} for x in both(ALLOWLIST, "entries"))
@@ -1339,7 +1507,7 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
             return any(map(names_a_change, item["about"]))
         if module in catalogue_only and item["type"] == "finding" and item["finding"].startswith("provenance-"):
             # Of a catalogue entry, only what the fetch reads too decides where a version comes from.
-            return version in versions or None in upstream_changed.get(module, ())
+            return version in versions or not {None, version}.isdisjoint(upstream_changed.get(module, ()))
         return item.get("place") in new_entries or version in versions or None in versions and (
             module not in catalogue_only or reads_catalogue(item))
 
@@ -2872,9 +3040,10 @@ class Checker:
                 problems.append("It conflicts with main, and git finds more than one point where the two parted, so it can't "
                                 "be told what merging it would undo. Merge main into it and resolve the conflict.")
             plan["notes"] += notes
+        shared = []
         if plan["merge"]:
             files, info = merge_data(*trees, owner=owner)
-            proposed, changed = files, info["changed"]
+            proposed, changed_versions = files, info["changed"]
             plan["merge_info"], baseline = info, pack(trees[0])
         else:
             files, odd = self.mirror.data_files(sha)
@@ -2882,7 +3051,23 @@ class Checker:
                 # An owner's new tools run on the branch, but badges are
                 # published from Git's merge. On conflict trees() instead
                 # compares the branch itself with its merge base.
-                proposed, changed = trees[1], versions_changed(trees[2], trees[1])
+                proposed, changed_versions = trees[1], versions_changed(trees[2], trees[1])
+                # The merge determines which paths the PR changes. The validator reads the actual head.
+                main, merged, base, changed = trees
+                for path in (CATALOG, ALLOWLIST, CAPABILITIES):
+                    if path not in changed:
+                        continue
+                    try:
+                        new, old, replace = shared_change(path, files, base, main, owner)
+                        if path == ALLOWLIST and not replace and files[path] != merged.get(path):
+                            # The validator reads every name on the head, but only the merge shows
+                            # what the PR adds. Main may have removed inherited names since it branched.
+                            checked_bcr_names(new)
+                            new = proposed_file(path, merged)
+                        plan["notes"][:0] = whole_file_notes(path, new, old, replace)
+                    except ValueError as e:
+                        shared.append(str(e))
+                problems += shared
         if odd:
             warning = "The data paths hold entries that are not plain files, which the droplet does not take: " + names(odd)
             if plan["merge"]:
@@ -2912,7 +3097,7 @@ class Checker:
             return "unreachable"
         result = address_free(result)
         if pr is not None and result is not None and result.get("runs"):
-            problems += badges(result["runs"][0]["output"], obj_in(proposed, CAPABILITIES), changed,
+            problems += badges(result["runs"][0]["output"], obj_in(proposed, CAPABILITIES), changed_versions,
                                proposed, scanned=files)
         sections = None
         if plan["merge"]:
@@ -2927,6 +3112,7 @@ class Checker:
                     desc = "FAILED: " + ("data paths hold symlinks or submodules" if odd else
                                          "it changes what main has published" if rewritten else
                                          "resolve the conflict with main first" if unclear else
+                                         "shared registry data is malformed" if shared else
                                          "security/capabilities.json does not match the scan")
         main_row, mains = previous(self.db, "main", main_sha), state == "pending" or plan.get("mains")
         if state == "pending" and main_row and main_row[0] == "success":

@@ -144,6 +144,32 @@ of them on modules already on main that only failed because the head had none
 of main's fixes. So a pull request checked with main's tools is checked as
 **main's data with its own changes laid over it**:
 
+The checker first reads each changed shared file as a whole. It refuses a
+missing file, non-finite JSON numbers, unpaired surrogates and malformed
+objects. When a key occurs more than once the last value wins, as in the
+validator. All values still have to pass the number, text and nesting checks.
+Catalogue entries must be objects, and a mirror's pin a text, or one text for
+each version. A change to another top-level key of the catalogue is only noted. The allowlist needs an entries array.
+An unrecognized new or modified allowlist key is a problem. Capabilities
+must map each module to a nonempty version map with a nonempty list of
+strings for each version.
+
+An owner can replace a malformed shared file when main still has the same
+bytes as the comparison base. The report calls out the replacement and
+counts the modules whose entries changed, including a change in the number
+of copies of an allowlist entry. If the old file cannot be read,
+every module named in the replacement counts. The replacement allowlist
+must list all its `bcr_modules` as text and the report must fit every name.
+
+When the owner's tools differ from main's, the same comparison determines
+which shared files changed. The checker validates those files at the pull
+request's actual head. For an ordinary allowlist edit it reports and limits
+the `bcr_modules` names that the merge adds. Names still on an old branch
+that main has since removed do not count if the merge keeps them removed.
+The report notes changes to `_comment` in the catalogue and allowlist.
+A per-entry merge leaves those comments on main as they were. A direct
+check or a whole-file repair uses the proposed comments.
+
 * What it changes is the difference between main and what git makes of merging it.
   The diff from their merge base, which GitHub shows, is not enough: a branch can
   have several, and then that diff can leave out that the merge takes away something
@@ -253,7 +279,7 @@ Yanks and maintainer changes affect none. A change of homepage affects them
 all. A change to the catalogue entry affects them all too, but only for lines
 that can depend on it: `claim-*`, those that name `site/catalog.json`, and
 `provenance-*` if `mirror` or `mirror_pin` changes. For a failure from `fetch_upstream.py`, the inputs are the version's files,
-the homepage and the catalogue's `mirror` and `mirror_pin`. An allowlist entry
+the homepage and the catalogue's `mirror` and `mirror_pin` (only that version's, if each has its own). An allowlist entry
 can resolve the validator's finding while both runs still report the same
 missing tag or pin. How many allowlist entries are malformed is compared as a number,
 and a malformed entry that main doesn't have is the pull request's.

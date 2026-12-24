@@ -315,6 +315,34 @@ class Attribution(unittest.TestCase):
                 _, info = self.merge(changes)
                 self.assertEqual(self.judge(info, run, run), "failure")
 
+    def test_with_a_pin_for_each_version_only_a_changed_one_counts(self):
+        run, old = self.report(self.fetch), self.pin["mirror_pin"]
+        two = {self.meta: data(versions=["1", "2"], homepage=self.homepage), "modules/zeta/2/source.json": b"{}"}
+        for was in (old, {"1": old}):
+            self.main[dc.CATALOG] = data(modules={"zeta": dict(self.pin, mirror_pin=was)})
+            for pins, state in (({"1": old}, "success"), ({"1": old, "2": "b" * 40}, "success"),
+                                ({"1": "b" * 40}, "failure"), ({"2": old}, "failure"), ("b" * 40, "failure")):
+                with self.subTest(was=was, pins=pins):
+                    _, info = self.merge({**two, dc.CATALOG: data(modules={"zeta": dict(self.pin, mirror_pin=pins)})})
+                    self.assertEqual(self.judge(info, run, run), state)
+            _, info = self.merge({**two, dc.CATALOG: data(modules={"zeta": dict(self.pin, mirror=False, mirror_pin={"1": old})})})
+            self.assertEqual(self.judge(info, run, run), "failure")
+
+    def test_the_paths_are_read_once_however_many_modules_have_pins(self):
+        count, real = [0], dc.module_of
+
+        def counted(path):
+            count[0] += 1
+            return real(path)
+        for n in (20, 200):
+            files = {"modules/m%d/1/x" % i: b"" for i in range(n)}
+            files[dc.CATALOG] = data(modules={"m%d" % i: {"mirror": True, "mirror_pin": {"1": "a"}} for i in range(n)})
+            count[0] = 0
+            with mock.patch.object(dc, "module_of", counted):
+                changed = dc.versions_changed({}, files, upstream=True)
+            self.assertEqual(changed, {"m%d" % i: ["1"] for i in range(n)})
+            self.assertLess(count[0], 10 * n)
+
     def test_a_new_catalogue_text_does_not_take_over_a_lost_artifact(self):
         lost = self.report(finding="  unacknowledged zeta@1 artifact-missing\n",
                            problem="  FAIL zeta@1: artifact is not in the cache, so its integrity could not be checked\n")
@@ -337,6 +365,12 @@ class Attribution(unittest.TestCase):
         _, info = self.merge({**both, dc.CATALOG: data(modules={"zeta": dict(self.pin, mirror_pin="b" * 40)})})
         run = self.report(finding=self.finding)
         self.assertEqual((info["catalogue_only"], self.judge(info, run, run)), (["zeta"], "failure"))
+        # With one for each version, only that of the version itself.
+        self.main[dc.CATALOG] = data(modules={"zeta": dict(self.pin, mirror_pin={"1": "a" * 40})})
+        for pins, state in (({"1": "b" * 40}, "failure"), ({"1": "a" * 40, "2": "b" * 40}, "pending")):
+            _, info = self.merge({**both, dc.CATALOG: data(modules={"zeta": dict(self.pin, mirror_pin=pins)})})
+            self.assertEqual((info["catalogue_only"], self.judge(info, run, run)), (["zeta"], state))
+        self.main[dc.CATALOG] = data(modules={"zeta": self.pin})
         # Another homepage, too, or another archive for version 1: then the old line is the pull request's.
         for more in ({self.meta: data(versions=["1", "2"], homepage=self.homepage + "2")}, {self.src: b'{"url": "changed"}'}):
             _, info = self.merge({**both, **more})
