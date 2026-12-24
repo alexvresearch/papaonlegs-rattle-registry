@@ -204,6 +204,18 @@
       "reason": "The #[unconfined] #[partial] IO half (append, read_log, read_from, write_atomically and so on); the pure half is #[total]. Disclosed in caveats."
     },
     {
+      "module": "rattle_journal",
+      "version": "0.3.1",
+      "finding": "cap-fs",
+      "reason": "Durable journal: the IO half opens, reads, appends to, fsyncs and renames files with std::fs, and fsyncs their folder. Disclosed in caveats (IO half)."
+    },
+    {
+      "module": "rattle_journal",
+      "version": "0.3.1",
+      "finding": "cap-io",
+      "reason": "The #[unconfined] #[partial] IO half (append, read_log, read_from, write_atomically and so on); the pure half is #[total]. Disclosed in caveats."
+    },
+    {
       "module": "rattle_mcp",
       "version": "0.1.0",
       "finding": "build-local-path:MODULE.bazel",
