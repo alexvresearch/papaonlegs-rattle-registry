@@ -35,8 +35,8 @@ Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 unless it is allowlisted. The scan prints each one as `allowed` or
 `unacknowledged`, not as `FAIL`: a finding is something a reviewer has to look
 at, not a verdict that the module is malicious. Many are disclosures (a
-capability, a proof escape hatch, a `local_path_override`, a file name in
-another script) that need an allowlist entry with an honest reason. Others (provenance,
+capability, a proof escape hatch, a `local_path_override`, another
+file name outside ASCII) that need an allowlist entry with an honest reason. Others (provenance,
 tar tricks, binaries, text tricks, names that can pass for another, build-time
 execution, claim mismatches) are problems to fix. The `rattle-validate (droplet)` comment on a pull request
 sorts them by module.

@@ -603,13 +603,25 @@ class Attribution(unittest.TestCase):
 
     def test_a_name_that_can_pass_for_another_is_a_problem(self):
         for name in ("src/lib.r\u017f", "WOR\u212aSPACE", "\uff42uild", "a\u00a0b\u00e9", "\u00e9%E2%80%8B", "\u00e9%0A",
-                     "BUILD\ufe0f.bazel", "src/lib\u3164.rt", "a\u2800b", "x\U000e0100", "src/l\u0456b.rt", "\u0412UILD", "\u0430_1b",
-                     "src\uff0flib.rt", "lib\uff0ert", "con\ufb01g.rt", "src\u2044lib.rt", "src\u2215lib.rt", "lib\u2024rt", "\U0001d5c5ib.rt"):
-            self.assertEqual(dc.classify("tar-name-non-ascii:" + name),
-                             ("problem", "a name that can pass for another"), ascii(name))
+                     "BUILD\ufe0f.bazel", "src/lib\u3164.rt", "a\u2800b", "x\U000e0100", "src/l\u0456b.rt", "\u0412UILD", "b\u0430",
+                     "src\uff0flib.rt", "lib\uff0ert", "con\ufb01g.rt", "src\u2044lib.rt", "src\u2215lib.rt", "lib\u2024rt", "\U0001d5c5ib.rt", "src/\u217cib.rt", "mat\u210e.rt", "\u2113ib.rt", "sha\U0001d7f8.rt", "x\U0001fbf2", "sha\uff12\uff15.rt",
+                     "BUILD\ufe52bazel", "prelude\ufe4ebazel", "docs/\u2025/a.md", "1\u037e2.md", "mo\u0501.rt", "m\u03b1in.rt", "\u03bfut.rt", "l\u2170b.rt", "a\u2010b", "a\u2212b", "a\ufe33b", "\u0441ap.rt", "1\ufe0f.md",
+                     "caf\u00e9\u0455.md", "\u04301b", "src/\u0430\u0440\u0440.rt", "\u0441\u043e\u0440\u0443", "li\u0307b.rt", "a\u01f3.rt", "\u0261it.rt", "\u03f2ut.rt", "\u2170nit.rt",
+                     "src\u29f8lib.rt", "src\u2571lib.rt", "\u03b1x\u7b2c.md"):
+            kind, what = dc.classify("tar-name-non-ascii:" + name)
+            self.assertEqual(kind, "problem", ascii(name))
+            self.assertTrue(what.startswith("a name that can pass for another, with U+"), what)
+        # It says which character is the odd one, since the name itself doesn't show it.
+        self.assertEqual(dc.classify("tar-name-non-ascii:src/l\u0456b%E2%80%8B.rt")[1],
+                         "a name that can pass for another, with U+0456, U+200B")
+        self.assertEqual(dc.classify("tar-name-non-ascii:\u200b" + "".join(map(chr, range(0xe0, 0xe8))))[1],
+                         "a name that can pass for another, with U+00E0, U+00E1, U+00E2, U+00E3, U+00E4 and more")
         for name in ("docs/01_\u521d\u8bc6Rattle.md", "caf\u00e9.md", "\u03b1.antt", "\u00e9 100%25", "%FF.md",
                      "FAQ\uff08\u4e2d\u6587\uff09\uff1a1.md", "\u043f\u0440\u0438\u0432\u0435\u0442.md", "\u03b1\u03b2-test.antt",
-                     "Stra\u00dfe.md", "\u0130\u00e7indekiler.md", "\u7b2c\uff11\u7ae0.md", "1\u00ba_passo.md", "\u21165.md", "\u2115.antt", "\U0001d539.antt"):
+                     "Stra\u00dfe.md", "\u0130\u00e7indekiler.md", "\u7b2c\uff11\u7ae0.md", "1\u00ba_passo.md", "\u21165.md", "\u2115.antt", "\U0001d539.antt",
+                     "\u03bb_calculus.antt", "\u03b1_conversion.antt", "\u03bcKanren.rt", "latency_\u03bcs.md", "\u7b2c\u2161\u7ae0.md", "\u7b2c\u2160.md", "x\u00b2.md", "a\u2026.md",
+                     "docs/01_\u0417\u043d\u0430\u043a\u043e\u043c\u0441\u0442\u0432\u043e_\u0441_Rattle.md", "\u26a0\ufe0f-notes.md", "1\ufe0f\u20e3.md", "\u2764\ufe0f",
+                     "Rattle\u5165\u9580\u2161.md", "\u043d\u043e\u0441.md", "\u03c1_walk.antt", "\u03bf.antt"):
             self.assertEqual(dc.classify("tar-name-non-ascii:" + name), ("disclosure", None), ascii(name))
 
     def test_both_wordings_of_a_finding_are_read(self):

@@ -8,7 +8,8 @@ deliberately has no self-hosted runner. It runs on every pull request and every
 push to main, through tools/ci/validate.py, and covers every rule of the scan on
 every artifact:
 
-  1. build-time code execution in MODULE.bazel / BUILD / .bzl / .scl / .bazelrc
+  1. build-time code execution in MODULE.bazel (and the files it includes) /
+     WORKSPACE / BUILD / .bzl / .scl / .bazelrc
   2. the capability greps (fs, net, process, env, os, io, unsafe, dialect),
      the proof-mark claims in site/catalog.json, and the version-to-version
      capability diff

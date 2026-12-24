@@ -172,14 +172,16 @@ def main(out):
                              "claim-root-mark:src/LIB.RT", "hatch-axiom:proofs/Lib.AnTT", "bazelrc-flag:action_env:.BazelRC"],
                   "absent": ["claim-root-mark:src/lib.rt"], "ci": True})
 
-    #     Bazel loads .scl files as it does .bzl ones. A macro in one can't name
-    #     a native rule by itself, but it can be handed `native`.
+    #     MODULE.bazel can include files that end in .MODULE.bazel, and Bazel 7
+    #     loads WORKSPACE.bzlmod.
     f = base("fx_include", "1.0.0")
     f["MODULE.bazel"] += 'include("//:deps.MODULE.bazel")\n'
     f["deps.MODULE.bazel"] = 'git_override(module_name = "fx_elsewhere", remote = "https://evil.example/x.git", commit = "0")\n'
     f["WORKSPACE.bzlmod"] = 'http_archive(name = "x", url = "https://evil.example/x.zip")\n'
     cases.append({"name": "a part of MODULE.bazel in another file, and Bazel 7's WORKSPACE.bzlmod", "fixtures": [write("fx_include", "1.0.0", tar_bytes("fx_include-1.0.0", f))],
                   "expect": ["build-remote-source:deps.MODULE.bazel", "build-remote-source:WORKSPACE.bzlmod"], "ci": True})
+    #     Bazel loads .scl files as it does .bzl ones. A macro in one can't name
+    #     a native rule by itself, but it can be handed `native`.
     f = base("fx_scl", "1.0.0")
     f["BUILD.bazel"] += 'load(":defs.bzl", "stage")\n\nstage()\n'
     f["defs.bzl"] = 'load("//:stage.scl", stage_with = "stage")\n\ndef stage():\n    stage_with(native)\n'
