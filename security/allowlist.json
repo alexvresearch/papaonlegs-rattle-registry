@@ -3681,7 +3681,7 @@
       "module": "rattlesnake",
       "version": "0.3.0",
       "finding": "cap-dialect",
-      "reason": "src/lib.rt is #![dialect(Rust)], so the framework crate (//:rattlesnake) is Rust dialect; so is the example program demo/src/main.rt. The five decision functions in policy/src/lib.rt (//policy:snake_policy) are plain Rattle, #[total] with ensures contracts proved on every build. Disclosed in catalog caveats."
+      "reason": "src/lib.rt is #![dialect(Rust)], so the framework crate (//:rattlesnake) is Rust dialect; so is the example program demo/src/main.rt. The .rs files in auth/ and compat/ are plain Rust that only Cargo builds. The five decision functions in policy/src/lib.rt (//policy:snake_policy) are plain Rattle, #[total] with ensures contracts proved on every build. Disclosed in catalog caveats."
     },
     {
       "module": "rattlesnake",
