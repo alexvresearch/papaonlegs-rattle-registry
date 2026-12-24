@@ -208,11 +208,12 @@ says so:
 
 * **Problems**: integrity and structure, provenance, a mirror pin on no
   branch or tag, archive and tar tricks, binaries and opaque content, text
-  tricks, build-time execution, claim mismatches, and capabilities or escape
-  hatches gained since the previous version;
-* **Disclosures needed**: `cap-*`, `claim-*-undisclosed`, `hatch-*` and
-  `build-local-path`, each with the exact `security/allowlist.json` entry to
-  paste (unless a path in it holds a line break), its `reason` left for the
+  tricks, build-time execution, claim mismatches, names that can pass for
+  another, and capabilities or escape hatches gained since the preceding version
+  or the last full release;
+* **Disclosures needed**: `cap-*`, `claim-*-undisclosed`, `hatch-*`,
+  `build-local-path` and other names outside ASCII, each with the exact
+  `security/allowlist.json` entry to paste, its `reason` left for the
   contributor to write, and a link to SECURITY.md.
 
 and the status says, for example, `3 modules: 0 problems, 12 disclosures

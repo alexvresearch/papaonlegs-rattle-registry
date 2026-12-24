@@ -52,6 +52,8 @@ import subprocess
 import sys
 import tarfile
 import time
+import unicodedata
+import urllib.parse
 
 REPO = "papaonlegs/rattle-registry"
 OWNER = "papaonlegs"
@@ -586,7 +588,9 @@ COUNT_DIGITS = 20  # A 64-bit validator count cannot need more, whatever Python'
 SCAN_HEADING = "malicious-code scan"
 # Every line it prints that is not a failure, with SUMMARY and SCAN_SUMMARY. One that only starts like a heading or a
 # summary is none of them: it can be what failed.
-OTHER = re.compile(r"  (ok  |allowed|note) |scan \S+: caps=|%s( \(see SECURITY\.md\))?$" % SCAN_HEADING)
+ESCAPED_REPORT = "Report uses percent-escaped names."
+OTHER = re.compile(r"  (ok  |allowed|note) |scan \S+: caps=|%s( \(see SECURITY\.md\))?$|%s$"
+                   % (SCAN_HEADING, re.escape(ESCAPED_REPORT)))
 # A finding id ends with the line: the path in it may contain spaces.
 FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S.*)$")
 CHECK_FAIL = re.compile(r"^  FAIL ([^\s@:]+)(?:@([^\s:]+))?: (.*)$")
@@ -607,19 +611,67 @@ MALFORMED_ENTRIES = re.compile(r"^  FAIL allowlist: (?:([0-9]{1,20})( entr\(y/ie
 BAD_BCR = "; bcr_modules is not a list of strings"  # at the end of the line that counts the malformed entries
 
 RAW_VERSION = re.compile(r"^  FAIL ([^\s@:]+)@(.*): (.*)$", re.DOTALL)
-DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path")
+DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
+               "tar-name-non-ascii")
+
+
+# Characters that show nothing although Unicode counts them as marks, letters or symbols.
+UNSEEN = r"\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\U000e0100-\U000e01ef"
+# U+FE0F turns a symbol into an emoji, as keyboards write it. Behind anything else it shows nothing either.
+EMOJI = r"(?<![\u203c-\u3299\U0001f000-\U0001faff])\ufe0f(?!\u20e3)"
+# Those that a disk takes for plain ones, or that look like a plain letter or digit, or like `-`, `.`, `/` or `_`, only
+# in another style. Left out are those that ordinary names have: a sharp s, double-struck letters, full-width marks.
+PLAIN = "".join((
+    r"\u0132\u0133\u01c4-\u01cc\u01f1-\u01f3\u0261",                      # two letters in one character, and another g
+    r"\u017f\u212a\u037e\u1fef\ufb00-\ufb06",                             # a Mac's disk folds or normalizes these
+    r"\u2010\u2011\u2024\u2025\u2044\u2212\u2215\u2571\u27cb\u29f8\ufe33\ufe34\ufe4d-\ufe4f\ufe52\ufe63\uff0d-\uff0f\uff3f",  # marks
+    r"\uff21-\uff3a\uff41-\uff5a\u216c-\u216f\u217c-\u217f",                # full-width letters, Roman L C D M
+    r"\U0001d400-\U0001d537\U0001d56c-\U0001d6a3",                      # mathematical letters, and those of them
+    r"\u210a-\u210c\u210e\u2110-\u2113\u211b\u211c\u2128\u212c\u212d\u212f-\u2131\u2133\u2134\u2139",  # with older codes
+    r"\U0001d7ce-\U0001d7d7\U0001d7e2-\U0001d7ff\U0001fbf0-\U0001fbf9"))   # digits
+# Greek and Cyrillic letters that look like Latin ones. They count in a word that has a plain letter too, and a word of
+# only such Cyrillic ones counts by itself. `_` ends a word, as in `λ_calculus`.
+GREEK = (r"\u0391\u0392\u0395-\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7\u03b1\u03b9\u03ba\u03bd\u03bf\u03c1\u03c5\u03c7"
+         r"\u03f2\u03f3\u03f9")
+CYRILLIC = (r"\u0405\u0406\u0408\u0410\u0412\u0415\u0417\u041a\u041c-\u041e\u0420-\u0425\u0430\u0433\u0435\u043a\u043e\u043f\u0440\u0441\u0443\u0445"
+            r"\u0455\u0456\u0458\u04ae\u04af\u04bb\u04c0\u04cf\u0501\u050c\u051a-\u051d")
+TWIN = re.compile("[%s%s]" % (GREEK, CYRILLIC))
+# Roman numerals and full-width digits count next to a plain letter only: Chinese and Japanese names have them.
+NUMERAL = r"[\u2160-\u217f\uff10-\uff19]"
+# The dot over an i or j shows nothing.
+LOOKALIKE = re.compile("[%s%s]|%s|[ij]\\u0307|[a-zA-Z]%s|%s[a-zA-Z]|(?:^|[:/])[%s]+(?:[./]|$)"
+                       % (UNSEEN, PLAIN, EMOJI, NUMERAL, NUMERAL, CYRILLIC))
+
+
+def lookalike(name):
+    """Could a disk or a reader take this name for another one? True if it hides a character, has one that passes for a
+    plain one, or mixes in a letter that looks like one of ours."""
+    return bool(LOOKALIKE.search(name)) or any(
+        re.search("[a-zA-Z]", word) and TWIN.search(word) for word in re.split(r"[\x00-/:-@\[-`{-\x7f]", name)) or any(
+        not c.isprintable() if c.isascii() else unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ"
+        for c in name)
 
 
 def classify(finding):
     """("disclosure", None), or ("problem", what kind), for a scan finding id."""
     rule = finding.split(":", 1)[0]
+    if rule == "tar-name-non-ascii":
+        # The name is as printed, so what it hides may be percent-escaped.
+        name = urllib.parse.unquote(finding, errors="surrogateescape")
+        if lookalike(name):
+            odd = sorted({c for c in name if not (c.isascii() and c.isprintable())})
+            more = " and more" if len(odd) > 5 else ""
+            return "problem", "a name that can pass for another, with %s%s" % (", ".join("U+%04X" % ord(c) for c in odd[:5]), more)
     if rule.startswith("cap-") or rule.startswith("hatch-") or rule in DISCLOSURES:
         return "disclosure", None
+    # A report names each link but cannot tell us where a chain resolves.
+    if rule == "tar-link":
+        return "problem", "review the target and any intermediate links"
     for prefix, kind in (("provenance-", "provenance"), ("tar-", "archive or tar trick"),
                          ("text-", "text trick"), ("build-", "build-time execution"),
                          ("bazelrc-", "build-time execution"), ("claim-", "claim mismatch"),
-                         ("new-cap-", "capability gained since the previous version"),
-                         ("new-hatch-", "proof escape hatch gained since the previous version"),
+                         ("new-cap-", "capability gained since the preceding version or last full release"),
+                         ("new-hatch-", "proof escape hatch gained since the preceding version or last full release"),
                          ("artifact-", "integrity")):
         if rule.startswith(prefix):
             return "problem", kind
@@ -703,12 +755,15 @@ def diagnostic_lines(lines, start):
 def failing_items(output, upstream=""):
     """Every failing (or stale-allowlist) line of a validator run, with its
     continuation lines, and every failing line of fetch_upstream.py, as dicts
-    with a `key` that compares across runs. A failing line in a form not known
+    with a `key` that compares across runs. `module` and `version` are the real
+    ones, `label` and `printed` how the report writes them, which is escaped if
+    it says so. A failing line in a form not known
     here is an item too ("unread"): one left out would pass for no failure."""
     items, last = [], None
     # The validator writes LF. Other whitespace belongs to the label.
     lines = output.split("\n")
     start = scan_start(lines)
+    report_escaped = ESCAPED_REPORT in lines
     continued = []
     for n, line in diagnostic_lines(lines, start):
         if last and line.startswith(CONTINUED):
@@ -721,6 +776,11 @@ def failing_items(output, upstream=""):
         # This line can tell of two failures, and either can be repaired without the other.
         bcr = line.endswith(BAD_BCR) and MALFORMED_ENTRIES.match(line)
         last = failing_item(line[:-len(BAD_BCR)] if bcr else line, n >= start)
+        if last and last["module"] is not None:
+            last["label"], last["printed"] = last["module"], last["version"]
+            if report_escaped:
+                for k in ("module", "version"):
+                    last[k] = last[k] and urllib.parse.unquote(last[k], errors="surrogateescape")
         if last and not (bcr and not last["count"]):
             items.append(last)
         if bcr:
@@ -833,6 +893,11 @@ def run_items(run, main_output=None):
     return items
 
 
+def is_escaped(run):
+    """Does this report write out percent signs and characters that don't show?"""
+    return ESCAPED_REPORT in run.get("output", "").split("\n")
+
+
 def reads_catalogue(item):
     """Could this failing line depend on the module's catalogue entry? A lost artifact, for one, can't."""
     if item["type"] == "finding":
@@ -865,6 +930,7 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
     def names_a_change(text):
         words = re.findall(r"[\w.+-]+(?:@[\w.+-]+)?", text)
         return any(w in named or w.split("@")[0] in named for word in words for w in (word, word.rstrip(".")))
+    report_escaped = is_escaped(run)
     groups = {}
     diagnostics = []
     for i in run_items(run, baseline["output"] if baseline is not None else ""):
@@ -884,16 +950,20 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
             left[i["key"]] -= n
             continue
         g = groups.setdefault(i["module"] or "", {"problems": [], "disclosures": [], "notes": []})
+        if "label" in i:
+            g["label"] = i["label"]
         if i["type"] == "stale":
-            g["notes"].append("allowlist entry %s matches no finding" % code("%s@%s %s" % (i["module"], i["version"],
+            g["notes"].append("allowlist entry %s matches no finding" % code("%s@%s %s" % (i["label"], i["printed"],
                                                                                           i["finding"])))
         elif i["type"] == "run":
             # A run can have many failing lines before its own final diagnostics.
             diagnostics.append(i["text"])
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
-            if kind == "disclosure":
-                g["disclosures"].append((i["version"], i["finding"]))
+            if kind == "disclosure" and report_escaped and unescaped(i["finding"]) is None:
+                g["problems"].append("invalid UTF-8, fix upstream: %s" % code(i["text"]))
+            elif kind == "disclosure":
+                g["disclosures"].append((i["printed"], i["finding"]))
             else:
                 g["problems"].append("%s: %s" % (what, code(i["text"])))
         elif i["type"] == "unread":
@@ -909,14 +979,24 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
     return groups, on_main
 
 
-def allowlist_stub(module, disclosures, room=BLOCK):
+def unescaped(text):
+    """What an escaped report writes as `text`, or None if that is not UTF-8: no allowlist entry can name it."""
+    try:
+        return urllib.parse.unquote(text, errors="strict")
+    except UnicodeDecodeError:
+        return None
+
+
+def allowlist_stub(module, disclosures, room=BLOCK, *, report_escaped=False):
     """The entries to paste into security/allowlist.json, with each reason left to write, and how many of the last
-    ones are left out because they don't fit. An entry is never cut: it would name another finding."""
+    ones are left out because they don't fit. An entry is never cut: it would name another finding. An escaped report
+    writes out percent signs and characters that don't show, and an entry needs the original."""
     out = []
     for v, f in disclosures:
-        # Nothing here gets shorter, so what is too long as it is need not be written out first.
-        entry = "" if len(f) > room else printable(json.dumps(
-            {"module": module, "version": v, "finding": f, "reason": ""}, indent=2), "\n")
+        entry = ""
+        if len(f) <= room:  # what is too long as it is printed need not be written out first
+            m, v, f = (unescaped(x) if report_escaped else x for x in (module, v, f))
+            entry = printable(json.dumps({"module": m, "version": v, "finding": f, "reason": ""}, indent=2), "\n")
         room -= len(entry.encode()) + 2
         if not entry or room < 0:
             break
@@ -1126,11 +1206,11 @@ def scoped_verdict(plan, result):
             sections += ["", "**Disclosures needed** (%d): not a sign of anything wrong, but each has to be "
                          "acknowledged in `security/allowlist.json` with a reason a reviewer can check "
                          "([SECURITY.md](%s))." % (len(g["disclosures"]), SECURITY_MD), ""]
-            sections += bullets([code("%s@%s %s" % (m, v, f)) for v, f in g["disclosures"]])
+            sections += bullets([code("%s@%s %s" % (g["label"], v, f)) for v, f in g["disclosures"]])
             if any(f.startswith("claim-") for _, f in g["disclosures"]):
                 sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
                              "`caveats` in `site/catalog.json` than by an allowlist entry."]
-            stub, left = allowlist_stub(m, g["disclosures"])
+            stub, left = allowlist_stub(g["label"], g["disclosures"], report_escaped=is_escaped(run))
             f = fence(stub)
             if stub:
                 sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
@@ -1281,7 +1361,7 @@ def comment_body(plan, state, desc, notes, blocks, sections=None):
                  "pull request's changes to the modules it adds or changes laid over it (their files, catalogue "
                  "entries and new allowlist entries). Only what it is responsible for counts: what main's own data "
                  "also fails on is not this pull request's, unless it is about a version this pull request changes. "
-                 "**Problems** have to be fixed; **disclosures** are "
+                 "**Problems** need a fix or maintainer review. **Disclosures** are "
                  "not a sign of anything wrong, but each has to be acknowledged, with a reason, before the module "
                  "is served." % main7,
                  "",

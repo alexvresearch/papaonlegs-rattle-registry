@@ -27,6 +27,23 @@
     "so that one kind of library is found under one word."
   ],
   "modules": {
+    "argsmith": {
+      "description": "A small command-line argument parser: flags, options with short and long names, positionals, defaults, required and repeatable arguments, subcommands, typed values, and generated help and version text.",
+      "tags": [
+        "parsing",
+        "cli"
+      ],
+      "licence": "MIT",
+      "repo": "freakynit/argsmith",
+      "tests": "10 smoke test functions in the program //:smoke, and tests/parse_env.sh for an argument that is not UTF-8; neither is a Bazel test target",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "c74746ae100db8ae164c4eb7cb73d3a98da72aab (upstream main HEAD on 2026-12-23, the commit its author asked us to mirror; upstream has no tag)",
+      "author_approval": "https://github.com/freakynit/argsmith/issues/1#issuecomment-7994084652",
+      "caveats": "Written in the Rust dialect (#![dialect(Rust)]) with no contracts and no crate-level mark, so Rattle proves it free of undefined behaviour and nothing more; what it parses is tested, not proved. parse_env reads the program's arguments (std::env); nothing else in the library does IO. Asking Matches for a name that was never declared gives None, false or 0 and no error, so a misspelt name goes unnoticed. A token of - and a digit, such as -5 or -1abc, is always taken as a value, so a digit can't be a short option."
+    },
     "rattle_crypto": {
       "description": "SHA-256, HMAC-SHA256, base64 in both alphabets, and a constant-time compare. Rattle's std has none of these: hmac appears nowhere upstream and SHA-256 exists only as compiler intrinsics.",
       "tags": [
@@ -135,6 +152,7 @@
       "proof": "#![total]",
       "licence": "Apache-2.0",
       "repo": "bigthonk/exograph",
+      "author_approval": "https://github.com/bigthonk/exograph/issues/328#issuecomment-8019728079",
       "tests": "62 #[test] functions, incl. loopback server tests",
       "deps": [
         "std"
@@ -539,6 +557,74 @@
       },
       "caveats": "0.0.0-20261222 is a version this registry assigned from the pinned commit's committer date (2026-12-22, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). Work in progress by its author's account (README, CLAUDE.md): upstream was still committing on the day it was mirrored. The library @bplustree//:bplustree declares no crate-level mark; its functions carry their own #[total] marks and contracts, and it does no IO. Keys are u64 only. The archive also carries bench/, an unproved timing driver (proved = False) that reads its arguments (std::env) and prints timings with #[unconfined] functions (IO); it is not part of the library."
     },
+    "can.basilisk": {
+      "description": "Base64 (RFC 4648): standard and URL-safe, padded or not, whole or in pieces, and the forgiving decoder that data: URLs and atob use. Encoding and decoding are proved equal to a model of the two standards, with proved round trips.",
+      "tags": [
+        "encoding",
+        "parsing",
+        "web"
+      ],
+      "proof": "#![total]",
+      "licence": "Apache-2.0; conformance/wpt (test data) under BSD-3-Clause",
+      "repo": "jowharshamshiri/basilisk",
+      "tests": "15 #[test] functions (//:basilisk_test): RFC 4648's examples, every error, and texts cut in three at every place. Upstream also runs the 80 forgiving-base64 cases of web-platform-tests",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "f58686c87318d1c5a10c97eb997cd9e85c3aa36d (upstream main HEAD on 2026-12-23; upstream has no tag)",
+      "caveats": "Not constant-time: its time and branches depend on the data, so decoding a key can leak it to someone who measures. Which error is reported, its position and its message are only tested, and printing an error is #[partial]. The library does no IO. The archive also carries conformance/, a test program in the Rust dialect that does IO (it reads standard input), and examples/basic_auth; both are Bazel modules of their own, and no target of can.basilisk uses them. The module name has a dot, so the repository is @can.basilisk and the library @can.basilisk//:basilisk; in code the crate is basilisk. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "can.buzztail": {
+      "description": "CRC-32/ISO-HDLC, the checksum of zlib, PNG and Ethernet: one function, proved to return exactly what a bitwise reference model gives.",
+      "tags": [
+        "hashing",
+        "checksum"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "jowharshamshiri/buzztail",
+      "tests": "2 #[test] functions (//:buzztail_test), with the standard check value cbf43926",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "c01cdebc716781b3f5c0a996da760a4dd88b986f (upstream main HEAD on 2026-12-23; upstream has no tag)",
+      "caveats": "A CRC detects accidental changes only; it authenticates nothing. It works one bit at a time, without a table, so a table-driven CRC-32 is faster on large inputs. Each of its functions is #[total], but the crate declares no crate-level mark. The module name has a dot, so the repository is @can.buzztail and the library @can.buzztail//:buzztail; in code the crate is buzztail. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "can.hexbite": {
+      "description": "Hexadecimal text for bytes: lowercase encoding, decoding of either case, both proved equal to a model, with a proved round trip.",
+      "tags": [
+        "encoding",
+        "parsing"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "jowharshamshiri/hexbite",
+      "tests": "5 #[test] functions (//:hexbite_test), including every byte value and the size limit",
+      "deps": [
+        "std"
+      ],
+      "mirror": true,
+      "mirror_pin": "6439b5810c2131cd0c5399f5dbbbc4973835e8ef (upstream main HEAD on 2026-12-23; upstream has no tag)",
+      "caveats": "At most 65,536 bytes each way: anything longer is refused as TooLarge. Each of its functions is #[total], but the crate declares no crate-level mark. The module name has a dot, so the repository is @can.hexbite and the library @can.hexbite//:hexbite; in code the crate is hexbite. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
+    "can.tincan": {
+      "description": "Text frames for byte payloads: lowercase hex, a colon and the CRC-32 as eight digits. Proved: a frame decodes to its payload, and the same payload with any other checksum is refused.",
+      "tags": [
+        "encoding",
+        "serialisation"
+      ],
+      "licence": "Apache-2.0",
+      "repo": "jowharshamshiri/tincan",
+      "tests": "5 #[test] functions (//:tincan_test), including malformed frames, wrong checksums and the size limit",
+      "deps": [
+        "std",
+        "can.buzztail",
+        "can.hexbite"
+      ],
+      "mirror": true,
+      "mirror_pin": "18e90046ef4e5d26d7a5a14bb6f8c7f5d065648f (upstream main HEAD on 2026-12-23; upstream has no tag)",
+      "caveats": "The checksum catches accidental changes only: a frame is not authenticated, and other damage to it can still match its CRC. At most 65,536 bytes a frame. decode takes lowercase hex only. Each of its functions is #[total], but the crate declares no crate-level mark. The module name has a dot, so the repository is @can.tincan and the library @can.tincan//:tincan; in code the crate is tincan. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
     "html5_parser": {
       "description": "An HTML5 parser after the WHATWG HTML Standard (13.2 to 13.5): tokenizer and tree construction, fragments as innerHTML parses them, into an arena of nodes, and a dump in html5lib's tree-test format. The tokenizer and tree builder are plain Rattle proved never to abort and to end; scripting is off.",
       "tags": [
@@ -637,18 +723,19 @@
         "html"
       ],
       "proof": "#![total]",
-      "licence": "MIT",
+      "licence": "MIT; tables copied from goldmark (MIT), see LICENSE-GOLDMARK",
       "repo": "benelog/rattle-mark",
-      "tests": "41 #[test] functions: about 200 cases by feature and the til site's entries, each with the Go pipeline's output",
+      "tests": "31 #[test] functions: about 200 cases by feature and the til site's entries, each with the Go pipeline's output",
       "deps": [
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "7d1599381379340069f666819dc2c11fca806fa9 (upstream main HEAD; upstream declares no version; MODULE.bazel patched only to declare 0.0.0-20261220, see MIRROR.patch)",
+      "mirror_pin": "7d1599381379340069f666819dc2c11fca806fa9 (upstream main HEAD; upstream declares no version; MODULE.bazel patched only to declare the version, and 0.0.0-20261220.1 also adds goldmark's licence notice, see MIRROR.patch)",
       "mirror_patch": {
-        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it. MIRROR.patch is added. Nothing else changes."
+        "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it. MIRROR.patch is added. Nothing else changes.",
+        "0.0.0-20261220.1": "MODULE.bazel declares version 0.0.0-20261220.1, which upstream's does not, with a comment saying this registry assigned it. LICENSE-GOLDMARK, the licence notice of goldmark 1.8.5, is added, because upstream copies goldmark's tables without it. MIRROR.patch is added. Nothing else changes."
       },
-      "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20 UTC), not an upstream release: upstream declares no version and has no tags, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library @rattle_mark//:rattle_mark is #![total] and does no IO, but seven of its modules are .rs files (src/inline.rs, linkref.rs, render.rs, table.rs, tables.rs, tree.rs, unicode.rs), which Rattle compiles in the Rust dialect inside the total crate. By the author's account, that loop step counts are enough is tested, not proved, and that the HTML matches goldmark and bluemonday is tested, not proved. The archive also carries tools/, the Go and Rust programs the port was made with, which Bazel never builds; tools/batch/main.rs does stdin/stdout IO, and tools/tables/ent_gen.go is a generated Go table of HTML5 entities. BUILD.bazel also declares rattle_mark.quick, a private proved = False copy for fast test runs that nothing may depend on."
+      "caveats": "0.0.0-20261220 and 0.0.0-20261220.1 are versions this registry assigned from the pinned commit's committer date (2026-12-20 UTC), not upstream releases: upstream declares no version and has no tags. Both hold the same commit, and their MODULE.bazel differs from upstream's only by the version and a comment saying so (MIRROR.patch). 0.0.0-20261220.1 also carries LICENSE-GOLDMARK, the MIT notice of goldmark, whose tables upstream copies; 0.0.0-20261220 lacks it, so use 0.0.0-20261220.1. The library @rattle_mark//:rattle_mark is #![total] and does no IO. Every module of it except the root src/lib.rt is Rust dialect (eight .rt modules and seven .rs files); #![total] covers them all. By the author's account, that loop step counts are enough is tested, not proved, and that the HTML matches goldmark and bluemonday is tested, not proved. That every tag is closed is also tested (on random input), not proved. The archive also carries tools/, the Go and Rust programs the port was made with, which Bazel never builds; tools/batch/main.rs does stdin/stdout IO, and tools/tables/ent_gen.go is a generated Go table of HTML5 entities. BUILD.bazel also declares rattle_mark.quick, a private proved = False copy for fast test runs that nothing may depend on."
     },
     "rattle_roaringbitmap": {
       "description": "Roaring bitmaps: an in-memory set of u32 with sparse-array, dense-bitmap and run containers, AVX2 union/intersection/difference, and a portable serialisation format. AnTT checks that converting between arrays and bitmaps preserves every member, and selected SIMD operations.",
@@ -1125,6 +1212,20 @@
         "0.0.0-20261220": "MODULE.bazel declares version 0.0.0-20261220, which upstream's does not, with a comment saying this registry assigned it, and MIRROR.patch is added. Every other file is upstream's, unchanged."
       },
       "caveats": "0.0.0-20261220 is a version this registry assigned from the pinned commit's committer date (2026-12-20, UTC), not an upstream release: upstream declares no version, and the mirror's MODULE.bazel differs from upstream's only by that version and a comment saying so (MIRROR.patch). The library target is @rattle_ringbuf//:ringbuf. The crate declares no crate-level mark: each function is #[total] with its own contract. Plain Rattle with no IO, and the build uses no axioms. x86-64 Linux only (#![targets(\"x86_64-linux\")]). Checked by its author against Rattle 3237c14. That the buffer never reallocates and that operations are O(1) follow from the code, not from a contract."
+    },
+    "rattle_rng": {
+      "description": "Random numbers that can be replayed, for simulation: SplitMix32 and SplitMix64, with the same sequences as Java's SplittableRandom. Every word has a position, so you can jump to any draw, fill a batch, or divide a range between workers and get the same words whatever their number. A second version of the 32-bit stream uses only 32-bit arithmetic. Not for cryptography.",
+      "tags": [
+        "random",
+        "algorithms"
+      ],
+      "licence": "MIT",
+      "repo": "ngomes82/rattle-rng",
+      "tests": "no rattle_test; the //:replay example checks itself, with 1 to 16 threads, and must print tests/vectors.csv (78 rows). Upstream's scripts/check.py also runs 11 #[test] functions (tests/native.rs) and comparisons with OpenJDK and C++, outside Bazel",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Not for cryptography: its output can be predicted. Two 64-bit words in a row are enough to work out the rest of a stream, so never use it for keys, tokens, passwords or anything else that nobody may guess. It is a preview, and its 32-bit sequence already changed once, between previews 1 and 2. Rng32::new(seed), Rng64::new(seed) and the free functions (noise32, fill32 and so on) give the fixed-increment root stream. That is not the sequence of SplitMix::new(seed), which upstream's README recommends for new simulations: its own statistics found too many repeated bit patterns in the 32-bit root stream with seed 0. No crate-level proof mark. Proved on every build, with no axioms: in src/lib.rt the counter, both mixers, noise32, noise64, skipping and the whole-number half of the float conversions (numerator24, numerator53) are #[total], and their contracts say exactly what they compute, by the formulas in specs/Lib.antt. Tested, not proved: src/stream.rs, src/samples.rs and src/portable32.rs are Rust dialect with no contracts (SplitMix, Rng32, Rng64, the batch fills, partition, the conversions to f32 and f64 and the version with 32-bit arithmetic). Rattle proves that they have no undefined behaviour and do no IO, but not what they return or that they never panic. The further proofs in math/ (replay from any position, full cycles, partition coverage, the 32-bit arithmetic) are about the formulas, not about that code, and a Bazel build doesn't check them; upstream's scripts/check_math.py does. Not part of @rattle_rng//:rattle_rng: replay/, a Rust-dialect example that starts threads and prints, and tests/stats/, adapters for external statistics programs. Built and proved against Rattle 3237c1496, the commit upstream names; other Rattle commits are untested. Rattle is in no registry, so a consumer adds bazel_dep(name = \"rattle\") with an override pointing at a Rattle checkout, although the README in this release says that isn't needed."
     },
     "ironwire": {
       "description": "Proven building blocks for an HTTP/1.1 backend: request-line, header and body parsing (chunked included) that refuses ambiguous framing, a router with parameter and query checks, response writers, keep-alive and connection lifecycle, static-path safety, a JSON validator, access logs and configuration. Thirteen crates; @ironwire//crates/ironwire is the handler API.",
@@ -1769,6 +1870,7 @@
       ],
       "licence": "Apache-2.0; NOTICE",
       "repo": "Sakiel2025/RattleCV",
+      "author_approval": "https://github.com/Sakiel2025/RattleCV/issues/1#issuecomment-8024629466",
       "tests": "16 #[test] functions (rattle_test suites); Python tests of the bindings; SoccerNet experiments",
       "deps": [
         "std"

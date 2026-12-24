@@ -1,4 +1,10 @@
 {
+  "argsmith": {
+    "0.1.0": [
+      "dialect",
+      "env"
+    ]
+  },
   "base64_rattle": {
     "0.0.0-20261220": [
       "dialect",
@@ -17,6 +23,27 @@
     "0.0.0-20261222": [
       "env",
       "io"
+    ]
+  },
+  "can.basilisk": {
+    "0.1.0": [
+      "dialect",
+      "io"
+    ]
+  },
+  "can.buzztail": {
+    "1.0.0": [
+      "pure"
+    ]
+  },
+  "can.hexbite": {
+    "1.0.0": [
+      "pure"
+    ]
+  },
+  "can.tincan": {
+    "1.0.0": [
+      "pure"
     ]
   },
   "coilback": {
@@ -396,6 +423,10 @@
     "0.0.0-20261220": [
       "dialect",
       "io"
+    ],
+    "0.0.0-20261220.1": [
+      "dialect",
+      "io"
     ]
   },
   "rattle_mcp": {
@@ -517,6 +548,11 @@
   "rattle_ringbuf": {
     "0.0.0-20261220": [
       "pure"
+    ]
+  },
+  "rattle_rng": {
+    "0.1.0-preview.4": [
+      "dialect"
     ]
   },
   "rattle_roaringbitmap": {

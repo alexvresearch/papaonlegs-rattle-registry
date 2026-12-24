@@ -1,0 +1,15 @@
+# Copyright 2026 Nitin Bansal
+# SPDX-License-Identifier: MIT
+
+"""A small command-line argument parser library written in Rattle."""
+
+module(
+    name = "argsmith",
+    version = "0.1.0",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle",
+)

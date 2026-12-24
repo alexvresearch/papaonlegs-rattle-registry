@@ -517,6 +517,133 @@ class Attribution(unittest.TestCase):
         self.assertNotIn("main is failing", body)
         self.assertLess(len(body), 65000)
 
+    def test_complete_paths_in_findings_and_stale_entries(self):
+        out = ("  unacknowledged rattle_parallel@1 hatch-axiom:two words.antt\n"
+               "  note stale allowlist entry rattle_parallel@1 tar-link:old link\n")
+        self.assertEqual([x["finding"] for x in dc.failing_items(out)], ["hatch-axiom:two words.antt", "tar-link:old link"])
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = out + "\nFAILED — 1 problem(s)\n"
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertIn("1 disclosure needed", desc)
+        self.assertIn('"finding": "hatch-axiom:two words.antt"', "\n".join(sections))
+        self.assertIn("tar-link:old link", "\n".join(sections))
+
+    def test_allowlist_stubs_decode_report_bytes_once(self):
+        findings = [("1", "tar-link:a%250Ab"), ("1", "tar-link:a%0Ab")]
+        entries = json.loads("[%s]" % dc.allowlist_stub("m", findings, report_escaped=True)[0])
+        self.assertEqual([e["finding"] for e in entries], ["tar-link:a%0Ab", "tar-link:a\nb"])
+
+        entry, _ = dc.allowlist_stub("fx%25", [("1%0A", "tar-link:a%250A")], report_escaped=True)
+        self.assertEqual(json.loads(entry), {"module": "fx%", "version": "1\n", "finding": "tar-link:a%0A", "reason": ""})
+
+    def test_escaped_names_are_compared_with_the_changes_in_their_real_form(self):
+        out = dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1%2B2 cap-net\n"
+        for text, changed, theirs in ((out, {"fx%": ["1+2"]}, True), (out, {"fx%": [None]}, True), (out, {"fx%25": ["1+2"]}, False),
+                                      (out, {"fx%": ["1%2B2"]}, False), (out.split("\n", 1)[1], {"fx%": ["1+2"]}, False),
+                                      (out.split("\n", 1)[1], {"fx%25": ["1%2B2"]}, True)):
+            run = {"output": text + "FAILED - 1 unallowlisted finding(s)\nFAILED \u2014 1 problem(s)\n", "exit": 1}
+            groups, on_main = dc.attribute(run, run, changed)
+            self.assertEqual(len(on_main), 1)
+            name = "fx%" if text is out else "fx%25"
+            self.assertEqual({m: (g["label"], g["disclosures"]) for m, g in groups.items()},
+                             {name: ("fx%25", [("1%2B2", "cap-net")])} if theirs else {}, (text, changed))
+
+    def test_mix_raw_upstream_and_escaped_scan_names(self):
+        run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n",
+               "upstream": "FAIL fx%@1: first\nFAIL fx%25@1: second\n"}
+        groups, on_main = dc.attribute(run, None, {})
+        self.assertEqual(on_main, [])
+        self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
+        self.assertEqual(groups["fx%"]["label"], "fx%25")
+        self.assertEqual(groups["fx%"]["problems"], ["provenance: `fx%@1: first`"])
+        self.assertEqual(groups["fx%25"]["problems"], ["provenance: `fx%25@1: second`"])
+        self.assertEqual(groups["fx%25"]["disclosures"], [])
+
+    def test_all_links_need_manual_review(self):
+        run = {"output": "  unacknowledged m@1 tar-link:outside\n"
+                         "  unacknowledged m@1 tar-link-escape:outside\n"
+                         "  unacknowledged m@1 tar-link:prefix\n"
+                         "  unacknowledged m@1 tar-outside-prefix:prefix\n"
+                         "  unacknowledged m@1 tar-unsafe-path:../bad\n"
+                         "  unacknowledged m@1 tar-link:../bad\n"
+                         "  unacknowledged m@1 tar-link:inside\n"
+                         "  unacknowledged m@2 tar-link:outside\n"}
+        groups, _ = dc.attribute(run, None, {})
+        self.assertEqual(len(groups["m"]["problems"]), 8)
+        self.assertEqual(groups["m"]["disclosures"], [])
+
+    def test_link_and_outside_member_can_have_the_same_printed_path(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (
+            "  unacknowledged rattle_parallel@1 tar-outside-prefix:README.md\n"
+            "  unacknowledged rattle_parallel@1 tar-link:README.md\n"
+            "FAILED — 2 problem(s)\n")
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertIn("2 problems", desc)
+        text = "\n".join(sections)
+        self.assertIn("archive or tar trick: `rattle_parallel@1 tar-outside-prefix:README.md`", text)
+        self.assertIn("review the target and any intermediate links: `rattle_parallel@1 tar-link:README.md`", text)
+        self.assertNotIn('"finding"', text)
+
+    def test_allowed_or_baseline_escape_cannot_turn_a_link_into_a_disclosure(self):
+        for word in ("allowed", "unacknowledged"):
+            escape = dc.ESCAPED_REPORT + "\n  " + word + " m@1 tar-link-escape:docs/latest\n"
+            run = {"output": escape + "  unacknowledged m@1 tar-link:docs/latest\n"}
+            baseline = {"output": escape} if word == "unacknowledged" else None
+            groups, _ = dc.attribute(run, baseline, {})
+            self.assertEqual(groups["m"]["disclosures"], [])
+            self.assertEqual(len(groups["m"]["problems"]), 1)
+
+    def test_invalid_name_requires_upstream_fix(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (dc.ESCAPED_REPORT + "\n"
+            "  unacknowledged rattle_parallel@1 tar-name-non-ascii:docs/%FF.md\nFAILED — 1 problem(s)\n")
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertIn("1 problem, 0 disclosures needed", desc)
+        self.assertIn("invalid UTF-8, fix upstream", "\n".join(sections))
+        self.assertNotIn("Entries to add", "\n".join(sections))
+
+    def test_only_new_reports_decode_allowlist_fields(self):
+        for word, marker, expected in [("FAIL", "", "a%20b"), ("unacknowledged", "", "a%20b"),
+                                       ("unacknowledged", dc.ESCAPED_REPORT, "a b")]:
+            result = recorded("result-pull-3-merged.json")
+            result["runs"][0]["output"] = (marker + "\n  " + word + " rattle_parallel@1 hatch-axiom:a%20b.antt\n"
+                                           "FAILED — 1 problem(s)\n")
+            sections = dc.scoped_verdict(self.plan(), result)[-1]
+            self.assertIn('"finding": "hatch-axiom:%s.antt"' % expected, "\n".join(sections))
+
+    def test_structural_label_cannot_look_like_a_disclosure(self):
+        item, = dc.failing_items("  FAIL m@9%20tar-link%3Ax: listed in metadata.json but has no directory\n")
+        self.assertEqual((item["module"], item["type"]), ("m", "check"))
+
+        old, = dc.failing_items("  FAIL m@9 tar-link:x: listed in metadata.json but has no directory\n")
+        self.assertEqual((old["module"], old["type"]), ("m", "check"))
+
+    def test_structural_and_scan_labels_with_at_signs(self):
+        run = {"output": "  FAIL a%40b@1%402: no source.json\n" + dc.ESCAPED_REPORT
+               + "\n  unacknowledged a%40b@1%402 cap-net\n"}
+        groups, other = dc.attribute(run, None, {})
+        self.assertEqual(other, [])
+        self.assertEqual(len(groups["a@b"]["problems"]), 1)
+        self.assertEqual(groups["a@b"]["disclosures"], [("1%402", "cap-net")])
+
+    def test_quote_reported_paths_with_backticks(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (
+            "  unacknowledged rattle_parallel@1 hatch-axiom:a` **x** `b\n"
+            "  unacknowledged rattle_parallel@1 binary:a``b\n"
+            "  note stale allowlist entry rattle_parallel@1 tar-link:b`\n"
+            "FAILED — 1 problem(s)\n")
+        state, _, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        text = "\n".join(sections)
+        self.assertIn("- ``rattle_parallel@1 hatch-axiom:a` **x** `b``", text)
+        self.assertIn("```rattle_parallel@1 binary:a``b```", text)
+        self.assertIn("allowlist entry `` rattle_parallel@1 tar-link:b` `` matches no finding", text)
+
     def test_the_old_reading_of_pull_3_blamed_it_for_main(self):
         """Before: the stale head checked as it was, 34 lines on 9 modules, most of them main's."""
         out = recorded("result-pull-3.json")["runs"][0]["output"]
@@ -799,15 +926,42 @@ class Attribution(unittest.TestCase):
 
     def test_classify(self):
         for f in ("cap-net", "cap-dialect", "claim-io-undisclosed", "claim-dialect-undisclosed", "hatch-axiom:p/L.antt",
-                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel"):
+                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel",
+                  "tar-name-non-ascii:docs/a.md"):
             self.assertEqual(dc.classify(f), ("disclosure", None), f)
         for f, kind in (("provenance-differs:src/lib.rt", "provenance"), ("tar-link-escape:x", "archive or tar trick"),
+                        ("tar-link:CLAUDE.md", "review the target and any intermediate links"),
+                        ("tar-reader-disagree", "archive or tar trick"),
                         ("binary:x.so", "binary or opaque content"), ("blob:src/x.rt", "binary or opaque content"),
                         ("text-bidi:src/lib.rt", "text trick"), ("build-genrule:BUILD.bazel", "build-time execution"),
                         ("bazelrc-registry", "build-time execution"), ("claim-root-mark:src/lib.rt", "claim mismatch"),
-                        ("new-cap-net", "capability gained since the previous version"),
+                        ("new-cap-net", "capability gained since the preceding version or last full release"),
+                        ("new-hatch-axiom", "proof escape hatch gained since the preceding version or last full release"),
                         ("artifact-missing", "integrity")):
             self.assertEqual(dc.classify(f), ("problem", kind), f)
+
+    def test_a_name_that_can_pass_for_another_is_a_problem(self):
+        for name in ("src/lib.r\u017f", "WOR\u212aSPACE", "\uff42uild", "a\u00a0b\u00e9", "\u00e9%E2%80%8B", "\u00e9%0A",
+                     "BUILD\ufe0f.bazel", "src/lib\u3164.rt", "a\u2800b", "x\U000e0100", "src/l\u0456b.rt", "\u0412UILD", "b\u0430",
+                     "src\uff0flib.rt", "lib\uff0ert", "con\ufb01g.rt", "src\u2044lib.rt", "src\u2215lib.rt", "lib\u2024rt", "\U0001d5c5ib.rt", "src/\u217cib.rt", "mat\u210e.rt", "\u2113ib.rt", "sha\U0001d7f8.rt", "x\U0001fbf2", "sha\uff12\uff15.rt",
+                     "BUILD\ufe52bazel", "prelude\ufe4ebazel", "docs/\u2025/a.md", "1\u037e2.md", "mo\u0501.rt", "m\u03b1in.rt", "\u03bfut.rt", "l\u2170b.rt", "a\u2010b", "a\u2212b", "a\ufe33b", "\u0441ap.rt", "1\ufe0f.md",
+                     "caf\u00e9\u0455.md", "\u04301b", "src/\u0430\u0440\u0440.rt", "\u0441\u043e\u0440\u0443", "li\u0307b.rt", "a\u01f3.rt", "\u0261it.rt", "\u03f2ut.rt", "\u2170nit.rt",
+                     "src\u29f8lib.rt", "src\u2571lib.rt", "\u03b1x\u7b2c.md"):
+            kind, what = dc.classify("tar-name-non-ascii:" + name)
+            self.assertEqual(kind, "problem", ascii(name))
+            self.assertTrue(what.startswith("a name that can pass for another, with U+"), what)
+        # It says which character is the odd one, since the name itself doesn't show it.
+        self.assertEqual(dc.classify("tar-name-non-ascii:src/l\u0456b%E2%80%8B.rt")[1],
+                         "a name that can pass for another, with U+0456, U+200B")
+        self.assertEqual(dc.classify("tar-name-non-ascii:\u200b" + "".join(map(chr, range(0xe0, 0xe8))))[1],
+                         "a name that can pass for another, with U+00E0, U+00E1, U+00E2, U+00E3, U+00E4 and more")
+        for name in ("docs/01_\u521d\u8bc6Rattle.md", "caf\u00e9.md", "\u03b1.antt", "\u00e9 100%25", "%FF.md",
+                     "FAQ\uff08\u4e2d\u6587\uff09\uff1a1.md", "\u043f\u0440\u0438\u0432\u0435\u0442.md", "\u03b1\u03b2-test.antt",
+                     "Stra\u00dfe.md", "\u0130\u00e7indekiler.md", "\u7b2c\uff11\u7ae0.md", "1\u00ba_passo.md", "\u21165.md", "\u2115.antt", "\U0001d539.antt",
+                     "\u03bb_calculus.antt", "\u03b1_conversion.antt", "\u03bcKanren.rt", "latency_\u03bcs.md", "\u7b2c\u2161\u7ae0.md", "\u7b2c\u2160.md", "x\u00b2.md", "a\u2026.md",
+                     "docs/01_\u0417\u043d\u0430\u043a\u043e\u043c\u0441\u0442\u0432\u043e_\u0441_Rattle.md", "\u26a0\ufe0f-notes.md", "1\ufe0f\u20e3.md", "\u2764\ufe0f",
+                     "Rattle\u5165\u9580\u2161.md", "\u043d\u043e\u0441.md", "\u03c1_walk.antt", "\u03bf.antt"):
+            self.assertEqual(dc.classify("tar-name-non-ascii:" + name), ("disclosure", None), ascii(name))
 
     def test_both_wordings_of_a_finding_are_read(self):
         old = dc.failing_items("  FAIL m@1.0.0 cap-net\n")
@@ -1129,16 +1283,19 @@ class RealLines(unittest.TestCase):
 
     def test_the_entries_it_offers_are_the_exact_ones(self):
         """Pasted with a reason, they make the next run pass, whatever the version and the paths look like."""
-        paths = ["third_party/zlib/1.2.11.1/a.antt", "a b.antt", "a\u2028b.antt", "\u00e9``.antt", "%s.antt" % ("long/" * 80)]
+        paths = ["third_party/zlib/1.2.11.1/a.antt", "a b.antt", "100%.antt", "100%25.antt", "\u00e9``.antt", "%s.antt" % ("long/" * 80)]
         start = "  unacknowledged mimalloc@1.8.9.2 "
-        for control in ([], ["a\x0cb.antt", "a\r  FAIL b.antt"]):
+        for control in ([], ["a\x0cb.antt", "a\r  FAIL b.antt", "a\u2028b.antt"]):
             new = self.version("mimalloc", "1.8.9.2", {path: b"axiom x : Nat\n" for path in paths + control})
-            found = [x[len(start):] for x in self.validate(dict(self.main, **new))["output"].split("\n") if x.startswith(start)]
+            printed = self.validate(dict(self.main, **new))
+            real = dc.unescaped if dc.is_escaped(printed) else str
+            found = [real(x[len(start):]) for x in printed["output"].split("\n") if x.startswith(start)]
             # A validator may print something else for a character that does not show ...
             self.assertEqual({re.sub("[\r\x0c\u2028]", "?", x) for x in found if x.startswith("hatch-")},
                              {"hatch-axiom:" + re.sub("[\r\x0c\u2028]", "?", path) for path in paths + control})
-            # ... and refuse an archive with a control character in a name, which is nothing to disclose.
-            needed = [x for x in found if not (control and x.startswith("tar-odd-header:"))]
+            # ... and refuse an archive with one in a name, or take the name for one that passes for another. Neither
+            # is anything to disclose.
+            needed = [x for x in found if not (control and x.startswith(("tar-odd-header:", "tar-name-non-ascii:a")))]
             refused = len(found) - len(needed)
             state, desc, text = self.judge(new)
             self.assertEqual((state, desc), ("failure", "1 module: %d problem%s, %d disclosures needed"
