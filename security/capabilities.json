@@ -486,6 +486,11 @@
       "env"
     ]
   },
+  "rattle_outline": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_pack": {
     "0.5.0": [
       "dialect",
