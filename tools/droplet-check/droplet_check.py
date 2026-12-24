@@ -438,7 +438,7 @@ STALE = re.compile(r"^  note stale allowlist entry ([^ @:]+)@([^ :]+) (\S.*)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
 DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
-               "tar-link", "tar-name-non-ascii")
+               "tar-name-non-ascii")
 
 
 def classify(finding):
@@ -446,11 +446,14 @@ def classify(finding):
     rule = finding.split(":", 1)[0]
     if rule.startswith("cap-") or rule.startswith("hatch-") or rule in DISCLOSURES:
         return "disclosure", None
+    # A report names each link but cannot tell us where a chain resolves.
+    if rule == "tar-link":
+        return "problem", "review the target and any intermediate links"
     for prefix, kind in (("provenance-", "provenance"), ("tar-", "archive or tar trick"),
                          ("text-", "text trick"), ("build-", "build-time execution"),
                          ("bazelrc-", "build-time execution"), ("claim-", "claim mismatch"),
-                         ("new-cap-", "capability gained since the previous version"),
-                         ("new-hatch-", "proof escape hatch gained since the previous version"),
+                         ("new-cap-", "capability gained since the preceding version or last full release"),
+                         ("new-hatch-", "proof escape hatch gained since the preceding version or last full release"),
                          ("artifact-", "integrity")):
         if rule.startswith(prefix):
             return "problem", kind
@@ -530,17 +533,6 @@ def attribute(run, baseline, touched):
         ours = [i["identity"] is None or i["identity"] in touched for i in mine]
         pr = [i for i, o in zip(mine, ours) if o]
         on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
-    # Check the whole report. An escape can already be allowed or
-    # attributed to the baseline. Neither makes its link an internal one.
-    # Use the exact printed fields on both sides of this comparison.
-    unsafe = set()
-    pattern = re.compile(r"^  (?:allowed|unacknowledged|FAIL) ([^ @:]+)@([^ :]+) "
-                         r"(?:tar-link-escape|tar-outside-prefix|tar-unsafe-path)(?::(.*))?$")
-    for line in run.get("output", "").splitlines():
-        match = pattern.fullmatch(line)
-        if match:
-            mod, ver, path = match.groups()
-            unsafe.add((mod, ver, (path or "").rstrip("/")))
     groups = {}
     for i in pr:
         g = groups.setdefault(i["identity"] or "", {"problems": [], "disclosures": [], "notes": []})
@@ -551,10 +543,6 @@ def attribute(run, baseline, touched):
             g["notes"].append("allowlist entry %s matches no finding" % code_span(key))
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
-            rule, _, path = i["finding"].partition(":")
-            if rule == "tar-link" and (i["module"], i["version"], path.rstrip("/")) in unsafe:
-                g["problems"].append("link also reported as unsafe: " + code_span(i["text"]))
-                continue
             if kind == "disclosure" and escaped and not allowlist_stubs(
                     i["module"], [(i["version"], i["finding"])], escaped=True):
                 g["problems"].append("invalid UTF-8, fix upstream: " + code_span(i["text"]))
@@ -819,7 +807,7 @@ def comment_body(plan, state, desc, notes, blocks, sections=None):
                  "Its data was checked as a merge onto main (`%s`), with main's tools: main's registry, with this "
                  "pull request's changes to the modules it adds or changes laid over it (their files, catalogue "
                  "entries and new allowlist entries). Only what it is responsible for counts: anything main's own "
-                 "data also fails is not this pull request's. **Problems** have to be fixed; **disclosures** are "
+                 "data also fails is not this pull request's. **Problems** need a fix or maintainer review. **Disclosures** are "
                  "not a sign of anything wrong, but each has to be acknowledged, with a reason, before the module "
                  "is served." % main7,
                  "",
