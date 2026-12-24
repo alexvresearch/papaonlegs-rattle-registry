@@ -416,15 +416,15 @@ class Attribution(unittest.TestCase):
         self.assertLess(len(body), 65000)
 
     def test_complete_paths_in_findings_and_stale_entries(self):
-        out = ("  unacknowledged rattle_parallel@1 tar-link:two words.md\n"
+        out = ("  unacknowledged rattle_parallel@1 hatch-axiom:two words.antt\n"
                "  note stale allowlist entry rattle_parallel@1 tar-link:old link\n")
-        self.assertEqual([x["finding"] for x in dc.failing_items(out)], ["tar-link:two words.md", "tar-link:old link"])
+        self.assertEqual([x["finding"] for x in dc.failing_items(out)], ["hatch-axiom:two words.antt", "tar-link:old link"])
         result = recorded("result-pull-3-merged.json")
         result["runs"][0]["output"] = out + "\nFAILED — 1 problem(s)\n"
         state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
         self.assertEqual(state, "failure")
         self.assertIn("1 disclosure needed", desc)
-        self.assertIn('"finding": "tar-link:two words.md"', "\n".join(sections))
+        self.assertIn('"finding": "hatch-axiom:two words.antt"', "\n".join(sections))
         self.assertIn("tar-link:old link", "\n".join(sections))
 
     def test_allowlist_stubs_decode_report_bytes_once(self):
@@ -459,7 +459,7 @@ class Attribution(unittest.TestCase):
         self.assertEqual(groups["fx%25"]["problems"], ["provenance: fx%25@1: second"])
         self.assertEqual(groups["fx%25"]["disclosures"], [])
 
-    def test_suggest_only_internal_links(self):
+    def test_all_links_need_manual_review(self):
         run = {"output": "  unacknowledged m@1 tar-link:outside\n"
                          "  unacknowledged m@1 tar-link-escape:outside\n"
                          "  unacknowledged m@1 tar-link:prefix\n"
@@ -469,8 +469,22 @@ class Attribution(unittest.TestCase):
                          "  unacknowledged m@1 tar-link:inside\n"
                          "  unacknowledged m@2 tar-link:outside\n"}
         groups, _ = dc.attribute(run, None, ["m"])
-        self.assertEqual(len(groups["m"]["problems"]), 6)
-        self.assertEqual(groups["m"]["disclosures"], [("1", "tar-link:inside"), ("2", "tar-link:outside")])
+        self.assertEqual(len(groups["m"]["problems"]), 8)
+        self.assertEqual(groups["m"]["disclosures"], [])
+
+    def test_link_and_outside_member_can_have_the_same_printed_path(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (
+            "  unacknowledged rattle_parallel@1 tar-outside-prefix:README.md\n"
+            "  unacknowledged rattle_parallel@1 tar-link:README.md\n"
+            "FAILED — 2 problem(s)\n")
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual(state, "failure")
+        self.assertIn("2 problems", desc)
+        text = "\n".join(sections)
+        self.assertIn("archive or tar trick: `rattle_parallel@1 tar-outside-prefix:README.md`", text)
+        self.assertIn("review the target and any intermediate links: `rattle_parallel@1 tar-link:README.md`", text)
+        self.assertNotIn('"finding"', text)
 
     def test_allowed_or_baseline_escape_cannot_turn_a_link_into_a_disclosure(self):
         for word in ("allowed", "unacknowledged"):
@@ -518,14 +532,14 @@ class Attribution(unittest.TestCase):
     def test_quote_reported_paths_with_backticks(self):
         result = recorded("result-pull-3-merged.json")
         result["runs"][0]["output"] = (
-            "  unacknowledged rattle_parallel@1 tar-link:a` **x** `b\n"
+            "  unacknowledged rattle_parallel@1 hatch-axiom:a` **x** `b\n"
             "  unacknowledged rattle_parallel@1 binary:a``b\n"
             "  note stale allowlist entry rattle_parallel@1 tar-link:b`\n"
             "FAILED — 1 problem(s)\n")
         state, _, _, _, sections = dc.scoped_verdict(self.plan(), result)
         self.assertEqual(state, "failure")
         text = "\n".join(sections)
-        self.assertIn("- ``rattle_parallel@1 tar-link:a` **x** `b``", text)
+        self.assertIn("- ``rattle_parallel@1 hatch-axiom:a` **x** `b``", text)
         self.assertIn("```rattle_parallel@1 binary:a``b```", text)
         self.assertIn("allowlist entry `` rattle_parallel@1 tar-link:b` `` matches no finding", text)
 
@@ -573,16 +587,18 @@ class Attribution(unittest.TestCase):
 
     def test_classify(self):
         for f in ("cap-net", "cap-dialect", "claim-io-undisclosed", "claim-dialect-undisclosed", "hatch-axiom:p/L.antt",
-                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel", "tar-link:CLAUDE.md",
+                  "hatch-proved-false:BUILD.bazel", "build-local-path:MODULE.bazel",
                   "tar-name-non-ascii:docs/a.md"):
             self.assertEqual(dc.classify(f), ("disclosure", None), f)
         for f, kind in (("provenance-differs:src/lib.rt", "provenance"), ("tar-link-escape:x", "archive or tar trick"),
+                        ("tar-link:CLAUDE.md", "review the target and any intermediate links"),
                         ("tar-reader-disagree", "archive or tar trick"),
                         ("tar-odd-header:pax", "archive or tar trick"),
                         ("binary:x.so", "binary or opaque content"), ("blob:src/x.rt", "binary or opaque content"),
                         ("text-bidi:src/lib.rt", "text trick"), ("build-genrule:BUILD.bazel", "build-time execution"),
                         ("bazelrc-registry", "build-time execution"), ("claim-root-mark:src/lib.rt", "claim mismatch"),
-                        ("new-cap-net", "capability gained since the previous version"),
+                        ("new-cap-net", "capability gained since the preceding version or last full release"),
+                        ("new-hatch-axiom", "proof escape hatch gained since the preceding version or last full release"),
                         ("artifact-missing", "integrity")):
             self.assertEqual(dc.classify(f), ("problem", kind), f)
 

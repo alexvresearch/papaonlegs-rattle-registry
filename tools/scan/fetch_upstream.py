@@ -16,8 +16,8 @@ Where the pin comes from:
     `mirror-*` release notes also record; for a monorepo folder (a homepage of
     the form .../tree/<ref>/<path>) only that subtree is archived.
 
-This only runs `git ls-remote`, `git clone --no-checkout`, `git fetch` and
-`git archive`, so nothing from the fetched repositories is executed. It needs
+This inspects Git refs and configuration, uses `git clone --no-checkout` and
+`git fetch`, and runs `git archive`. No fetched code is executed. It needs
 network access and `git`. CI runs it on every pull request and push, and so does
 a maintainer before `validate --scan --upstream`.
 
@@ -27,8 +27,9 @@ branches and tags are refreshed (and pruned) on every run, and a pin must be
 reachable from one of them: GitHub serves commits from forks and pull requests
 through the parent repository's URL, so a commit that is merely fetchable says
 nothing about whether the project ever had it. With `--cache <dir>` the clones
-are kept there and reused (CI caches them between runs); git names objects by
-their hash, so a cached clone can only supply the commit that was asked for.
+are kept there and reused (CI caches them between runs). Use a dedicated
+cache directory. An occupied path must contain a clone with the expected
+origin. The fetcher never removes a path supplied by module metadata.
 
     python3 -I tools/scan/fetch_upstream.py <registry-root> <out-dir>
         [--cache <dir>] [--github-base <url>]
@@ -69,6 +70,19 @@ def resolve(url, tag):
 def has_commit(d, sha):
     return subprocess.run(["git", "cat-file", "-e", sha + "^{commit}"], cwd=d,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def prepare_clone(d, url):
+    """Only write into a new directory or a clone of this exact repository."""
+    if os.path.islink(os.path.dirname(d)) or os.path.islink(d):
+        return False
+    if not os.path.lexists(d):
+        git("clone", "--quiet", "--filter=blob:none", "--no-checkout", url, d)
+        return True
+    metadata = os.path.join(d, ".git")
+    if os.path.islink(metadata) or not os.path.isdir(metadata):
+        return False
+    return git("config", "--local", "--get-all", "remote.origin.url", cwd=d) == os.fsencode(url) + b"\n"
 
 
 def on_a_ref(d, sha):
@@ -158,9 +172,10 @@ def main(root, out, cache=None, github="https://github.com"):
             d = os.path.join(work, owner, repo)
             try:
                 if key not in clones:
-                    if not os.path.isdir(os.path.join(d, ".git")):
-                        shutil.rmtree(d, ignore_errors=True)
-                        git("clone", "--quiet", "--filter=blob:none", "--no-checkout", url, d)
+                    if not prepare_clone(d, url):
+                        print("FAIL %s@%s: refusing to reuse cache path for %s" % (module, version, key))
+                        status = 1
+                        continue
                     # Upstream's branches and tags as they are now, and nothing
                     # else: no refs/pull/*, no commits fetched by hash.
                     git("fetch", "--quiet", "--prune", "--filter=blob:none", "origin",

@@ -120,6 +120,36 @@ def cases(script, t):
         check("a homepage with %s is skipped before accessing a clone" % repo,
               os.path.exists(os.path.join(outer, "keep")) and not made and "is not a GitHub repository" in out, out)
 
+    # Metadata chooses the owner and repository. Neither is permission to
+    # overwrite an existing directory or write through a symlink.
+    for repo in ("own/up", ".github/workflows"):
+        occupied = tempfile.mkdtemp(dir=t)
+        destination = os.path.join(occupied, repo)
+        os.makedirs(destination)
+        sentinel = os.path.join(destination, "keep")
+        with open(sentinel, "w") as f:
+            f.write("must survive\n")
+        registry(r, good, repo=repo)
+        rc, out, made = run(script, r, tempfile.mkdtemp(dir=t), occupied, url)
+        check("an occupied cache directory survives " + repo,
+              rc == 1 and not made and "refusing to reuse" in out and os.path.isfile(sentinel), out)
+
+    registry(r, good)
+    for component in ("own", "own/up", "own/up/.git"):
+        linked = tempfile.mkdtemp(dir=t)
+        path = os.path.join(linked, component)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.symlink(os.path.join(cache, component), path)
+        rc, out, made = run(script, r, tempfile.mkdtemp(dir=t), linked, url)
+        check("refuse a cache symlink at " + component,
+              rc == 1 and not made and "refusing to reuse" in out, out)
+
+    unrelated = tempfile.mkdtemp(dir=t)
+    git("clone", "-q", "--no-checkout", work, os.path.join(unrelated, "own", "up"))
+    rc, out, made = run(script, r, tempfile.mkdtemp(dir=t), unrelated, url)
+    check("a different origin is refused even when it contains the pin",
+          rc == 1 and not made and "refusing to reuse" in out, out)
+
     # Upstream then tags releases of its own: 2.0.0 on main and, before it,
     # 1.5.0. A pin per version sends each version to the right commit.
     def tag(version, text):

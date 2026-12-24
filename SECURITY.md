@@ -51,12 +51,18 @@ Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 unless it is allowlisted. The scan prints each one as `allowed` or
 `unacknowledged`, not as `FAIL`: a finding is something a reviewer has to look
 at, not a verdict that the module is malicious. Many are disclosures (a
-capability, a proof escape hatch, a `local_path_override`, a link that stays
-inside the module, a file name outside ASCII) that only need an allowlist entry
-with an honest reason; others (provenance, tar tricks, binaries, text tricks,
-build-time execution, claim mismatches) are problems to fix. The
-`rattle-validate (droplet)` comment on a pull request sorts them that way, per
-module.
+capability, a proof escape hatch, a `local_path_override`, a file name outside
+ASCII) that need an allowlist entry with an honest reason. Others (provenance,
+tar tricks, binaries, text tricks, build-time execution, claim mismatches) are
+problems to fix. The `rattle-validate (droplet)` comment on a pull request
+sorts them by module.
+
+The comment flags every unacknowledged `tar-link` for manual review. A link
+can point through other links, so the absence of `tar-link-escape` alone
+does not establish where it ends. Check the entire chain and read the target
+under every name the build can use. Only acknowledge a link that stays inside
+the module and explain why it is safe. The comment offers no suggested
+allowlist entry for links.
 
 The report percent-encodes the bytes of control characters, U+2028, U+2029,
 bidi controls and the zero-width characters U+200B–U+200D, U+2060 and
