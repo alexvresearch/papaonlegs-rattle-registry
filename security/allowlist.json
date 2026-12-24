@@ -3687,7 +3687,7 @@
       "module": "rattle_network",
       "version": "0.2.0",
       "finding": "cap-env",
-      "reason": "The timing programs in compare/, //drivers/xdp/echo and the examples read their arguments with std::env; the Cargo comparison programs read RATTLE_SO, RATTLE_WHOLE, SMOLTCP and debugging switches, and ffi/rust/build.rs reads RATTLE_NETWORK_DIR. No library crate reads the environment. Disclosed in catalog caveats."
+      "reason": "The timing programs in compare/, //drivers/xdp/echo and the examples read their arguments with std::env; the Cargo comparison programs read RATTLE_SO, RATTLE_WHOLE, RATTLE_GROUPS, SMOLTCP and debugging switches, and ffi/rust/build.rs reads RATTLE_NETWORK_DIR. No library crate reads the environment. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_network",
@@ -3705,7 +3705,7 @@
       "module": "rattle_network",
       "version": "0.2.0",
       "finding": "cap-net",
-      "reason": "std::net is used only in examples/, for the types Ipv4Addr and Ipv6Addr. Other files are counted because an extern \"C\" file uses the words connect, accept or bind, which are the stack's own TCP and UDP operations, exported to C (ffi/) or to the smoltcp comparison (compare/). The drivers do reach the network: drivers/tap through a TAP descriptor, drivers/xdp through an AF_XDP socket. Disclosed in catalog caveats."
+      "reason": "std::net is used only for its address types: Ipv4Addr and Ipv6Addr in examples/, and IpAddr and SocketAddr in ffi/rust, the Rust wrapper. Nothing opens a socket with it. Other files are counted because an extern \"C\" file uses the words connect, accept or bind, which are the stack's own TCP and UDP operations, exported to C (ffi/) or to the smoltcp comparison (compare/). The drivers do reach the network: drivers/tap through a TAP descriptor, drivers/xdp through an AF_XDP socket. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_network",
@@ -3717,7 +3717,7 @@
       "module": "rattle_network",
       "version": "0.2.0",
       "finding": "cap-process",
-      "reason": "compare/stack/src/main.rs, a Cargo comparison program, runs itself and the program named by $RATTLE_WHOLE with std::process::Command. drivers/random calls std::process::exit if the kernel gives no random numbers, and test programs and examples exit with it. No Rattle crate starts a process. Disclosed in catalog caveats."
+      "reason": "Two Cargo comparison programs start processes with std::process::Command: compare/stack/src/main.rs runs itself and the program named by $RATTLE_WHOLE, and compare/stack/src/bin/multicast.rs runs itself and the program named by $RATTLE_GROUPS. drivers/random calls std::process::exit if the kernel gives no random numbers, and test programs and examples exit with it. No Rattle crate starts a process. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_network",
