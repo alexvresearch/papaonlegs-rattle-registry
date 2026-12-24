@@ -95,6 +95,44 @@ pub fn parse_source(bytes: &[u8]) -> Option<Source> {
     })
 }
 
+/// Does a `source.json` hold only `url`, `integrity` and `strip_prefix`, each
+/// as text?
+///
+/// Those are the members the checks read, and Bazel obeys more: `patches` and
+/// `overlay` change the source once it is unpacked, `mirror_urls` adds places
+/// to get it from, `archive_type` says how to unpack it, and `type` can replace
+/// the archive with a git commit. Any of them could change what a consumer
+/// builds while every check passes.
+pub fn source_is_plain(bytes: &[u8]) -> bool {
+    let tree = match read(bytes) {
+        Some(t) => t,
+        None => return false,
+    };
+    let mut plain: bool = true;
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    match &tree {
+        Json::Object(members) => {
+            for m in members.iter() {
+                let key = m.0.as_str();
+                let known = constant_time_eq(key.as_bytes(), "url".as_bytes())
+                    || constant_time_eq(key.as_bytes(), "integrity".as_bytes())
+                    || constant_time_eq(key.as_bytes(), "strip_prefix".as_bytes());
+                match &m.1 {
+                    Json::String(_) => {}
+                    _ => plain = false,
+                }
+                if !known || listed(&seen, key.as_bytes()) {
+                    plain = false;
+                } else {
+                    seen.push(key.as_bytes().to_vec());
+                }
+            }
+        }
+        _ => plain = false,
+    }
+    plain
+}
+
 /// The versions a `metadata.json` lists.
 pub fn parse_versions(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
     let tree = read(bytes)?;
@@ -397,12 +435,18 @@ pub fn integrity_well_formed(integrity: &[u8]) -> bool {
     ok
 }
 
-/// The parts of the path in `https://github.com/<part>/<part>/...`, or `None`
-/// if `url` is anything else. Each part is plain: letters, digits and `-` `.`
-/// `_` `+`, not empty and not only dots. So no part climbs out of the path, and
-/// there is no port, user, query, fragment or escape for two readers to take
-/// differently.
-fn github_path(url: &[u8]) -> Option<Vec<Vec<u8>>> {
+/// URL path characters such as @ in a package scope, and literal UTF-8.
+/// The fetcher uses the subtree verbatim, without decoding percent escapes.
+fn folder_char(c: u8) -> bool {
+    c >= 128 || c == b'~' || c == b'!' || c == b'$' || c == b'&' || c == 39
+        || c == b'(' || c == b')' || c == b'*' || c == b',' || c == b';'
+        || c == b'=' || c == b':' || c == b'@'
+}
+
+/// Nonempty path components of a GitHub URL, none made entirely of dots.
+/// A homepage can use additional characters in the ref and folder after
+/// owner/repo/tree. Release URLs retain the plain grammar throughout.
+fn github_path(url: &[u8], homepage: bool) -> Option<Vec<Vec<u8>>> {
     let head = "https://github.com/".as_bytes();
     if !matches_at(url, 0, head) {
         return None;
@@ -421,7 +465,8 @@ fn github_path(url: &[u8]) -> Option<Vec<Vec<u8>>> {
                 parts.push(part);
                 part = Vec::new();
                 not_dots = false;
-            } else if ascii_letter(c) || ascii_digit(c) || c == b'-' || c == b'_' || c == b'+' {
+            } else if ascii_letter(c) || ascii_digit(c) || c == b'-' || c == b'_' || c == b'+'
+                || (homepage && parts.len() >= 3 && folder_char(c)) {
                 part.push(c);
                 not_dots = true;
             } else if c == b'.' {
@@ -445,7 +490,7 @@ fn github_path(url: &[u8]) -> Option<Vec<Vec<u8>>> {
 /// part plain (`github_path`). In lower case, to be compared: GitHub takes the
 /// owner and the repository in any case.
 pub fn release_repository(url: &[u8]) -> Option<Vec<u8>> {
-    let parts = github_path(url)?;
+    let parts = github_path(url, false)?;
     if parts.len() == 6
         && constant_time_eq(parts[2].as_slice(), "releases".as_bytes())
         && constant_time_eq(parts[3].as_slice(), "download".as_bytes())
@@ -453,6 +498,58 @@ pub fn release_repository(url: &[u8]) -> Option<Vec<u8>> {
         Some(lower_case(joined(parts[0].as_slice(), parts[1].as_slice()).as_slice()))
     } else {
         None
+    }
+}
+
+/// Does the name of the file that `url` links make Bazel unpack it as a gzipped
+/// tar, which is how the checks read it?
+///
+/// Bazel goes by the end of the name and never looks inside. One file can be a
+/// gzipped tar when read from its start and a zip when read from its end, so
+/// under a name in `.zip` a consumer could build a source no check has seen.
+pub fn unpacks_as_tar_gz(url: &[u8]) -> bool {
+    ends_with(url, ".tar.gz".as_bytes()) || ends_with(url, ".tgz".as_bytes())
+}
+
+/// Does `text` end in `end`?
+fn ends_with(text: &[u8], end: &[u8]) -> bool {
+    text.len() >= end.len() && matches_at(text, text.len() - end.len(), end)
+}
+
+/// The repository for a GitHub project or a folder in it. Only the owner
+/// and repository are case insensitive. The Git path is used as supplied.
+fn homepage_repository(url: &[u8]) -> Option<Vec<u8>> {
+    let parts = github_path(url, true)?;
+    let folder = parts.len() >= 5 && constant_time_eq(parts[2].as_slice(), "tree".as_bytes());
+    if parts.len() >= 2 && (parts.len() == 2 || folder) {
+        Some(lower_case(joined(parts[0].as_slice(), parts[1].as_slice()).as_slice()))
+    } else {
+        None
+    }
+}
+
+/// Does the metadata homepage link the catalogue's repository?
+///
+/// The scan compares each release with the repository in `homepage`, and the
+/// site shows `repo` as upstream. If the two could differ, a fork's code would
+/// pass for the upstream author's. Where the catalogue names no `repo`, the
+/// site shows `homepage` itself. Metadata that does not parse has nothing to
+/// check here.
+pub fn homepage_agrees(metadata: &[u8], repo: &[u8]) -> bool {
+    let tree = match read(metadata) {
+        Some(t) => t,
+        None => return true,
+    };
+    if repo.len() == 0 {
+        return true;
+    }
+    let homepage = match member_text(&tree, "homepage") {
+        Some(h) => h,
+        None => Vec::new(),
+    };
+    match homepage_repository(homepage.as_slice()) {
+        Some(named) => constant_time_eq(named.as_slice(), repo),
+        None => false,
     }
 }
 
@@ -480,6 +577,8 @@ fn lower_case(from: &[u8]) -> Vec<u8> {
 pub enum PrepareError {
     /// The url is not the link to one GitHub release asset.
     UrlForm,
+    /// Bazel would not unpack a file of that name as a gzipped tar.
+    ArchiveName,
     /// The artifact is not a gzip member.
     NotGzip,
     /// The artifact would not decompress.
@@ -555,8 +654,8 @@ const HEX_DIGITS: [u8; 16] = [
     b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f',
 ];
 
-/// Compose an entry for `archive_gz`, refusing anything a validation would
-/// later reject.
+/// Compose an entry after checking the URL, the archive and its module
+/// declaration. Metadata and catalogue checks are separate.
 ///
 /// `strip_prefix` is inferred from the archive when `given_prefix` is empty,
 /// which is what both GitHub release tarballs and `git archive --prefix`
@@ -573,6 +672,9 @@ pub fn prepare(
     match release_repository(url) {
         Some(_) => {}
         None => return Err(PrepareError::UrlForm),
+    }
+    if !unpacks_as_tar_gz(url) {
+        return Err(PrepareError::ArchiveName);
     }
     if !is_gzip(archive_gz) {
         return Err(PrepareError::NotGzip);
@@ -709,6 +811,41 @@ fn number(part: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
+/// Bazel's Version.Identifier rejects empty parts and reads a digits-only
+/// part as an unsigned long. Compare significant digits to avoid overflow.
+fn valid_identifiers(parts: &Vec<Vec<u8>>) -> bool {
+    let max = "18446744073709551615".as_bytes();
+    for part in parts.iter() {
+        if part.len() == 0 {
+            return false;
+        }
+        match number(part.as_slice()) {
+            Some(digits) => {
+                if digits.len() > max.len()
+                    || (digits.len() == max.len() && text_less(max, digits.as_slice())) {
+                    return false;
+                }
+            }
+            None => {}
+        }
+    }
+    true
+}
+
+/// Can Bazel request this exact version from a registry? The empty version
+/// denotes a non-registry override. Bazel drops a +build suffix when looking
+/// up a version. The first hyphen separates the release and prerelease, and
+/// further hyphens are part of a prerelease identifier.
+pub fn registry_version(version: &[u8]) -> bool {
+    for &c in version.iter() {
+        if !(ascii_letter(c) || ascii_digit(c) || c == b'.' || c == b'-') {
+            return false;
+        }
+    }
+    let (release, pre) = version_parts(version);
+    valid_identifiers(&release) && valid_identifiers(&pre)
+}
+
 /// Does one part of a version come before another? Numbers come before text and
 /// go by their value; text, and two ways to write one number, by their bytes.
 fn part_less(a: &[u8], b: &[u8]) -> bool {
@@ -769,6 +906,29 @@ pub fn version_less(a: &[u8], b: &[u8]) -> bool {
     parts_less(&pre_a, &pre_b)
 }
 
+/// Is every valid version higher than the previous valid version?
+///
+/// Check syntax separately with `registry_version`. A malformed version has
+/// no Bazel ordering and must not hide a reversal between two valid ones.
+pub fn versions_ascend(versions: &Vec<Vec<u8>>) -> bool {
+    let mut ascend: bool = true;
+    let mut before: Option<&Vec<u8>> = None;
+    for v in versions.iter() {
+        if registry_version(v.as_slice()) {
+            match before {
+                Some(b) => {
+                    if !version_less(b.as_slice(), v.as_slice()) {
+                        ascend = false;
+                    }
+                }
+                None => {}
+            }
+            before = Some(v);
+        }
+    }
+    ascend
+}
+
 /// `metadata.json` with `version` added, everything else preserved.
 ///
 /// Read and re-emitted through the JSON tree rather than patched textually, so
@@ -776,29 +936,52 @@ pub fn version_less(a: &[u8], b: &[u8]) -> bool {
 /// `yanked_versions`, anything added later — survive untouched. A publisher that
 /// quietly drops a field it does not recognise is worse than one that refuses.
 ///
-/// `existing` is empty for a module's first version, in which case a fresh
-/// document is composed.
-pub fn metadata_with_version(existing: &[u8], version: &[u8], homepage: &[u8]) -> Option<Vec<u8>> {
+/// For a first listing the caller supplies the homepage. Later publications
+/// keep the same upstream, including the subdirectory. The registry can host
+/// a mirror on behalf of that upstream.
+pub fn metadata_with_version(
+    existing: &[u8],
+    version: &[u8],
+    homepage: &[u8],
+    url: &[u8],
+) -> Option<Vec<u8>> {
     let mut versions: Vec<Vec<u8>> = Vec::new();
     let mut others: Vec<(String, Json)> = Vec::new();
+    let mut upstream = owned(homepage);
+    if !registry_version(version) {
+        return None;
+    }
 
     if existing.len() > 0 {
         let tree = read(existing)?;
+        upstream = member_text(&tree, "homepage")?;
+        if homepage.len() > 0 && !constant_time_eq(homepage, upstream.as_slice()) {
+            return None;
+        }
         match tree {
             Json::Object(entries) => {
+                let mut have_versions: bool = false;
+                let mut have_homepage: bool = false;
                 let mut i: usize = 0;
                 while i < entries.len() {
                     let (key, value) = &entries[i];
                     if key.as_str() == "versions" {
+                        if have_versions {
+                            return None;
+                        }
+                        have_versions = true;
                         match value {
                             Json::Array(items) => {
                                 let mut j: usize = 0;
                                 while j < items.len() {
                                     match &items[j] {
                                         Json::String(text) => {
+                                            if !registry_version(text.as_str().as_bytes()) {
+                                                return None;
+                                            }
                                             versions.push(owned(text.as_str().as_bytes()))
                                         }
-                                        _ => {}
+                                        _ => return None,
                                     }
                                     j += 1;
                                 }
@@ -806,6 +989,12 @@ pub fn metadata_with_version(existing: &[u8], version: &[u8], homepage: &[u8]) -
                             _ => return None,
                         }
                     } else {
+                        if key.as_str() == "homepage" {
+                            if have_homepage {
+                                return None;
+                            }
+                            have_homepage = true;
+                        }
                         // Kept verbatim, whatever it is. `maintainers` and
                         // `repository` hold arrays of objects, and a later field
                         // may hold anything at all; re-emitting them through the
@@ -815,18 +1004,23 @@ pub fn metadata_with_version(existing: &[u8], version: &[u8], homepage: &[u8]) -
                     }
                     i += 1;
                 }
+                if !have_versions {
+                    return None;
+                }
             }
             _ => return None,
         }
     }
 
-    // Already present is not an error: re-publishing the same version with the
-    // same bytes is how a mirror is repaired.
-    //
-    // Inserted in place rather than appended and sorted. The existing list is
-    // already in order — this is the only thing that ever writes it — so one
-    // merge pass keeps it so, and a merge pass is a single bounded loop where an
-    // in-place sort is a swap under a decreasing index.
+    let named = homepage_repository(upstream.as_slice())?;
+    let host = release_repository(url)?;
+    if !constant_time_eq(host.as_slice(), OWN_REPOSITORY.as_bytes())
+        && !constant_time_eq(host.as_slice(), named.as_slice()) {
+        return None;
+    }
+
+    // Insert a new version once, retaining the existing position on a
+    // repeat. Check the resulting list before serializing any metadata.
     let mut merged: Vec<Vec<u8>> = Vec::new();
     if listed(&versions, version) {
         let mut k: usize = 0;
@@ -850,6 +1044,9 @@ pub fn metadata_with_version(existing: &[u8], version: &[u8], homepage: &[u8]) -
         }
     }
 
+    if !versions_ascend(&merged) {
+        return None;
+    }
     let mut out: Vec<u8> = Vec::new();
     push_all(&mut out, "{\n".as_bytes());
 

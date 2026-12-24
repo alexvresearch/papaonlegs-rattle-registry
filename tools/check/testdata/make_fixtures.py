@@ -13,14 +13,16 @@ Writes <out-dir>/<case>/{registry,artifacts,upstream}/ and <out-dir>/cases.json.
 """
 
 import base64
+import errno
 import gzip
 import hashlib
 import io
 import json
 import os
-import shutil
 import sys
 import tarfile
+import tempfile
+from pathlib import Path
 
 M, V = "fx_a", "1.0.0"
 PREFIX = "%s-%s" % (M, V)
@@ -100,7 +102,7 @@ def base():
 ENTRY = "modules/%s/%s/" % (M, V)
 
 
-def cases():
+def cases(*, case_sensitive=True, raw_names=True):
     """(check id, mutate(case) -> None, expected line, args), and True if no
     other failure may be printed."""
     def put(path, data):
@@ -165,7 +167,7 @@ def cases():
         "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
     yield "metadata-json", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "weight": NaN}'), \
         "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
-    yield "listed-has-directory", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0", "2.0.0"]}'), \
+    yield "listed-has-directory", put("modules/%s/metadata.json" % M, metadata(V, "2.0.0")), \
         "  FAIL fx_a@2.0.0: listed in metadata.json but has no directory", std
     def separated_labels(c):
         c["registry"]["modules/a@b/metadata.json"] = b'{"versions": ["1@2", "3@4"]}'
@@ -180,6 +182,61 @@ def cases():
         "  FAIL fx_a@1.0.0: source.json is not valid JSON, or lacks url or integrity", std
     yield "integrity-format", lambda c: c["registry"].__setitem__(ENTRY + "source.json", source(c["artifacts"][ART], integrity=integrity(c["artifacts"][ART]).replace("sha256-", "sha256:"))), \
         "  FAIL fx_a@1.0.0: integrity is not a well-formed sha256-<base64> string", std
+
+    # The checks read two files of a version and three members of source.json.
+    # Anything else, Bazel could obey while every check passes.
+    def with_source(**over):
+        return lambda c: c["registry"].__setitem__(ENTRY + "source.json", source(c["artifacts"][ART], **over))
+
+    folder = "  FAIL fx_a@1.0.0: a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else"
+    def extra_and_drift(c):
+        put(ENTRY + "extra", b"unlisted")(c)
+        flip(c)
+
+    yield "probe-entry-files-integrity", extra_and_drift, [folder, "  FAIL fx_a@1.0.0: integrity mismatch"], std
+    yield "entry-files", put(ENTRY + "presubmit.yml", b"tasks: {}\n"), folder, std
+    for i, extra in enumerate(["patches/fix.patch", "overlay/BUILD.bazel", "source.json~", "Source.json", ".hidden", "MODULE.bazel.lock"]):
+        if extra == "Source.json" and not case_sensitive:
+            print("Skipping probe-entry-files-%d because Source.json aliases source.json" % i)
+            continue
+        yield "probe-entry-files-%d" % i, put(ENTRY + extra, b"x\n"), folder, std
+    yield "probe-entry-files-link", lambda c: c["links"].append((ENTRY + "patches", "../../..")), folder, std
+    # A name that is not UTF-8.
+    if raw_names:
+        yield "probe-entry-files-bytes", put(ENTRY + "MODULE.bazel\udcff", b"x\n"), folder, std
+    else:
+        print("Skipping probe-entry-files-bytes because the filesystem requires UTF-8 names")
+
+    members = "  FAIL fx_a@1.0.0: source.json permits only url, integrity and strip_prefix, each at most once and as text"
+    evil = "https://evil.example/fx_a.tar.gz"
+    yield "source-members", with_source(patches={"evil.patch": "sha256-" + "A" * 43 + "="}, patch_strip=1), members, std
+    for i, over in enumerate([
+            {"patch_strip": 0},
+            {"patches": {"fix.patch": "sha256-" + "A" * 43 + "="}},
+            {"overlay": {"src/lib.rt": "sha256-" + "A" * 43 + "="}},
+            {"mirror_urls": [evil]},
+            {"archive_type": "zip"},
+            {"type": "archive"},
+            {"type": "git_repository", "remote": evil, "commit": "0" * 40},
+            {"type": "local_path", "path": "/tmp/fx_a"},
+            {"stripPrefix": PREFIX},
+            {"URL": evil},
+            {"": ""},
+            {"note": "x"}]):
+        yield "probe-source-members-%d" % i, with_source(**over), members, std
+    # A prefix that is not text reads as none here; Bazel would turn 7 into
+    # the folder "7".
+    yield "probe-source-members-prefix-number", with_source(prefix=7), members, std
+    yield "probe-source-members-prefix-null", lambda c: c["registry"].__setitem__(
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b'"%s"\n' % PREFIX.encode(), b"null\n")), members, std
+    # Reject a repeated key even if the last value looks valid.
+    for i, first in enumerate([b'{}', b'"another"', b'[]']):
+        yield "probe-source-members-duplicate-%d" % i, lambda c, first=first: c["registry"].__setitem__(
+            ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"strip_prefix":' + first + b',', 1)), members, std
+    yield "probe-source-members-repeated", lambda c: c["registry"].__setitem__(
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"strip_prefix": 7,', 1)), members, std
+    yield "probe-source-members-repeated-last", lambda c: c["registry"].__setitem__(
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"\n}", b',"strip_prefix": 7\n}', 1)), members, std
 
     # A url has one form, the link to an asset of a GitHub release, so that
     # which repository it is in can't be read in two ways.
@@ -241,6 +298,16 @@ def cases():
         c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/Fx-0wner/.Fx_a-2.rt")
 
     yield "probe-source-url-plain", odd_but_plain, None, std
+
+    # Bazel picks the unpacker by the end of the name, and the checks always
+    # read a gzipped tar.
+    unpacker = "  FAIL fx_a@1.0.0: the file that url in source.json names must end in .tar.gz or .tgz: " \
+        "Bazel unpacks an archive by its name, and the checks read it as a gzipped tar"
+    yield "source-url-archive", with_url(good.replace(".tar.gz", ".zip")), unpacker, std
+    for i, bad in enumerate([".tar.gz.zip", ".jar", ".tar", ".gz", ".tar.xz", ".TAR.GZ", ".tar.gz.", "-tar.gz", "tgz", ""]):
+        yield "probe-source-url-archive-%d" % i, with_url(good.replace(".tar.gz", bad)), unpacker, std
+    yield "probe-source-url-archive-tgz", with_url(good.replace(".tar.gz", ".tgz")), None, std
+
     # The name a bazel_dep gives must not count: only the module(...) call does.
     yield "declares-name", put(ENTRY + "MODULE.bazel", b'module(\n    version = "1.0.0",\n)\n\nbazel_dep(name = "fx_a", version = "1.0.0")\n'), \
         "  FAIL fx_a@1.0.0: MODULE.bazel declares no name", std
@@ -250,7 +317,7 @@ def cases():
         "  FAIL fx_a@1.0.0: MODULE.bazel declares no version", std
     yield "version-matches", put(ENTRY + "MODULE.bazel", module_bazel(version="9.9.9")), \
         '  FAIL fx_a@1.0.0: MODULE.bazel declares version "9.9.9", expected "1.0.0"', std
-    yield "version-listed", put("modules/%s/metadata.json" % M, b'{"versions": []}'), \
+    yield "version-listed", put("modules/%s/metadata.json" % M, metadata()), \
         "  FAIL fx_a@1.0.0: not listed in metadata.json versions", std
     yield "artifact-present", lambda c: c["artifacts"].pop(ART), \
         "  FAIL fx_a@1.0.0: artifact is not in the cache, so its integrity could not be checked", std
@@ -300,6 +367,131 @@ def cases():
         e.update(extra)
         return json.dumps({"modules": {M: e}}).encode()
 
+    # homepage links the repository that the scan compares every release with,
+    # and the catalogue's repo is what the site shows as upstream. So they are
+    # the same one.
+    def linked(homepage, catalog=catalog_entry()):
+        def f(c):
+            c["registry"]["site/catalog.json"] = catalog
+            c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage=homepage)
+        return f
+
+    home = "  FAIL fx_a: homepage in metadata.json must be the https link to the repository that site/catalog.json names, " \
+        "github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<ref>/<folder>. Use literal path segments without spaces, percent escapes, query or fragment"
+    here = "https://github.com/" + REPO
+    yield "homepage-repo", linked("https://github.com/someone-else/fx_a"), home, std
+    for i, bad in enumerate([
+            "https://github.com/someone-else/fx_a/tree/main/fx_a",
+            here + "-fork",
+            here.replace("https://", "http://"),
+            here.replace("github.com", "www.github.com"),
+            here.replace("github.com", "github.com.evil.example"),
+            here + "/",
+            here + ".git",
+            here + "#readme",
+            here + "/tree/main",
+            here + "/tree/main/",
+            here + "/tree/main/fx_a/",
+            here + "/tree/main/../fx_a",
+            here + "/tree/../x",
+            here + "/tree/main/.",
+            here + "/tree//x",
+            here + "/tree/main/a//b",
+            here + "/tree/main/a%2Fb",
+            here + "/tree/main/folder?x",
+            here + "/tree/main/folder#x",
+            here + "/tree/main/a\\b",
+            here + "/tree/main/a b",
+            here + "/tree/main/a\nb",
+            here + "/tree/main/a\x7fb",
+            here + "/tree/main/a\x00b",
+            here + "/tree/main/fx%5Fa",
+            here + "/blob/main/fx_a",
+            "https://github.com/fx-owner",
+            "https://github.com/",
+            "https://fx.example/fx_a",
+            "", None, 7, [here]]):
+        yield "probe-homepage-%d" % i, linked(bad), home, std
+    yield "probe-homepage-missing", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"]}'), home, std
+    yield "probe-homepage-folder", linked(here + "/tree/main/rt/fx_a"), None, std
+    yield "probe-homepage-folder-plain", linked(here + "/tree/a+b/..c/D"), None, std
+    yield "probe-homepage-scoped", linked(here + "/tree/main/packages/@scope/naïve"), None, std
+    yield "probe-homepage-ref", linked(here + "/tree/リリース/lib~1"), None, std
+    yield "probe-homepage-reserved", linked(here + "/tree/main/a!$&'()*,;=:@"), None, std
+    yield "probe-homepage-case", linked("https://github.com/FX-Owner/Fx_A"), None, std
+    yield "probe-homepage-repo-case", linked(here, catalog_entry(repo="FX-Owner/Fx_A")), None, std
+    # With no repo in the catalogue, the site shows homepage itself as upstream.
+    yield "probe-homepage-no-repo", linked("https://fx.example/fx_a", b'{"modules": {"fx_a": {}}}'), None, std
+    yield "probe-homepage-no-entry", linked("https://fx.example/fx_a", b'{"modules": {}}'), None, std
+
+    # The site shows the last version listed as the newest, so the list is in
+    # the order Bazel resolves versions by.
+    def versions(listing):
+        def f(c):
+            if V not in listing.split():
+                drop(ENTRY + "MODULE.bazel")(c)
+                drop(ENTRY + "source.json")(c)
+            for v in set(listing.split()) - {V}:
+                add_version(c, v, release(version=v))
+            c["registry"]["modules/%s/metadata.json" % M] = metadata(*listing.split())
+        return f
+
+    def syntax(v):
+        return "  FAIL fx_a@%s: use a Bazel version without +build, with nonempty dot-separated ASCII alphanumeric " \
+            "identifiers, hyphens only for prereleases, and numeric identifiers below 2^64" % v
+
+    # Bazel drops build metadata from registry requests, even for a lone version.
+    yield "version-syntax", versions("1.0.0+b1"), syntax("1.0.0+b1"), std, True
+    yield "probe-build-tie", versions("1.0.0 1.0.0+b1"), syntax("1.0.0+b1"), [], True
+    for i, bad in enumerate([
+            "1.0.0-20261222123456+z", "1.0.0-20261222123457+a", "1+", "1.0.0_1", "1-rc_1",
+            ".1", "1.", "1..2", "-rc", "1-", "1.-rc", "1-.a", "1-a..b", "1.0.0-a.",
+            "18446744073709551616", "1.18446744073709551616.0", "1-18446744073709551616",
+            "1-rc.00018446744073709551616", "1.0.0-" + "9" * 40]):
+        yield "probe-version-syntax-%d" % i, versions(bad), syntax(bad), [], True
+
+    # These labels only appear in metadata. Their text must stay on one line.
+    for i, (bad, shown) in enumerate([
+            ("", ""), (".", "."), ("..", ".."), ("1/2", "1/2"), ("1.é", "1.é"),
+            ("1@2", "1%402"), ("1 2", "1%202"), ("1\n", "1%0A")]):
+        yield "probe-version-label-%d" % i, put("modules/%s/metadata.json" % M, metadata(V, bad)), \
+            [syntax(shown), "  FAIL fx_a@%s: listed in metadata.json but has no directory" % shown], [], True
+
+    ascend = "  FAIL fx_a: versions in metadata.json must be in Bazel's order, lowest first and each once: " \
+        "the site shows the last one as the newest"
+    yield "versions-order", versions("1.1.0 1.0.0"), ascend, std
+    yield "probe-versions-order-with-invalid", versions("1.1.0 1.0.0+b1 1.0.0"), [ascend, syntax("1.0.0+b1")], [], True
+    for i, bad in enumerate([
+            "0.10.0 0.9.0 1.0.0",
+            "0.9.0 1.0.0 0.10.0",
+            "1.0.0 1.0.0",
+            "1.0.0 1.0.0-rc.1",
+            "1.0.0 1.0.0-0",
+            "1.0.0-rc.2 1.0.0-rc.1 1.0.0",
+            "1.0.0-10 1.0.0-9 1.0.0",
+            "1.0.0-a 1.0.0-1 1.0.0",
+            "1.0.0-a.1 1.0.0-a 1.0.0",
+            "1.0.0-alpha-1 1.0.0-alpha.2 1.0.0",
+            "1.0.0-1 1.0.0-01 1.0.0",
+            "1.0.0-20261222123457 1.0.0-20261222123456 1.0.0",
+            "1.0.0-18446744073709551615 1.0.0-18446744073709551614 1.0.0",
+            "1.0.0.1 1.0.0",
+            "1.0.0a 1.0.1 1.0.0"]):
+        yield "probe-versions-order-%d" % i, versions(bad), ascend, []
+    for i, good in enumerate([
+            "0.9.0 0.10.0 1.0.0",
+            "0.0.0-9 0.0.0-20261218 0.0.0-20261222 0.0.1 1.0.0",
+            "1.0.0-01 1.0.0-1 1.0.0-9 1.0.0-10 1.0.0-B 1.0.0-a 1.0.0-a.1 1.0.0-alpha.2 1.0.0-alpha-1 1.0.0-b 1.0.0 1.0.0.1 1.0.1 1.0.0a 1.1",
+            "1-- 1-a-b 1 1.0 1.0.0 1.0.0.18446744073709551615 V.Z9",
+            # Leading zeroes do not change the numeric limit. A single letter
+            # makes an identifier textual, even with a long run of digits.
+            "1-00018446744073709551615 1-18446744073709551615 1-18446744073709551616x 1.0.0",
+            "1.0.0-9999999999 1.0.0-10000000000 1.0.0-20261222123456 1.0.0-20261222123457 1.0.0-18446744073709551615 1.0.0"]):
+        # Keep the uppercase-before-lowercase check even where B and b alias.
+        if not case_sensitive:
+            good = good.replace("1.0.0-B ", "1.0.0-Z ")
+        yield "probe-versions-order-good-%d" % i, versions(good), None, std
+
     # A mirror's archive is an asset of a release in this registry's own
     # repository.
     def hosted(catalog, url=release(OWN)):
@@ -312,6 +504,12 @@ def cases():
         return hosted(catalog_entry(**dict({"mirror": True, "mirror_pin": "0" * 40}, **extra)))
 
     patch_form = "  FAIL fx_a: mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version"
+    def mirror_fork(c):
+        mirrored()(c)
+        c["registry"]["modules/%s/metadata.json" % M] = metadata(
+            V, homepage="https://github.com/someone-else/fx_a")
+
+    yield "probe-mirror-homepage-fork", mirror_fork, home, [], True
     yield "mirror-patch-form", mirrored(mirror_patch="A string for the whole module."), patch_form, std
     yield "mirror-patch-version", mirrored(mirror_patch={"1.0.0": "", "9.9.9": "x", "8.0": "y"}), \
         ["  FAIL fx_a@9.9.9: mirror_patch in site/catalog.json names a version metadata.json does not list",
@@ -417,7 +615,12 @@ def cases():
     yield "probe-mirror-pin-url-elsewhere-object", hosted(catalog_entry(mirror=True, mirror_pin={"1.0.0": sha}), release()), url, std
     yield "probe-mirror-pin-url-case", hosted(catalog_entry(), release("PapaOnLegs/Rattle-Registry")), url, std
     yield "probe-mirror-pin-url-no-entry", hosted(b'{"modules": {}}'), url, std
-    yield "probe-mirror-pin-url-look-alike", hosted(catalog_entry(repo=OWN + "-tools"), release(OWN + "-tools")), None, std
+
+    def look_alike(c):
+        hosted(catalog_entry(repo=OWN + "-tools"), release(OWN + "-tools"))(c)
+        c["registry"]["modules/%s/metadata.json" % M] = metadata(V, homepage="https://github.com/" + OWN + "-tools")
+
+    yield "probe-mirror-pin-url-look-alike", look_alike, None, std
     # An unreadable catalogue is one failure: it says nothing about which
     # versions are mirrors, so none of them disagrees with it.
     yield "probe-mirror-pin-url-no-catalog", hosted(b"{"), no_catalog, std[:2], True
@@ -543,7 +746,7 @@ def cases():
     yield "probe-control-characters", put(ENTRY + "MODULE.bazel", b'module(\n    name = "fx_b\x1b[2K\r\xff",\n    version = "1.0.0",\n)\n'), \
         '  FAIL fx_a@1.0.0: MODULE.bazel declares name "fx_b%1B[2K%0D%FF", expected "fx_a"', std
     yield "probe-duplicate-keys", lambda c: c["registry"].__setitem__(
-        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"integrity": "sha256:wrong",', 1)), None, std
+        ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"integrity": "sha256:wrong",', 1)), members, std
     yield "probe-reason-bytes", put("security/allowlist.json", json.dumps(
         {"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "\u00e9" * 6}]}).encode()), None, std
     yield "probe-symlinked-module", lambda c: c["links"].append(("modules/fx_b", "fx_a")), None, std
@@ -562,11 +765,30 @@ def write_tree(root, files):
             f.write(data)
 
 
+def filesystem(out):
+    """Probe the output volume, which may differ from the system temp directory."""
+    with tempfile.TemporaryDirectory(dir=out) as probe:
+        directory = Path(probe)
+        (directory / "source.json").touch()
+        case_sensitive = not (directory / "Source.json").exists()
+        try:
+            (directory / "name\udcff").touch()
+        except UnicodeEncodeError:
+            return case_sensitive, False
+        except OSError as exc:
+            if exc.errno not in (errno.EILSEQ, errno.EINVAL):
+                raise
+            return case_sensitive, False
+        return case_sensitive, True
+
+
 def main(out):
-    shutil.rmtree(out, ignore_errors=True)
-    os.makedirs(out)
+    os.makedirs(out, exist_ok=True)
+    if os.listdir(out):
+        sys.exit("Choose a new or empty fixture directory")
+    case_sensitive, raw_names = filesystem(out)
     index = []
-    for name, mutate, expect, args, *only in cases():
+    for name, mutate, expect, args, *only in cases(case_sensitive=case_sensitive, raw_names=raw_names):
         c = base()
         mutate(c)
         d = os.path.join(out, name)

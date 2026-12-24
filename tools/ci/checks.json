@@ -77,10 +77,22 @@
       "rattle_message": "no MODULE.bazel"
     },
     {
+      "id": "entry-files",
+      "checks": "a version's folder holds MODULE.bazel and source.json and nothing else",
+      "fixture": "tools/check/testdata:entry-files",
+      "rattle_message": "a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else"
+    },
+    {
       "id": "source-fields",
       "checks": "source.json is JSON with string url and integrity",
       "fixture": "tools/check/testdata:source-fields",
       "rattle_message": "source.json is not valid JSON, or lacks url or integrity"
+    },
+    {
+      "id": "source-members",
+      "checks": "source.json holds only url, integrity and strip_prefix, each at most once and as text, since Bazel would obey a patch, an overlay or a second url that no check reads",
+      "fixture": "tools/check/testdata:source-members",
+      "rattle_message": "source.json permits only url, integrity and strip_prefix, each at most once and as text"
     },
     {
       "id": "integrity-format",
@@ -93,6 +105,12 @@
       "checks": "the url is exactly https://github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain characters and with no part that is empty or only dots, so which repository hosts the archive can't be read in two ways",
       "fixture": "tools/check/testdata:source-url",
       "rattle_message": "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +"
+    },
+    {
+      "id": "source-url-archive",
+      "checks": "the file that url names ends in .tar.gz or .tgz, so Bazel, which unpacks an archive by its name, reads it the way the checks do",
+      "fixture": "tools/check/testdata:source-url-archive",
+      "rattle_message": "the file that url in source.json names must end in .tar.gz or .tgz: Bazel unpacks an archive by its name, and the checks read it as a gzipped tar"
     },
     {
       "id": "declares-name",
@@ -249,6 +267,24 @@
       "checks": "the issue, pull request or comment author_approval links is in a repository of the module's upstream owner (the owner in the catalogue's repo)",
       "fixture": "tools/check/testdata:author-approval-owner",
       "rattle_message": "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)"
+    },
+    {
+      "id": "version-syntax",
+      "checks": "each version listed in metadata.json or named by a directory is a nonempty Bazel release or prerelease without +build. Numeric identifiers fit an unsigned 64-bit integer",
+      "fixture": "tools/check/testdata:version-syntax",
+      "rattle_message": "use a Bazel version without +build, with nonempty dot-separated ASCII alphanumeric identifiers, hyphens only for prereleases, and numeric identifiers below 2^64"
+    },
+    {
+      "id": "versions-order",
+      "checks": "versions in metadata.json are in Bazel's order, lowest first and each once, since the site shows the last one as the newest",
+      "fixture": "tools/check/testdata:versions-order",
+      "rattle_message": "versions in metadata.json must be in Bazel's order, lowest first and each once: the site shows the last one as the newest"
+    },
+    {
+      "id": "homepage-repo",
+      "checks": "homepage in metadata.json, whose repository every release is compared with, links the catalogue's repo, which the site shows as upstream, or a folder in it",
+      "fixture": "tools/check/testdata:homepage-repo",
+      "rattle_message": "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<ref>/<folder>. Use literal path segments without spaces, percent escapes, query or fragment"
     },
     {
       "id": "scan-rules",

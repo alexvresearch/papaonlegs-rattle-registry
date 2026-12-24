@@ -5,11 +5,25 @@ The rules, verdicts and capability diff of the registry's scan, as a
 `tools/validate --scan` (`tools/validate/src/scan.rt`). What it checks, and what
 it does not, is in [SECURITY.md](../../SECURITY.md).
 
+Run from the registry checkout. Use absolute paths because Bazel starts
+the validator in its runfiles directory. The example assumes a
+[complete archive cache](../../PUBLISHING.md#validate-and-open-a-pull-request)
+at `/tmp/cache`.
+
 ```sh
-bazel run //tools/validate:validate -- . --artifacts <dir> --scan [--upstream <dir>]
-bazel run //tools/validate:validate -- . --fixture <module> <version> <prefix> <file.tar.gz> ... \
+bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache --scan
+
+# Include provenance
+upstream=$(mktemp -d)
+python3 -I tools/scan/fetch_upstream.py . "$upstream" &&
+    bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache --scan --upstream "$upstream"
+```
+
+To scan individual fixtures, repeat `--fixture` for each archive.
+
+```text
+bazel run //tools/validate:validate -- "$PWD" --fixture <module> <version> <prefix> <file.tar.gz> ... \
     [--catalog <file>] [--allowlist <file>] [--upstream <dir>]
-python3 -I tools/scan/fetch_upstream.py . <dir>     # what --upstream reads
 ```
 
 It reads every archive in memory: `rattle_gzip` decompresses, `rattle_tar`

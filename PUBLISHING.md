@@ -3,8 +3,14 @@
 ## Prepare the entry
 
 From the registry checkout, download the file you attached to your GitHub
-release and run the publisher. Choose a version that has never been listed.
-The publisher writes local files and can overwrite an existing entry.
+release and run the publisher. The release asset's name must end in
+`.tar.gz` or `.tgz`. Include the module and version in the filename so it
+has its own place in the cache. Choose a version that has never been listed
+and omit build metadata such as `+build` from the version. Bazel drops that
+suffix when looking up a registry entry. Use nonempty, dot-separated groups
+of ASCII letters and digits. The first hyphen starts a prerelease, which can
+contain further hyphens. A digits-only group must fit an unsigned 64-bit
+integer. The publisher writes local files and can overwrite an existing entry.
 This example uses [`curdle`](https://github.com/oddurs/curdle) for the download.
 
 ```bash
@@ -20,16 +26,30 @@ bazel run //tools/publish:publish -- \
     --homepage https://github.com/you/your-module
 ```
 
-For a first listing, supply `--homepage`. The publisher otherwise writes an
-empty homepage. For later versions it keeps the existing `metadata.json`
-homepage and other fields such as `maintainers` and `yanked_versions`, though
-it can reformat them. Check the homepage there. The provenance scan uses that
-GitHub repository and any subdirectory in a `/tree/<ref>/<path>` link for
-every version.
+For a first listing, supply `--homepage`. For later versions omit it or use
+the exact value in `metadata.json`. The publisher refuses a conflicting
+value. If the repository moves, contact the maintainers before updating the
+listing. The catalogue currently names one upstream for all versions.
+
+For a module in a subdirectory, use
+`https://github.com/<owner>/<repo>/tree/<ref>/<path>`. Use a single path
+component for the ref. A path can include package scopes and literal UTF-8,
+as in `tree/main/packages/@scope/naïve`. Leave out spaces, percent escapes,
+queries and fragments. The fetcher uses the literal path from the release
+tag or mirror commit for each version. The ref in the web link does not
+select the release. The publisher preserves other fields such as
+`maintainers` and `yanked_versions`, though it can reformat them.
+
+Each version directory should contain just `MODULE.bazel` and `source.json`.
+Use only the string fields `url`, `integrity` and optional `strip_prefix` in
+`source.json`. List versions once each in `metadata.json`, in ascending
+Bazel order. The site displays the last version as the newest.
 
 **Before validation**, add or update the module in `site/catalog.json`.
 Set `repo` to the owner and repository of the release (`you/your-module`
-here). Include a description, two to four `tags` from the site's filters
+here). When the catalogue names a repository, the validator checks that
+`homepage` points to that repository or a folder in it, including for
+mirrors. Include a description, two to four `tags` from the site's filters
 where they fit, and the `proof` mark its source declares, if any.
 The catalogue's own `_comment` and
 [the add page](https://rattle.onle.gs/add/#catalog) say what each field means.

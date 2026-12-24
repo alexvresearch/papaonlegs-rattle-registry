@@ -34,7 +34,9 @@
   <p class="tagline">Publish a release, prepare the registry entry and open a pull request.</p>
 
   <p class="intro">
-    Use a new version and leave published files in place. The publisher checks
+    Use a new version and leave published files in place. Omit build metadata
+    such as <code>+build</code>, which Bazel drops from registry requests.
+    The publisher checks
     the release URL&rsquo;s format and the name and version in the archive&rsquo;s
     <code>MODULE.bazel</code>. The validator checks the entry against the catalogue.
   </p>
@@ -51,8 +53,9 @@
 
   <h2>1. Publish a release asset</h2>
   <p>
-    Your module needs a tarball at a URL that will never change its bytes. Upload
-    one to a GitHub release:
+    Attach a source archive ending in <code>.tar.gz</code> or <code>.tgz</code>
+    to a GitHub release. Include the module and version in its filename, and
+    keep the published file unchanged.
   </p>
 <pre><code>git tag -a v0.1.0 -m "my-module 0.1.0"
 git push origin --tags
@@ -97,9 +100,9 @@ bazel run //tools/publish:publish -- \
   <p>
     The publisher hashes the local archive and takes <code>MODULE.bazel</code>
     from it. For a first listing, pass <code>--homepage</code> as above.
-    For later versions the publisher keeps the existing <code>homepage</code>
-    in <code>metadata.json</code>. Check that it names the repository and any
-    subdirectory to use for provenance.
+    For later versions, omit this flag or give the exact <code>homepage</code>
+    from <code>metadata.json</code>. It names the repository and any subdirectory
+    to use for provenance. The publisher refuses a conflicting homepage.
   </p>
 
   <div class="box">
@@ -184,6 +187,14 @@ modules/my_module/0.1.0/source.json</code></pre>
       your module&rsquo;s claim about itself, so copy it, don&rsquo;t upgrade it.
     </li>
     <li>
+      <strong><code>repo</code></strong> names the upstream GitHub repository.
+      If you supply <code>repo</code>, <code>homepage</code> in <code>metadata.json</code> must
+      link to that repository or a folder in it, such as
+      <code>https://github.com/you/my-module/tree/main/lib</code>. Use the
+      literal folder name, including any <code>@scope</code>. Leave out spaces,
+      percent escapes, queries and fragments.
+    </li>
+    <li>
       <strong>Rust dialect</strong> (<code>#![dialect(Rust)]</code> or <code>.rs</code>
       files) is accepted in any module when disclosed: the scan shows a
       <code>dialect</code> badge on the version, a <code>cap-dialect</code> entry in
@@ -233,7 +244,8 @@ local_path_override(
     <li><div class="row-head"><span>The declaration</span></div><span class="desc">The archive&rsquo;s own <code>MODULE.bazel</code> must declare exactly the name and version of the entry &mdash; read from the <code>module(&hellip;)</code> call, not from a <code>bazel_dep</code> further down the file.</span></li>
     <li><div class="row-head"><span>The prefix</span></div><span class="desc">The archive must really contain <code>MODULE.bazel</code> at <code>strip_prefix</code>.</span></li>
     <li><div class="row-head"><span>No drift</span></div><span class="desc">The <code>MODULE.bazel</code> stored beside the entry must be byte-for-byte the one inside the archive.</span></li>
-    <li><div class="row-head"><span>The listing</span></div><span class="desc">Every version on disk is listed in <code>metadata.json</code>, and every version listed has a directory.</span></li>
+    <li><div class="row-head"><span>Entry files</span></div><span class="desc">Each version&rsquo;s directory holds only <code>MODULE.bazel</code> and <code>source.json</code>. Use only the string fields <code>url</code>, <code>integrity</code> and optional <code>strip_prefix</code> in <code>source.json</code>.</span></li>
+    <li><div class="row-head"><span>The listing</span></div><span class="desc">Every version on disk appears once in <code>metadata.json</code>, and every listed version has a directory. List them in ascending Bazel order. The site shows the last one as the newest.</span></li>
     <li><div class="row-head"><span>The scan</span></div><span class="desc">Build-time code execution, capabilities against the proof mark you claim, proof escape hatches, tarball tricks and hidden text &mdash; see <a href="https://github.com/papaonlegs/rattle-registry/blob/main/SECURITY.md">SECURITY.md</a>.</span></li>
     <li><div class="row-head"><span>Provenance</span></div><span class="desc">The scan compares files with the <code>v&lt;version&gt;</code> tag for an author release or the pinned commit for a mirror. The repository and any subdirectory come from <code>homepage</code>.</span></li>
   </ul>

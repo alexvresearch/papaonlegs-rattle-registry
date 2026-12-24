@@ -972,7 +972,7 @@ def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), 
             what = "mirror pin not on a ref" if "on no branch or tag" in i["text"] else "provenance"
             g["problems"].append("%s: %s" % (what, code(i["text"])))
         else:
-            what = "integrity" if ("integrity" in i["text"] or "artifact" in i["text"]) else "structure"
+            what = "integrity" if any(s in i["text"] for s in ("integrity mismatch", "integrity is not", "artifact")) else "structure"
             g["problems"].append("%s: %s" % (what, code(i["text"])))
     if diagnostics:
         groups[""]["problems"][:0] = diagnostics

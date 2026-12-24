@@ -7,7 +7,10 @@ faith. For each entry, `tools/validate` checks that:
 * the registry has `bazel_registry.json`, a well-formed scan allowlist and a
   catalogue that parses, and each module's `metadata.json` parses and lists its
   versions;
-* `source.json` parses and carries `url` and `integrity`;
+* a version's folder holds `MODULE.bazel` and `source.json` and nothing else.
+* `source.json` has just the string fields `url`, `integrity` and optionally
+  `strip_prefix`. Extra fields such as `patches`, `overlay`, `mirror_urls`,
+  `archive_type` or `type` could change what Bazel builds.
 * the integrity is a well-formed `sha256-<base64>` string — a malformed one is a
   *worse* failure than a wrong one, because Bazel reports it as a download error
   and sends whoever hits it looking at their network;
@@ -15,6 +18,8 @@ faith. For each entry, `tools/validate` checks that:
   `https://github.com/<owner>/<repo>/releases/download/<tag>/<file>`, in plain
   letters, digits and `-` `.` `_` `+`, so which repository hosts the archive can't
   be read in two ways;
+* the release asset's name ends in `.tar.gz` or `.tgz`. Bazel uses the
+  filename to choose how to unpack the archive.
 * the release URL names this registry's own repository exactly when
   `mirror_pin` covers that version in `site/catalog.json`.
   For every other version, the validator compares the URL's owner and repository
@@ -22,10 +27,16 @@ faith. For each entry, `tools/validate` checks that:
   string. A module with both mirrors and author releases must supply `repo`.
   A module with only author releases can omit it, in which case the validator
   has no catalogue repository to compare with.
+* when the catalogue supplies `repo`, `homepage` in `metadata.json` links to
+  that GitHub repository or a folder in it. This check includes mirrors.
 * `MODULE.bazel` declares exactly that name and version, read from the
   `module(...)` call alone and not from a `bazel_dep` further down the file;
 * the version appears in the module's `metadata.json`, and every version listed
   there has a directory;
+* each version is a Bazel release or prerelease without a `+build` suffix.
+  Bazel strips that suffix when it looks up an entry. Versions are listed
+  in ascending order, each once, because the site shows the last one as
+  the newest.
 * the artifact's bytes hash to the recorded integrity;
 * the archive opens, and contains `MODULE.bazel` at `strip_prefix`;
 * **that `MODULE.bazel` is byte-for-byte the one recorded beside the entry.**
@@ -37,21 +48,22 @@ the file is *present* at `strip_prefix` cannot see that; this catches a single
 added space.
 
 ```bash
-bazel run //tools/validate:validate -- "$PWD"                          # structure only
-bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache   # also check every archive
+bazel run //tools/validate:validate -- "$PWD"                                 # structure only
+bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache          # also check every archive
+bazel run //tools/validate:validate -- "$PWD" --artifacts /tmp/cache --scan   # also run the scan
 ```
 
-Without `--artifacts` it reports each entry as "integrity unchecked". With
-`--artifacts`, an artifact that is *missing* from the cache is a **failure**, not
-a skipped check — asking for integrity checking and then silently not doing it is
-how a validator comes to vouch for something it never looked at.
+Without `--artifacts`, the validator reports each entry as "integrity
+unchecked". With `--artifacts`, the cache must contain every listed archive
+under its URL filename. A missing file fails validation. CI also supplies
+the [upstream sources](SECURITY.md#how-it-runs) for the provenance scan.
 
 The site links to `repo` when given and falls back to `homepage` in
 `metadata.json`. The [provenance check](SECURITY.md) takes its repository
 and optional subdirectory from `homepage`. It compares files against the
 pinned commit for a mirror and the `v<version>` tag for an author release.
-Check that `repo` and `homepage` name the same repository when reviewing an
-entry. The validator does not compare these two fields.
+Even a listing without `repo` needs a GitHub homepage for the upstream
+fetcher to obtain those files.
 
 **Where it runs.** `tools/validate` is written in Rattle. Rattle publishes no
 prebuilt toolchain and bootstrapping one takes hours, so a hosted CI runner

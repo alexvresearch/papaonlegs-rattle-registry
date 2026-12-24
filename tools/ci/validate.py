@@ -65,6 +65,14 @@ def parse_source(data):
     return integrity, url, prefix if prefix is not None else b""
 
 
+def source_is_plain(data):
+    """registry_check::source_is_plain: no member but the three the checks
+    read, each as text and at most once."""
+    tree = compat.json_or_none(data, unique_root=True)
+    return isinstance(tree, dict) and all(
+        k in ("url", "integrity", "strip_prefix") and isinstance(v, str) for k, v in tree.items())
+
+
 def parse_versions(data):
     tree = compat.json_or_none(data)
     if not isinstance(tree, dict):
@@ -73,6 +81,21 @@ def parse_versions(data):
     if not isinstance(items, list) or not all(isinstance(x, str) for x in items):
         return None
     return [x.encode() for x in items]
+
+
+def registry_version(version):
+    """Bazel Version.parse, excluding overrides and stripped +build suffixes."""
+    if not re.fullmatch(rb"[A-Za-z0-9.]+(?:-[A-Za-z0-9.-]+)?", version):
+        return False
+    maximum = b"18446744073709551615"
+    for part in version.replace(b"-", b".", 1).split(b"."):
+        if not part:
+            return False
+        if part.isdigit():
+            digits = part.lstrip(b"0")
+            if (len(digits), digits) > (len(maximum), maximum):
+                return False
+    return True
 
 
 def unlisted(versions, version):
@@ -106,6 +129,26 @@ def release_repository(url):
     case, or None for anything else."""
     parts = github_path(url)
     return b"/".join(parts[:2]).lower() if len(parts) == 6 and parts[2:4] == [b"releases", b"download"] else None
+
+
+def homepage_agrees(metadata, repo):
+    """registry_check::homepage_agrees: homepage is https://github.com/<repo>,
+    or .../tree/<branch>/<folder> in it, if the catalogue names a repo."""
+    tree = compat.json_or_none(metadata)
+    if tree is None or not repo:
+        return True
+    fields = (_text(tree, "homepage") or b"").split(b"/", 5)
+    parts = github_path(b"/".join(fields[:5]))
+    if len(parts) != 2 or b"/".join(parts).lower() != repo:
+        return False
+    if len(fields) == 5:
+        return True
+    # The fetcher uses the folder verbatim, including scopes and literal
+    # UTF-8. Percent decoding could select a different folder.
+    suffix = fields[5].split(b"/")
+    return (len(suffix) >= 3 and suffix[0] == b"tree" and
+            all(p.strip(b".") and re.fullmatch(rb"[A-Za-z0-9._+~!$&'()*,;=:@\x80-\xff-]+", p)
+                for p in suffix[1:]))
 
 
 def host_agrees(covered, version, repository):
@@ -375,6 +418,10 @@ class Report:
         self.say("  FAIL %s: %s\n" % (where, detail))
         self.problems += 1
 
+    def check_version_syntax(self, label, version):
+        if not registry_version(version):
+            self.fail(label, "use a Bazel version without +build, with nonempty dot-separated ASCII alphanumeric identifiers, hyphens only for prereleases, and numeric identifiers below 2^64")
+
 
 def shown(s):
     """A name or value from the registry's files as main.rt's `text` prints
@@ -408,6 +455,14 @@ def subdirs(path):
     return sorted(names, key=lambda n: n.encode())
 
 
+def only_entry_files(path):
+    """Does the folder of a version hold its two files and nothing else?"""
+    try:
+        return set(os.listdir(path)) <= {"MODULE.bazel", "source.json"}
+    except OSError:
+        return False
+
+
 def basename(url):
     return url.rsplit(b"/", 1)[-1]
 
@@ -421,6 +476,8 @@ def text_of(b):
 
 def check_version(report, root, module, version, versions, covered, repo, artifacts):
     label = scan.scan_label(module, version)
+    before = report.problems
+    report.check_version_syntax(label, version.encode())
     vdir = os.path.join(root, "modules", module, version)
     source_bytes = read(vdir + "/source.json")
     if source_bytes is None:
@@ -428,14 +485,21 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
     module_bytes = read(vdir + "/MODULE.bazel")
     if module_bytes is None:
         return report.fail(label, "no MODULE.bazel")
+    if not only_entry_files(vdir):
+        report.fail(label, "a version's folder must hold MODULE.bazel and source.json, which are what the checks read, and nothing else")
     source = parse_source(source_bytes)
     if source is None:
         return report.fail(label, "source.json is not valid JSON, or lacks url or integrity")
+    if not source_is_plain(source_bytes):
+        report.fail(label, "source.json permits only url, integrity and strip_prefix, each at most once and as text")
     if not integrity_well_formed(source[0]):
         return report.fail(label, "integrity is not a well-formed sha256-<base64> string")
     repository = release_repository(source[1])
     if repository is None:
         return report.fail(label, "url in source.json must be the https link to one GitHub release asset, exactly github.com/<owner>/<repo>/releases/download/<tag>/<file>, in plain letters, digits and - . _ +")
+
+    if not source[1].endswith((b".tar.gz", b".tgz")):  # registry_check::unpacks_as_tar_gz
+        report.fail(label, "the file that url in source.json names must end in .tar.gz or .tgz: Bazel unpacks an archive by its name, and the checks read it as a gzipped tar")
 
     name, ver = module_decl(module_bytes)
     if name is None:
@@ -462,9 +526,9 @@ def check_version(report, root, module, version, versions, covered, repo, artifa
         return report.fail(label, "this version is not a mirror, so its url in source.json must be a release asset of the module's own repository (repo in site/catalog.json)")
 
     if artifacts is None:
-        if versions is not None:
-            report.ok(label, "structure fine (integrity unchecked: no --artifacts)")
-        return
+        if versions is None or report.problems != before:
+            return
+        return report.ok(label, "structure fine (integrity unchecked: no --artifacts)")
     archive = read(artifacts + "/" + text_of(basename(source[1])))
     if archive is None:
         return report.fail(label, "artifact is not in the cache, so its integrity could not be checked")
@@ -579,6 +643,7 @@ def main(argv):
 
     for module in modules:
         data = read(modules_dir + "/" + module + "/metadata.json")
+        metadata = b""  # the metadata itself, once its versions could be read
         if data is None:
             report.fail(shown(module), "missing metadata.json")
             versions = None
@@ -589,10 +654,13 @@ def main(argv):
             else:
                 report.say("  ok   %s: metadata lists %d version(s)\n" % (shown(module), len(versions)))
                 report.checked += 1
+                metadata = data
         on_disk = subdirs(modules_dir + "/" + module)
         for v in versions or []:
             if v not in [d.encode() for d in on_disk]:
-                report.say("  FAIL " + shown(module) + "@" + shown(v) + ": listed in metadata.json but has no directory\n")
+                label = scan.scan_label(module, v.decode())
+                report.check_version_syntax(label, v)
+                report.say("  FAIL " + label + ": listed in metadata.json but has no directory\n")
                 report.problems += 1
         disagree, wrong_form, unknown, unmirrored, covered, repo = mirror_pin_shape(catalog, module, versions)
         if disagree:
@@ -619,6 +687,11 @@ def main(argv):
             report.fail(shown(module), "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>")
         if wrong_owner:
             report.fail(shown(module), "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)")
+        keys = [scan.version_key(v.decode()) for v in versions or [] if registry_version(v)]
+        if any(not a < b for a, b in zip(keys, keys[1:])):
+            report.fail(shown(module), "versions in metadata.json must be in Bazel's order, lowest first and each once: the site shows the last one as the newest")
+        if not homepage_agrees(metadata, repo):
+            report.fail(shown(module), "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<ref>/<folder>. Use literal path segments without spaces, percent escapes, query or fragment")
         for v in on_disk:
             check_version(report, root, module, v, versions, covered, repo, artifacts)
 

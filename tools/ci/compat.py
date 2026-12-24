@@ -127,7 +127,7 @@ def _string(t, i):
     raise JsonError("unterminated")
 
 
-def _value(t, i, depth):
+def _value(t, i, depth, unique_root=False):
     i = _skip(t, i)
     if t.startswith(b"null", i):
         return None, i + 4
@@ -172,6 +172,8 @@ def _value(t, i, depth):
             if i >= len(t) or t[i] != 58:
                 raise JsonError("colon")
             v, i = _value(t, i + 1, depth - 1)
+            if unique_root and name in obj:
+                raise JsonError("repeated member")
             obj[name] = v
             i = _skip(t, i)
             if i < len(t) and t[i] == 44:
@@ -183,11 +185,11 @@ def _value(t, i, depth):
     return _number(t, i)
 
 
-def json_read(data):
+def json_read(data, *, unique_root=False):
     """coilson::read: the document, or JsonError where coilson gives None."""
     data = bytes(data)
     try:
-        v, i = _value(data, 0, MAX_DEPTH)
+        v, i = _value(data, 0, MAX_DEPTH, unique_root)
     except RecursionError:
         raise JsonError("depth")
     if _skip(data, i) != len(data):
@@ -195,9 +197,9 @@ def json_read(data):
     return v
 
 
-def json_or_none(data):
+def json_or_none(data, *, unique_root=False):
     try:
-        return json_read(data)
+        return json_read(data, unique_root=unique_root)
     except JsonError:
         return None
 

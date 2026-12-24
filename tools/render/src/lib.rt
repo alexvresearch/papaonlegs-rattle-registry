@@ -237,8 +237,8 @@ pub fn badges(m: &Mod) -> Vec<u8> {
     out
 }
 
-/// The newest version, which is the last published — the publisher keeps the
-/// list in order, so this needs no comparison.
+/// The newest version, which is the last one listed: tools/validate refuses a
+/// list that is not in order, so this needs no comparison.
 fn newest(m: &Mod) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     if m.versions.len() > 0 {
