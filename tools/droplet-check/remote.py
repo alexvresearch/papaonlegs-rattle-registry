@@ -76,6 +76,7 @@ NAME = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 ARTIFACT_URL = re.compile(r"https://github\.com/%s/%s/releases/download/[^/?#\s]+/[^/?#\s]+" % (NAME, NAME))
 HOMEPAGE = re.compile(r"https://github\.com/([^/]+)/([^/]+)(?:/tree/[^/]+/(.+))?$")
 SAFE_NAME = re.compile(NAME + r"$")
+REPORT = 4 * 1024 * 1024  # characters; main's whole registry takes a few hundred thousand
 IPV4 = re.compile(r"(?<![@\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 
 
@@ -187,12 +188,33 @@ def integrity_of(data):
     return "sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode()
 
 
-def scrub(text, *prefixes):
+def scrub(text, *prefixes, addresses=True):
     """Drop run-directory prefixes and anything shaped like an IPv4 address."""
     for p in prefixes:
         if p:
             text = text.replace(p.rstrip("/") + "/", "")
-    return IPV4.sub("<address>", text)
+    return IPV4.sub("<address>", text) if addresses else text
+
+
+def clean(result, run_dir):
+    """Scrub everything in a result that can name this machine: logs, git's messages, errors. The validator's
+    output names only what is in the data, and stays exact but for the run directory: a version or a folder can
+    look like an address, and the allowlist entries people paste are made from it."""
+    for r in result["runs"]:
+        r["output"] = scrub(r["output"], run_dir + "/data", run_dir, addresses=False)
+    if result.get("baseline"):
+        b = result["baseline"]
+        b["output"] = scrub(b["output"], run_dir + "/baseline", run_dir, addresses=False)
+        if b.get("fetch_upstream"):
+            b["fetch_upstream"]["output"] = scrub(b["fetch_upstream"]["output"], run_dir + "/baseline",
+                                                  run_dir + "/tree", run_dir)
+        b["notes"] = [scrub(n, run_dir) for n in b.get("notes", [])]
+    for k in ("differential", "fetch_upstream"):
+        if result.get(k):
+            result[k]["output"] = scrub(result[k]["output"], run_dir + "/data", run_dir + "/tree", run_dir)
+    for b in result.get("builds", {}).values():
+        b["log"] = scrub(b["log"], BASE)
+    result["notes"] = [scrub(n, run_dir) for n in result["notes"]]
 
 
 # ---------------------------------------------------------------------------
@@ -334,6 +356,15 @@ def prune_bins(keep):
         shutil.rmtree(os.path.join(d, e), ignore_errors=True)
 
 
+class ReportTooLong(Exception):
+    """Archives decide how long a report is, and the machine that reads the result is small."""
+
+
+def limited(what, out):
+    if len(out) > REPORT:
+        raise ReportTooLong("%s is too long (%d characters)" % (what, len(out)))
+
+
 def fetch_upstream(tools_tree, data, out, notes):
     bad = homepage_problems(data)
     if bad:
@@ -342,12 +373,13 @@ def fetch_upstream(tools_tree, data, out, notes):
     rc, log = sh([sys.executable, "-I", os.path.join(tools_tree, "tools", "scan", "fetch_upstream.py"),
                   data, out, "--cache", os.path.join(BASE, "cache", "clones")],
                  env=git_env(), timeout=1800)
-    fails = [l for l in log.splitlines() if not l.startswith("ok ")]
-    return {"exit": rc, "output": "\n".join(fails[-60:])}
+    limited("the report of fetch_upstream.py", log)
+    return {"exit": rc, "output": "\n".join(l for l in log.rstrip("\n").split("\n") if not l.startswith("ok "))}
 
 
 def validate(binary, data, artifacts, upstream):
     rc, out = sh([binary, data, "--artifacts", artifacts, "--scan", "--upstream", upstream], timeout=1200)
+    limited("the validator's report", out)
     return {"exit": rc, "output": out}
 
 
@@ -415,7 +447,8 @@ def run(bundle_path, want_sha):
             try:
                 extract(parts["baseline.tar"], bdata, data_only=True, compressed=False)
             except (ValueError, tarfile.TarError) as e:
-                result["notes"].append("main's data could not be taken, so nothing is attributed to main: %s" % e)
+                # First, because the check cuts the end of a long list of notes.
+                result["notes"].insert(0, "main's data could not be taken, so nothing is attributed to main: %s" % e)
                 return result
             bart = fetch_artifacts(bdata, os.path.join(run_dir, "artifacts-baseline"),
                                    os.path.join(BASE, "cache", "artifacts"))
@@ -443,21 +476,11 @@ def run(bundle_path, want_sha):
                              timeout=1800)
                 result["differential"] = {"exit": rc, "output": out}
         return result
+    except ReportTooLong as e:
+        result["error"] = str(e)
+        return result
     finally:
-        for r in result["runs"]:
-            r["output"] = scrub(r["output"], run_dir + "/data", run_dir)
-        if result.get("baseline"):
-            b = result["baseline"]
-            b["output"] = scrub(b["output"], run_dir + "/baseline", run_dir)
-            if b.get("fetch_upstream"):
-                b["fetch_upstream"]["output"] = scrub(b["fetch_upstream"]["output"], run_dir + "/tree", run_dir)
-            b["notes"] = [scrub(n, run_dir) for n in b.get("notes", [])]
-        for k in ("differential", "fetch_upstream"):
-            if result.get(k):
-                result[k]["output"] = scrub(result[k]["output"], run_dir + "/tree", run_dir)
-        for b in result.get("builds", {}).values():
-            b["log"] = scrub(b["log"], BASE)
-        result["notes"] = [scrub(n, run_dir) for n in result["notes"]]
+        clean(result, run_dir)
         shutil.rmtree(run_dir, ignore_errors=True)
         try:
             os.unlink(bundle_path)
