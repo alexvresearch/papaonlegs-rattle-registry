@@ -1,4 +1,10 @@
 {
+  "argsmith": {
+    "0.1.0": [
+      "dialect",
+      "env"
+    ]
+  },
   "base64_rattle": {
     "0.0.0-20261220": [
       "dialect",
@@ -17,6 +23,27 @@
     "0.0.0-20261222": [
       "env",
       "io"
+    ]
+  },
+  "can.basilisk": {
+    "0.1.0": [
+      "dialect",
+      "io"
+    ]
+  },
+  "can.buzztail": {
+    "1.0.0": [
+      "pure"
+    ]
+  },
+  "can.hexbite": {
+    "1.0.0": [
+      "pure"
+    ]
+  },
+  "can.tincan": {
+    "1.0.0": [
+      "pure"
     ]
   },
   "coilback": {
@@ -265,6 +292,14 @@
       "env"
     ]
   },
+  "rattle_dataframe": {
+    "0.1.1": [
+      "dialect",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "rattle_dns": {
     "0.1.0": [
       "io"
@@ -371,8 +406,25 @@
       "io"
     ]
   },
+  "rattle_machine_learning": {
+    "0.1.0": [
+      "dialect",
+      "fs",
+      "env"
+    ],
+    "0.1.1": [
+      "dialect"
+    ],
+    "0.2.0": [
+      "pure"
+    ]
+  },
   "rattle_mark": {
     "0.0.0-20261220": [
+      "dialect",
+      "io"
+    ],
+    "0.0.0-20261220.1": [
       "dialect",
       "io"
     ]
@@ -425,6 +477,18 @@
       "dialect",
       "net",
       "io"
+    ]
+  },
+  "rattle_parallel": {
+    "0.1.0": [
+      "dialect",
+      "env"
+    ],
+    "0.1.1": [
+      "dialect"
+    ],
+    "0.2.0": [
+      "pure"
     ]
   },
   "rattle_parse": {
@@ -486,6 +550,11 @@
       "pure"
     ]
   },
+  "rattle_rng": {
+    "0.1.0-preview.4": [
+      "dialect"
+    ]
+  },
   "rattle_roaringbitmap": {
     "0.3.0": [
       "dialect",
@@ -534,6 +603,11 @@
       "pure"
     ],
     "0.2.1": [
+      "pure"
+    ]
+  },
+  "rattle_tensor": {
+    "0.1.1": [
       "pure"
     ]
   },
