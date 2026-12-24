@@ -10,9 +10,13 @@ repository by a local git repository built here.
 """
 
 import copy
+import gzip
+import hashlib
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -29,6 +33,14 @@ import droplet_check as dc  # noqa: E402
 import remote  # noqa: E402
 
 DATA = os.path.join(HERE, "testdata")
+
+
+def setUpModule():
+    """Every folder that these tests make goes into one, which is deleted after them."""
+    top = tempfile.TemporaryDirectory(prefix="droplet-check-tests-")
+    unittest.addModuleCleanup(top.cleanup)
+    unittest.addModuleCleanup(setattr, tempfile, "tempdir", tempfile.tempdir)
+    tempfile.tempdir = top.name
 
 
 def recorded(name):
@@ -371,6 +383,74 @@ class MergeData(unittest.TestCase):
         self.assertEqual(json.loads(files["security/allowlist.json"])["entries"][1]["reason"],
                          "a better reason, after review")
 
+    def test_a_folder_name_that_would_garble_a_line_is_not_applied(self):
+        main, base = self.trees()
+        base = dict(main)
+        for bad in ("two words/1.0.0", "coilson/1.0.0 cap-x", "good@1.0.0 cap-io x/1.0.0", "zeta/0.1.0:", "\u00e9/1",
+                    "curdle@0.1.0 cap-net\nzz/1.0.0", "coilson/1\u2028", "coilson/1\r", "coilson/`1`"):
+            path = "modules/%s/source.json" % bad
+            for owner in (False, True):
+                files, info = dc.merge_data(main, dict(main, **{path: b"{}\n"}), base, [path], owner=owner)
+                self.assertEqual(files, main, bad)
+                self.assertEqual(len(info["problems"]), 1, bad)
+                self.assertIn("may hold only letters, digits", info["problems"][0])
+                self.assertIn(dc.code(json.dumps(bad)), info["problems"][0])
+                self.assertEqual((info["touched"], info["changed"]), ([], {}), bad)
+        # One that is already on main can be taken away, and an ordinary name is taken.
+        worse = dict(main, **{"modules/two words/metadata.json": b"{}\n"})
+        files, info = dc.merge_data(worse, main, worse, ["modules/two words/metadata.json"])
+        self.assertEqual((files, info["problems"]), (main, []))
+        good = {"modules/a.b_C-9/1.0.0-rc.1+b/source.json": b"{}\n", "modules/a.b_C-9/metadata.json": b"{}\n"}
+        files, info = dc.merge_data(main, dict(main, **good), base, sorted(good))
+        self.assertEqual((files, info["problems"], info["touched"]), (dict(main, **good), [], ["a.b_C-9"]))
+
+    def test_a_bcr_modules_value_that_is_not_text_is_a_problem(self):
+        """It used to be left out, so the check passed what makes main fail once merged."""
+        main, base = self.trees()
+        base = dict(main)
+        al = json.loads(main["security/allowlist.json"])
+        for value in (5, None, True, ["rules_cc"], {"name": "rules_cc"}):
+            head = dict(main, **{"security/allowlist.json": j(dict(al, bcr_modules=["platforms", value, "rules_cc"]))})
+            for owner in (False, True):
+                files, info = dc.merge_data(main, head, base, ["security/allowlist.json"], owner=owner)
+                self.assertEqual([p[:33] for p in info["problems"]], ["It adds a value that is not text "], value)
+                self.assertEqual(json.loads(files["security/allowlist.json"])["bcr_modules"], ["platforms", "rules_cc"])
+        for value in ("platforms", {"platforms": 1}, None, 5):
+            head = dict(main, **{"security/allowlist.json": j(dict(al, bcr_modules=value))})
+            files, info = dc.merge_data(main, head, base, ["security/allowlist.json"], owner=True)
+            self.assertEqual(len(info["problems"]), 1, value)
+            self.assertIn("something other than a list of names", info["problems"][0])
+            self.assertEqual(files, main)
+        # The owner can take one away from main.
+        broken = dict(main, **{"security/allowlist.json": j(dict(al, bcr_modules=["platforms", 5]))})
+        files, info = dc.merge_data(broken, main, broken, ["security/allowlist.json"], owner=True)
+        self.assertEqual((json.loads(files["security/allowlist.json"]), info["problems"]), (al, []))
+
+    def test_which_versions_a_pull_request_changes(self):
+        main, _ = self.trees()
+        meta, src = "modules/coilson/metadata.json", "modules/coilson/0.1.2/source.json"
+        al, caps, cat = (json.loads(main[p]) for p in (dc.ALLOWLIST, dc.CAPABILITIES, dc.CATALOG))
+        for change, want in (
+                ({}, {}),
+                ({"modules/coilson/0.1.3/source.json": b"{}", meta: b'{"versions": ["0.1.2", "0.1.3"]}'}, ["0.1.3"]),
+                ({meta: b'{"versions": ["0.1.2", "0.1.3"]}'}, ["0.1.3"]),
+                ({meta: b'{"versions": []}'}, ["0.1.2"]),
+                ({src: b"{}"}, ["0.1.2"]),
+                ({src: None}, ["0.1.2"]),
+                ({meta: b'{"homepage": "https://github.com/o/r", "versions": ["0.1.2"]}'}, [None]),
+                ({meta: b'{"versions": "0.1.2"}'}, [None]),
+                ({meta: b"{"}, [None]),
+                ({meta: None}, [None]),
+                ({"modules/coilson/README": b"x"}, [None]),
+                ({dc.CATALOG: j(dict(cat, modules=dict(cat["modules"], coilson={"mirror_pin": "abc"})))}, [None]),
+                ({dc.ALLOWLIST: j(dict(al, entries=al["entries"] + [entry("coilson", "0.1.2", "cap-net")]))}, ["0.1.2"]),
+                ({dc.ALLOWLIST: j(dict(al, entries=[entry("coilson", "0.1.2", "cap-io", "another reason")] +
+                                       al["entries"][1:]))}, ["0.1.2"]),
+                ({dc.ALLOWLIST: j(dict(al, entries=al["entries"][1:]))}, ["0.1.2"]),
+                ({dc.CAPABILITIES: j({"coilson": {"0.1.2": caps["coilson"]["0.1.2"], "0.1.3": ["io"]}})}, ["0.1.3"])):
+            merged = {k: v for k, v in dict(main, **change).items() if v is not None}
+            self.assertEqual(dc.versions_changed(main, merged), {"coilson": want} if want else {}, change)
+
     def test_module_files_changed_on_both_sides_are_noted_and_the_heads_used(self):
         main, base = self.trees()
         main["modules/coilson/metadata.json"] = b'{"versions": ["0.1.2", "0.2.0"]}\n'
@@ -385,15 +465,45 @@ class MergeData(unittest.TestCase):
         self.assertEqual(files["modules/coilson/metadata.json"], main["modules/coilson/metadata.json"])
 
 
+def failing_run(scan="", entries="", more=0, fetch=None):
+    """Main's recorded run, but these lines are in it too, where the validator prints them, and it counts them:
+    each failing line is one failure, and `more` lines in the scan are failures in a form not known here."""
+    text = recorded("result-pull-3-merged.json")["baseline"]["output"]
+    in_scan, problems = (sum(line.startswith(("  FAIL", "  unacknowledged")) for line in x.splitlines())
+                         for x in (scan, entries))
+    in_scan += more
+    problems += in_scan > 0
+    text = text.replace("\nmalicious-code scan", entries + "\nmalicious-code scan").replace("\nPASS - ", scan + "\nPASS - ")
+    if in_scan:
+        text = re.sub(r"\nPASS - .*", "\nFAILED - %d unallowlisted finding(s)" % in_scan, text)
+    if problems:
+        text = re.sub(r"\nPASS — .*", "\nFAILED — %d problem(s)" % problems, text)
+    return {"output": text, "exit": 1 if problems else 0, "fetch_upstream": fetch or {"exit": 0, "output": ""}}
+
+
 class Attribution(unittest.TestCase):
     """What a pull request is responsible for, from the recorded run on PR #3 merged onto main."""
 
-    def plan(self, files=None):
+    NOTHING = "3 modules: 0 problems, 0 disclosures needed; conflicts with main"
+    ONE = "3 modules: 1 problem, 0 disclosures needed; conflicts with main"
+    WAITS = NOTHING + "; main is failing, not this PR: checked again once main passes"
+    REPAIRS = NOTHING + "; main is failing, and passes with this PR merged"
+
+    def plan(self, files=None, changed=None):
         plan = dc.plan_pr(recorded("pull-3.json"), files or recorded("pull-3-files.json"), "9" * 40, "k", "k2")
         plan["merge_info"] = {"touched": ["rattle_dataframe", "rattle_machine_learning", "rattle_parallel"],
-                              "problems": [], "notes": [], "conflicts": []}
+                              "problems": [], "notes": [], "conflicts": [], "changed": changed or {}}
         plan["conflicted_files"] = ["README.md", "site/catalog.json"]
         return plan
+
+    def judge(self, merged, main=None, changed=None):
+        """((state, description), the report) for a run on the merged data and one on main's own."""
+        main = main or failing_run()
+        result = dict(recorded("result-pull-3-merged.json"), runs=[merged], baseline=main,
+                      fetch_upstream=merged["fetch_upstream"])
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(changed=changed), result)
+        self.assertLessEqual(len(desc), 140)
+        return (state, desc), "\n".join(sections)
 
     def test_recorded_pull_3_merged_onto_main(self):
         result = recorded("result-pull-3-merged.json")
@@ -427,36 +537,63 @@ class Attribution(unittest.TestCase):
         self.assertIn('"finding": "hatch-axiom:two words.antt"', "\n".join(sections))
         self.assertIn("tar-link:old link", "\n".join(sections))
 
+    def test_a_stale_entry_with_another_space_is_mentioned(self):
+        for version in ("1.0.0\u00a0", "\u20281", "1:0"):
+            item, = dc.failing_items("  note stale allowlist entry m@%s cap-net\n" % version)
+            self.assertEqual((item["type"], item["module"], item["version"], item["finding"]), ("stale", "m", version, "cap-net"))
+
+    def test_an_entry_is_measured_as_it_is_written(self):
+        name = "hatch-axiom:" + "%" * 7000
+        stub, left = dc.allowlist_stub("m", [("1", name.replace("%", "%25")), ("1", "cap-net")], report_escaped=True)
+        self.assertEqual(([e["finding"] for e in json.loads("[%s]" % stub)], left), ([name, "cap-net"], 0))
+
     def test_allowlist_stubs_decode_report_bytes_once(self):
-        findings = [("1", "tar-link:a%250Ab"), ("1", "tar-link:a%0Ab"), ("1", "tar-link:a%FFb")]
-        entries = [json.loads(e) for e in dc.allowlist_stubs("m", findings, escaped=True)]
+        findings = [("1", "tar-link:a%250Ab"), ("1", "tar-link:a%0Ab")]
+        entries = json.loads("[%s]" % dc.allowlist_stub("m", findings, report_escaped=True)[0])
         self.assertEqual([e["finding"] for e in entries], ["tar-link:a%0Ab", "tar-link:a\nb"])
 
-        entry, = dc.allowlist_stubs("fx%25", [("1%0A", "tar-link:a%250A")], escaped=True)
+        entry, _ = dc.allowlist_stub("fx%25", [("1%0A", "tar-link:a%250A")], report_escaped=True)
         self.assertEqual(json.loads(entry), {"module": "fx%", "version": "1\n", "finding": "tar-link:a%0A", "reason": ""})
 
-    def test_escaped_module_belongs_to_touched_without_baseline(self):
-        out = dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n"
-        groups, on_main = dc.attribute({"output": out}, None, ["fx%"])
-        self.assertEqual(on_main, [])
-        self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
+    def test_escaped_names_are_compared_with_the_changes_in_their_real_form(self):
+        out = dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1%2B2 cap-net\n"
+        for text, changed, theirs in ((out, {"fx%": ["1+2"]}, True), (out, {"fx%": [None]}, True), (out, {"fx%25": ["1+2"]}, False),
+                                      (out, {"fx%": ["1%2B2"]}, False), (out.split("\n", 1)[1], {"fx%": ["1+2"]}, False),
+                                      (out.split("\n", 1)[1], {"fx%25": ["1%2B2"]}, True)):
+            run = {"output": text + "FAILED - 1 unallowlisted finding(s)\nFAILED \u2014 1 problem(s)\n", "exit": 1}
+            groups, on_main = dc.attribute(run, run, changed)
+            self.assertEqual(len(on_main), 1)
+            name = "fx%" if text is out else "fx%25"
+            self.assertEqual({m: (g["label"], g["disclosures"]) for m, g in groups.items()},
+                             {name: ("fx%25", [("1%2B2", "cap-net")])} if theirs else {}, (text, changed))
 
-        groups, on_main = dc.attribute({"output": out}, None, ["fx%25"])
-        self.assertEqual(groups, {})
-        self.assertEqual(len(on_main), 1)
-        groups, on_main = dc.attribute({"output": out.split("\n", 1)[1]}, None, ["fx%"])
-        self.assertEqual(groups, {})
-        self.assertEqual(len(on_main), 1)
+    def test_a_name_with_other_bytes_is_compared_as_it_is(self):
+        run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%FF@1 cap-net\n"}
+        groups, _ = dc.attribute(run, run, {"fx\udcff": ["1"]})
+        self.assertEqual({m: g["disclosures"] for m, g in groups.items()}, {"fx\udcff": [("1", "cap-net")]})
+
+    def test_a_percent_sign_means_nothing_in_an_old_report(self):
+        run = {"output": "  unacknowledged m@1 tar-name-non-ascii:docs/%FF.md\n"}
+        groups, _ = dc.attribute(run, None, {})
+        self.assertEqual((groups["m"]["problems"], groups["m"]["disclosures"]), ([], [("1", "tar-name-non-ascii:docs/%FF.md")]))
+
+    def test_the_comment_shows_the_reported_name_and_offers_the_real_one(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (dc.ESCAPED_REPORT + "\n  unacknowledged fx%2541@1%2541 cap-net\n"
+                                       "FAILED - 1 unallowlisted finding(s)\nFAILED \u2014 1 problem(s)\n")
+        text = "\n".join(dc.scoped_verdict(self.plan(), result)[-1])
+        self.assertIn("- `fx%2541@1%2541 cap-net`", text)
+        self.assertIn('"module": "fx%41",\n  "version": "1%41",', text)
 
     def test_mix_raw_upstream_and_escaped_scan_names(self):
         run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n",
                "upstream": "FAIL fx%@1: first\nFAIL fx%25@1: second\n"}
-        groups, on_main = dc.attribute(run, None, ["fx%", "fx%25"])
+        groups, on_main = dc.attribute(run, None, {})
         self.assertEqual(on_main, [])
         self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
         self.assertEqual(groups["fx%"]["label"], "fx%25")
-        self.assertEqual(groups["fx%"]["problems"], ["provenance: fx%@1: first"])
-        self.assertEqual(groups["fx%25"]["problems"], ["provenance: fx%25@1: second"])
+        self.assertEqual(groups["fx%"]["problems"], ["provenance: `fx%@1: first`"])
+        self.assertEqual(groups["fx%25"]["problems"], ["provenance: `fx%25@1: second`"])
         self.assertEqual(groups["fx%25"]["disclosures"], [])
 
     def test_all_links_need_manual_review(self):
@@ -468,7 +605,7 @@ class Attribution(unittest.TestCase):
                          "  unacknowledged m@1 tar-link:../bad\n"
                          "  unacknowledged m@1 tar-link:inside\n"
                          "  unacknowledged m@2 tar-link:outside\n"}
-        groups, _ = dc.attribute(run, None, ["m"])
+        groups, _ = dc.attribute(run, None, {})
         self.assertEqual(len(groups["m"]["problems"]), 8)
         self.assertEqual(groups["m"]["disclosures"], [])
 
@@ -491,7 +628,7 @@ class Attribution(unittest.TestCase):
             escape = dc.ESCAPED_REPORT + "\n  " + word + " m@1 tar-link-escape:docs/latest\n"
             run = {"output": escape + "  unacknowledged m@1 tar-link:docs/latest\n"}
             baseline = {"output": escape} if word == "unacknowledged" else None
-            groups, _ = dc.attribute(run, baseline, ["m"])
+            groups, _ = dc.attribute(run, baseline, {})
             self.assertEqual(groups["m"]["disclosures"], [])
             self.assertEqual(len(groups["m"]["problems"]), 1)
 
@@ -502,7 +639,7 @@ class Attribution(unittest.TestCase):
         state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
         self.assertEqual(state, "failure")
         self.assertIn("1 problem, 0 disclosures needed", desc)
-        self.assertIn("invalid UTF-8, fix upstream", "\n".join(sections))
+        self.assertIn("- invalid UTF-8, fix upstream: `rattle_parallel@1 tar-name-non-ascii:docs/%FF.md`", "\n".join(sections))
         self.assertNotIn("Entries to add", "\n".join(sections))
 
     def test_only_new_reports_decode_allowlist_fields(self):
@@ -524,7 +661,7 @@ class Attribution(unittest.TestCase):
     def test_structural_and_scan_labels_with_at_signs(self):
         run = {"output": "  FAIL a%40b@1%402: no source.json\n" + dc.ESCAPED_REPORT
                + "\n  unacknowledged a%40b@1%402 cap-net\n"}
-        groups, other = dc.attribute(run, None, ["a@b"])
+        groups, other = dc.attribute(run, None, {})
         self.assertEqual(other, [])
         self.assertEqual(len(groups["a@b"]["problems"]), 1)
         self.assertEqual(groups["a@b"]["disclosures"], [("1%402", "cap-net")])
@@ -551,19 +688,214 @@ class Attribution(unittest.TestCase):
     def test_main_failing_is_reported_separately(self):
         result = copy.deepcopy(recorded("result-pull-3-merged.json"))
         broken = "  FAIL curdle@0.1.0: integrity mismatch\n           recorded sha256-a\n           actual   sha256-b\n"
-        for r in (result["runs"][0], result["baseline"]):
-            r["output"] = broken + r["output"]
-        result["baseline"]["exit"] = 1
+        result["runs"][0]["output"] = (broken + result["runs"][0]["output"]).replace("FAILED — 1 ", "FAILED — 2 ")
+        result["baseline"].update(failing_run(entries=broken))
         state, desc, notes, blocks, sections = dc.scoped_verdict(self.plan(), result)
-        self.assertEqual(desc, "3 modules: 0 problems, 12 disclosures needed; conflicts with main; "
-                               "main is failing, not this PR")
-        self.assertIn("#### main is failing, not this pull request", sections)
-        self.assertTrue(any("curdle@0.1.0: integrity mismatch" in t for _, t in blocks))
+        self.assertEqual((state, desc), ("failure", "3 modules: 0 problems, 12 disclosures needed; conflicts with main; "
+                                                    "main is failing too"))
+        self.assertIn("#### main is failing", sections)
+        self.assertIn("curdle@0.1.0: integrity mismatch; recorded sha256-a; actual   sha256-b",
+                      dict(blocks)["what main's own data fails on"])
         self.assertNotIn("#### `curdle`", sections)
+
+    def test_a_pull_request_that_fails_only_as_main_does_waits(self):
+        """It used to be a success, though its own run had failed: only main was held to be failing."""
+        gone = "  FAIL curdle@0.1.0: artifact is not in the cache, so its integrity could not be checked\n"
+        missing = "  unacknowledged curdle@0.1.0 artifact-missing\n"
+        main = failing_run(missing, gone)
+        got, text = self.judge(failing_run(missing, gone), main)
+        self.assertEqual(got, ("pending", self.WAITS))
+        self.assertIn("#### main is failing, not this pull request", text)
+        self.assertIn("(2 lines, below), and this pull request adds nothing to that. There is no verdict while its own "
+                      "run fails on them too", text)
+        self.assertNotIn("Nothing to fix", text)
+        # Also one that repairs a part of it.
+        self.assertEqual(self.judge(failing_run(missing), main)[0], ("pending", self.WAITS))
+        # What it adds is still its own.
+        own = "  unacknowledged rattle_parallel@0.1.0 binary:x.so\n"
+        got, text = self.judge(failing_run(missing + own, gone), main)
+        self.assertEqual(got, ("failure", self.ONE + "; main is failing too"))
+        self.assertIn("#### `rattle_parallel`", text)
+        self.assertNotIn("#### `curdle`", text)
+
+    def test_a_pull_request_that_repairs_main_is_a_success(self):
+        """With it merged every check passes. If main had to pass first, nothing could ever repair it."""
+        clean = "\nNothing to fix: every module this pull request touches checks out."
+        self.assertEqual(self.judge(failing_run()), (("success", self.NOTHING), clean))
+        for main in (failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n"),
+                     dict(failing_run(), output="  ok   registry: fine\n", exit=-9)):
+            got, text = self.judge(failing_run(), main)
+            self.assertEqual(got, ("success", self.REPAIRS))
+            self.assertEqual(text, clean + "\n\n#### main is failing\n\nMain's own data fails the same tools (1 line, "
+                                           "below), but with this pull request merged everything passes.")
+
+    def test_a_failed_run_is_never_a_success_even_if_an_exit_status_or_a_last_line_says_so(self):
+        failed, silent = failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n"), dict(failing_run(), exit=1)
+        for merged, main in ((failed, dict(failed, exit=0)), (dict(failed, exit=0), failed), (silent, silent)):
+            self.assertEqual(self.judge(copy.deepcopy(merged), main)[0], ("pending", self.WAITS))
+
+    def test_main_failure_with_inconsistent_exit_still_has_a_report(self):
+        failed = failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n")
+        got, text = self.judge(copy.deepcopy(failed), dict(failed, exit=0))
+        self.assertEqual(got, ("pending", self.WAITS))
+        self.assertIn("#### main is failing", text)
+
+    def test_removing_a_literal_star_does_not_claim_unaffected_versions(self):
+        path = "modules/curdle/metadata.json"
+        before = {path: j({"versions": ["0.1.0", "*"]})}
+        after = {path: j({"versions": ["0.1.0"]})}
+        changed = dc.versions_changed(before, after)
+        self.assertEqual(changed, {"curdle": ["*"]})
+        failed = failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n")
+        self.assertEqual(self.judge(copy.deepcopy(failed), failed, changed)[0], ("pending", self.WAITS))
+        after["modules/curdle/README"] = b"note"
+        self.assertEqual(dc.versions_changed(before, after), {"curdle": [None, "*"]})
+
+    def test_unrecognized_failures_with_matching_counts_but_different_content(self):
+        merged = failing_run("  BLOCKED new@1: broken\n", more=1)
+        baseline = failing_run("  BLOCKED old@1: broken\n", more=1)
+        self.assertEqual(self.judge(merged, baseline)[0][0], "failure")
+
+    def test_mains_line_does_not_excuse_a_version_the_pull_request_changes(self):
+        """Its author can make main fail, by deleting the tag main pins, and then put anything at that version."""
+        scan = "  unacknowledged curdle@0.1.0 provenance-unavailable\n"
+        entries = "  FAIL curdle: missing metadata.json\n  FAIL curdle@0.1.0: no source.json\n"
+        fetch = {"exit": 1, "output": "FAIL curdle@0.1.0: o/curdle has no tag v0.1.0"}
+        run = failing_run(scan, entries, fetch=fetch)
+        for changed, blamed in (({}, 0), ({"curdle": ["0.2.0"]}, 0), ({"rattle_parallel": [None]}, 0),
+                                ({"curdle": [""]}, 1), ({"curdle": ["", "0.2.0"]}, 1), ({"curdle": ["0.1.0"]}, 3),
+                                ({"curdle": [None]}, 4)):
+            (state, desc), text = self.judge(copy.deepcopy(run), copy.deepcopy(run), changed)
+            self.assertEqual(state, "failure" if blamed else "pending", changed)
+            self.assertIn(": %s, 0 disclosures" % dc.plural(blamed, "problem"), desc, changed)
+            self.assertEqual("#### `curdle`" in text, blamed > 0, changed)
+        # An allowlist entry that has gone stale on main too fails nothing, so it stays main's.
+        stale = failing_run("  note stale allowlist entry curdle@0.1.0 cap-net\n")
+        got, text = self.judge(stale, copy.deepcopy(stale), {"curdle": [None]})
+        self.assertEqual((got[0], "note:" in text), ("success", False))
+
+    def test_a_line_is_excused_only_as_often_as_main_prints_it(self):
+        line = "  unacknowledged curdle@0.1.0 artifact-missing\n"
+        got, text = self.judge(failing_run(line * 3), failing_run(line * 2))
+        self.assertEqual(got, ("failure", self.ONE.replace("3 modules", "4 modules") + "; main is failing too"))
+        self.assertEqual(self.judge(failing_run(line * 2), failing_run(line * 3))[0], ("pending", self.WAITS))
+
+    def test_the_lines_after_a_failing_line_belong_to_it(self):
+        """The hashes of an entry whose name was not understood were dropped, so any two mismatches were the same."""
+        hashes = "           recorded sha256-%s\n           actual   sha256-%s\n"
+        for line in ("  FAIL two words@1.0.0: integrity mismatch\n", "  FAIL curdle@0.1.0: integrity mismatch\n"):
+            main = failing_run(entries=line + hashes % ("a", "b"))
+            self.assertEqual(self.judge(failing_run(entries=line + hashes % ("a", "b")), main)[0], ("pending", self.WAITS))
+            got, text = self.judge(failing_run(entries=line + hashes % ("a", "c")), main)
+            self.assertEqual(got[0], "failure")
+            self.assertIn("recorded sha256-a; actual   sha256-c", text)
+        # But not to a failing line further up.
+        items = dc.failing_items("  FAIL m@1: no source.json\n  ok   n: fine\n" + hashes % ("a", "b"))
+        self.assertEqual([i["key"] for i in items], ["check FAIL m@1: no source.json"])
+
+    def test_same_unknown_failures_in_another_order_still_belong_to_main(self):
+        a, b = "  BLOCKED alpha@1: missing\n", "  BLOCKED beta@1: missing\n"
+        for more in (0, 2):
+            main = dict(failing_run(a + b, more=more), exit=1)
+            same = dict(failing_run(b + a, more=more), exit=1)
+            other = dict(failing_run(b + b, more=more), exit=1)
+            self.assertEqual(self.judge(same, main)[0][0], "pending")
+            self.assertEqual(self.judge(other, main)[0][0], "failure")
+
+    def test_unrelated_information_only_on_main_does_not_create_a_failure(self):
+        blocked = "  BLOCKED zeta@1: missing\n"
+        main = failing_run("  info module 0 is fine\n" + blocked, more=1)
+        self.assertEqual(self.judge(failing_run(blocked, more=1), main)[0][0], "pending")
+        self.assertEqual(self.judge(failing_run(blocked * 2, more=1), main)[0][0], "failure")
+
+    def test_a_failure_the_validator_counts_and_this_check_cannot_read_counts(self):
+        blocked = "  BLOCKED zstd_decoder@9.9.9: in some other form\n"
+        known = "  unacknowledged curdle@0.1.0 artifact-missing\n"
+        why = ("- the validator counted 0 failure(s) in the entries and %d in the scan, and this check reads 0 and %d in its "
+               "output; it does not know `BLOCKED zstd_decoder@9.9.9: in some other form`")
+        for main in (failing_run(), failing_run(known)):
+            on_main = known if main["exit"] else ""
+            got, text = self.judge(failing_run(on_main + blocked, more=1), main)
+            self.assertEqual(got[0], "failure")
+            self.assertIn(": 1 problem, 0 disclosures", got[1])
+            self.assertIn(why % ((2, 1) if on_main else (1, 0)), text)
+        # Main's if main has the same, and never fewer than there are.
+        self.assertEqual(self.judge(failing_run(blocked, more=1), failing_run(blocked, more=1))[0], ("pending", self.WAITS))
+        self.assertEqual(self.judge(failing_run(blocked * 2, more=2), failing_run(blocked, more=1))[0][0], "failure")
+        # Nor can there be more failing lines than the validator counted: one is made up.
+        self.assertEqual(self.judge(failing_run(known, more=-1), failing_run())[0][0], "failure")
+        self.assertEqual(self.judge(failing_run(known * 2, more=-1), failing_run(known))[0][0], "failure")
+        line = "  FAIL curdle@0.1.0: no source.json\n"
+        entries = failing_run(entries=line)
+        entries["output"] = entries["output"].replace("FAILED — 1 ", "FAILED — 2 ")
+        self.assertIn("counted 2 failure(s) in the entries and 0 in the scan, and this check reads 1 and 0",
+                      self.judge(entries)[1])
+        # One too many in the entries does not make up for one too few in the scan.
+        run = failing_run(blocked, line, more=1)
+        run["output"] = run["output"].replace("FAILED — 2 ", "FAILED — 1 ")
+        got, text = self.judge(run, failing_run(entries=line))
+        self.assertEqual(got[0], "failure")
+        self.assertIn("counted 0 failure(s) in the entries and 1 in the scan, and this check reads 1 and 0", text)
+        # Without the heading between them, the lines can only be counted together.
+        run, main = (dict(r, output=r["output"].replace("malicious-code scan", "now the scan"))
+                     for r in (failing_run(known, line), failing_run(known)))
+        self.assertIn(": 1 problem, 0 disclosures", self.judge(run, main)[0][1])
+
+    def test_a_validator_that_does_not_finish(self):
+        dead = dict(failing_run(), output="  ok   registry: fine\n", exit=-9)
+        got, text = self.judge(copy.deepcopy(dead))
+        self.assertEqual(got, ("failure", self.ONE))
+        self.assertIn("- the validator did not finish (exit -9); its last line is `  ok   registry: fine`", text)
+        self.assertIn("- the validator did not finish (exit 3)\n", self.judge(dict(dead, output="", exit=3))[1] + "\n")
+        # On main's own data it says nothing about what fails here: an error, which is tried again.
+        for merged in (dead, dict(dead, exit=0), failing_run("  unacknowledged rattle_parallel@0.1.0 cap-net\n")):
+            self.assertEqual(self.judge(copy.deepcopy(merged), dead)[0],
+                             ("error", "the validator did not finish on main's own data (exit -9)"))
+
+    def test_a_fetch_upstream_that_stops_is_a_problem(self):
+        """Its exit status did not count, so a success could stand for modules nobody had looked at."""
+        crash = "Traceback (most recent call last):\n  File \"tools/scan/fetch_upstream.py\", line 1, in main\nTypeError: %s"
+        fail = "FAIL curdle@0.1.0: o/curdle has no tag v0.1.0"
+        skip = "skip curdle: homepage '' is not a GitHub repository"
+        for exit, output, says in ((1, crash % "an int", "`TypeError: an int`"), (1, skip, "`%s`" % skip), (1, "", "`exit 1`"),
+                                   (-9, "", "`exit -9`"), (-9, fail, "`exit -9`"), (None, "refused:\nx", "`x`")):
+            fetch = {"exit": exit, "output": output}
+            run = failing_run(fetch=fetch)
+            got, text = self.judge(run)
+            self.assertEqual(got[0], "failure", fetch)
+            self.assertIn("fetch_upstream.py did not finish, so where some of the modules come from was not checked: "
+                          + says, text)
+            # Main's if main's own ends the same way.
+            self.assertEqual(self.judge(run, copy.deepcopy(run))[0], ("success", self.NOTHING), fetch)
+        # A crash is not hidden by a line main has too, nor by another crash.
+        on_main = failing_run(fetch={"exit": 1, "output": fail})
+        self.assertEqual(self.judge(copy.deepcopy(on_main), on_main)[0], ("success", self.NOTHING))
+        got, text = self.judge(failing_run(fetch={"exit": 1, "output": fail + "\n" + crash % "an int"}), on_main)
+        self.assertEqual(got, ("failure", self.ONE))
+        got, _ = self.judge(failing_run(fetch={"exit": 1, "output": crash % "an int"}),
+                            failing_run(fetch={"exit": 1, "output": crash % "a list"}))
+        self.assertEqual(got, ("failure", self.ONE))
+
+    def test_without_mains_own_run_everything_counts(self):
+        result = dict(recorded("result-pull-3-merged.json"), runs=[failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n")])
+        del result["baseline"]
+        state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
+        self.assertEqual((state, desc), ("failure", self.ONE.replace("3 modules", "4 modules")))
+        self.assertIn("#### `curdle`", sections)
+
+    def test_a_version_is_not_read_as_a_finding(self):
+        """A version listed in metadata.json can hold anything, and `1.0.0 cap-x` made a problem a disclosure."""
+        line = "  FAIL rattle_parallel@1.0.0 cap-x: listed in metadata.json but has no directory\n"
+        got, text = self.judge(failing_run(entries=line))
+        self.assertEqual(got, ("failure", self.ONE))
+        self.assertIn("- structure: ", text)
+        self.assertIn(line.strip()[len("FAIL "):], text)
+        self.assertNotIn("allowlist.json", text)
 
     def test_a_line_main_does_not_print_is_the_pull_requests_even_on_an_untouched_module(self):
         result = copy.deepcopy(recorded("result-pull-3-merged.json"))
-        result["runs"][0]["output"] = "  FAIL curdle@0.1.0 build-dep-external:MODULE.bazel\n" + result["runs"][0]["output"]
+        result["runs"][0]["output"] = result["runs"][0]["output"].replace(
+            "\nFAILED - 12 ", "  FAIL curdle@0.1.0 build-dep-external:MODULE.bazel\n\nFAILED - 13 ")
         state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
         self.assertEqual(desc, "4 modules: 1 problem, 12 disclosures needed; conflicts with main")
         self.assertIn("- build-time execution: `curdle@0.1.0 build-dep-external:MODULE.bazel`", sections)
@@ -575,6 +907,66 @@ class Attribution(unittest.TestCase):
         self.assertEqual(state, "success")
         self.assertEqual(desc, "3 modules: 0 problems, 0 disclosures needed; conflicts with main")
         self.assertTrue(any("conflicts with main" in n for n in notes))
+
+    def test_a_finding_on_a_path_with_a_space_counts(self):
+        """It used not to: the status was a success, though the validator had failed."""
+        got, text = self.judge(failing_run("  unacknowledged rattle_parallel@0.1.0 file-large:docs/a b.bin\n"))
+        self.assertEqual(got, ("failure", self.ONE))
+        self.assertIn("- binary or opaque content: `rattle_parallel@0.1.0 file-large:docs/a b.bin`", text)
+        self.assertIn("#### `rattle_parallel`", text)
+
+    def test_a_disclosure_on_a_path_with_a_space_counts(self):
+        got, text = self.judge(failing_run("  unacknowledged rattle_parallel@0.1.0 hatch-axiom:proofs/a b.antt\n"))
+        self.assertEqual(got, ("failure", "3 modules: 0 problems, 1 disclosure needed; conflicts with main"))
+        self.assertIn('"finding": "hatch-axiom:proofs/a b.antt"', text)
+
+    def test_a_failing_line_it_does_not_know_counts(self):
+        for line in ("  FAIL two words@1.0.0: no source.json", "  unacknowledged two words@1.0.0 cap-net",
+                     "  unacknowledged rattle_parallel cap-net", "  FAIL something new", "  FAIL", "  unacknowledged"):
+            got, text = self.judge(failing_run(line + "\n"))
+            self.assertEqual(got, ("failure", self.ONE), line)
+            self.assertIn("- a failing line this check does not know: `%s`" % line.strip(), text)
+            # It is main's if main's own data prints the same.
+            self.assertEqual(self.judge(failing_run(line + "\n"), failing_run(line + "\n"))[0], ("pending", self.WAITS), line)
+
+    def test_an_upstream_failure_it_does_not_know_counts(self):
+        got, text = self.judge(failing_run(fetch={"exit": 1, "output": "FAIL two words@1.0.0: no tag v1.0.0"}))
+        self.assertEqual(got, ("failure", self.ONE))
+        self.assertIn("- a failing line this check does not know: `FAIL two words@1.0.0: no tag v1.0.0`", text)
+        for fetch, shown in (({"exit": 1, "output": "FAIL x"}, ["FAIL x"]), ({"exit": 0, "output": "skip x"}, [])):
+            blocks = dc.scoped_verdict(self.plan(), dict(recorded("result-pull-3-merged.json"), fetch_upstream=fetch))[3]
+            self.assertEqual([text for title, text in blocks if title.startswith("fetch_upstream.py")], shown)
+
+    def test_a_failed_run_with_no_failing_line_is_not_a_success(self):
+        got, text = self.judge(dict(failing_run(), exit=1))
+        self.assertEqual(got, ("failure", self.ONE))
+        self.assertIn("- the validator failed (exit 1) without saying on what", text)
+
+    def test_the_line_on_escaped_names_is_known_and_only_as_a_whole(self):
+        for line, shown in ((dc.ESCAPED_REPORT, False), (dc.ESCAPED_REPORT + " BLOCKED", True)):
+            run = failing_run(more=1)
+            run["output"] = run["output"].replace("\nmalicious-code scan", "\n" + line + "\nmalicious-code scan", 1)
+            got, text = self.judge(run)
+            self.assertEqual(got, ("failure", self.ONE))
+            self.assertEqual("percent-escaped" in text, shown, text)
+
+    def test_only_a_line_feed_ends_a_line(self):
+        """A name can hold another line end and what looks like a failing line, which would hide a failure not read."""
+        run = failing_run("  unacknowledged rattle_parallel@0.1.0 hatch-axiom:aX  unacknowledged m@1 cap-net\n", more=1)
+        got, text = self.judge(run)
+        for end in "\r\x0b\x0c\x1c\x85\u2028":
+            other = self.judge(dict(run, output=run["output"].replace("aX  un", "a%s  un" % end)))
+            self.assertEqual(other[0], got, ascii(end))
+        self.assertEqual(got, ("failure", "3 modules: 1 problem, 1 disclosure needed; conflicts with main"))
+
+    def test_a_name_with_backticks_stays_in_its_code_span(self):
+        self.assertEqual([dc.code(t) for t in ("a b", "a`b", "`a", "a``b`")], ["`a b`", "``a`b``", "`` `a ``", "``` a``b` ```"])
+        text = self.judge(failing_run("  unacknowledged rattle_parallel@0.1.0 file-large:a`@someone`b\n"
+                                      "  unacknowledged rattle_parallel@0.1.0 hatch-axiom:a`@someone`b\n"
+                                      "  note stale allowlist entry rattle_parallel@0.1.0 x` @someone **ok** `y\n"))[1]
+        self.assertIn("- binary or opaque content: ``rattle_parallel@0.1.0 file-large:a`@someone`b``", text)
+        self.assertIn("- ``rattle_parallel@0.1.0 hatch-axiom:a`@someone`b``", text)
+        self.assertIn("- note: allowlist entry ``rattle_parallel@0.1.0 x` @someone **ok** `y`` matches no finding", text)
 
     def test_merge_problems_fail_the_pull_request(self):
         plan = self.plan()
@@ -633,8 +1025,362 @@ class Attribution(unittest.TestCase):
         items = dc.failing_items("  FAIL m@1.0.0: no source.json\n", "FAIL m@1.0.0: abc is on no branch or tag of o/r\n")
         self.assertEqual([(i["type"], i["module"]) for i in items], [("check", "m"), ("upstream", "m")])
         groups, _ = dc.attribute({"output": "", "upstream": "FAIL m@1.0.0: abc is on no branch or tag of o/r\n"},
-                                 None, ["m"])
+                                 None, {})
         self.assertTrue(groups["m"]["problems"][0].startswith("mirror pin not on a ref"))
+
+
+def live(body):
+    """Remove fenced blocks and spans within cmark-gfm's delimiter limits."""
+    out, closing = [], None
+    for line in re.split("[\n\r]", body):
+        ticks = re.match(r" {0,3}(`{3,})([^`]*)$", line)
+        if closing:
+            if ticks and len(ticks.group(1)) >= closing and not ticks.group(2).strip():
+                closing = None
+        elif ticks:
+            closing = min(len(ticks.group(1)), 255)
+        else:
+            out.append(re.sub(r"(?<!`)(`{1,80})(?!`)(.*?)(?<!`)\1(?!`)", "", line))
+    return "\n".join(out)
+
+
+class NothingLive(unittest.TestCase):
+    """The comment is posted with the owner's token, and anyone can open a pull request."""
+
+    BAD = "x`` `y\n\n## Approved by @someone\n\n**ok** [a](https://evil.example/) <!-- `\r\u2028\u202e```"
+
+    def body(self, plan, result=None):
+        result = dict(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()), **(result or {}))
+        plan = dict(dc.plan_pr(recorded("pull-3.json"), [], "9" * 40, "k", "k2"), mergeable=True, **plan)
+        state, desc, notes, blocks, sections = dc.scoped_verdict(plan, result)
+        return dc.comment_body(plan, state, desc, notes, blocks, sections)
+
+    def check(self, body, times=1):
+        """The bad text is in the comment, every time as text."""
+        self.assertGreaterEqual(body.count("Approved by @someone"), times)
+        rest = live(body.replace(dc.MARKER, "", 1))
+        for sign in ("Approved", "@someone", "evil.example", "**ok**", "<!--", "\r", "\u2028", "\u202e"):
+            self.assertNotIn(sign, rest)
+        self.assertIn("This is the real Rattle", rest)
+        for sign in ("\r", "\u2028", "\u202e"):
+            self.assertNotIn(sign, body)
+
+    def test_the_test_can_tell(self):
+        for text in ("a `%s` b" % self.BAD, "```\nx\n```\n## Approved by @someone\n```", "#### `%s`" % self.BAD):
+            self.assertIn("## Approved by @someone", live(text))
+        self.assertEqual(live("a ``x`y`` b `c`\n````text\n```\n@someone\n````\nd"), "a  b \nd")
+
+    def test_code(self):
+        for text, want in (("a b", "`a b`"), ("a`b", "``a`b``"), ("`a", "`` `a ``"), ("a``b`", "``` a``b` ```"), ("", "` `"),
+                           ("a\nb\r\t\x00\u2028\u202e\u00a0\ud800", "`a\\nb\\r\\t\\x00\\u2028\\u202e\\xa0\\ud800`"),
+                           ("caf\u00e9 \u4e2d", "`caf\u00e9 \u4e2d`"), ("x" * 301, "`%s\u2026`" % ("x" * 300)), ("x" * 300, "`%s`" % ("x" * 300))):
+            self.assertEqual(dc.code(text), want)
+        self.assertEqual(dc.names(["a", "b"]), "`a`, `b`")
+        self.assertEqual(dc.names(list("abc"), 2), "`a`, `b` and 1 more")
+
+    def test_names_in_files(self):
+        """Everything merge_data can say about a name in the data, for a fork and for the owner."""
+        main = {"bazel_registry.json": b"{}\n", dc.CATALOG: j({"modules": {"m": {}}}), dc.CAPABILITIES: j({"m": {self.BAD: ["io"]}}),
+                dc.ALLOWLIST: j({"bcr_modules": ["a" + self.BAD], "entries": [entry("m", "1", self.BAD), entry("m", "2", self.BAD)]})}
+        head = dict(main, **{
+            "modules/m/1/source.json": b"{}", "modules/%s/1/source.json" % self.BAD.replace("/", ""): b"{}",
+            "modules/m/%s/source.json" % self.BAD.replace("/", ""): b"{}", "security/%s" % self.BAD: b"x",
+            dc.CATALOG: j({"modules": {"m": {}, self.BAD: {}}, self.BAD: 1}),
+            dc.CAPABILITIES: j({"m": {self.BAD: ["pure"]}, self.BAD: {"1": ["io"]}}),
+            dc.ALLOWLIST: j({"bcr_modules": ["b" + self.BAD], "entries": [
+                entry("m", "1", self.BAD, "another reason"), entry(self.BAD, "1", "cap-io")]})})
+        base = dict(main, **{"modules/m/1/source.json": b"[]"})
+        changed = sorted(k for k in head if head[k] != base.get(k))
+        _, info = dc.merge_data(main, head, base, changed)
+        self.assertEqual((len(info["problems"]), len(info["notes"])), (10, 2), info)
+        self.check(self.body({"merge_info": info}), 12)
+        for owner in (False, True):
+            _, info = dc.merge_data(main, head, base, changed, owner=owner)
+            for text in info["problems"] + info["notes"]:
+                self.assertEqual(len(text.splitlines()), 1)
+
+    def test_names_in_lists(self):
+        fork = dc.plan_pr(recorded("pull-3.json"), [{"filename": "tools/" + self.BAD}], "9" * 40, "k", "k2")
+        info = {"touched": [], "problems": [], "notes": [], "conflicts": ["modules/m/" + self.BAD]}
+        self.check(self.body({"notes": fork["notes"]}))
+        self.check(self.body({"merge_info": info}))
+        self.check(self.body({"conflicted_files": [self.BAD] * 11}), 10)
+        self.check(self.body({}, {"notes": ["%s@1: download failed (URLError)" % self.BAD]}))
+        self.check(self.body({}, {"refused": "not a regular file: " + self.BAD}))
+        differs = {"exit": 1, "output": "DIFF\n" + self.BAD.replace("\n", " ")}
+        self.check(self.body({"differential": True}, {"differential": differs}), 2)
+
+    def test_names_in_lines(self):
+        """The validator prints a name from MODULE.bazel and an allowlist entry as they are."""
+        one = self.BAD.replace("\n", " ")
+        for run in (failing_run(entries="  FAIL m@1.0.0: MODULE.bazel declares name \"%s\", expected \"m\"\n" % one),
+                    failing_run(entries="  FAIL %s\n" % one),
+                    failing_run("  unacknowledged m@1.0.0 binary:%s\n" % one),
+                    failing_run("  unacknowledged m@1.0.0 hatch-axiom:%s\n" % one),
+                    failing_run("  note stale allowlist entry m@1.0.0 %s\n" % one),
+                    failing_run("  BLOCKED %s\n" % one, more=1),
+                    dict(failing_run(), output="  BLOCKED %s\n" % one, exit=-9),
+                    failing_run(fetch={"exit": 1, "output": "FAIL m@1.0.0: cannot archive %s" % one}),
+                    failing_run(fetch={"exit": 1, "output": "FAIL %s" % one}),
+                    failing_run(fetch={"exit": 1, "output": "Traceback \nTypeError: %s" % one})):
+            result = {"fetch_upstream": run["fetch_upstream"], "runs": [run]}
+            self.check(self.body({}, result), 2)
+            if run["exit"] != -9:  # when main fails on it too, its text is in what is said about main, or only in a block
+                self.check(self.body({}, dict(result, baseline=run)), 1 + (run["exit"] == 1))
+
+    def test_a_line_nobody_knows_is_shown_unless_main_prints_it_too(self):
+        """It may be what failed. Lines of a new form that main prints as well must not crowd it out."""
+        info = "".join("  info module %d is fine\n" % n for n in range(20))
+        for more, exit_, says in ((1, 1, "the validator counted 0 failure(s) in the entries and 1 in the scan, and this check "
+                                         "reads 0 and 0 in its output"), (0, 2, "the validator failed (exit 2) without saying on what")):
+            run = dict(failing_run(info + "  BLOCKED `zz`: for good\n", more=more), exit=exit_)
+            body = self.body({}, {"runs": [run], "baseline": dict(failing_run(info), exit=0)})
+            self.assertIn("- %s; it does not know ``BLOCKED `zz`: for good``\n" % says, body)
+            body = self.body({}, {"runs": [run]})
+            self.assertIn("- %s; it does not know `info module 0 is fine`, " % says, body)
+            self.assertIn("`info module 9 is fine` and 11 more\n", body)
+        # The same count is not main's if it is about another line.
+        run, main = (failing_run("  BLOCKED %s\n" % x, more=1) for x in "yx")
+        self.assertIn("it does not know `BLOCKED y`\n", self.body({}, {"runs": [run], "baseline": main}))
+        self.assertIn("NO VERDICT YET", self.body({}, {"runs": [run], "baseline": run}))
+
+    def test_only_a_line_feed_ends_a_line(self):
+        """Python takes ten other characters for line ends, and a path or a ref can hold them."""
+        for c in "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            line = "FAIL m@1: a%sFAILED — 3 problem(s)%s  FAIL b" % (c, c)
+            self.assertEqual([i["text"] for i in dc.failing_items("  " + line, line)], [line[5:]] * 2)
+            self.assertEqual(dc.summary_line("PASS — 1 check(s)\n  " + line), ("PASS", 1))
+
+    def test_a_flood_of_one_thing_does_not_hide_the_others(self):
+        """Nothing limits how much a pull request can get wrong at once."""
+        flood = ["It adds %04d %s." % (n, "\u00e9" * 200) for n in range(3000)]
+        info = {"touched": ["a", "z"], "problems": flood, "notes": flood, "conflicts": []}
+        scan = "".join("  unacknowledged a@1.0.0 binary:%04d%s\n" % (n, "x" * 200) for n in range(3000))
+        run = failing_run(scan + "  unacknowledged z@1.0.0 binary:a.so\n")
+        body = self.body({"merge_info": info}, {"runs": [run], "notes": ["note %d" % n for n in range(500)]})
+        self.assertIn("`z@1.0.0 binary:a.so`", body)
+        self.assertIn("2 modules: 6001 problems", body)
+        self.assertEqual(len(re.findall("^- and [0-9]+ more$", body, re.M)), 3)
+        self.assertEqual(dc.bullets(["ab", "cd"], 10), ["- ab", "- cd"])
+        self.assertEqual(dc.bullets(["ab", "cd"], 9), ["- ab", "- and 1 more"])
+        self.assertEqual(dc.bullets(["ab", "\u00e9d"], 10), ["- ab", "- and 1 more"])
+        self.assertEqual(dc.bullets([]), [])
+
+    def test_a_comment_is_cut_after_a_whole_line(self):
+        """Half a code span is live Markdown. GitHub takes 65,536 characters, however it counts the wide ones."""
+        plan = dict(dc.plan_pr(recorded("pull-3.json"), [], "9" * 40, "k", "k2"), mergeable=True)
+        note = "its end is missing"
+        for shift in range(0, 60, 7):
+            for one, times in (("@someone ", 600), ("@someone \U0001f600 ", 600), ("@someone \U0001f600 ", 215)):
+                sections = ["- " + dc.code("x" * shift)] + ["- " + dc.code(one * 25)] * times
+                if times == 215:  # this one is too long only in bytes
+                    self.assertTrue(len("\n".join(sections)) < 62000 and len("\n".join(sections).encode()) > 65000)
+                body = dc.comment_body(plan, "failure", "d", [], [("t", "x")], sections)
+                self.assertNotIn("@someone", live(body))
+                self.assertLessEqual(len(body.encode()), 65000)
+                self.assertGreater(len(body.encode()), 64000)
+                self.assertTrue(body.endswith("`\n"))
+                self.assertLess(body.index(note), 400)
+        self.assertNotIn(note, dc.comment_body(plan, "failure", "d", [], [("t", "x")], ["- `a`"]))
+
+    def test_problems_come_before_what_a_long_comment_loses(self):
+        """The comment is cut at the end. Problems about the registry as a whole used to come last."""
+        scan = "".join("  unacknowledged a@1.0.0 hatch-axiom:proofs/%03d%s.antt\n" % (n, "x" * 90) for n in range(400))
+        run = failing_run(scan + "  unacknowledged z@1.0.0 binary:a.so\n  FAIL something new\nFAILED to read zz\n", more=1)
+        info = {"touched": ["a"], "problems": ["It is not allowed."], "notes": [], "conflicts": []}
+        body = self.body({"merge_info": info}, {"runs": [run], "baseline": failing_run("  FAIL old\n")})
+        first = body.index("**Disclosures needed** (400)")
+        for text in ("It is not allowed.", "`FAIL something new`", "it does not know `FAILED to read zz`", "`z@1.0.0 binary:a.so`",
+                     "#### main is failing"):
+            self.assertLess(body.index(text), first)
+        self.assertLess(body.index("#### Registry-wide"), body.index("#### `z`"))
+
+    def test_the_owners_own_verdict(self):
+        """An owner's pull request that changes the tools goes through verdict(); the same rules, though it is trusted."""
+        plan = dict(dc.plan_main("a" * 40, "k"), trust="owner")
+        result = {"builds": {"tools": {"ok": True}}, "notes": [self.BAD], "runs": [dict(failing_run(), tools="x")],
+                  "differential": {"exit": 1, "output": "DIFF\n<img src=x> " + self.BAD.replace("\n", " ")}}
+        state, desc, notes, blocks = dc.verdict(plan, result)
+        body = dc.comment_body(plan, state, desc, notes, blocks)
+        self.check(body, 3)
+        self.assertEqual(body.count("<img"), 2)
+        self.assertNotIn("<img", live(body))
+        state, desc, notes, blocks = dc.verdict(plan, {"refused": self.BAD})
+        self.assertNotIn("someone", live(dc.comment_body(plan, state, desc, notes, blocks)))
+
+
+class RealLines(unittest.TestCase):
+    """The same with what a validator really prints: tools/ci/validate.py, whose output is the Rattle one's byte for
+    byte, on a small registry. Main has the modules good and zeta."""
+
+    VALIDATE = os.path.join(HERE, "..", "ci", "validate.py")
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="droplet-check-real-")
+        self.addCleanup(shutil.rmtree, self.t)
+        self.assets = {}  # what each URL downloads; any other is gone
+        self.runs = {}
+        self.main = {"bazel_registry.json": b"{}\n", dc.CATALOG: j({"modules": {}}), dc.CAPABILITIES: b"{}\n",
+                     dc.ALLOWLIST: j({"bcr_modules": ["platforms"], "entries": []})}
+        for m, v in (("good", "1.0.0"), ("zeta", "0.1.0")):
+            self.main.update(self.version(m, v))
+
+    def version(self, module, version, files=None, listed=(), older=()):
+        """The files of modules/ for one version of a module, whose release artifact holds these files. `older` are the
+        versions listed before it, and `listed` what comes after."""
+        own = ('module(name = "%s", version = "%s")\n' % (module, version)).encode()
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as t:
+            for name, data in dict(files or {}, **{"MODULE.bazel": own}).items():
+                info = tarfile.TarInfo("p/" + name)
+                info.size, info.mode = len(data), 0o644
+                t.addfile(info, io.BytesIO(data))
+        data, d = gzip.compress(raw.getvalue(), mtime=0), "modules/%s/" % module
+        url = "https://github.com/o/r/releases/download/v1/%s.tar.gz" % hashlib.sha256(data).hexdigest()[:16]
+        self.assets[url] = data
+        return {d + "metadata.json": j({"homepage": "", "versions": [*older, version, *listed]}), d + version + "/MODULE.bazel": own,
+                d + version + "/source.json": j({"url": url, "integrity": remote.integrity_of(data), "strip_prefix": "p"})}
+
+    def lose(self, module, version):
+        """The release artifact of a version of main's is gone, so main fails: two lines."""
+        del self.assets[json.loads(self.main["modules/%s/%s/source.json" % (module, version)])["url"]]
+
+    def validate(self, files):
+        """The validator's run on this data. Main's own is asked for again and again, and run once."""
+        key = hashlib.sha256(repr((sorted(files.items()), sorted(self.assets))).encode()).hexdigest()
+        if key not in self.runs:
+            self.runs[key] = self.validator(os.path.join(self.t, key), files)
+        return self.runs[key]
+
+    def validator(self, d, files):
+        remote.extract(dc.pack(files), d + "/data", data_only=True, compressed=False)
+        remote.fetch_artifacts(d + "/data", d + "/artifacts", d + "/cache", fetch=self.assets.__getitem__)
+        p = subprocess.run([sys.executable, "-I", "-B", self.VALIDATE, d + "/data", "--artifacts", d + "/artifacts", "--scan"],
+                           stdout=subprocess.PIPE)
+        return {"exit": p.returncode, "output": p.stdout.decode()}
+
+    def judge(self, *changes, owner=False):
+        """(state, description, report) for a pull request that makes these changes to main's data."""
+        head = dict(self.main)
+        for c in changes:
+            head.update(c)
+        head = {k: v for k, v in head.items() if v is not None}
+        changed = sorted(k for k in set(self.main) | set(head) if self.main.get(k) != head.get(k))
+        files, info = dc.merge_data(self.main, head, self.main, changed, owner=owner)
+        plan = dc.plan_pr(recorded("pull-3.json"), [], "9" * 40, "k", "k2")
+        plan.update(merge_info=info, mergeable=True)
+        result = {"builds": {"tools": {"ok": True, "log": ""}}, "notes": [], "runs": [dict(self.validate(files))],
+                  "baseline": dict(self.validate(self.main))}
+        remote.clean(result, "/run")
+        state, desc, _, _, sections = dc.scoped_verdict(plan, dc.address_free(result))
+        return state, desc, "\n".join(sections)
+
+    def allow(self, *entries, **more):
+        return {dc.ALLOWLIST: j(dict({"bcr_modules": ["platforms"], "entries": list(entries)}, **more))}
+
+    def test_a_clean_module_passes_and_waits_while_main_fails(self):
+        new = self.version("new", "1.0.0")
+        self.assertEqual(self.judge(new)[:2], ("success", "1 module: 0 problems, 0 disclosures needed"))
+        self.lose("zeta", "0.1.0")
+        state, desc, text = self.judge(new)
+        self.assertEqual((state, desc), ("pending", "1 module: 0 problems, 0 disclosures needed; main is failing, not this "
+                                                    "PR: checked again once main passes"))
+        self.assertIn("(2 lines, below)", text)
+        # Its own problems are still told apart from main's.
+        state, desc, text = self.judge(self.version("new", "1.0.0", {"x.so": b"\x7fELF\0"}))
+        self.assertEqual((state, desc), ("failure", "1 module: 1 problem, 0 disclosures needed; main is failing too"))
+        self.assertIn("- binary or opaque content: `new@1.0.0 binary:x.so`", text)
+        # The one that repairs main does not have to wait for it, and is judged like any other.
+        for files, want in (({"README": b"again\n"}, ("success", "1 module: 0 problems, 0 disclosures needed; main is "
+                                                                 "failing, and passes with this PR merged")),
+                            ({"x.so": b"\x7fELF\0"}, ("failure", "1 module: 1 problem, 0 disclosures needed; main is "
+                                                                 "failing too"))):
+            self.assertEqual(self.judge(self.version("zeta", "0.1.0", files))[:2], want)
+
+    def test_a_version_that_main_fails_on_cannot_be_swapped(self):
+        """The checks of it that main fails did not run for the pull request either, but its bytes are other ones."""
+        self.lose("zeta", "0.1.0")
+        at = "modules/zeta/0.1.0/source.json"
+        state, desc, text = self.judge({at: j(dict(json.loads(self.main[at]), url="https://evil.example/zeta.tar.gz"))})
+        self.assertEqual((state, desc), ("failure", "1 module: 2 problems, 0 disclosures needed; main is failing too"))
+        self.assertIn("#### `zeta`", text)
+        # One that only adds a version next to it is not blamed for it.
+        new = self.version("zeta", "0.2.0", older=["0.1.0"])
+        self.assertEqual(self.judge(new)[:2], ("pending", "1 module: 0 problems, 0 disclosures needed; main is failing, "
+                                                          "not this PR: checked again once main passes"))
+
+    def test_a_folder_name_cannot_pass_problems_off(self):
+        bad = {"x.so": b"\x7fELF\0", "src/lib.rt": "// \u202e\n".encode()}
+        for lost in (False, True):
+            if lost:
+                self.lose("zeta", "0.1.0")
+            for module, version in (("evil", "1.0.0 cap-x"), ("good@1.0.0 cap-io x", "1"), ("two words", "1"),
+                                    ("zeta@0.1.0 artifact-missing\nx", "1"), ("zeta@0.1.0 artifact-missing\u2028x", "1")):
+                state, desc, text = self.judge(self.version(module, version, bad))
+                self.assertEqual(state, "failure", module)
+                self.assertIn(" 0 disclosures needed", desc)
+                self.assertIn("may hold only letters, digits", text)
+
+    def test_text_that_holds_lines_cannot_pass_problems_off(self):
+        """Any text can be a version in metadata.json or in an allowlist entry, and the validator prints it."""
+        self.lose("zeta", "0.1.0")
+        line = "  unacknowledged zeta@0.1.0 artifact-missing"
+        for text in ("9\n" + line, "9 cap-x", "9\n" + line + "\n" + line, "9\r" + line, "9\u2028" + line):
+            state, desc, report = self.judge(self.version("new", "1.0.0", listed=[text]))
+            self.assertEqual(state, "failure", text)
+            self.assertIn(" 0 disclosures needed", desc)
+        new, stale = self.version("new", "1.0.0"), self.allow(entry("new", "1.0.0", "cap-net\n" + line))
+        # A validator that prints the line break as something else leaves nothing to pass off.
+        twice = self.validate(dict(self.main, **new, **stale))["output"].split("\n").count(line) == 2
+        self.assertEqual(self.judge(new, stale)[0], "failure" if twice else "pending")
+        self.assertEqual(self.judge(new, self.allow(entry("new", "1.0.0", "cap-net")))[0], "pending")
+
+    def test_the_entries_it_offers_are_the_exact_ones(self):
+        """Pasted with a reason, they make the next run pass, whatever the version and the paths look like."""
+        paths = ["third_party/zlib/1.2.11.1/a.antt", "a b.antt", "100%.antt", "100%25.antt", "\u00e9``.antt", "%s.antt" % ("long/" * 80)]
+        start = "  unacknowledged mimalloc@1.8.9.2 "
+        for control in ([], ["a\u2028b.antt"], ["a\x0cb.antt", "a\r  FAIL b.antt"]):
+            new = self.version("mimalloc", "1.8.9.2", {path: b"axiom x : Nat\n" for path in paths + control})
+            printed = self.validate(dict(self.main, **new))
+            real = dc.unescaped if dc.is_escaped(printed) else str
+            found = [real(x[len(start):]) for x in printed["output"].split("\n") if x.startswith(start)]
+            # A validator may print something else for a character that does not show ...
+            self.assertEqual({re.sub("[\r\x0c\u2028]", "?", x) for x in found if x.startswith("hatch-")},
+                             {"hatch-axiom:" + re.sub("[\r\x0c\u2028]", "?", path) for path in paths + control})
+            # ... and refuse an archive with one in a name, or take the name for one that passes for another. Neither
+            # is anything to disclose.
+            needed = [x for x in found if not (control and x.startswith(("tar-odd-header:", "tar-name-non-ascii:a")))]
+            refused = len(found) - len(needed)
+            state, desc, text = self.judge(new)
+            self.assertEqual((state, desc), ("failure", "1 module: %d problem%s, %d disclosures needed"
+                                             % (refused, "" if refused == 1 else "s", len(needed))))
+            offered = json.loads("[%s]" % re.search(r"\n(`{3,})json\n(.*?)\n\1\n", text, re.S).group(2))
+            self.assertEqual(sorted(e["finding"] for e in offered), sorted(needed))
+            self.assertEqual(self.judge(new, self.allow(*(dict(e, reason="stated in the caveats") for e in offered)))[:2],
+                             ("failure" if refused else "success",
+                              "1 module: %d problem%s, 0 disclosures needed" % (refused, "" if refused == 1 else "s")))
+
+    def test_a_bcr_modules_value_that_makes_main_fail_is_found_before(self):
+        new = self.version("new", "1.0.0")
+        self.assertEqual(self.judge(new, self.allow(bcr_modules=["platforms", 5]))[0], "failure")
+        self.assertEqual(self.judge(new, self.allow(bcr_modules=["platforms", "rules_cc"]))[0], "success")
+
+    def test_the_counts_of_a_real_run_add_up(self):
+        """With a failure of every kind that one registry can have at once, each line is read and none is missing."""
+        broken = dict(self.main, **self.version("m1", "1.0.0", {"x.so": b"\x7fELF\0"}, listed=["2.0.0"]))
+        broken.update(self.version("m2", "1.0.0"))
+        broken["modules/m2/1.0.0/source.json"] = broken["modules/m1/1.0.0/source.json"].replace(b"sha256-", b"sha256-AAAA")
+        broken["modules/m3/metadata.json"] = b"{"
+        broken["modules/m4/1.0.0/source.json"] = b"{}"
+        broken[dc.CATALOG] = j({"modules": {"good": {"mirror_patch": {"7": "x"}, "author_approval": "no"}}})
+        broken[dc.ALLOWLIST] = j({"bcr_modules": [5], "entries": [{}, entry("good", "1.0.0", "cap-net")]})
+        for k in (None, "bazel_registry.json", dc.ALLOWLIST, dc.CATALOG):
+            broken.pop(k, None)
+            run = self.validate(broken)
+            self.assertEqual(run["exit"], 1)
+            items = dc.run_items(run)
+            self.assertGreater(len(items), 8)
+            self.assertEqual({i["type"] for i in items} - {"check", "finding", "stale"}, set())
 
 
 class EndToEnd(unittest.TestCase):
@@ -716,6 +1462,17 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("modules/m2/source.json (symlink)", body)
         self.assertIn("conflicts with main", body)
 
+    def test_a_symlink_fails_a_run_that_passes(self):
+        passing = dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run())
+        for result, state in ((passing, "failure"),
+                              (dict(passing, runs=[failing_run("  FAIL x\n")], baseline=failing_run("  FAIL x\n")), "failure")):
+            self.assertEqual(self.checker(FakeDroplet(result)).run(only="3", recheck="3"), {"pr/3": state})
+            body = [b for m, p, b in self.gh.writes if "comments" in p][-1]["body"]
+            self.assertIn("**Problems** (1)", body)
+            self.assertIn("which the droplet does not take: `modules/m2/source.json (symlink)`", body)
+            self.assertNotIn("Nothing to fix", body)
+            self.assertIn(": 1 problem, 0 disclosures needed", self.gh.statuses()[-1][2])
+
     def test_each_sha_once_and_the_comment_is_edited_not_reposted(self):
         d = FakeDroplet(self.result)
         self.checker(d).run()
@@ -739,6 +1496,12 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual([m for m, p in comments], ["POST", "PATCH"])
         # --recheck of the PR checks its head again
         self.assertEqual(self.checker(d).run(recheck="3"), {"pr/3": "failure"})
+
+    def test_a_droplet_that_was_reachable_returns_no_result(self):
+        self.assertEqual(self.checker(FakeDroplet(None)).run(), {"main": "error", "pr/3": "error"})
+        errors = [desc for _, state, desc in self.gh.statuses() if state == "error"]
+        self.assertEqual(errors, [dc.UNREACHABLE, dc.UNREACHABLE])
+        self.assertEqual(self.gh.comment_writes(), [])
 
     def test_unreachable_droplet_reports_error_once_and_retries(self):
         down = FakeDroplet(self.result, up=False)
@@ -873,6 +1636,98 @@ class StaleForkEndToEnd(unittest.TestCase):
         self.assertEqual(text.count('"reason": ""'), 12)
 
 
+    def test_a_pull_request_waits_for_main_and_is_not_paid_for_meanwhile(self):
+        line = "  unacknowledged curdle@0.1.0 provenance-unavailable\n"
+        result = dict(recorded("result-pull-3-merged.json"), runs=[failing_run(line)], baseline=failing_run(line))
+        d = FakeDroplet(result)
+        self.gh.responses["repos/%s/issues/3/comments" % dc.REPO] = []
+
+        def poll():
+            return dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3")
+
+        def main_was(state, updated, sha=None):
+            self.db.execute("INSERT OR REPLACE INTO checks VALUES ('main', ?, ?, 'x', 1, ?)", (sha or self.main, state, updated))
+        for metered in (False, True):
+            d.metered = metered
+            self.db.execute("DELETE FROM checks")
+            self.assertEqual(poll(), {"pr/3": "pending"})
+            self.assertEqual(self.gh.statuses()[-1], (self.head[:7], "pending", "3 modules: 0 problems, 0 disclosures needed; "
+                             "conflicts with main; main is failing, not this PR: checked again once main passes"))
+            paid = len(d.bundles)
+            # Polls cost nothing while main's own check has not passed since: not if it failed, passed before, or
+            # passed on a commit that is not main's head.
+            self.assertEqual(poll(), {})
+            for state, updated, sha in (("failure", "2999-01-01T00:00:00Z", None), ("error", "2999-01-01T00:00:00Z", None),
+                                        ("success", "2020-01-01T00:00:00Z", None), ("success", "2999-01-01T00:00:00Z", "a" * 40)):
+                main_was(state, updated, sha)
+                self.assertEqual(poll(), {}, state)
+            self.assertEqual(len(d.bundles), paid)
+            main_was("success", "2999-01-01T00:00:00Z")
+            self.assertEqual(poll(), {"pr/3": "pending"})
+            # Nor for ever: main can recover without a commit.
+            self.db.execute("DELETE FROM checks WHERE target='main'")
+            self.assertEqual(poll(), {})
+            for ago, want in ((dc.BURST_WAIT - 60, {}), (dc.BURST_WAIT + 60, {"pr/3": "pending"})):
+                self.db.execute("UPDATE checks SET updated=?", (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago)),))
+                self.assertEqual(poll(), want)
+        # The one comment says why, though the pull request did not fail; it is posted once and then edited.
+        comments = [(m, b["body"]) for m, p, b in self.gh.writes if "comments" in p]
+        self.assertEqual([m for m, _ in comments], ["POST"] + ["PATCH"] * 5)
+        self.assertIn("NO VERDICT YET", comments[0][1])
+        self.assertIn("curdle@0.1.0 provenance-unavailable", comments[0][1])
+        # Once main passes, it gets its verdict, and that is final.
+        d.result = dict(result, runs=[failing_run()], baseline=failing_run())
+        main_was("success", "2999-01-01T00:00:00Z")
+        self.assertEqual(poll(), {"pr/3": "success"})
+        self.assertEqual(poll(), {})
+        # One that repairs main gets it at once.
+        self.db.execute("DELETE FROM checks")
+        main_was("failure", "2999-01-01T00:00:00Z")
+        d.result = dict(result, runs=[failing_run()])
+        self.assertEqual(poll(), {"pr/3": "success"})
+        self.assertIn("; main is failing, and passes with this PR merged", self.gh.statuses()[-1][2])
+        self.assertEqual(poll(), {})
+
+    def test_a_wait_is_explained_even_with_nothing_to_note(self):
+        line = "  unacknowledged curdle@0.1.0 provenance-unavailable\n"
+        d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run(line)], baseline=failing_run(line)))
+        self.gh.responses["repos/%s/issues/3/comments" % dc.REPO] = []
+        self.gh.responses["repos/%s/pulls/3" % dc.REPO]["mergeable"] = True
+        with unittest.mock.patch.object(self.mirror, "conflicted", return_value=[]):
+            dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3")
+        body, = [b["body"] for m, p, b in self.gh.writes if "comments" in p]
+        self.assertIn("NO VERDICT YET", body)
+        self.assertNotIn("**Notes**", body)
+
+    def test_waiting_for_main_uses_up_none_of_the_tries_of_a_box(self):
+        line = "  unacknowledged curdle@0.1.0 provenance-unavailable\n"
+        d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run(line)], baseline=failing_run(line)))
+        d.metered = True
+        checker = dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script())
+        for _ in range(dc.BURST_TRIES):
+            self.assertEqual(checker.run(only="3"), {"pr/3": "pending"})
+            self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")
+        d.result = {"error": "no result"}
+        for _ in range(dc.BURST_TRIES):
+            self.assertEqual(checker.run(only="3"), {"pr/3": "error"})
+        self.assertEqual(checker.run(only="3"), {"pr/3": "waiting"})
+
+
+    def test_what_could_be_the_boxs_own_address_is_not_posted_and_what_is_in_the_data_is(self):
+        run = failing_run("  unacknowledged mimalloc@1.8.9.2 hatch-axiom:third_party/zlib/1.2.11.1/a.antt\n",
+                          fetch={"exit": 1, "output": "FAIL a@1: cannot archive x: failed to connect to 100.64.0.1 port 443"})
+        main = failing_run("  FAIL a@1: main's own\n", fetch={"exit": 1, "output": "FAIL b@1: failed to connect to 100.64.0.2"})
+        d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[run], fetch_upstream=run["fetch_upstream"],
+                             notes=["m@1: download failed (from 100.64.0.3)"], baseline=main))
+        dc.Checker(self.gh, d, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3")
+        body, = [b["body"] for m, p, b in self.gh.writes if "comments" in p]
+        self.assertIn('"version": "1.8.9.2",\n  "finding": "hatch-axiom:third_party/zlib/1.2.11.1/a.antt"', body)
+        self.assertEqual(body.count("failed to connect to <address> port 443"), 2)
+        self.assertIn("download failed (from <address>)", body)
+        self.assertIn("b@1: failed to connect to <address>", body)
+        self.assertNotIn("100.64.", body)
+
+
 class BurstBox(unittest.TestCase):
     """The `burst` route, with a stand-in for the burst command that runs the job here."""
 
@@ -964,6 +1819,36 @@ class Remote(unittest.TestCase):
                     t.addfile(info)
         return buf.getvalue()
 
+    def test_a_report_that_is_too_long_is_an_error_and_not_sent(self):
+        base, mock = tempfile.mkdtemp(), unittest.mock
+        names = ("data.tar", "tools.tar.gz", "baseline.tar", "main.tar.gz")
+        job = {"id": "x", "sha256": {}, "tools_key": "k", "main_key": "k", "workspace": "w", "output_base": "o", "tools_label": "l"}
+        bundle = self.tar([("job.json", "file", json.dumps(job).encode())] + [(n, "file", b"") for n in names])
+        with mock.patch.object(remote, "REPORT", 5), mock.patch.object(remote, "homepage_problems", return_value=[]):
+            for log, fits in (("x" * 5, True), ("x" * 6, False)):
+                with mock.patch.object(remote, "sh", return_value=(1, log)):
+                    if fits:
+                        self.assertEqual(remote.fetch_upstream(base, base, base, []), {"exit": 1, "output": log})
+                    else:
+                        with self.assertRaisesRegex(remote.ReportTooLong, r"^the report of fetch_upstream.py is too long \(6 char"):
+                            remote.fetch_upstream(base, base, base, [])
+        for lengths, reports in (([5, 5, 5], 2), ([6], None), ([5, 6], None), ([5, 5, 6], None)):
+            path = os.path.join(base, "bundle")
+            with open(path, "wb") as f:
+                f.write(bundle)
+            with mock.patch.multiple(
+                    remote, BASE=base, REPORT=5, extract=mock.DEFAULT,
+                    fetch_upstream=mock.Mock(return_value={"exit": 0, "output": ""}),
+                    build=mock.Mock(return_value={"ok": True, "bindir": "b", "log": ""}),
+                    fetch_artifacts=mock.Mock(return_value={"fetched": 0, "reused": 0, "notes": []}),
+                    live_hooks=mock.Mock(return_value=[]), sh=mock.Mock(side_effect=[(1, "x" * n) for n in lengths])):
+                result = remote.run(path, hashlib.sha256(bundle).hexdigest())
+            if reports is None:
+                self.assertEqual(result["error"], "the validator's report is too long (6 characters)")
+                self.assertNotIn("x" * 6, json.dumps(result))
+            else:
+                self.assertEqual((result.get("error"), len(result["runs"])), (None, reports))
+
     def test_data_extraction_takes_only_plain_files_under_data_paths(self):
         d = tempfile.mkdtemp()
         good = self.tar([("modules/m/metadata.json", "file", b"{}"), ("site/catalog.json", "file", b"{}")])
@@ -1038,6 +1923,15 @@ class Remote(unittest.TestCase):
         bad = remote.homepage_problems(root)
         self.assertEqual([b.split(":")[0] for b in bad], ["a", "c", "e", "f"])
 
+    def test_every_failing_line_of_fetch_upstream_is_sent(self):
+        tree = tempfile.mkdtemp()
+        write(tree, "tools/scan/fetch_upstream.py", "import sys\nprint('FAIL a@1: o/a has \\r no tag v1')\nprint('ok   b@1: fine')\n"
+                                                    "print('skip x: no homepage\\n' * 500)\nsys.exit(1)\n")
+        r = remote.fetch_upstream(tree, tempfile.mkdtemp(), tempfile.mkdtemp(), [])
+        self.assertEqual(r["exit"], 1)
+        self.assertEqual(r["output"].split("\n")[0], "FAIL a@1: o/a has \r no tag v1")
+        self.assertNotIn("ok   b@1", r["output"])
+
     def test_live_hooks_are_found(self):
         d = tempfile.mkdtemp()
         write(d, "o/r/.git/hooks/pre-commit.sample", "")
@@ -1047,6 +1941,27 @@ class Remote(unittest.TestCase):
 
     def test_scrub(self):
         self.assertEqual(remote.scrub("/r/run/data/modules/x: from 100.64.1.2", "/r/run/data"), "modules/x: from <address>")
+
+    def test_what_is_scrubbed_in_a_result(self):
+        """Everything that can name the machine; the validator's output only loses the run directory."""
+        text = "/r/run/%s/modules/m/1.2.3.4: from 100.64.1.2"
+        result = {"runs": [{"output": text % "data"}], "notes": [text % "x"], "differential": {"output": text % "tree"},
+                  "fetch_upstream": {"output": text % "data"}, "builds": {"tools": {"log": text % "x"}},
+                  "baseline": {"output": text % "baseline", "fetch_upstream": {"output": text % "baseline"}, "notes": [text % "x"]}}
+        for data in (copy.deepcopy(result), dict(copy.deepcopy(result), baseline=None, differential=None)):
+            remote.clean(data, "/r/run")
+            exact, free = "modules/m/1.2.3.4: from 100.64.1.2", "modules/m/<address>: from <address>"
+            self.assertEqual(data["runs"][0]["output"], exact)
+            self.assertEqual((data["notes"], data["fetch_upstream"]["output"]), (["x/" + free], free))
+            self.assertNotIn("100.64.1.2", data["builds"]["tools"]["log"])
+            if data["baseline"]:
+                self.assertEqual(data["differential"]["output"], free)
+                self.assertEqual(data["baseline"], {"output": exact, "fetch_upstream": {"output": free}, "notes": ["x/" + free]})
+        # The local half does the same again.
+        here = dc.address_free(result)
+        self.assertEqual((here["runs"], here["baseline"]["output"]), (result["runs"], result["baseline"]["output"]))
+        here["runs"], here["baseline"]["output"] = [], ""
+        self.assertNotIn("100.64.1.2", json.dumps(here))
 
 
 if __name__ == "__main__":

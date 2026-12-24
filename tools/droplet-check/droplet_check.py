@@ -20,8 +20,9 @@ has no `gh`, and the repository has no self-hosted runner. This side
     alongside, so that only what it is responsible for counts (attribute);
   * ships the bundle and remote.py over `tailscale ssh`, checking sha256 on
     both ends, and runs remote.py under the droplet's lock;
-  * posts the commit status and, on a failure or a pass with notes, one PR
-    comment per pull request, edited in place on later revisions.
+  * posts the commit status. A failure, a wait for main or a pass with notes
+    gets one PR comment. A clean pass updates an existing comment. Errors
+    leave comments alone.
 
 It never runs Bazel here. What is built on the droplet is only ever a trusted
 tree: main's tools for main and for any pull request from a fork, and the pull
@@ -38,6 +39,7 @@ database there is read.
 
 import argparse
 import calendar
+import collections
 import fcntl
 import hashlib
 import io
@@ -72,6 +74,9 @@ MIRROR = os.path.expanduser("~/.cache/rattle-registry/droplet-check/repo.git")
 MAIN_BACKFILL = 10
 MAX_DATA = 64 << 20
 BLOCK = 20000
+COMMENT = 65000         # bytes; GitHub takes 65,536 characters
+BCR_ADDITIONS = 50
+BCR_WIDTH = 160         # ASCII characters per displayed name, including any JSON quoting
 
 DATA_PATHS = ("modules", "bazel_registry.json", "site/catalog.json", "security")
 # Paths whose content decides what //tools/validate builds into.
@@ -136,7 +141,7 @@ def plan_pr(pr, files, main_sha, main_key, pr_key):
         }
         tools = changed_build_paths(files)
         if tools:
-            shown = ", ".join("`%s`" % t for t in tools[:8]) + (" and %d more" % (len(tools) - 8) if len(tools) > 8 else "")
+            shown = names(tools)
             notes.append("This pull request changes the validator (%s). Those changes were **not run**: "
                          "a pull request that is not from the owner's own branch is checked with main's tools "
                          "on its data only, so a maintainer has to review the tool changes by hand." % shown)
@@ -164,6 +169,9 @@ def plan_main(sha, key):
 CATALOG = "site/catalog.json"
 ALLOWLIST = "security/allowlist.json"
 CAPABILITIES = "security/capabilities.json"
+# The module and version folders taken from a pull request. fetch_upstream.py prints these names as they are, and so
+# does an older validator: with a space or a line break in one, its lines no longer say what they are about.
+FOLDER = re.compile(r"[A-Za-z0-9._+-]+")
 
 
 def module_of(path):
@@ -172,11 +180,26 @@ def module_of(path):
     return parts[1] if len(parts) >= 2 and parts[0] == "modules" and parts[1] else None
 
 
+def folder_of(path):
+    """The module folder of a path under modules/, with the version folder if the file is in one."""
+    parts = path.split("/")
+    return "/".join(parts[1:3] if len(parts) > 3 else parts[1:2])
+
+
 def _json(data):
     """Parsed JSON, None for a missing file; raises ValueError."""
     if data is None:
         return None
-    return json.loads(data.decode("utf-8"))
+    try:
+        x = json.loads(data.decode("utf-8"))
+    except RecursionError:
+        raise ValueError("nested too deep") from None
+    level = [x]
+    for _ in range(100):
+        level = [v for y in level if isinstance(y, (dict, list)) for v in (y.values() if isinstance(y, dict) else y)]
+        if not level:
+            return x
+    raise ValueError("nested too deep")
 
 
 def _dump(obj):
@@ -206,7 +229,11 @@ def merge_data(main, head, base, changed, owner=False):
              by key, and the head's new security/allowlist.json and
              security/capabilities.json entries for them added;
       info   {"touched": [modules], "problems": [...], "notes": [...],
-              "conflicts": [module files changed on both sides]}.
+              "conflicts": [module files changed on both sides],
+              "changed": versions_changed(main, files),
+              "upstream_changed": versions_changed(main, files, upstream=True),
+              "new_entries": the places in the merged allowlist of the entries that main's does not have,
+              "catalogue_only": the modules of which every version counts as changed only for their catalogue entry}.
 
     A pull request that is not the owner's may change only the modules whose
     directories it changes. Adding, changing or removing allowlist entries,
@@ -214,9 +241,17 @@ def merge_data(main, head, base, changed, owner=False):
     removing main's own allowlist entries or capabilities, is a problem and is
     not applied; so is a change to any other data file. The owner's pull
     requests may change any entry, and each module whose entries they change
-    counts as touched."""
+    counts as touched. Nobody's module or version folder is applied if its name
+    is not a FOLDER; removing one is."""
     problems, notes, conflicts = [], [], []
     files = dict(main)
+    refused = {p for p in changed if module_of(p) and p in head
+               and not all(FOLDER.fullmatch(n) for n in folder_of(p).split("/"))}
+    for name in sorted({folder_of(p) for p in refused}):
+        problems.append("It adds or changes files in the folder %s of `modules/`: the names of modules and versions "
+                        "may hold only letters, digits, `.`, `_`, `+` and `-`. That was not applied."
+                        % code(name, quoted=True))
+    changed = [p for p in changed if p not in refused]
     touched = {m for m in (module_of(p) for p in changed) if m}
 
     def load(tree, path, what):
@@ -245,7 +280,7 @@ def merge_data(main, head, base, changed, owner=False):
                             if k != "modules" and _canon(obj(cat_h).get(k)) != _canon(obj(cat_b).get(k)))
             if others:
                 notes.append("Its changes to `site/catalog.json` outside `modules` (%s) were not applied."
-                             % ", ".join("`%s`" % k for k in others))
+                             % names(others))
 
     allow_added, allow_removed, bcr_added, bcr_removed = [], [], [], []
     if ALLOWLIST in changed:
@@ -258,14 +293,26 @@ def merge_data(main, head, base, changed, owner=False):
                 return e if isinstance(e, list) else []
 
             def bcr(a):
-                b = a.get("bcr_modules") if isinstance(a, dict) else None
-                return [x for x in b if isinstance(x, str)] if isinstance(b, list) else []
+                b = a.get("bcr_modules", []) if isinstance(a, dict) else []
+                return b if isinstance(b, list) else None
+
+            def beyond(xs, ys):
+                have = {_canon(y) for y in ys}
+                return [x for x in xs if _canon(x) not in have]
             he, be = entries(al_h), entries(al_b)
-            hc, bc = [_canon(e) for e in he], [_canon(e) for e in be]
-            allow_added = [e for e, c in zip(he, hc) if c not in bc]
-            allow_removed = [e for e, c in zip(be, bc) if c not in hc]
-            bcr_added = sorted(set(bcr(al_h)) - set(bcr(al_b)))
-            bcr_removed = sorted(set(bcr(al_b)) - set(bcr(al_h)))
+            allow_added, allow_removed = beyond(he, be), beyond(be, he)
+            if bcr(al_h) is None and bcr(al_b) is not None:
+                problems.append("It makes `bcr_modules` in `security/allowlist.json` something other than a list of "
+                                "names; that was not applied.")
+            else:
+                hb, bb = bcr(al_h) or [], bcr(al_b) or []
+                bcr_added, bcr_removed = beyond(hb, bb), beyond(bb, hb)
+                # The validator fails on a value that is not text, so it is not left out quietly.
+                for x in bcr_added:
+                    if not isinstance(x, str):
+                        problems.append("It adds a value that is not text to `bcr_modules` in "
+                                        "`security/allowlist.json`; that was not applied.")
+                bcr_added = [x for x in bcr_added if isinstance(x, str)]
 
     cap_changes = {}
     if CAPABILITIES in changed:
@@ -306,8 +353,8 @@ def merge_data(main, head, base, changed, owner=False):
             applied = False
             for m, entry in cat_changes.items():
                 if m not in touched:
-                    problems.append("It changes the `site/catalog.json` entry of `%s`, a module it does not "
-                                    "touch; that was not applied." % m)
+                    problems.append("It changes the `site/catalog.json` entry of %s, a module it does not "
+                                    "touch; that was not applied." % code(m))
                     continue
                 if entry is None:
                     cat["modules"].pop(m, None)
@@ -327,37 +374,40 @@ def merge_data(main, head, base, changed, owner=False):
             problems.append("Main's `security/allowlist.json` has no entries array, so this pull request's "
                             "entries could not be added to it.")
         else:
-            def index():
-                out = {}
-                for i, x in enumerate(al["entries"]):
-                    if _allow_key(x) is not None:
-                        out.setdefault(_allow_key(x), i)
-                return out
-            mains = index()
+            # A replacement is dealt with below. A malformed entry has no key to replace, so only
+            # remove the exact value the head deleted. Main may already have corrected it.
             added_keys = {_allow_key(e) for e in allow_added}
+            removed_keys = {_allow_key(e) for e in allow_removed} - added_keys - {None}
+            malformed = {_canon(e) for e in allow_removed if _allow_key(e) is None}
             applied = False
-            for e in allow_removed:
+            kept, mains = [], {}
+            for e in al["entries"]:
                 k = _allow_key(e)
-                if k is None or k not in mains or k in added_keys:
-                    continue  # malformed, already gone from main, or a change (reported below)
-                if owner:
-                    al["entries"] = [x for x in al["entries"] if _allow_key(x) != k]
-                    mains = index()
+                remove = k in removed_keys if k is not None else _canon(e) in malformed
+                if remove and owner:
                     applied = True
-                else:
-                    problems.append("It removes main's allowlist entry `%s@%s %s`; that was not applied." % k)
+                    continue
+                if remove and k is None:
+                    problems.append("It removes a malformed entry from main's allowlist. That was not applied.")
+                elif remove:
+                    problems.append("It removes main's allowlist entry %s; that was not applied." % code("%s@%s %s" % k))
+                if k is not None:
+                    mains.setdefault(k, len(kept))
+                kept.append(e)
+            al["entries"] = kept
             for e in allow_added:
                 k = _allow_key(e)
                 m = e.get("module") if isinstance(e, dict) else None
-                if not owner and m not in touched:
-                    problems.append("It adds or changes an allowlist entry for `%s`, a module it does not touch; "
-                                    "that was not applied." % (m if isinstance(m, str) else "?"))
+                if not owner and (not isinstance(m, str) or m not in touched):
+                    problems.append("It adds or changes an allowlist entry for %s, a module it does not touch; "
+                                    "that was not applied." % code(m if isinstance(m, str) else "?"))
                     continue
                 if k is not None and k in mains:
                     if _canon(al["entries"][mains[k]]) == _canon(e):
                         continue  # main already has this exact entry
                     if not owner:
-                        problems.append("It changes main's allowlist entry `%s@%s %s`; that was not applied." % k)
+                        problems.append("It changes main's allowlist entry %s; that was not applied."
+                                        % code("%s@%s %s" % k))
                         continue
                     al["entries"][mains[k]] = e
                 else:
@@ -365,19 +415,27 @@ def merge_data(main, head, base, changed, owner=False):
                 applied = True
             if bcr_added:
                 have = al.get("bcr_modules") if isinstance(al.get("bcr_modules"), list) else []
-                new = [b for b in bcr_added if b not in have]
+                new = set(bcr_added) - {b for b in have if isinstance(b, str)}
                 if new:
-                    al["bcr_modules"] = have + new
-                    notes.append("It adds %s to `bcr_modules` in `security/allowlist.json`; a maintainer should "
-                                 "confirm each is needed." % ", ".join("`%s`" % b for b in new))
-                    applied = True
+                    shown = bcr_names(new)
+                    if shown is None:
+                        problems.insert(0, "It requests %d new `bcr_modules` names. The check can show at most %d "
+                                        "Unicode names, each up to %d characters with escapes. None of these "
+                                        "additions were applied."
+                                        % (len(new), BCR_ADDITIONS, BCR_WIDTH))
+                    else:
+                        al["bcr_modules"] = have + sorted(new)
+                        notes.insert(0, "It adds %s to `bcr_modules` in `security/allowlist.json`. A maintainer should "
+                                     "confirm each is needed." % shown)
+                        applied = True
             for b in bcr_removed:
                 have = al.get("bcr_modules") if isinstance(al.get("bcr_modules"), list) else []
                 if b in have and owner:
                     al["bcr_modules"] = [x for x in have if x != b]
                     applied = True
                 elif b in have:
-                    problems.append("It removes `%s` from `bcr_modules`; that was not applied." % b)
+                    problems.append("It removes %s from `bcr_modules`; that was not applied."
+                                    % code(b if isinstance(b, str) else json.dumps(b)))
             if applied:
                 files[ALLOWLIST] = _dump(al)
 
@@ -394,11 +452,11 @@ def merge_data(main, head, base, changed, owner=False):
                 on_main = isinstance(caps.get(m), dict) and v in caps[m]
                 same = on_main and _canon(caps[m][v]) == _canon(value)
                 if not owner and m not in touched:
-                    problems.append("It changes the capabilities of `%s@%s` in `security/capabilities.json`, a "
-                                    "module it does not touch; that was not applied." % (m, v))
+                    problems.append("It changes the capabilities of %s in `security/capabilities.json`, a "
+                                    "module it does not touch; that was not applied." % code("%s@%s" % (m, v)))
                 elif not owner and on_main and not same:
-                    problems.append("It changes main's capabilities for `%s@%s` in `security/capabilities.json`; "
-                                    "that was not applied." % (m, v))
+                    problems.append("It changes main's capabilities for %s in `security/capabilities.json`; "
+                                    "that was not applied." % code("%s@%s" % (m, v)))
                 elif not same:
                     if value is None:
                         obj(caps.get(m)).pop(v, None)
@@ -422,9 +480,98 @@ def merge_data(main, head, base, changed, owner=False):
             else:
                 files.pop(p, None)
         else:
-            problems.append("It changes `%s`, which only a maintainer may change; that was not applied." % p)
+            problems.append("It changes %s, which only a maintainer may change; that was not applied." % code(p))
 
-    return files, {"touched": sorted(touched), "problems": problems, "notes": notes, "conflicts": conflicts}
+    versions = versions_changed(main, files)
+    mains = collections.Counter(map(_canon, allow_entries(main)))
+    new_entries = []
+    for n, e in enumerate(allow_entries(files)):
+        mains[_canon(e)] -= 1
+        if mains[_canon(e)] < 0:
+            new_entries.append(n)
+    others = versions_changed({**main, CATALOG: b"{}"}, {**files, CATALOG: b"{}"})
+    return files, {"touched": sorted(touched), "problems": problems, "notes": notes, "conflicts": conflicts,
+                   "changed": versions, "new_entries": new_entries, "upstream_changed": versions_changed(main, files, upstream=True),
+                   "catalogue_only": sorted(m for m in versions if None in versions[m] and None not in others.get(m, ()))}
+
+
+def allow_entries(tree):
+    try:
+        x = _json(tree.get(ALLOWLIST))
+    except ValueError:
+        x = None
+    x = x.get("entries") if isinstance(x, dict) else None
+    return x if isinstance(x, list) else []
+
+
+def versions_changed(main, merged, *, upstream=False):
+    """{module: [versions]}: what differs between main's data and the merged data. Read from the two trees, so
+    that nothing merge_data applies can be missing. None means every version. For fetch_upstream.py count
+    changes to version files or where to fetch from. An allowlist entry cannot silence a fetch failure."""
+    out = {}
+
+    def add(module, *versions):
+        out.setdefault(module, set()).update(versions)
+
+    def read(tree, path):
+        try:
+            x = _json(tree.get(path))
+        except ValueError:
+            x = None
+        return x if isinstance(x, dict) else {}
+
+    def both(path, key=None):
+        for tree in (main, merged):
+            x = read(tree, path)
+            yield x if key is None else x.get(key)
+
+    for p in set(main) | set(merged):
+        if module_of(p) is None or main.get(p) == merged.get(p):
+            continue
+        parts = p.split("/")
+        if len(parts) > 3:
+            add(parts[1], parts[2])
+            continue
+        if parts[2:] != ["metadata.json"]:
+            if not upstream:
+                add(parts[1], None)
+            continue
+        a, b = both(p)
+        va, vb = a.get("versions"), b.get("versions")
+        if _canon(a.get("homepage", "")) != _canon(b.get("homepage", "")):
+            add(parts[1], None)
+        elif upstream:
+            continue  # fetch_upstream.py walks the version directories, not the metadata list.
+        elif isinstance(va, list) and isinstance(vb, list):
+            delta = {v for v in va if isinstance(v, str)} ^ {v for v in vb if isinstance(v, str)}
+            if delta:
+                out.setdefault(parts[1], set()).update(delta)
+        else:
+            add(parts[1], None)
+
+    def catalog_value(modules, module):
+        entry = modules.get(module, {})
+        if upstream and isinstance(entry, dict):
+            entry = {k: entry[k] for k in ("mirror", "mirror_pin") if k in entry}
+        return _canon(entry)
+
+    a, b = (x if isinstance(x, dict) else {} for x in both(CATALOG, "modules"))
+    for m in set(a) | set(b):
+        if catalog_value(a, m) != catalog_value(b, m) or (not upstream and (m in a) != (m in b)):
+            add(m, None)
+    if upstream:
+        return {m: sorted(vs, key=lambda v: (v is not None, v)) for m, vs in out.items()}
+    a, b = ({_canon(e): e for e in x if _allow_key(e)} if isinstance(x, list) else {} for x in both(ALLOWLIST, "entries"))
+    for k in set(a) ^ set(b):
+        e = a.get(k) or b[k]
+        add(e["module"], e["version"])
+    a, b = both(CAPABILITIES)
+    for m in set(a) | set(b):
+        va, vb = (x.get(m) if isinstance(x.get(m), dict) else {} for x in (a, b))
+        for v in set(va) | set(vb):
+            if _canon(va.get(v)) != _canon(vb.get(v)):
+                add(m, v)
+    return {m: sorted(vs, key=lambda v: (v is not None, v)) for m, vs in out.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -432,12 +579,38 @@ def merge_data(main, head, base, changed, owner=False):
 # ---------------------------------------------------------------------------
 
 SECURITY_MD = "https://github.com/%s/blob/main/SECURITY.md#acknowledging-a-finding" % REPO
+# How every line that fails a validator run starts, whatever follows, and how a line starts that belongs to the
+# one before it.
+FAILING = ("  FAIL", "  unacknowledged")
+CONTINUED = " " * 11
+COUNT_DIGITS = 20  # A 64-bit validator count cannot need more, whatever Python's int limit.
+# What the validator prints between the structure of the entries and the findings of the scan.
+SCAN_HEADING = "malicious-code scan"
+# Every line it prints that is not a failure, with SUMMARY and SCAN_SUMMARY. One that only starts like a heading or a
+# summary is none of them: it can be what failed.
 ESCAPED_REPORT = "Report uses percent-escaped names."
-FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^ @:]+)@([^ :]+) (\S.*)$")
-CHECK_FAIL = re.compile(r"^  FAIL (.+?): (.*)$")
-STALE = re.compile(r"^  note stale allowlist entry ([^ @:]+)@([^ :]+) (\S.*)$")
+OTHER = re.compile(r"  (ok  |allowed|note) |scan \S+: caps=|%s( \(see SECURITY\.md\))?$|%s$"
+                   % (SCAN_HEADING, re.escape(ESCAPED_REPORT)))
+# A finding id ends with the line: the path in it may contain spaces.
+FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S.*)$")
+CHECK_FAIL = re.compile(r"^  FAIL ([^\s@:]+)(?:@([^\s:]+))?: (.*)$")
+STALE = re.compile(r"^  note stale allowlist entry ([^ @]+)@([^ ]+) (.+)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
-GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
+# These labels are also legal module names. Only the registry-wide messages
+# use these prefixes. The allowlist also has a count of malformed entries.
+GLOBAL_LABELS = {
+    "registry": ("bazel_registry.json ", "modules/ "),
+    "allowlist": ("security/allowlist.json ", "allowlist entry "),
+    "catalog": ("site/catalog.json ",),
+    "scan": ("--scan ",),
+    "internal": ("per-finding and overall verdicts disagree",),
+}
+VERSION_ENDS = (": listed in metadata.json but has no directory",
+                ": mirror_patch in site/catalog.json names a version metadata.json does not list")
+MALFORMED_ENTRIES = re.compile(r"^  FAIL allowlist: (?:([0-9]{1,20})( entr\(y/ies\) .*)|allowlist entry ([0-9]{1,20})( .*))$")
+BAD_BCR = "; bcr_modules is not a list of strings"  # at the end of the line that counts the malformed entries
+
+RAW_VERSION = re.compile(r"^  FAIL ([^\s@:]+)@(.*): (.*)$", re.DOTALL)
 DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
                "tar-name-non-ascii")
 
@@ -507,116 +680,399 @@ def classify(finding):
     return "problem", "finding"
 
 
+def scan_start(lines):
+    """Where the scan's part of a validator's output starts (0 if there is no heading: all of it could be)."""
+    # An older validator prints metadata verbatim before the heading. A version
+    # can contain a newline and even an exact copy of the heading.
+    headings = (SCAN_HEADING, SCAN_HEADING + " (see SECURITY.md)")
+    return next((n for n in reversed(range(len(lines))) if lines[n] in headings), 0)
+
+
+def failing_item(line, scan=True):
+    """What one line of a validator's output says failed (or is stale), or None. Before the scan no line is a
+    finding, though a version listed as `1.0.0 cap-x` makes one look like it."""
+    m = FINDING.match(line) if scan else None
+    # An interrupted report may have no scan heading. Prefer the two known
+    # structural diagnostics to treating a raw version as an old FAIL finding.
+    if m and not (m.group(1) == "FAIL" and line.endswith(VERSION_ENDS)):
+        _, mod, ver, fid = m.groups()
+        return {"type": "finding", "module": mod, "version": ver, "finding": fid,
+                "key": "finding %s@%s %s" % (mod, ver, fid), "text": "%s@%s %s" % (mod, ver, fid)}
+    m = STALE.match(line)
+    if m:
+        mod, ver, fid = m.groups()
+        return {"type": "stale", "module": mod, "version": ver, "finding": fid,
+                "key": "stale %s@%s %s" % (mod, ver, fid), "text": line.strip()}
+    m = CHECK_FAIL.match(line)
+    # These versions come directly from JSON. The final colon and space
+    # precede the fixed diagnostic, even if the version contains that pair.
+    if line.endswith(VERSION_ENDS):
+        m = RAW_VERSION.match(line) or m
+    if m:
+        mod, ver, detail = m.groups()
+        if ver is None and (detail.startswith(GLOBAL_LABELS.get(mod, ())) or
+                            mod == "allowlist" and re.match(r"[0-9]+ entr\(y/ies\) ", detail)):
+            mod = None
+        text = line.strip()[len("FAIL "):].replace("\n", "\\n")
+        item = {"type": "check", "module": mod, "version": ver, "key": "check " + line.strip(), "text": text}
+        # Two lines about malformed allowlist entries hold a number that a repair of another entry changes: how many
+        # there are, and the place of one in the list.
+        malformed = MALFORMED_ENTRIES.match(line)
+        if malformed:
+            item["key"] = "check allowlist " + (malformed.group(2) or malformed.group(4))
+            item["count"] = int(malformed.group(1)) if malformed.group(1) else 1
+            item["place"] = int(malformed.group(3)) if malformed.group(3) else None
+        return item
+    if line.startswith(FAILING):
+        return {"type": "unread", "module": None, "key": "unread " + line, "text": line.strip()}
+    return None
+
+
+def diagnostic_lines(lines, start):
+    """Reassemble a raw version ending in a known diagnostic before the scan.
+    An apparent success or note can be part of the version. Stop at each
+    failure so it cannot disappear into the previous one. The ranges
+    searched for the end of a version do not overlap."""
+    n = 0
+    boundary = start or len(lines)
+    while n < len(lines):
+        line = lines[n]
+        if n < boundary and line.startswith("  FAIL ") and "@" in line:
+            end = n + 1
+            last = n
+            while end < boundary and not lines[end].startswith(FAILING):
+                if lines[end].endswith(VERSION_ENDS):
+                    last = end  # The version can itself contain the diagnostic.
+                end += 1
+            if last > n:
+                line = "\n".join(lines[n:last + 1])
+                n = last
+        yield n, line
+        n += 1
+    yield n, ""  # flush any continuation at end of output
+
+
 def failing_items(output, upstream=""):
     """Every failing (or stale-allowlist) line of a validator run, with its
     continuation lines, and every failing line of fetch_upstream.py, as dicts
-    with a `key` that compares across runs."""
-    items = []
-    for line in output.splitlines():
-        if line.startswith("           ") and items and items[-1]["type"] == "check":
-            items[-1]["text"] += "; " + line.strip()
-            items[-1]["key"] += "\n" + line.strip()
+    with a `key` that compares across runs. `module` and `version` are the real
+    ones, `label` and `printed` how the report writes them, which is escaped if
+    it says so. A failing line in a form not known
+    here is an item too ("unread"): one left out would pass for no failure."""
+    items, last = [], None
+    # The validator writes LF. Other whitespace belongs to the label.
+    lines = output.split("\n")
+    start = scan_start(lines)
+    report_escaped = ESCAPED_REPORT in lines
+    continued = []
+    for n, line in diagnostic_lines(lines, start):
+        if last and line.startswith(CONTINUED):
+            continued.append(line.strip())
             continue
-        # Before "unacknowledged", a finding and a structural error
-        # shared the FAIL prefix. Prefer a diagnostic after a colon and
-        # space over suggesting a bogus disclosure for an old label.
-        m = None if line.startswith("  FAIL ") and ": " in line else FINDING.match(line)
-        if m:
-            _, mod, ver, fid = m.groups()
-            items.append({"type": "finding", "module": mod, "version": ver, "finding": fid,
-                          "key": "finding %s@%s %s" % (mod, ver, fid), "text": "%s@%s %s" % (mod, ver, fid)})
-            continue
-        m = STALE.match(line)
-        if m:
-            mod, ver, fid = m.groups()
-            items.append({"type": "stale", "module": mod, "version": ver, "finding": fid,
-                          "key": "stale %s@%s %s" % (mod, ver, fid), "text": line.strip()})
-            continue
-        m = CHECK_FAIL.match(line)
-        if m:
-            label, text = m.groups()
-            mod = label.split("@", 1)[0]
-            items.append({"type": "check", "module": None if label in GLOBAL_LABELS else mod,
-                          "key": "check " + line.strip(), "text": "%s: %s" % (label, text)})
-    for line in (upstream or "").splitlines():
+        if continued:
+            last["text"] += "; " + "; ".join(continued)
+            last["key"] += "\n" + "\n".join(continued)
+            continued.clear()
+        # This line can tell of two failures, and either can be repaired without the other.
+        bcr = line.endswith(BAD_BCR) and MALFORMED_ENTRIES.match(line)
+        last = failing_item(line[:-len(BAD_BCR)] if bcr else line, n >= start)
+        if last and last["module"] is not None:
+            last["label"], last["printed"] = last["module"], last["version"]
+            if report_escaped:
+                for k in ("module", "version"):
+                    last[k] = last[k] and urllib.parse.unquote(last[k], errors="surrogateescape")
+        if last and not (bcr and not last["count"]):
+            items.append(last)
+        if bcr:
+            last = {"type": "check", "module": None, "version": None, "key": "check allowlist" + BAD_BCR,
+                    "text": "allowlist: " + BAD_BCR[2:]}
+            items.append(last)
+    for line in (upstream or "").split("\n"):
         m = UPSTREAM_FAIL.match(line)
         if m:
             mod, ver, text = m.groups()
             items.append({"type": "upstream", "module": mod, "version": ver,
                           "key": "upstream " + line.strip(), "text": "%s@%s: %s" % (mod, ver, text)})
+        elif line.startswith("FAIL"):
+            items.append({"type": "unread", "module": None, "key": "unread " + line, "text": line.strip()})
     return items
 
 
-def code_span(text):
-    """A Markdown code span that even runs of backticks cannot close."""
-    delim = "`" * (1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
-    pad = " " if text.startswith(("`", " ")) or text.endswith(("`", " ")) else ""
-    return delim + pad + text + pad + delim
+def known_line(line):
+    """Is this in a form the validator is known to print, for a failure or for anything else?"""
+    return line.startswith(FAILING) or any(form.match(line) for form in (OTHER, SUMMARY, SCAN_SUMMARY))
 
 
-def attribute(run, baseline, touched):
-    """Split the merged tree's failing lines into this pull request's and main's.
+def unknown_diagnostics(lines):
+    """Compare whole diagnostics, so a hash belongs to the line above it even in an unfamiliar format."""
+    block = []
+    for line in lines:
+        if line.startswith(CONTINUED):
+            if block and line.strip():
+                block.append(line)
+            continue
+        if block:
+            yield "\n".join(block)
+            block.clear()
+        if line.strip() and not known_line(line):
+            block.append(line)
+    if block:
+        yield "\n".join(block)
 
-    A line is the pull request's unless main's own data, under the same tools,
-    prints it too. Without a baseline, the lines of the touched modules and the
-    registry-wide lines are the pull request's. Returns ({module: group},
-    main's failing items); the registry-wide group is under ""."""
-    escaped = ESCAPED_REPORT in run.get("output", "").splitlines()
-    mine = failing_items(run.get("output", ""), run.get("upstream", ""))
-    # Compare and group by the original module name. Retain the printed
-    # label for display and for decoding copyable allowlist entries.
-    for item in mine:
-        mod = item.get("module")
-        item["identity"] = (urllib.parse.unquote(mod, errors="surrogateescape")
-                            if mod is not None and escaped and item["type"] != "upstream" else mod)
-    if baseline is not None:
-        base = failing_items(baseline.get("output", ""), baseline.get("upstream", ""))
-        main_keys = {i["key"] for i in base}
-        pr = [i for i in mine if i["key"] not in main_keys]
-        on_main = [i for i in base if i["type"] != "stale"]
-    else:
-        ours = [i["identity"] is None or i["identity"] in touched for i in mine]
-        pr = [i for i, o in zip(mine, ours) if o]
-        on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
+
+def run_items(run, main_output=None):
+    """Everything a run failed on: its failing_items, and an item of type "run" for each failure that its exit
+    statuses and its own counts tell of and no line read here does, naming the lines that could be about it:
+    those in no form known here that main's run (`main_output`) does not print. `run` is a validator run with
+    the output and exit status of its fetch_upstream.py as "upstream" and "upstream_exit"."""
+    output, log = run.get("output", ""), run.get("upstream", "")
+    fetched = run.get("upstream_exit", 0)
+    # remote.py lists one reason per line when it declines to start the fetch.
+    # Even a module whose name begins with FAIL is part of that list.
+    header, _, reasons = log.partition("\n")
+    refused = fetched is None and header == "refused to run fetch_upstream.py:" and bool(reasons.strip())
+    items = failing_items(output, "" if refused else log)
+
+    lines = output.split("\n")
+    unknown = list(unknown_diagnostics(lines))
+
+    def add(key, text, about=()):
+        items.append({"type": "run", "module": None, "key": key, "text": text, "about": about})
+    could_be = list(unknown)
+    # Main can print more information. Only unmatched occurrences distinguish the PR's run.
+    main = collections.Counter(unknown_diagnostics((main_output or "").split("\n")))
+    extra = list((collections.Counter(unknown) - main).elements())
+    new = names([line.strip() for line in extra])
+    # Show main's own diagnostics in the report, but it has no extra lines relative to itself.
+    unknown = [] if main_output is None else sorted(extra)
+    new = new and "; it does not know " + new
+    start = scan_start(lines)
+    before, in_scan = (sum(line.startswith(FAILING) for line in part) for part in (lines[:start], lines[start:]))
+    word, n = summary_line(output)
+    m = next(filter(None, map(SCAN_SUMMARY.match, reversed(lines[start:]))), None)
+    if m and len(m.group(2)) > COUNT_DIGITS:
+        word, m = None, None  # no trustworthy summary of this run
+    scan = int(m.group(2)) if m and m.group(1) == "FAILED" else 0
+    # Each failure is one line, and the last line of all counts the whole scan as one more.
+    structure = (n if word == "FAILED" else 0) - (scan > 0)
+    if not start:  # no heading to tell them apart by
+        before, in_scan = max(before + in_scan - scan, 0), min(before + in_scan, scan)
+    if word is None:
+        last = output.rstrip("\n").split("\n")[-1]
+        add("unfinished", "the validator did not finish (exit %s)%s"
+            % (run.get("exit"), "; its last line is " + code(last) if last else ""))
+    elif (structure, scan) != (before, in_scan):
+        # A missing line can be the same after another, understood failure is fixed. But if we read
+        # MORE failures than were counted, which counts contradict each other matters too.
+        if before > structure or in_scan > scan:
+            unknown = (word, before if before > structure else None, in_scan if in_scan > scan else None, unknown)
+        add("count %d %d %s" % (structure - before, scan - in_scan, unknown),
+            "the validator counted %d failure(s) in the entries and %d in the scan, and this check reads %d and %d "
+            "in its output%s" % (structure, scan, before, in_scan, new), could_be)
+    elif (run.get("exit") or m and m.group(1) == "FAILED") and not structure + scan:
+        add("exit %s" % unknown, "the validator failed (exit %d) without saying on what%s" % (run.get("exit") or 0, new),
+            could_be)
+    if refused:
+        for reason in reasons.split("\n"):
+            if reason.strip():
+                add("refused " + reason, "the droplet refused to run fetch_upstream.py: %s" % code(reason))
+        return items
+    # fetch_upstream.py exits with 1 for the lines it prints; any other failure is that it did not get through.
+    upstream = log.rstrip("\n").split("\n")
+    said = any(line.startswith("FAIL") for line in upstream)
+    crashed = any(line.startswith("Traceback ") for line in upstream)
+    if crashed or fetched not in (0, 1) or (fetched == 1 and not said):
+        # stderr and stdout are combined. Buffered progress can appear after
+        # the traceback. FAIL lines already count separately in failing_items.
+        diagnostics = [line for line in upstream if line.strip() and not line.startswith(("skip ", "ok ", "FAIL"))]
+        cause = "\n".join(diagnostics)
+        why = diagnostics[-1] if diagnostics else upstream[-1] if upstream[-1] and not said else "exit %s" % fetched
+        key = "unknown refusal " + log if fetched is None else "fetch %s %s" % (fetched, cause)
+        add(key, "fetch_upstream.py did not finish, so where some of the modules come from was not "
+                 "checked: %s" % code(why))
+    return items
+
+
+def is_escaped(run):
+    """Does this report write out percent signs and characters that don't show?"""
+    return ESCAPED_REPORT in run.get("output", "").split("\n")
+
+
+def reads_catalogue(item):
+    """Could this failing line depend on the module's catalogue entry? A lost artifact, for one, can't."""
+    if item["type"] == "finding":
+        return item["finding"].startswith("claim-")
+    return item["type"] != "check" or CATALOG in item["text"]
+
+
+def attribute(run, baseline, changed, upstream_changed=None, catalogue_only=(), new_entries=()):
+    """Split what the merged tree's run failed on into this pull request's part and main's.
+
+    Something is main's only if main's own data, under the same tools, fails on it too: as often as it does
+    there, and never if it is about a version this pull request changes (`changed`, from versions_changed),
+    which main's line says nothing about. Fetch lines use their own set of changes if known. For a module in
+    `catalogue_only`, a change to all versions counts only for lines that can depend on the catalogue. An allowlist
+    entry is main's only if its place is not in `new_entries`, and failures that no line tells of are main's only if
+    no line in an unknown form, which could be about them, names a version this pull request changes.
+    Without main's own run, everything is the pull request's. Returns
+    ({module: group}, main's failing items); the registry-wide group is under ""."""
+    base = run_items(baseline) if baseline is not None else []
+    on_main = [i for i in base if i["type"] != "stale"]
+    left = collections.Counter()
+    for i in base:
+        left[i["key"]] += i.get("count", 1)
+    changed = {m: set(vs) for m, vs in changed.items()}
+    upstream_changed = changed if upstream_changed is None else {m: set(vs) for m, vs in upstream_changed.items()}
+    # The box and address_free() take what looks like an address out of the fetch's lines, also out of a version.
+    fetched = {(ipv4_free("%s@%s" % (m, v or "")), v is None) for m, vs in upstream_changed.items() for v in vs}
+    named = {m if v is None else "%s@%s" % (m, v) for m, vs in changed.items() for v in vs}
+
+    def names_a_change(text):
+        words = re.findall(r"[\w.+-]+(?:@[\w.+-]+)?", text)
+        return any(w in named or w.split("@")[0] in named for word in words for w in (word, word.rstrip(".")))
+    report_escaped = is_escaped(run)
     groups = {}
-    for i in pr:
-        g = groups.setdefault(i["identity"] or "", {"problems": [], "disclosures": [], "notes": []})
-        if i["type"] != "upstream" and i["module"] is not None:
-            g["label"] = i["module"]
+    diagnostics = []
+    for i in run_items(run, baseline["output"] if baseline is not None else ""):
+        versions = changed.get(i["module"], ())
+        if i["type"] == "upstream":
+            theirs = ("%s@%s" % (i["module"], i["version"]), False) in fetched or (i["module"] + "@", True) in fetched
+        elif i["type"] == "run":
+            theirs = any(map(names_a_change, i["about"]))
+        elif i["module"] in catalogue_only and i["type"] == "finding" and i["finding"].startswith("provenance-"):
+            # Of a catalogue entry, only what the fetch reads too decides where a version comes from.
+            theirs = i["version"] in versions or None in upstream_changed.get(i["module"], ())
+        else:
+            theirs = i.get("place") in new_entries or (i.get("version") or "") in versions or None in versions and (
+                i["module"] not in catalogue_only or reads_catalogue(i))
+        n = i.get("count", 1)
+        if left[i["key"]] >= n and (i["type"] == "stale" or not theirs):
+            left[i["key"]] -= n
+            continue
+        g = groups.setdefault(i["module"] or "", {"problems": [], "disclosures": [], "notes": []})
+        if "label" in i:
+            g["label"] = i["label"]
         if i["type"] == "stale":
-            key = "%s@%s %s" % (i["module"], i["version"], i["finding"])
-            g["notes"].append("allowlist entry %s matches no finding" % code_span(key))
+            g["notes"].append("allowlist entry %s matches no finding" % code("%s@%s %s" % (i["label"], i["printed"],
+                                                                                          i["finding"])))
+        elif i["type"] == "run":
+            # A run can have many failing lines before its own final diagnostics.
+            diagnostics.append(i["text"])
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
-            if kind == "disclosure" and escaped and not allowlist_stubs(
-                    i["module"], [(i["version"], i["finding"])], escaped=True):
-                g["problems"].append("invalid UTF-8, fix upstream: " + code_span(i["text"]))
+            if kind == "disclosure" and report_escaped and unescaped(i["finding"]) is None:
+                g["problems"].append("invalid UTF-8, fix upstream: %s" % code(i["text"]))
             elif kind == "disclosure":
-                g["disclosures"].append((i["version"], i["finding"]))
+                g["disclosures"].append((i["printed"], i["finding"]))
             else:
-                g["problems"].append("%s: %s" % (what, code_span(i["text"])))
+                g["problems"].append("%s: %s" % (what, code(i["text"])))
+        elif i["type"] == "unread":
+            g["problems"].append("a failing line this check does not know: %s" % code(i["text"]))
         elif i["type"] == "upstream":
             what = "mirror pin not on a ref" if "on no branch or tag" in i["text"] else "provenance"
-            g["problems"].append("%s: %s" % (what, i["text"]))
+            g["problems"].append("%s: %s" % (what, code(i["text"])))
         else:
-            what = "integrity" if ("integrity mismatch" in i["text"] or "integrity is not" in i["text"] or "artifact" in i["text"]) else "structure"
-            g["problems"].append("%s: %s" % (what, i["text"]))
+            what = "integrity" if any(s in i["text"] for s in ("integrity mismatch", "integrity is not", "artifact")) else "structure"
+            g["problems"].append("%s: %s" % (what, code(i["text"])))
+    if diagnostics:
+        groups[""]["problems"][:0] = diagnostics
     return groups, on_main
 
 
-def allowlist_stubs(module, disclosures, *, escaped):
-    """The entries to paste into security/allowlist.json, with each reason left to write."""
-    entries = []
-    for version, finding in disclosures:
-        # The report escapes literal percent signs and hidden characters.
-        # JSON needs the original string. Invalid bytes cannot be acknowledged.
-        try:
-            mod, ver, raw = (urllib.parse.unquote(x, errors="strict") if escaped else x
-                             for x in (module, version, finding))
-        except UnicodeDecodeError:
-            continue
-        entries.append(json.dumps({"module": mod, "version": ver, "finding": raw, "reason": ""}, indent=2))
-    return entries
+def unescaped(text):
+    """What an escaped report writes as `text`, or None if that is not UTF-8: no allowlist entry can name it."""
+    try:
+        return urllib.parse.unquote(text, errors="strict")
+    except UnicodeDecodeError:
+        return None
+
+
+def allowlist_stub(module, disclosures, room=BLOCK, *, report_escaped=False):
+    """The entries to paste into security/allowlist.json, with each reason left to write, and how many of the last
+    ones are left out because they don't fit. An entry is never cut: it would name another finding. An escaped report
+    writes out percent signs and characters that don't show, and an entry needs the original."""
+    out = []
+    for v, f in disclosures:
+        entry = ""
+        m, v, f = (unescaped(x) if report_escaped else x for x in (module, v, f))
+        if len(f) <= room:  # an entry is longer than its finding
+            entry = printable(json.dumps({"module": m, "version": v, "finding": f, "reason": ""}, indent=2), "\n")
+        room -= len(entry.encode()) + 2
+        if not entry or room < 0:
+            break
+        out.append(entry)
+    return ",\n".join(out), len(disclosures) - len(out)
+
+
+def escaped(text, keep=""):
+    """How each character of `text` is shown. Those that don't print are written out, and so is every 80th backtick
+    in a row: cmark-gfm takes at most 80 around a span and 255 around a block. That escape is JSON's as well, so a
+    pasted allowlist entry still names exactly the finding it came from."""
+    out, ticks = [], 0
+    for c in text:
+        ticks = (ticks + 1) % 80 if c == "`" else 0
+        if c == "`":
+            out.append(c if ticks else r"\u0060")
+        else:
+            out.append(c if c.isprintable() or c in keep else c.encode("unicode_escape").decode())
+    return out
+
+
+def printable(text, keep=""):
+    return "".join(escaped(text, keep))
+
+
+def code(text, limit=300, *, quoted=False):
+    """`text` as a Markdown code span on one line, cut if it is very long. The owner's token posts the comment,
+    and anyone can open a pull request: every string that comes from one goes through this, or into a fenced
+    block, so that nothing in it is live."""
+    # Neither JSON quoting nor printable shortens its input. One extra character tells us whether to show an ellipsis.
+    text = text[:limit + 1]
+    text = printable(json.dumps(text) if quoted else text) or " "
+    if len(text) > limit:
+        text = text[:limit] + "…"
+    ticks = "`" * (max([len(m) for m in re.findall(r"`+", text)] + [0]) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return ticks + pad + text + pad + ticks
+
+
+def names(texts, limit=10):
+    """The first of these strings as code spans, and how many more there are."""
+    more = len(texts) - limit
+    return ", ".join(code(t, 120) for t in texts[:limit]) + (" and %d more" % more if more > 0 else "")
+
+
+def bcr_names(new):
+    """Show every distinct addition in full, or apply none. Quote unusual names
+    so that e.g. spaces, literal backslashes and escapes can be told apart.
+    Even a full list fits comfortably in the first bullet of the merge notes."""
+    if len(new) > BCR_ADDITIONS:
+        return None
+    out = []
+    for name in sorted(new):
+        if len(name) > BCR_WIDTH or re.search(r"[\ud800-\udfff]", name):
+            return None
+        shown = name if FOLDER.fullmatch(name) else json.dumps(name).replace("`", r"\u0060")
+        if len(shown) > BCR_WIDTH:
+            return None
+        out.append(code(shown))
+    return ", ".join(out)
+
+
+def bounded(items, room=12000, render=str):
+    """Budget one source of bullets at a time, including the list markers and newlines."""
+    out = []
+    for item in items:
+        item = render(item)
+        room -= len(item.encode()) + 3
+        if room < 0:
+            return out + ["and %d more" % (len(items) - len(out))]
+        out.append(item)
+    return out
+
+
+def bullets(items, room=12000):
+    return ["- " + item for item in bounded(items, room)]
 
 
 def plural(n, word):
@@ -627,42 +1083,55 @@ def scoped_verdict(plan, result):
     """(state, description, notes, blocks, sections) for a pull request checked
     as a data-level merge onto main. sections are the markdown lines of the
     per-module report."""
-    notes = list(plan["notes"])
     merge = plan.get("merge_info") or {"touched": [], "problems": [], "notes": [], "conflicts": []}
-    notes += merge["notes"]
+    notes = bounded(plan["notes"]) + bounded(merge["notes"])
+    nonplain = plan.get("nonplain")
     blocks = []
     if result is None:
         return "error", UNREACHABLE, notes, blocks, []
     if result.get("error"):
         return "error", "droplet run failed: " + result["error"], notes, blocks, []
     if result.get("refused"):
-        return "failure", "data refused: not plain files", notes + [result["refused"]], blocks, []
+        reason = [code(result["refused"])] + ([nonplain] if nonplain else [])
+        return "failure", "data refused: not plain files", reason + notes, blocks, []
     builds = result.get("builds", {})
     if not builds.get("tools", {}).get("ok"):
         blocks.append(("Bazel build of the tools (last lines)", builds.get("tools", {}).get("log", "")))
         return "error", "main's tools/validate did not build on the droplet", notes, blocks, []
-    notes += result.get("notes", [])
     if result.get("live_hooks"):
         notes.append("The droplet's clone cache has %d git hook(s) that are not samples; a maintainer should look."
                      % result["live_hooks"])
     runs = result.get("runs", [])
     if not runs:
         return "error", "the validator did not run", notes, blocks, []
-    run = dict(runs[0], upstream=(result.get("fetch_upstream") or {}).get("output", ""))
+
+    def whole(r, fetched):
+        return dict(r, upstream=(fetched or {}).get("output", ""), upstream_exit=(fetched or {}).get("exit", 0))
+    run = whole(runs[0], result.get("fetch_upstream"))
+    passes = run["exit"] == 0 and summary_line(run["output"])[0] == "PASS"
     baseline = result.get("baseline")
     if baseline is not None:
-        baseline = dict(baseline, upstream=(baseline.get("fetch_upstream") or {}).get("output", ""))
-    word, _ = summary_line(run["output"])
-    groups, on_main = attribute(run, baseline, merge["touched"])
+        baseline = whole(baseline, baseline.get("fetch_upstream"))
+        if not passes and summary_line(baseline["output"])[0] is None:
+            return ("error", "the validator did not finish on main's own data (exit %s)" % baseline.get("exit"), notes,
+                    blocks, [])
+    main_fails = baseline is not None and (baseline.get("exit") != 0 or summary_line(baseline["output"])[0] == "FAILED")
+    groups, on_main = attribute(run, baseline, merge.get("changed") or {}, merge.get("upstream_changed"),
+                                merge.get("catalogue_only") or (), merge.get("new_entries") or ())
+    if nonplain or merge["problems"]:
+        registry = groups.setdefault("", {"problems": [], "disclosures": [], "notes": []})
+        registry["problems"][:0] = [nonplain] if nonplain else []
+        registry["merge"] = merge["problems"]
 
-    def group(m):
-        return groups.setdefault(m, {"problems": [], "disclosures": [], "notes": []})
-    if merge["problems"]:
-        group("")["problems"][:0] = merge["problems"]
-    if word is None:
-        group("")["problems"].append("the validator did not finish (exit %d); see its output below" % run["exit"])
+    # Two identical contradictory PASS reports can leave no problems attributed to the PR.
+    # The merged run still has no passing verdict. A genuinely clean run can repair main.
+    if on_main:
+        if not main_fails and reports_failures(baseline["output"]):
+            main_fails = True
+        if passes and reports_failures(run["output"]):
+            passes = False
 
-    n_prob = sum(len(g["problems"]) for g in groups.values())
+    n_prob = sum(len(g["problems"]) + len(g.get("merge", ())) for g in groups.values())
     n_disc = sum(len(g["disclosures"]) for g in groups.values())
     mods = sorted(set(merge["touched"]) | {m for m in groups if m})
     desc = "%s: %s, %s needed" % (plural(len(mods), "module"), plural(n_prob, "problem"),
@@ -670,88 +1139,110 @@ def scoped_verdict(plan, result):
     conflicted = plan.get("conflicted_files") or []
     if plan.get("mergeable") is False or conflicted:
         desc += "; conflicts with main"
-        shown = (" (%s)" % ", ".join("`%s`" % f for f in conflicted[:10])) if conflicted else ""
+        shown = " (%s)" % names(conflicted) if conflicted else ""
         notes.append("This pull request conflicts with main%s. Its data was checked as a merge onto main all the "
                      "same, so the conflict changes nothing below, but it has to be resolved before merging."
                      % shown)
     if merge["conflicts"]:
         notes.append("Files of the modules it touches that main has also changed since it branched (this pull "
-                     "request's version was used): %s" % ", ".join("`%s`" % c for c in merge["conflicts"][:10]))
-    main_failing = bool(on_main) or (baseline is not None and baseline.get("exit") not in (0, None))
-    if main_failing:
-        desc += "; main is failing, not this PR"
-
-    escaped = ESCAPED_REPORT in run["output"].splitlines()
-    sections = []
-    for m in sorted(groups, key=lambda k: (k == "", k)):
-        g = groups[m]
-        label = g.get("label", m.replace("%", "%25") if escaped else m)
-        if not (g["problems"] or g["disclosures"] or g["notes"]):
-            continue
-        sections += ["", "#### %s" % (code_span(label) if m else "Registry-wide")]
-        if g["problems"]:
-            sections += ["", "**Problems** (%d): these have to be fixed, or explained to a maintainer."
-                         % len(g["problems"]), ""]
-            sections += ["- " + p for p in g["problems"]]
-        if g["disclosures"]:
-            sections += ["", "**Disclosures needed** (%d): not a sign of anything wrong, but each has to be "
-                         "acknowledged in `security/allowlist.json` with a reason a reviewer can check "
-                         "([SECURITY.md](%s))." % (len(g["disclosures"]), SECURITY_MD), ""]
-            sections += ["- " + code_span("%s@%s %s" % (label, v, f)) for v, f in g["disclosures"]]
-            if any(f.startswith("claim-") for _, f in g["disclosures"]):
-                sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
-                             "`caveats` in `site/catalog.json` than by an allowlist entry."]
-            entries = allowlist_stubs(label, g["disclosures"], escaped=escaped)
-            if len(entries) < len(g["disclosures"]):
-                sections += ["", "Names with invalid UTF-8 must be fixed upstream. They have no JSON entry below."]
-            if entries:
-                stub = ",\n".join(entries)
-                f = fence(stub)
-                sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
-                             "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
-                             "", f + "json", stub, f, "", "</details>"]
-        if g["notes"]:
-            sections += [""] + ["- note: " + n for n in g["notes"]]
-    if not sections:
-        sections = ["", "Nothing to fix: every module this pull request touches checks out."]
-
-    if main_failing:
-        listed = sorted({i["text"] for i in on_main})
-        sections += ["", "#### main is failing, not this pull request", "",
-                     "Main's own data fails the same tools (%s, below). They are not this pull request's to fix "
-                     "and do not count against it." % plural(len(listed), "line")]
-        if listed:
-            blocks.append(("main's own failures (not this pull request's)", "\n".join(listed)))
-
-    title = "Rattle `tools/validate --artifacts --scan --upstream` on the merged data, %s tools" % plan["tools_label"]
-    blocks.insert(0, (title, run["output"]))
-    fu = result.get("fetch_upstream") or {}
-    if fu.get("exit"):
-        blocks.append(("fetch_upstream.py problems (provenance)", fu.get("output", "")))
+                     "request's version was used): %s" % names(merge["conflicts"]))
     ok = n_prob == 0 and n_disc == 0
     diff = result.get("differential")
+    diff_block = []
     if plan.get("differential"):
         if diff is None:
             notes.append("The differential (Rattle vs tools/ci Python port) did not run.")
             ok = False
         else:
-            last = diff["output"].strip().splitlines()[-1:] or [""]
             if diff["exit"] != 0:
-                notes.append("The Python port in tools/ci disagrees with the Rattle validator: %s" % last[0])
+                notes.append("The Python port in tools/ci disagrees with the Rattle validator: %s"
+                             % code(diff["output"].strip().split("\n")[-1]))
                 ok = False
                 desc += "; Python port differs"
-            blocks.append(("tools/ci/differential.py: Rattle binary vs the Python port (%s)" % last[0],
-                           diff["output"]))
-    return ("success" if ok else "failure"), desc, notes, blocks, sections
+            diff_block.append(("tools/ci/differential.py: Rattle binary vs the Python port", diff["output"]))
+    # A run that failed is never a success, whatever the lines above were taken for: if none of them is the pull
+    # request's, it has no verdict yet. One that passed is a success even if main fails, or nothing could repair main.
+    state = "failure" if not ok else "success" if passes else "pending"
+    if state == "pending":
+        desc += "; main is failing, not this PR: checked again once main passes"
+    elif main_fails:
+        desc += "; main is failing too" if state == "failure" else "; main is failing, and passes with this PR merged"
+
+    # A long comment is cut at the end, so every problem comes before any disclosure, and main's state between them.
+    def heading(m):
+        return ["", "#### " + (code(m) if m else "Registry-wide")]
+    sections = []
+    for m in sorted(groups):
+        g = groups[m]
+        # What was not applied has room of its own: the lines before it are as long as a pull request makes them.
+        lists = [part for part in (g["problems"], g.get("merge")) if part]
+        if lists:
+            sections += heading(m) + ["", "**Problems** (%d): these have to be fixed, or explained to a maintainer."
+                                      % sum(map(len, lists)), ""]
+            for part in lists:
+                sections += bullets(part)
+    if state == "success" and not any(g["notes"] for g in groups.values()):
+        sections = ["", "Nothing to fix: every module this pull request touches checks out."]
+
+    if main_fails:
+        listed = sorted({i["text"] for i in on_main})
+        if state == "failure":
+            what = (". Those are main's to fix, and count against this pull request only where they are about a "
+                    "version it changes.")
+        elif not passes:
+            what = (", and this pull request adds nothing to that. There is no verdict while its own run fails on "
+                    "them too; it is checked again once main passes.")
+        else:
+            what = ", but with this pull request merged everything passes."
+        sections += ["", "#### main is failing" + (", not this pull request" if state == "pending" else ""), "",
+                     "Main's own data fails the same tools (%s, below)%s" % (plural(len(listed), "line"), what)]
+        blocks.append(("what main's own data fails on", "\n".join(listed)))
+
+    for m in sorted(groups):
+        g = groups[m]
+        if g["disclosures"] or g["notes"]:
+            sections += heading(m)
+        if g["disclosures"]:
+            sections += ["", "**Disclosures needed** (%d): not a sign of anything wrong, but each has to be "
+                         "acknowledged in `security/allowlist.json` with a reason a reviewer can check "
+                         "([SECURITY.md](%s))." % (len(g["disclosures"]), SECURITY_MD), ""]
+            sections += bullets([code("%s@%s %s" % (g["label"], v, f)) for v, f in g["disclosures"]])
+            if any(f.startswith("claim-") for _, f in g["disclosures"]):
+                sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
+                             "`caveats` in `site/catalog.json` than by an allowlist entry."]
+            stub, left = allowlist_stub(g["label"], g["disclosures"], report_escaped=is_escaped(run))
+            f = fence(stub)
+            if stub:
+                sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
+                             "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
+                             "", f + "json", stub, f, "", "</details>"]
+            if left:
+                sections += ["", "%d more %s too long to show here." % (left, "entry is" if left == 1 else "entries are")]
+        if g["notes"]:
+            sections += [""] + bullets(["note: " + n for n in g["notes"]])
+
+    title = "Rattle `tools/validate --artifacts --scan --upstream` on the merged data, %s tools" % plan["tools_label"]
+    blocks.insert(0, (title, run["output"]))
+    if run["upstream_exit"] != 0:
+        blocks.append(("fetch_upstream.py problems (provenance)", run["upstream"]))
+    notes += bounded(result.get("notes", []), 8000, code)
+    return state, desc, notes, blocks + diff_block, sections
 
 
 SUMMARY = re.compile(r"^(PASS|FAILED) — (\d+) (check|problem)")
+SCAN_SUMMARY = re.compile(r"^(PASS|FAILED) - (\d+) ")
+
+
+def reports_failures(output):
+    return any(line.startswith(FAILING + ("FAILED - ",)) for line in output.split("\n"))
 
 
 def summary_line(output):
-    for line in reversed(output.splitlines()):
+    for line in reversed(output.split("\n")):
         m = SUMMARY.match(line)
         if m:
+            if len(m.group(2)) > COUNT_DIGITS:
+                break
             return m.group(1), int(m.group(2))
     return None, None
 
@@ -760,14 +1251,14 @@ def verdict(plan, result):
     """(state, description, notes, blocks) for a remote result.
 
     state is a commit-status state; blocks are (title, text) shown collapsed."""
-    notes = list(plan["notes"])
+    notes = bounded(plan["notes"])
     blocks = []
     if result is None:
         return "error", UNREACHABLE, notes, blocks
     if result.get("error"):
         return "error", "droplet run failed: " + result["error"], notes, blocks
     if result.get("refused"):
-        return "failure", "data refused: not plain files", notes + [result["refused"]], blocks
+        return "failure", "data refused: not plain files", notes + [code(result["refused"])], blocks
     builds = result.get("builds", {})
     if not builds.get("tools", {}).get("ok"):
         log = builds.get("tools", {}).get("log", "")
@@ -775,7 +1266,6 @@ def verdict(plan, result):
         if plan["trust"] == "owner" and plan["workspace"] == "src-pr":
             return "failure", "this PR's tools/validate does not build", notes, blocks
         return "error", "main's tools/validate did not build on the droplet", notes, blocks
-    notes += result.get("notes", [])
     if result.get("live_hooks"):
         notes.append("The droplet's clone cache has %d git hook(s) that are not samples; a maintainer should look."
                      % result["live_hooks"])
@@ -805,10 +1295,11 @@ def verdict(plan, result):
             diff_ok = False
         else:
             diff_ok = diff["exit"] == 0
-            last = diff["output"].strip().splitlines()[-1:] or [""]
             if not diff_ok:
-                notes.append("The Python port in tools/ci disagrees with the Rattle validator: %s" % last[0])
-            blocks.append(("tools/ci/differential.py: Rattle binary vs the Python port (%s)" % last[0], diff["output"]))
+                notes.append("The Python port in tools/ci disagrees with the Rattle validator: %s"
+                             % code(diff["output"].strip().split("\n")[-1]))
+            blocks.append(("tools/ci/differential.py: Rattle binary vs the Python port", diff["output"]))
+    notes += bounded(result.get("notes", []), 8000, code)
     tools = "main's tools" if plan["tools_label"] == "main's" else "PR's own tools"
     if ok and diff_ok:
         desc = "PASS: %s checks, %s" % (n, tools) if n is not None else "PASS, " + tools
@@ -830,15 +1321,32 @@ def fence(text):
 
 
 def clip(text, limit=BLOCK):
-    if len(text) <= limit:
-        return text
-    head = text[: limit // 2]
-    tail = text[-limit // 2:]
-    return "%s\n[... %d characters cut ...]\n%s" % (head, len(text) - len(head) - len(tail), tail)
+    """A log for its fenced block, with its middle cut out if it is too long as shown. What is cut is counted in the
+    log's own characters. An arbitrarily large middle is neither copied nor escaped."""
+    end = len(text)
+    while end and text[end - 1] == "\n":
+        end -= 1
+    first, last = limit // 2, limit - limit // 2
+    if end <= limit:
+        head = tail = escaped(text[:end], "\n\t")
+        if sum(map(len, head)) <= limit:
+            return "".join(head)
+    else:
+        head, tail = escaped(text[:first], "\n\t"), escaped(text[end - last:end], "\n\t")
+
+    def fit(shown, room):
+        """As many of these as there is room for."""
+        for n, c in enumerate(shown):
+            if len(c) > room:
+                return shown[:n]
+            room -= len(c)
+        return shown
+    head, tail = fit(head, first), fit(tail[::-1], last)[::-1]
+    return "%s\n[... %d characters cut ...]\n%s" % ("".join(head), end - len(head) - len(tail), "".join(tail))
 
 
 def comment_body(plan, state, desc, notes, blocks, sections=None):
-    head = {"success": "PASS", "failure": "FAILED", "error": "ERROR"}.get(state, state)
+    head = {"success": "PASS", "failure": "FAILED", "error": "ERROR", "pending": "NO VERDICT YET"}.get(state, state)
     if plan.get("merge"):
         main7 = (plan.get("main_sha") or plan["tools_sha"])[:7]
         who = {"owner": "a pull request from the owner's own branch",
@@ -851,8 +1359,9 @@ def comment_body(plan, state, desc, notes, blocks, sections=None):
                  "",
                  "Its data was checked as a merge onto main (`%s`), with main's tools: main's registry, with this "
                  "pull request's changes to the modules it adds or changes laid over it (their files, catalogue "
-                 "entries and new allowlist entries). Only what it is responsible for counts: anything main's own "
-                 "data also fails is not this pull request's. **Problems** need a fix or maintainer review. **Disclosures** are "
+                 "entries and new allowlist entries). Only what it is responsible for counts: what main's own data "
+                 "also fails on is not this pull request's, unless it is about a version this pull request changes. "
+                 "**Problems** need a fix or maintainer review. **Disclosures** are "
                  "not a sign of anything wrong, but each has to be acknowledged, with a reason, before the module "
                  "is served." % main7,
                  "",
@@ -872,19 +1381,43 @@ def comment_body(plan, state, desc, notes, blocks, sections=None):
                  "This is the real Rattle `tools/validate`, built on the maintainers' build machine; CI's `validate` job "
                  "runs its Python port. This comment is edited for each new revision rather than posted again."]
     if notes:
+        # Both verdicts already limited each source of notes independently.
         lines += ["", "**Notes**", ""] + ["- " + n for n in notes]
     if sections:
         lines += sections
     for title, text in blocks:
-        text = clip(text.rstrip("\n"))
+        text = clip(text)
         f = fence(text)
         lines += ["", "<details><summary>%s</summary>" % title, "", f + "text", text, f, "", "</details>"]
     body = "\n".join(lines) + "\n"
-    return body[:65000]
+    if len(body.encode()) > COMMENT:
+        # After a whole line, because half a code span is live Markdown.
+        lines[4:4] = ["**This report is too long for one comment, so its end is missing.**", ""]
+        body = "\n".join(lines).encode()[:COMMENT].rpartition(b"\n")[0].decode() + "\n"
+    return body
 
 
 def ipv4_free(text):
     return re.sub(r"(?<![@\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", "<address>", text)
+
+
+def address_free(result):
+    """A result without anything shaped like an address in the texts that could hold the box's own: logs, git's
+    messages, errors. remote.py did so too. What the validator printed is only what is in the data, and has to
+    stay as it is: a version can look like an address, and the entries to paste are made from it."""
+    if result is None:
+        return None  # both verdicts report the machine as unreachable
+
+    def clean(x):
+        if isinstance(x, dict):
+            return {k: clean(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [clean(v) for v in x]
+        return ipv4_free(x) if isinstance(x, str) else x
+    out = {k: v if k in ("runs", "baseline") else clean(v) for k, v in result.items()}
+    if out.get("baseline"):
+        out["baseline"] = dict(clean(out["baseline"]), output=out["baseline"]["output"])
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -985,7 +1518,7 @@ class Mirror:
                             a, b], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
         if p.returncode not in (0, 1):
             return None
-        lines = [l for l in p.stdout.decode("utf-8", "replace").splitlines() if l]
+        lines = [l for l in p.stdout.decode("utf-8", "replace").split("\n") if l]
         return lines[1:] if p.returncode == 1 else []
 
     def data_files(self, sha):
@@ -1202,11 +1735,26 @@ def cooling(db, target, sha, now=None):
     return (time.time() if now is None else now) - last < BURST_WAIT
 
 
+def waiting(db, target, sha, main_sha, now=None):
+    """Has this no verdict because main was failing ("pending"), with nothing to show that main passes now? It is
+    checked again once main's own check has passed since. Main can also recover without a new commit, when a tag
+    or a download it needs comes back, so after BURST_WAIT it is checked again anyway."""
+    r = db.execute("SELECT state, updated FROM checks WHERE target=? AND sha=?", (target, sha)).fetchone()
+    if r is None or r[0] != "pending":
+        return False
+    if db.execute("SELECT 1 FROM checks WHERE target='main' AND sha=? AND state='success' AND updated>?",
+                  (main_sha, r[1])).fetchone():
+        return False
+    last = calendar.timegm(time.strptime(r[1], "%Y-%m-%dT%H:%M:%SZ"))
+    return (time.time() if now is None else now) - last < BURST_WAIT
+
+
 def record(db, target, sha, state, desc):
-    """attempts counts the tries that reached a machine: an unreachable one started nothing and cost nothing."""
+    """attempts counts the tries that reached a machine since the last one that gave a result: an unreachable one
+    started nothing and cost nothing."""
     prev = previous(db, target, sha)
     db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
-               (target, sha, state, desc, (prev[2] if prev else 0) + (desc != UNREACHABLE),
+               (target, sha, state, desc, (prev[2] if prev and prev[0] == "error" else 0) + (desc != UNREACHABLE),
                 time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     db.commit()
 
@@ -1292,8 +1840,11 @@ class Checker:
         for p in prs:
             if only not in (None, str(p["number"])):
                 continue
-            if not done(self.db, "pr/%d" % p["number"], p["head"]["sha"]):
-                out.append(("pr/%d" % p["number"], p))
+            target, sha = "pr/%d" % p["number"], p["head"]["sha"]
+            if waiting(self.db, target, sha, main):
+                self.log("%s %s: main was failing; checked again once it passes" % (target, sha[:7]))
+            elif not done(self.db, target, sha):
+                out.append((target, p))
         return main, out
 
     def check(self, target, item, main_sha):
@@ -1341,14 +1892,18 @@ class Checker:
         else:
             data, odd = self.mirror.data_tar(sha)
         if odd:
-            plan["notes"].append("The data paths hold entries that are not plain files, which the droplet does "
-                                 "not take: " + ", ".join("`%s`" % o for o in odd[:10]))
+            warning = "The data paths hold entries that are not plain files, which the droplet does not take: " + names(odd)
+            if plan.get("merge"):
+                plan["nonplain"] = warning
+            else:
+                plan["notes"].insert(0, warning)
         tools = self.mirror.archive(plan["tools_sha"])
         main_tgz = self.mirror.archive(main_sha) if plan["compare_main"] else None
         try:
             result = self.droplet.run(self.script, bundle(plan, tools, data, main_tgz, main_key, baseline))
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             result = {"error": str(e)[:200]}
+        result = address_free(result)
         sections = None
         if plan.get("merge"):
             state, desc, notes, blocks, sections = scoped_verdict(plan, result)
@@ -1360,8 +1915,8 @@ class Checker:
             self.log(comment_body(plan, state, desc, notes, blocks, sections))
         url = None
         if pr is not None and state != "error":
-            body = ipv4_free(comment_body(plan, state, desc, notes, blocks, sections))
-            url = self.comment(pr, body, create=(state == "failure" or bool(notes)))
+            body = comment_body(plan, state, desc, notes, blocks, sections)
+            url = self.comment(pr, body, create=(state != "success" or bool(notes)))
         self.status(sha, state, desc, url)
         if not self.dry_run:
             record(self.db, target, sha, state, desc)
