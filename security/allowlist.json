@@ -3678,6 +3678,42 @@
       "reason": "bazel_dep(name = \"keratine\") in benchmarks/keratine/MODULE.bazel only, the separate benchmark module above, resolved there by its git_override. fang's root MODULE.bazel depends on rattle alone, so a consumer never resolves keratine; checked with a clean consumer build of @fang//:fang."
     },
     {
+      "module": "rattlesnake",
+      "version": "0.3.0",
+      "finding": "cap-dialect",
+      "reason": "src/lib.rt is #![dialect(Rust)], so the framework crate (//:rattlesnake) is Rust dialect; so is the example program demo/src/main.rt. The five decision functions in policy/src/lib.rt (//policy:snake_policy) are plain Rattle, #[total] with ensures contracts proved on every build. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlesnake",
+      "version": "0.3.0",
+      "finding": "cap-net",
+      "reason": "It is an HTTP server: src/http.rt uses std::net TcpListener and TcpStream to bind and listen on 127.0.0.1 (App::run takes only the port) and to accept, read and write connections. The library makes no outbound connections. auth/, a separate Cargo module Bazel doesn't build, calls an OpenID provider through reqwest. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlesnake",
+      "version": "0.3.0",
+      "finding": "cap-io",
+      "reason": "std::io Read and Write on the server's TCP streams in src/http.rt. It prints its address to standard output and connection errors to standard error; the optional logger in src/middleware.rt writes one line per request to standard error. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlesnake",
+      "version": "0.3.0",
+      "finding": "cap-fs",
+      "reason": "Only compat/build.rs, the Cargo build script that copies the .rt sources to OUT_DIR for a build with plain Rust. Bazel never builds or runs it, and nothing in src/, policy/ or demo/ opens a file. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlesnake",
+      "version": "0.3.0",
+      "finding": "cap-env",
+      "reason": "No environment access in the library. demo/src/main.rt reads its port with std::env::args; compat/build.rs (a Cargo build script) reads OUT_DIR and auth/src/config.rs (a separate Cargo module) reads its settings from environment variables. Bazel builds neither compat/ nor auth/. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattlesnake",
+      "version": "0.3.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (../rattle/rattle). Ignored by Bazel in non-root modules, so it has no effect on a consumer; checked by building @rattlesnake//:rattlesnake from a clean consumer."
+    },
+    {
       "module": "verified_wasm",
       "version": "0.1.0",
       "finding": "bazelrc-flag:remote_download_outputs:.bazelrc",
