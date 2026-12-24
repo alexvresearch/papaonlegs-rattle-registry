@@ -144,6 +144,13 @@ def cases():
         "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
     yield "listed-has-directory", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0", "2.0.0"]}'), \
         "  FAIL fx_a@2.0.0: listed in metadata.json but has no directory", std
+    def separated_labels(c):
+        c["registry"]["modules/a@b/metadata.json"] = b'{"versions": ["1@2", "3@4"]}'
+        c["registry"]["modules/a@b/1@2/MODULE.bazel"] = b""
+
+    yield "probe-at-sign-in-both-fields", separated_labels, [
+        "  FAIL a%40b@3%404: listed in metadata.json but has no directory",
+        "  FAIL a%40b@1%402: no source.json"], []
     yield "source-present", drop(ENTRY + "source.json"), "  FAIL fx_a@1.0.0: no source.json", std
     yield "module-present", drop(ENTRY + "MODULE.bazel"), "  FAIL fx_a@1.0.0: no MODULE.bazel", std
     yield "source-fields", lambda c: c["registry"].__setitem__(ENTRY + "source.json", source(c["artifacts"][ART], url=None)), \
@@ -268,10 +275,26 @@ def cases():
     # Probes for the differential (tools/ci/differential.py): inputs where
     # Python's own json, gzip or os.walk would answer differently from
     # coilson, rattle_gzip or read_dir. They pin down the Rattle behaviour.
+    yield "probe-url-nul", lambda c: c["registry"].__setitem__(
+        ENTRY + "source.json", source(c["artifacts"][ART], url="https://example.invalid/a\0b.tar.gz")), \
+        "  FAIL fx_a@1.0.0: artifact is not in the cache, so its integrity could not be checked", std
     yield "probe-bom", lambda c: c["registry"].__setitem__(ENTRY + "source.json", b"\xef\xbb\xbf" + source(c["artifacts"][ART])), \
         "  FAIL fx_a@1.0.0: source.json is not valid JSON, or lacks url or integrity", std
     yield "probe-lone-surrogate", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0"], "note": "\\ud800"}'), \
         "  FAIL fx_a: metadata.json is not valid JSON, or has no versions array", std
+    # Names from the registry's files stay on their line of the report.
+    yield "probe-bidi-marks", put("modules/%s/metadata.json" % M, json.dumps(
+        {"versions": ["1.0.0", "v\u061c\u200e\u200f"]}).encode()), \
+        "  FAIL fx_a@v%D8%9C%E2%80%8E%E2%80%8F: listed in metadata.json but has no directory", std
+    yield "probe-line-ends", put("modules/%s/metadata.json" % M, json.dumps(
+        {"versions": ["1.0.0", "9\n  ok   fx_a@9: fine", "8\u2028x"]}).encode()), \
+        ["  FAIL fx_a@9%0A%20%20ok%20%20%20fx_a%409%3A%20fine: listed in metadata.json but has no directory",
+         "  FAIL fx_a@8%E2%80%A8x: listed in metadata.json but has no directory"], std
+    yield "probe-label-separators", put("modules/%s/metadata.json" % M, json.dumps(
+        {"versions": ["1.0.0", "9 tar-link:x"]}).encode()), \
+        "  FAIL fx_a@9%20tar-link%3Ax: listed in metadata.json but has no directory", std
+    yield "probe-control-characters", put(ENTRY + "MODULE.bazel", b'module(\n    name = "fx_b\x1b[2K\r\xff",\n    version = "1.0.0",\n)\n'), \
+        '  FAIL fx_a@1.0.0: MODULE.bazel declares name "fx_b%1B[2K%0D%FF", expected "fx_a"', std
     yield "probe-duplicate-keys", lambda c: c["registry"].__setitem__(
         ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"integrity": "sha256:wrong",', 1)), None, std
     yield "probe-reason-bytes", put("security/allowlist.json", json.dumps(
@@ -300,6 +323,7 @@ def main(out):
         c = base()
         mutate(c)
         d = os.path.join(out, name)
+        os.mkdir(d)  # Duplicate fixture names must fail before writing any files.
         write_tree(os.path.join(d, "registry"), c["registry"])
         write_tree(os.path.join(d, "artifacts"), c["artifacts"])
         write_tree(os.path.join(d, "upstream"), c["upstream"])

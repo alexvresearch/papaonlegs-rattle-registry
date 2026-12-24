@@ -67,6 +67,13 @@ impl Report {
         }
     }
 
+    /// A name or value from the registry's files, on one line, so that it can't
+    /// look like another line of the report.
+    fn text(&mut self, b: &[u8]) {
+        self.say(registry_scan::as_text(b).as_str());
+    }
+
+    // Locations are preformatted so only the separator is a literal @.
     fn ok(&mut self, where_: &str, detail: &str) {
         self.say("  ok   ");
         self.say(where_);
@@ -163,10 +170,7 @@ fn check_version(
     versions: &Vec<Vec<u8>>,
     artifacts: &Option<String>,
 ) {
-    let mut label = String::new();
-    label.push_str(module);
-    label.push_str("@");
-    label.push_str(version);
+    let label = registry_scan::scan_label(module.as_bytes(), version.as_bytes());
 
     let vdir = join(&join(&join(root, "modules"), module), version);
     let source_path = join(&vdir, "source.json");
@@ -211,9 +215,9 @@ fn check_version(
                 report.say("  FAIL ");
                 report.say(label.as_str());
                 report.say(": MODULE.bazel declares name \"");
-                report.bytes(got.as_slice());
+                report.text(got.as_slice());
                 report.say("\", expected \"");
-                report.say(module);
+                report.text(module.as_bytes());
                 report.say("\"\n");
                 report.problems = report.problems.saturating_add(1);
                 return;
@@ -230,9 +234,9 @@ fn check_version(
                 report.say("  FAIL ");
                 report.say(label.as_str());
                 report.say(": MODULE.bazel declares version \"");
-                report.bytes(got.as_slice());
+                report.text(got.as_slice());
                 report.say("\", expected \"");
-                report.say(version);
+                report.text(version.as_bytes());
                 report.say("\"\n");
                 report.problems = report.problems.saturating_add(1);
                 return;
@@ -270,9 +274,9 @@ fn check_version(
                             report.say("  FAIL ");
                             report.say(label.as_str());
                             report.say(": integrity mismatch\n           recorded ");
-                            report.bytes(source.integrity.as_slice());
+                            report.text(source.integrity.as_slice());
                             report.say("\n           actual   ");
-                            report.bytes(integrity_of(archive.as_slice()).as_slice());
+                            report.text(integrity_of(archive.as_slice()).as_slice());
                             report.say("\n");
                             report.problems = report.problems.saturating_add(1);
                         }
@@ -459,7 +463,7 @@ fn main() -> io::Result<ExitCode> {
             Ok(bytes) => match parse_versions(bytes.as_slice()) {
                 Some(v) => {
                     report.say("  ok   ");
-                    report.say(module.as_str());
+                    report.text(module.as_bytes());
                     report.say(": metadata lists ");
                     report.bytes(decimal(v.len()).as_slice());
                     report.say(" version(s)\n");
@@ -467,12 +471,12 @@ fn main() -> io::Result<ExitCode> {
                     v
                 }
                 None => {
-                    report.fail(module.as_str(), "metadata.json is not valid JSON, or has no versions array");
+                    report.fail(registry_scan::as_text(module.as_bytes()).as_str(), "metadata.json is not valid JSON, or has no versions array");
                     Vec::new()
                 }
             },
             Err(_) => {
-                report.fail(module.as_str(), "missing metadata.json");
+                report.fail(registry_scan::as_text(module.as_bytes()).as_str(), "missing metadata.json");
                 Vec::new()
             }
         };
@@ -494,9 +498,9 @@ fn main() -> io::Result<ExitCode> {
             }
             if !present {
                 report.say("  FAIL ");
-                report.say(module.as_str());
+                report.text(module.as_bytes());
                 report.say("@");
-                report.bytes(versions[l].as_slice());
+                report.text(versions[l].as_slice());
                 report.say(": listed in metadata.json but has no directory\n");
                 report.problems = report.problems.saturating_add(1);
             }
@@ -507,15 +511,15 @@ fn main() -> io::Result<ExitCode> {
         let shape = registry_check::mirror_patch_shape(catalog_bytes.as_slice(), module.as_str(), &versions);
         if shape.wrong_form {
             report.fail(
-                module.as_str(),
+                registry_scan::as_text(module.as_bytes()).as_str(),
                 "mirror_patch in site/catalog.json must be an object from version to text, one entry per modified version",
             );
         }
         for k in shape.unknown.iter() {
             report.say("  FAIL ");
-            report.say(module.as_str());
+            report.text(module.as_bytes());
             report.say("@");
-            report.bytes(k.as_slice());
+            report.text(k.as_slice());
             report.say(": mirror_patch in site/catalog.json names a version metadata.json does not list\n");
             report.problems = report.problems.saturating_add(1);
         }
@@ -524,13 +528,13 @@ fn main() -> io::Result<ExitCode> {
         let approval = registry_check::author_approval_shape(catalog_bytes.as_slice(), module.as_str());
         if approval.bad_link {
             report.fail(
-                module.as_str(),
+                registry_scan::as_text(module.as_bytes()).as_str(),
                 "author_approval in site/catalog.json must be the https link to one GitHub issue, pull request or comment, github.com/<owner>/<repo>/issues/<n> (or pull/<n>), optionally with #issuecomment-<id>",
             );
         }
         if approval.wrong_owner {
             report.fail(
-                module.as_str(),
+                registry_scan::as_text(module.as_bytes()).as_str(),
                 "author_approval in site/catalog.json links outside the upstream owner's repositories (the owner in repo)",
             );
         }

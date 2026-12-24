@@ -50,6 +50,8 @@ import subprocess
 import sys
 import tarfile
 import time
+import unicodedata
+import urllib.parse
 
 REPO = "papaonlegs/rattle-registry"
 OWNER = "papaonlegs"
@@ -430,24 +432,73 @@ def merge_data(main, head, base, changed, owner=False):
 # ---------------------------------------------------------------------------
 
 SECURITY_MD = "https://github.com/%s/blob/main/SECURITY.md#acknowledging-a-finding" % REPO
-FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S+)$")
-CHECK_FAIL = re.compile(r"^  FAIL ([^\s:]+): (.*)$")
-STALE = re.compile(r"^  note stale allowlist entry ([^\s@]+)@(\S+) (\S+)$")
+ESCAPED_REPORT = "Report uses percent-escaped names."
+FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^ @:]+)@([^ :]+) (\S.*)$")
+CHECK_FAIL = re.compile(r"^  FAIL (.+?): (.*)$")
+STALE = re.compile(r"^  note stale allowlist entry ([^ @:]+)@([^ :]+) (\S.*)$")
 UPSTREAM_FAIL = re.compile(r"^FAIL ([^\s@]+)@([^\s:]+): (.*)$")
 GLOBAL_LABELS = ("registry", "allowlist", "catalog", "scan", "internal")
-DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path")
+DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsafe-undisclosed", "build-local-path",
+               "tar-name-non-ascii")
+
+
+# Characters that show nothing although Unicode counts them as marks, letters or symbols.
+UNSEEN = r"\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\U000e0100-\U000e01ef"
+# U+FE0F turns a symbol into an emoji, as keyboards write it. Behind anything else it shows nothing either.
+EMOJI = r"(?<![\u203c-\u3299\U0001f000-\U0001faff])\ufe0f(?!\u20e3)"
+# Those that a disk takes for plain ones, or that look like a plain letter or digit, or like `-`, `.`, `/` or `_`, only
+# in another style. Left out are those that ordinary names have: a sharp s, double-struck letters, full-width marks.
+PLAIN = "".join((
+    r"\u0132\u0133\u01c4-\u01cc\u01f1-\u01f3\u0261",                      # two letters in one character, and another g
+    r"\u017f\u212a\u037e\u1fef\ufb00-\ufb06",                             # a Mac's disk folds or normalizes these
+    r"\u2010\u2011\u2024\u2025\u2044\u2212\u2215\u2571\u27cb\u29f8\ufe33\ufe34\ufe4d-\ufe4f\ufe52\ufe63\uff0d-\uff0f\uff3f",  # marks
+    r"\uff21-\uff3a\uff41-\uff5a\u216c-\u216f\u217c-\u217f",                # full-width letters, Roman L C D M
+    r"\U0001d400-\U0001d537\U0001d56c-\U0001d6a3",                      # mathematical letters, and those of them
+    r"\u210a-\u210c\u210e\u2110-\u2113\u211b\u211c\u2128\u212c\u212d\u212f-\u2131\u2133\u2134\u2139",  # with older codes
+    r"\U0001d7ce-\U0001d7d7\U0001d7e2-\U0001d7ff\U0001fbf0-\U0001fbf9"))   # digits
+# Greek and Cyrillic letters that look like Latin ones. They count in a word that has a plain letter too, and a word of
+# only such Cyrillic ones counts by itself. `_` ends a word, as in `λ_calculus`.
+GREEK = (r"\u0391\u0392\u0395-\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7\u03b1\u03b9\u03ba\u03bd\u03bf\u03c1\u03c5\u03c7"
+         r"\u03f2\u03f3\u03f9")
+CYRILLIC = (r"\u0405\u0406\u0408\u0410\u0412\u0415\u0417\u041a\u041c-\u041e\u0420-\u0425\u0430\u0433\u0435\u043a\u043e\u043f\u0440\u0441\u0443\u0445"
+            r"\u0455\u0456\u0458\u04ae\u04af\u04bb\u04c0\u04cf\u0501\u050c\u051a-\u051d")
+TWIN = re.compile("[%s%s]" % (GREEK, CYRILLIC))
+# Roman numerals and full-width digits count next to a plain letter only: Chinese and Japanese names have them.
+NUMERAL = r"[\u2160-\u217f\uff10-\uff19]"
+# The dot over an i or j shows nothing.
+LOOKALIKE = re.compile("[%s%s]|%s|[ij]\\u0307|[a-zA-Z]%s|%s[a-zA-Z]|(?:^|[:/])[%s]+(?:[./]|$)"
+                       % (UNSEEN, PLAIN, EMOJI, NUMERAL, NUMERAL, CYRILLIC))
+
+
+def lookalike(name):
+    """Could a disk or a reader take this name for another one? True if it hides a character, has one that passes for a
+    plain one, or mixes in a letter that looks like one of ours."""
+    return bool(LOOKALIKE.search(name)) or any(
+        re.search("[a-zA-Z]", word) and TWIN.search(word) for word in re.split(r"[\x00-/:-@\[-`{-\x7f]", name)) or any(
+        not c.isprintable() if c.isascii() else unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ"
+        for c in name)
 
 
 def classify(finding):
     """("disclosure", None), or ("problem", what kind), for a scan finding id."""
     rule = finding.split(":", 1)[0]
+    if rule == "tar-name-non-ascii":
+        # The name is as printed, so what it hides may be percent-escaped.
+        name = urllib.parse.unquote(finding, errors="surrogateescape")
+        if lookalike(name):
+            odd = sorted({c for c in name if not (c.isascii() and c.isprintable())})
+            more = " and more" if len(odd) > 5 else ""
+            return "problem", "a name that can pass for another, with %s%s" % (", ".join("U+%04X" % ord(c) for c in odd[:5]), more)
     if rule.startswith("cap-") or rule.startswith("hatch-") or rule in DISCLOSURES:
         return "disclosure", None
+    # A report names each link but cannot tell us where a chain resolves.
+    if rule == "tar-link":
+        return "problem", "review the target and any intermediate links"
     for prefix, kind in (("provenance-", "provenance"), ("tar-", "archive or tar trick"),
                          ("text-", "text trick"), ("build-", "build-time execution"),
                          ("bazelrc-", "build-time execution"), ("claim-", "claim mismatch"),
-                         ("new-cap-", "capability gained since the previous version"),
-                         ("new-hatch-", "proof escape hatch gained since the previous version"),
+                         ("new-cap-", "capability gained since the preceding version or last full release"),
+                         ("new-hatch-", "proof escape hatch gained since the preceding version or last full release"),
                          ("artifact-", "integrity")):
         if rule.startswith(prefix):
             return "problem", kind
@@ -466,7 +517,10 @@ def failing_items(output, upstream=""):
             items[-1]["text"] += "; " + line.strip()
             items[-1]["key"] += "\n" + line.strip()
             continue
-        m = FINDING.match(line)
+        # Before "unacknowledged", a finding and a structural error
+        # shared the FAIL prefix. Prefer a diagnostic after a colon and
+        # space over suggesting a bogus disclosure for an old label.
+        m = None if line.startswith("  FAIL ") and ": " in line else FINDING.match(line)
         if m:
             _, mod, ver, fid = m.groups()
             items.append({"type": "finding", "module": mod, "version": ver, "finding": fid,
@@ -493,6 +547,13 @@ def failing_items(output, upstream=""):
     return items
 
 
+def code_span(text):
+    """A Markdown code span that even runs of backticks cannot close."""
+    delim = "`" * (1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
+    pad = " " if text.startswith(("`", " ")) or text.endswith(("`", " ")) else ""
+    return delim + pad + text + pad + delim
+
+
 def attribute(run, baseline, touched):
     """Split the merged tree's failing lines into this pull request's and main's.
 
@@ -500,28 +561,40 @@ def attribute(run, baseline, touched):
     prints it too. Without a baseline, the lines of the touched modules and the
     registry-wide lines are the pull request's. Returns ({module: group},
     main's failing items); the registry-wide group is under ""."""
+    escaped = ESCAPED_REPORT in run.get("output", "").splitlines()
     mine = failing_items(run.get("output", ""), run.get("upstream", ""))
+    # Compare and group by the original module name. Retain the printed
+    # label for display and for decoding copyable allowlist entries.
+    for item in mine:
+        mod = item.get("module")
+        item["identity"] = (urllib.parse.unquote(mod, errors="surrogateescape")
+                            if mod is not None and escaped and item["type"] != "upstream" else mod)
     if baseline is not None:
         base = failing_items(baseline.get("output", ""), baseline.get("upstream", ""))
         main_keys = {i["key"] for i in base}
         pr = [i for i in mine if i["key"] not in main_keys]
         on_main = [i for i in base if i["type"] != "stale"]
     else:
-        ours = [i.get("module") is None or i.get("module") in touched for i in mine]
+        ours = [i["identity"] is None or i["identity"] in touched for i in mine]
         pr = [i for i, o in zip(mine, ours) if o]
         on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
     groups = {}
     for i in pr:
-        g = groups.setdefault(i.get("module") or "", {"problems": [], "disclosures": [], "notes": []})
+        g = groups.setdefault(i["identity"] or "", {"problems": [], "disclosures": [], "notes": []})
+        if i["type"] != "upstream" and i["module"] is not None:
+            g["label"] = i["module"]
         if i["type"] == "stale":
-            g["notes"].append("allowlist entry `%s@%s %s` matches no finding" % (i["module"], i["version"],
-                                                                                  i["finding"]))
+            key = "%s@%s %s" % (i["module"], i["version"], i["finding"])
+            g["notes"].append("allowlist entry %s matches no finding" % code_span(key))
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
-            if kind == "disclosure":
+            if kind == "disclosure" and escaped and not allowlist_stubs(
+                    i["module"], [(i["version"], i["finding"])], escaped=True):
+                g["problems"].append("invalid UTF-8, fix upstream: " + code_span(i["text"]))
+            elif kind == "disclosure":
                 g["disclosures"].append((i["version"], i["finding"]))
             else:
-                g["problems"].append("%s: `%s`" % (what, i["text"]))
+                g["problems"].append("%s: %s" % (what, code_span(i["text"])))
         elif i["type"] == "upstream":
             what = "mirror pin not on a ref" if "on no branch or tag" in i["text"] else "provenance"
             g["problems"].append("%s: %s" % (what, i["text"]))
@@ -531,10 +604,19 @@ def attribute(run, baseline, touched):
     return groups, on_main
 
 
-def allowlist_stub(module, disclosures):
+def allowlist_stubs(module, disclosures, *, escaped):
     """The entries to paste into security/allowlist.json, with each reason left to write."""
-    return ",\n".join(json.dumps({"module": module, "version": v, "finding": f, "reason": ""}, indent=2)
-                      for v, f in disclosures)
+    entries = []
+    for version, finding in disclosures:
+        # The report escapes literal percent signs and hidden characters.
+        # JSON needs the original string. Invalid bytes cannot be acknowledged.
+        try:
+            mod, ver, raw = (urllib.parse.unquote(x, errors="strict") if escaped else x
+                             for x in (module, version, finding))
+        except UnicodeDecodeError:
+            continue
+        entries.append(json.dumps({"module": mod, "version": ver, "finding": raw, "reason": ""}, indent=2))
+    return entries
 
 
 def plural(n, word):
@@ -599,12 +681,14 @@ def scoped_verdict(plan, result):
     if main_failing:
         desc += "; main is failing, not this PR"
 
+    escaped = ESCAPED_REPORT in run["output"].splitlines()
     sections = []
     for m in sorted(groups, key=lambda k: (k == "", k)):
         g = groups[m]
+        label = g.get("label", m.replace("%", "%25") if escaped else m)
         if not (g["problems"] or g["disclosures"] or g["notes"]):
             continue
-        sections += ["", "#### %s" % ("`%s`" % m if m else "Registry-wide")]
+        sections += ["", "#### %s" % (code_span(label) if m else "Registry-wide")]
         if g["problems"]:
             sections += ["", "**Problems** (%d): these have to be fixed, or explained to a maintainer."
                          % len(g["problems"]), ""]
@@ -613,15 +697,19 @@ def scoped_verdict(plan, result):
             sections += ["", "**Disclosures needed** (%d): not a sign of anything wrong, but each has to be "
                          "acknowledged in `security/allowlist.json` with a reason a reviewer can check "
                          "([SECURITY.md](%s))." % (len(g["disclosures"]), SECURITY_MD), ""]
-            sections += ["- `%s@%s %s`" % (m, v, f) for v, f in g["disclosures"]]
+            sections += ["- " + code_span("%s@%s %s" % (label, v, f)) for v, f in g["disclosures"]]
             if any(f.startswith("claim-") for _, f in g["disclosures"]):
                 sections += ["", "A `claim-*-undisclosed` finding is better fixed by saying it in the module's "
                              "`caveats` in `site/catalog.json` than by an allowlist entry."]
-            stub = allowlist_stub(m, g["disclosures"])
-            f = fence(stub)
-            sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
-                         "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
-                         "", f + "json", stub, f, "", "</details>"]
+            entries = allowlist_stubs(label, g["disclosures"], escaped=escaped)
+            if len(entries) < len(g["disclosures"]):
+                sections += ["", "Names with invalid UTF-8 must be fixed upstream. They have no JSON entry below."]
+            if entries:
+                stub = ",\n".join(entries)
+                f = fence(stub)
+                sections += ["", "<details><summary>Entries to add to <code>security/allowlist.json</code> "
+                             "(write each <code>reason</code>: what the code does, and why that is expected)</summary>",
+                             "", f + "json", stub, f, "", "</details>"]
         if g["notes"]:
             sections += [""] + ["- note: " + n for n in g["notes"]]
     if not sections:
@@ -764,7 +852,7 @@ def comment_body(plan, state, desc, notes, blocks, sections=None):
                  "Its data was checked as a merge onto main (`%s`), with main's tools: main's registry, with this "
                  "pull request's changes to the modules it adds or changes laid over it (their files, catalogue "
                  "entries and new allowlist entries). Only what it is responsible for counts: anything main's own "
-                 "data also fails is not this pull request's. **Problems** have to be fixed; **disclosures** are "
+                 "data also fails is not this pull request's. **Problems** need a fix or maintainer review. **Disclosures** are "
                  "not a sign of anything wrong, but each has to be acknowledged, with a reason, before the module "
                  "is served." % main7,
                  "",

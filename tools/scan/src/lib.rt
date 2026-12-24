@@ -705,6 +705,17 @@ fn skip_dir(seg: &[u8]) -> bool {
         || same(seg, "benches".as_bytes())
 }
 
+/// Is every byte ASCII?
+pub fn ascii(s: &[u8]) -> bool {
+    let mut plain: bool = true;
+    for &c in s.iter() {
+        if c >= 128 {
+            plain = false;
+        }
+    }
+    plain
+}
+
 fn ends(s: &[u8], tail: &str) -> bool {
     s.ends_with(tail.as_bytes())
 }
@@ -996,24 +1007,23 @@ fn magic(data: &[u8], m: &[u8]) -> bool {
 
 /// A committed binary or archive, by magic number or by extension.
 pub fn is_binary(rel: &[u8], data: &[u8]) -> bool {
-    let h = sub(data, 0, 8);
-    if magic(h, &[127, 69, 76, 70])
-        || magic(h, &[254, 237, 250, 206])
-        || magic(h, &[254, 237, 250, 207])
-        || magic(h, &[206, 250, 237, 254])
-        || magic(h, &[207, 250, 237, 254])
-        || magic(h, &[202, 254, 186, 190])
-        || magic(h, "!<arch>\n".as_bytes())
-        || magic(h, &[80, 75, 3, 4])
-        || magic(h, &[80, 75, 5, 6])
-        || magic(h, &[31, 139])
-        || magic(h, &[253, 55, 122, 88, 90, 0])
-        || magic(h, &[55, 122, 188, 175, 39, 28])
-        || magic(h, &[0, 97, 115, 109])
+    if magic(data, &[127, 69, 76, 70])
+        || magic(data, &[254, 237, 250, 206])
+        || magic(data, &[254, 237, 250, 207])
+        || magic(data, &[206, 250, 237, 254])
+        || magic(data, &[207, 250, 237, 254])
+        || magic(data, &[202, 254, 186, 190])
+        || magic(data, "!<arch>\n".as_bytes())
+        || magic(data, &[80, 75, 3, 4])
+        || magic(data, &[80, 75, 5, 6])
+        || magic(data, &[31, 139])
+        || magic(data, &[253, 55, 122, 88, 90, 0])
+        || magic(data, &[55, 122, 188, 175, 39, 28])
+        || magic(data, &[0, 97, 115, 109])
     {
         return true;
     }
-    if (magic(h, "MZ".as_bytes()) || magic(h, "BZh".as_bytes())) && !is_text(data) {
+    if (magic(data, "MZ".as_bytes()) || magic(data, "BZh".as_bytes())) && !is_text(data) {
         return true;
     }
     let low = lower(rel);
@@ -1025,26 +1035,81 @@ pub fn is_binary(rel: &[u8], data: &[u8]) -> bool {
         || ends(l, ".wasm")
 }
 
+/// A name in lower case, as a disk that ignores case compares it. Such a disk
+/// also takes two letters outside ASCII for plain ones: U+017F for `s`, and
+/// U+212A for `k`.
 fn lower(s: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    let mut skip: usize = 0;
     for &c in s.iter() {
-        out.push(if c >= 65 && c <= 90 { c + 32 } else { c });
+        let c1 = at(s, i.saturating_add(1));
+        let c2 = at(s, i.saturating_add(2));
+        if skip > 0 {
+            skip = skip - 1;
+        } else if c == 197 && c1 == 191 {
+            out.push(115);
+            skip = 1;
+        } else if c == 226 && c1 == 132 && c2 == 170 {
+            out.push(107);
+            skip = 2;
+        } else {
+            out.push(if c >= 65 && c <= 90 { c + 32 } else { c });
+        }
+        i = i.saturating_add(1);
     }
     out
 }
 
-/// A file whose lines are held to the minified-line rule.
+/// A build or source file: its lines are held to the minified-line rule, and
+/// it is read even if it isn't plain text.
+///
+/// What a file is read as goes by its name in lower case: a disk that ignores
+/// case, as a Mac's does, opens `build.bazel` where Bazel asks for BUILD.bazel.
 pub fn is_code(rel: &[u8]) -> bool {
-    let b = basename(rel);
-    is_starlark(rel) || ends(b, "bazelrc") || ends(b, ".rt") || ends(b, ".rs") || ends(b, ".bzl")
-        || ends(b, ".py") || ends(b, ".sh") || ends(b, ".js") || ends(b, ".antt")
+    let low = lower(rel);
+    let l = low.as_slice();
+    is_starlark(rel) || is_bazelrc(rel) || is_source(rel) || is_antt(rel)
+        || ends(l, ".py") || ends(l, ".sh") || ends(l, ".js")
 }
 
+/// What cc_library compiles or includes: read even if it isn't plain text.
+fn is_foreign(rel: &[u8]) -> bool {
+    let low = lower(rel);
+    let l = low.as_slice();
+    ends(l, ".c") || ends(l, ".cc") || ends(l, ".cpp") || ends(l, ".cxx") || ends(l, ".c++")
+        || ends(l, ".cu") || ends(l, ".cl") || ends(l, ".m") || ends(l, ".mm") || ends(l, ".h")
+        || ends(l, ".hh") || ends(l, ".hpp") || ends(l, ".ipp") || ends(l, ".hxx") || ends(l, ".h++")
+        || ends(l, ".inc") || ends(l, ".inl") || ends(l, ".tcc") || ends(l, ".tlh") || ends(l, ".tli")
+        || ends(l, ".s") || ends(l, ".asm")
+}
+
+/// Bazel loads tools/build_rules/prelude_bazel into every BUILD file, and
+/// MODULE.bazel can include files that end in .MODULE.bazel.
 pub fn is_starlark(rel: &[u8]) -> bool {
-    let b = basename(rel);
-    same(b, "BUILD".as_bytes()) || same(b, "BUILD.bazel".as_bytes())
-        || same(b, "MODULE.bazel".as_bytes()) || same(b, "WORKSPACE".as_bytes())
-        || same(b, "WORKSPACE.bazel".as_bytes()) || ends(b, ".bzl")
+    let low = lower(basename(rel));
+    let b = low.as_slice();
+    same(b, "build".as_bytes()) || same(b, "build.bazel".as_bytes())
+        || same(b, "module.bazel".as_bytes()) || same(b, "workspace".as_bytes())
+        || same(b, "workspace.bazel".as_bytes()) || same(b, "workspace.bzlmod".as_bytes())
+        || same(b, "prelude_bazel".as_bytes())
+        || ends(b, ".bzl") || ends(b, ".scl") || ends(b, ".module.bazel")
+}
+
+fn is_bazelrc(rel: &[u8]) -> bool {
+    ends(lower(rel).as_slice(), "bazelrc")
+}
+
+fn is_antt(rel: &[u8]) -> bool {
+    ends(lower(rel).as_slice(), ".antt")
+}
+
+fn is_rust(rel: &[u8]) -> bool {
+    ends(lower(rel).as_slice(), ".rs")
+}
+
+fn is_source(rel: &[u8]) -> bool {
+    is_rust(rel) || ends(lower(rel).as_slice(), ".rt")
 }
 
 /// Bidi controls, zero-width characters and mixed-script words, as finding
@@ -1099,10 +1164,12 @@ pub fn text_tricks(data: &[u8]) -> Tricks {
             if ascii_letter(c) {
                 w_ascii = true;
             }
-            if (c >= 208 && c <= 211) || c == 206 || c == 207 {
-                w_other = true;
-            }
-            if w_prev == 205 && c >= 176 && c <= 191 {
+            // A lead byte counts only with the byte that completes its letter:
+            // in a file that isn't UTF-8 it may be a letter of another
+            // encoding. U+0370..U+03FF Greek, U+0400..U+04FF Cyrillic.
+            if (w_prev == 205 && c >= 176 && c <= 191)
+                || (w_prev >= 206 && w_prev <= 211 && c >= 128 && c <= 191)
+            {
                 w_other = true;
             }
             w_prev = c;
@@ -1589,7 +1656,7 @@ pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
     let st = stripped.as_slice();
     let expanded = expand_std_groups(squeeze(st).as_slice());
     let c = expanded.text.as_slice();
-    let rs = ends(rel, ".rs");
+    let rs = is_rust(rel);
     let ffi = contains(c, "extern\"".as_bytes()) || contains(c, "externfn".as_bytes())
         || contains(c, "asmfn".as_bytes());
     // Foreign functions reach the system without any std import, so a file
@@ -1737,11 +1804,18 @@ pub fn scan_tar(
     // A regular file `<prefix>/MIRROR.patch`: the overlay a modified mirror
     // carries as a unified diff.
     let mut patch_file: bool = false;
+    // Report a non-ASCII prefix once, independently of each relative path.
+    if !ascii(prefix) {
+        add(&mut findings, "tar-name-non-ascii", cat(prefix, "/".as_bytes()).as_slice());
+    }
 
     for m in w.members.iter() {
         let name = m.name.as_slice();
         let kind = m.kind;
         if same(trim_slash(name), prefix) {
+            if kind == 49 || kind == 50 {
+                add(&mut findings, "tar-link", name);
+            }
             if kind != 53 {
                 add(&mut findings, "tar-outside-prefix", name);
             }
@@ -1757,6 +1831,16 @@ pub fn scan_tar(
         let rs = trim_slash(rel);
         if !contained(name) {
             add(&mut findings, "tar-unsafe-path", rs);
+        }
+        // A disk that ignores case, as a Mac's does, takes some letters outside
+        // ASCII for plain ones, so the rules below may not know the file.
+        if !ascii(rel) {
+            add(&mut findings, "tar-name-non-ascii", rs);
+        }
+        // A link gives a file a second name, so what the file is read as here
+        // says nothing of how the link is used: every link is reported.
+        if kind == 49 || kind == 50 {
+            add(&mut findings, "tar-link", rs);
         }
         if kind == 50 {
             if !resolves_inside(dirname(rs), m.link.as_slice()) {
@@ -1787,10 +1871,17 @@ pub fn scan_tar(
         }
         if is_binary(rel, data) {
             add(&mut findings, "binary", rs);
-            continue;
+            // A build file may start with `MZ = 1`, so code is read all the same.
+            if !is_code(rel) && !is_foreign(rel) {
+                continue;
+            }
         }
         if !is_text(data) {
-            continue;
+            if !is_code(rel) && !is_foreign(rel) {
+                continue;
+            }
+            // A compiler may read past the odd byte, so the scan does too.
+            add(&mut findings, "text-odd-bytes", rs);
         }
         let t = text_tricks(data);
         if t.bidi {
@@ -1823,18 +1914,18 @@ pub fn scan_tar(
                 }
             }
         }
-        if ends(basename(rel), "bazelrc") {
+        if is_bazelrc(rel) {
             for f in bazelrc_flags(strip_hash(data).as_slice()).iter() {
                 add_id(&mut findings, f.as_slice(), rs);
             }
         }
-        if ends(rel, ".antt") {
+        if is_antt(rel) {
             if antt_axiom(strip_antt(data).as_slice()) {
                 add(&mut findings, "hatch-axiom", rs);
                 insert(&mut hatches, "hatch-axiom".as_bytes());
             }
         }
-        if ends(rel, ".rt") || ends(rel, ".rs") {
+        if is_source(rel) {
             let f = source_facts(rel, data);
             if f.groups_large {
                 add(&mut findings, "use-groups-large", rs);
@@ -1847,9 +1938,11 @@ pub fn scan_tar(
                 caps = union(caps, f.caps);
                 unconfined = unconfined.saturating_add(f.unconfined);
                 partial = partial.saturating_add(f.partial);
-                let b = basename(rel);
+                let file = lower(basename(rel));
+                let dir = lower(basename(dirname(rel)));
+                let b = file.as_slice();
                 if (same(b, "lib.rt".as_bytes()) || same(b, "lib.rs".as_bytes()))
-                    && same(basename(dirname(rel)), "src".as_bytes())
+                    && same(dir.as_slice(), "src".as_bytes())
                 {
                     roots.push(Root {
                         path: owned(rs),
@@ -2085,15 +2178,28 @@ pub fn order(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>) -> Vec<usize> {
     out
 }
 
-/// The job holding the version just before job `i`'s, in the same module.
-pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize) -> Option<usize> {
+/// A hyphen before any build metadata starts a prerelease.
+pub fn release(v: &[u8]) -> bool {
+    for &c in v.iter() {
+        if c == b'+' {
+            return true;
+        }
+        if c == b'-' {
+            return false;
+        }
+    }
+    true
+}
+
+/// The highest lower version in this module, optionally skipping prereleases.
+pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize, releases_only: bool) -> Option<usize> {
     let mi = item(mods, i);
     let vi = item(vers, i);
     let mut best: Option<usize> = None;
     let mut j: usize = 0;
     for mj in mods.iter() {
         let vj = item(vers, j);
-        if same(mj.as_slice(), mi) && version_less(vj, vi) {
+        if same(mj.as_slice(), mi) && (!releases_only || release(vj)) && version_less(vj, vi) {
             let better = match best {
                 Some(b) => version_less(item(vers, b), vj),
                 None => true,
@@ -2210,14 +2316,21 @@ pub fn provenance(
 // The allowlist and the verdict
 // ---------------------------------------------------------------------------
 
-/// One allowlist key: `<module>@<version> <finding>`.
-pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> Vec<u8> {
-    let mut k = owned(module);
-    k.push(64);
-    push_all(&mut k, version);
-    k.push(32);
-    push_all(&mut k, finding);
-    k
+/// Escape the fields before adding separators. A bad byte in a finding
+/// must not change how the module and version are displayed.
+pub fn scan_label(module: &[u8], version: &[u8]) -> String {
+    let mut key = escaped(module, true, true);
+    key.push_str("@");
+    key.push_str(escaped(version, true, true).as_str());
+    key
+}
+
+/// One allowlist key, as printed in the report.
+pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> String {
+    let mut key = scan_label(module, version);
+    key.push_str(" ");
+    key.push_str(escaped(finding, false, false).as_str());
+    key
 }
 
 /// The parsed allowlist: its keys, the BCR modules it names, and whether its
@@ -2284,7 +2397,7 @@ pub fn parse_allowlist(bytes: &[u8]) -> Allowlist {
                 match (m, v, f, r) {
                     (Some(m), Some(v), Some(f), Some(r)) => {
                         if m.len() > 0 && v.len() > 0 && f.len() > 0 && trimmed_len(r.as_slice()) >= 10 {
-                            a.keys.push(as_text(allow_key(m.as_slice(), v.as_slice(), f.as_slice()).as_slice()));
+                            a.keys.push(allow_key(m.as_slice(), v.as_slice(), f.as_slice()));
                         } else {
                             a.malformed.push(i);
                         }
@@ -2347,21 +2460,65 @@ pub fn verdict(keys: &Vec<String>, allow: &Vec<String>) -> bool
     unallowed(keys, allow).len() == 0
 }
 
-/// Bytes as text, with any byte that is not valid UTF-8 shown as `?`, so that a
-/// finding about a badly named file can still be printed and allowlisted.
+/// How many bytes the character at the start of `s` has if it is one that is
+/// escaped, and 0 for any other: a control character or another line end
+/// (U+2028, U+2029), which would let a file's name look like a line of the
+/// report, or one that `text_tricks` reports (bidi controls, zero width).
+fn unshown(s: &[u8]) -> usize {
+    let a = at(s, 0);
+    let b = at(s, 1);
+    let c = at(s, 2);
+    if s.len() == 0 {
+        0
+    } else if a < 32 || a == 127 {
+        1
+    } else if (a == 194 && b >= 128 && b <= 159) || (a == 216 && b == 156) {
+        2
+    } else if a == 226 && b == 128 && ((c >= 139 && c <= 143) || (c >= 168 && c <= 174)) {
+        3
+    } else if a == 226 && b == 129 && (c == 160 || (c >= 166 && c <= 169)) {
+        3
+    } else if a == 239 && b == 187 && c == 191 {
+        3
+    } else {
+        0
+    }
+}
+
+/// One-line text for reports and allowlist comparisons. Percent-encode the
+/// bytes of hidden characters, literal percent signs and, for invalid UTF-8,
+/// all non-ASCII bytes. Distinct byte strings must stay distinct.
 pub fn as_text(bytes: &[u8]) -> String {
-    match String::from_utf8(bytes.to_vec()) {
-        Ok(s) => s,
-        Err(_) => {
-            let mut safe: Vec<u8> = Vec::new();
-            for &c in bytes.iter() {
-                safe.push(if c < 128 { c } else { 63 });
-            }
-            match String::from_utf8(safe) {
-                Ok(s) => s,
-                Err(_) => String::new(),
-            }
+    escaped(bytes, true, true)
+}
+
+fn escaped(bytes: &[u8], label: bool, escape_at: bool) -> String {
+    let valid = match String::from_utf8(bytes.to_vec()) {
+        Ok(_) => true,
+        Err(_) => false,
+    };
+    let hex = "0123456789ABCDEF".as_bytes();
+    let mut safe: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    let mut left: usize = 0;
+    for &c in bytes.iter() {
+        if left == 0 {
+            let delimiter = (label && (c == 32 || c == 58)) || (escape_at && c == 64);
+            left = if delimiter || c == 37 || (c >= 128 && !valid) { 1 } else { unshown(rest_of(bytes, i)) };
         }
+        if left > 0 {
+            safe.push(37);
+            safe.push(at(hex, (c / 16) as usize));
+            safe.push(at(hex, (c % 16) as usize));
+            left = left - 1;
+        } else {
+            safe.push(c);
+        }
+        i = i.saturating_add(1);
+    }
+    match String::from_utf8(safe) {
+        Ok(s) => s,
+        Err(_) => String::new(),
     }
 }
 

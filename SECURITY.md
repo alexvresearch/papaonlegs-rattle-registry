@@ -20,21 +20,42 @@ The scan covers what that guarantee does not reach:
 | 1 | **Build-time code execution**: `genrule`, `sh_binary`/`sh_test`, `ctx.actions.run`/`run_shell`, `repository_ctx.execute`/`download`, repository rules and module extensions, `local_path_override`/`local_repository`, `git_override`/`http_archive`, `register_toolchains`, a `bazel_dep` on a module in neither this registry nor the BCR, and `.bazelrc` flags such as `--action_env`, `--repo_env`, `--remote_*`, `--bes_*`, `--credential_helper`, `--override_module`, `--@…` and `--registry` pointing anywhere unexpected | Bazel runs these before or around compilation; no proof covers them |
 | 2 | **The capability surface of the code**: `#![dialect(Rust)]` and `.rs` files, `unsafe`, `extern`/`asm fn`/intrinsics, `#[unconfined]` and `#[partial]` items, and which std IO modules are imported (`std::fs`, `net`, `process`, `env`, `os::*`, `io`), including through nested `use std::{...}` groups (a file whose groups would expand past four times its size plus 64 KiB is reported as `use-groups-large` instead) — summarised per version as `pure` / `io` / `fs` / `net` / `process` / `env` / `os` / `unsafe` / `dialect`, and checked against the proof mark and caveats in `site/catalog.json` | `#[unconfined]` is allowed; the question is whether the module *says* it does IO |
 | 3 | **Proof escape hatches**: `axiom` and `Prim.Axiom` in AnTT files; `axioms = [...]`, `unproved = [...]`, `unproved_tests = [...]`, `proved = False`, `proves_on_build = False` and `rattle_logic(...)` in Bazel files; foreign functions (`extern "C"`, `asm fn`), whose contracts become axioms | These are legitimate features; a verdict that rests on them trusts more than it appears to |
-| 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the previous version's | A patch release that quietly gains `net` is the classic attack |
-| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link resolving outside the prefix; no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, and the registry's two tar readers agreeing about every member | An extractor, a build or a reviewer can be shown something different from what the scan read |
-| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones | The compiler sees different code from the reviewer |
+| 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the preceding version in release and prerelease order. A release also compares with the preceding release, skipping prereleases | A patch release that quietly gains `net` is the classic attack |
+| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link (`tar-link`: a link gives a file a second name, so a `BUILD.bazel` that points to `notes.txt` would be scanned as a text file), above all none resolving outside the prefix (`tar-link-escape`); no file name with a character outside ASCII (`tar-name-non-ascii`: a disk that ignores case, as a Mac's does, takes a few of them for plain letters, so `ſrc/lib.rt` opens as `src/lib.rt`); no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions; a build or source file that starts like one is read all the same); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, and the registry's two tar readers agreeing about every member | An extractor, a build or a reviewer can be shown something different from what the scan read |
+| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones. A build or source file, C and assembly included, that isn't plain text (it holds a NUL, or a byte that isn't valid UTF-8) is reported as `text-odd-bytes` and read all the same; any other file that isn't text is left alone | The compiler sees different code from the reviewer |
 | 7 | **Provenance**: a first-party module's tarball must be exactly `git archive` of its `v<version>` tag in the repository its `metadata.json` names; a mirrored module's must be exactly the subtree of the commit in `mirror_pin` (`site/catalog.json`, also recorded in the `mirror-*` release notes), and that commit must be on one of upstream's branches or tags — GitHub serves fork and pull-request commits through the parent repository, so being fetchable proves nothing. A mirrored version that changes anything from its pin must say what in its `mirror_patch` entry (`site/catalog.json`, an object keyed by published version), which its page shows, and ship the diff as `MIRROR.patch`; a version with no entry is checked to carry no `MIRROR.patch` and to match its pin exactly (`claim-mirror-*`) | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
+
+What a file is read as goes by its name, in any case: a disk that ignores case,
+as a Mac's does, opens `build.bazel` when Bazel asks for `BUILD.bazel`. Such a
+disk also takes `ſ` (U+017F) for `s` and the Kelvin sign (U+212A) for `k`, and so
+does the scan.
 
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 `build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan
 unless it is allowlisted. The scan prints each one as `allowed` or
 `unacknowledged`, not as `FAIL`: a finding is something a reviewer has to look
 at, not a verdict that the module is malicious. Many are disclosures (a
-capability, a proof escape hatch, a `local_path_override`) that only need an
-allowlist entry with an honest reason; others (provenance, tar tricks,
-binaries, text tricks, build-time execution, claim mismatches) are problems to
-fix. The `rattle-validate (droplet)` comment on a pull request sorts them that
-way, per module.
+capability, a proof escape hatch, a `local_path_override`, another
+file name outside ASCII) that need an allowlist entry with an honest reason. Others (provenance,
+tar tricks, binaries, text tricks, names that can pass for another, build-time
+execution, claim mismatches) are problems to fix. The `rattle-validate (droplet)` comment on a pull request
+sorts them by module.
+
+The comment flags every unacknowledged `tar-link` for manual review. A link
+can point through other links, so the absence of `tar-link-escape` alone
+does not establish where it ends. Check the entire chain and read the target
+under every name the build can use. Only acknowledge a link that stays inside
+the module and explain why it is safe. The comment offers no suggested
+allowlist entry for links.
+
+The report percent-encodes the bytes of control characters, U+2028, U+2029,
+bidi controls and the zero-width characters U+200B–U+200D, U+2060 and
+U+FEFF so a name stays on one line. It also
+encodes literal percent signs and, for invalid UTF-8, every non-ASCII byte.
+This keeps different findings distinct. For example, a newline appears as %0A
+and the literal text %0A appears as %250A. Use the original name in JSON.
+Labels also escape spaces and colons. Both validators escape @ inside each label
+field so the separator remains unambiguous. Fix invalid UTF-8 upstream.
 
 ## How it runs
 
@@ -132,8 +153,9 @@ Add an entry to [`security/allowlist.json`](security/allowlist.json):
 }
 ```
 
-* The key is the module, the **exact** version and the exact finding id the
-  scan printed. There are no wildcards: a new version has to be acknowledged
+* The key is the module, the **exact** version and the exact finding id, with
+  its percent-escapes undone: the scan prints `proofs/100%.antt` as
+  `proofs/100%25.antt`, and the entry needs the first. There are no wildcards: a new version has to be acknowledged
   again, which is the point of the supply-chain diff.
 * The `reason` is required (ten bytes or more) and should say what the code
   does and why that is expected, so that a reviewer can check it.
