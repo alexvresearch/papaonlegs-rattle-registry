@@ -240,6 +240,18 @@
       "reason": "The #[partial] #[unconfined] Store IO shell; the core is #[total]. Disclosed in caveats."
     },
     {
+      "module": "rattle_store",
+      "version": "0.2.0",
+      "finding": "cap-fs",
+      "reason": "Durable record store: the Store and Writer shell locks, reads and writes its journal and snapshot files with std::fs, and reads 16 random bytes from /dev/urandom for ids. Disclosed in caveats (IO shell)."
+    },
+    {
+      "module": "rattle_store",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "The #[partial] #[unconfined] IO shell (Store, Writer); the core is #[total]. Disclosed in caveats."
+    },
+    {
       "module": "rattle_toml",
       "version": "0.1.0",
       "finding": "text-mixed-script:tests/toml-test/valid/multibyte.toml",
