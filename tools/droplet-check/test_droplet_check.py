@@ -1964,6 +1964,21 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(row, [want], main_state)
         self.assertEqual([l for l in self.logs if l.startswith("main: ")], ["main: curdle@0.1.0 provenance-unavailable"])
 
+    def test_a_lock_that_a_stopped_run_left_stops_no_later_one(self):
+        self.checker(FakeDroplet(self.result)).run()
+        git("checkout", "-q", "main", cwd=self.up)
+        git("commit", "-q", "--allow-empty", "-m", "more", cwd=self.up)
+        locks = [os.path.join(self.mirror.path, p + ".lock") for p in ("refs/heads/main", "refs/pull/3", "packed-refs")]
+        for f in locks:
+            write(os.path.dirname(f), os.path.basename(f), "")
+        with self.assertRaises(dc.GitFailed):  # git may still be using one that is new
+            self.mirror.fetch({3: self.head})
+        for f in locks:
+            os.utime(f, (time.time() - dc.STALE_LOCK - 5,) * 2)
+        self.assertEqual(self.mirror.fetch({3: self.head}), {})
+        self.assertEqual([f for f in locks if os.path.exists(f)], [])
+        self.assertEqual(self.mirror.rev("main"), git("rev-parse", "main", cwd=self.up))
+
     def test_a_head_that_cannot_be_fetched_is_its_own_error(self):
         """Not for want of trying: a huge one takes at most FETCH_TIME, and only as often as a paid try."""
         self.second()

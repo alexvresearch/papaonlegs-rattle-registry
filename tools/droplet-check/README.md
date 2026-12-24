@@ -232,7 +232,7 @@ What this machine reads of a pull request has limits. Its head is fetched by its
 within two minutes, and each git command has limits on time, memory and output. All heads
 of one run get a quarter of an hour together, and what is left has its turn in the next
 run. The local copy of the repository is thrown away and fetched again once it is larger
-than 4 GB. The data files are counted before they are read. Going over a limit is an `error` of that
+than 4 GB, and a git lock that a stopped run left there is removed. The data files are counted before they are read. Going over a limit is an `error` of that
 pull request. A try is recorded before a box is paid for, so one that never ends,
 because this machine was stopped, counts too. Whoever had their last turn the longest ago
 goes first, whatever they pushed since, and a new pull request queues from when it was

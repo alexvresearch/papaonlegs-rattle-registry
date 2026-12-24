@@ -86,6 +86,7 @@ GIT_OUTPUT = 128 << 20
 GIT_TIME = 600
 FETCH_TIME = 120         # for the head of one pull request
 FETCH_TOTAL = 900        # for the heads of one run; the rest wait for the next one
+STALE_LOCK = 300         # a git lock that is older was left behind; the next run starts ten minutes later
 MAX_MIRROR = 4 << 30     # bytes; a larger mirror is thrown away and fetched again
 BOX_TIME = 105 * 60      # for one check: waiting for a box, starting it, and the 50 minutes that the job may take
 RUN_TIME = 60 * 60       # no new check starts later than this into a run: systemd ends one after three hours
@@ -1627,10 +1628,16 @@ class Mirror:
         return out
 
     def sweep(self):
-        """Delete what a fetch that was stopped left: only one run at a time uses this mirror."""
-        for f in glob.glob(os.path.join(glob.escape(self.path), "objects", "pack", "tmp_*")):
-            with contextlib.suppress(FileNotFoundError):  # git may tidy up at the same time
+        """Delete what a fetch that was stopped left: only one run at a time uses this mirror. With the lock of a ref
+        still there, no later run could fetch it. Git may tidy up at the same time, but holds no lock for long."""
+        root = glob.escape(self.path)
+        for f in glob.glob(os.path.join(root, "objects", "pack", "tmp_*")):
+            with contextlib.suppress(FileNotFoundError):
                 os.unlink(f)
+        for f in glob.glob(os.path.join(root, "*.lock")) + glob.glob(os.path.join(root, "refs", "**", "*.lock"), recursive=True):
+            with contextlib.suppress(FileNotFoundError):
+                if time.time() - os.lstat(f).st_mtime > STALE_LOCK:
+                    os.unlink(f)
 
     def size(self):
         total = 0
@@ -1661,6 +1668,7 @@ class Mirror:
         asked for and isn't here now. Returns {pull request: why its head could not be fetched}. What the limits on
         time and space leave out is in neither place, and has its turn in a later run."""
         self.renew()
+        self.sweep()
         self.git("fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/heads/main")
         failed, until = {}, time.monotonic() + FETCH_TOTAL
         for n, sha in prs.items():
