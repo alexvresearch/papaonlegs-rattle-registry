@@ -42,7 +42,11 @@ minutes, and only when a revision needs checking does it run `burst run --fresh`
 toolchain and a warm build cache, that is destroyed after that one check. So no verdict depends on what ran
 there before. The job runs as an ordinary user. The bundle, its checksums and the rules below are the same.
 Because each try costs money, a revision whose check fails to *run* three times is left alone for six hours;
-`--recheck` tries it at once. Polls that find no box available don't count.
+`--recheck` tries it at once. After six errors a pull request gets a `failure` that says so. An error doesn't count
+for that if main is the reason, or if no other check has had a result since the last one that counted: then it can
+be the box or an outage. Polls that find no box available don't count, and neither does one that `burst`
+refuses, or that fails before the check has started (GitHub doesn't answer, say). While `burst` goes on refusing,
+the status that says so stays as it is.
 `tools/stats/refresh-site.sh` renders the site the same way.
 
 To use an always-on machine instead, set `DROPLET_CHECK_HOST` to an ssh target such as `root@build-machine`
@@ -100,8 +104,8 @@ is not running what it claims to.
   (below).
 * **Only the status changes on an error.** The check reports `error` if it cannot
   reach the build machine, the droplet run fails, main's tools fail to build,
-  the validator never runs, or the merged run fails and the validator never
-  finishes on main's data. An earlier comment can still describe a previous
+  the check breaks, a download fails, the validator never runs, or the merged
+  run fails and the validator never finishes on main's data. An earlier comment can still describe a previous
   revision. Check the status of the current commit. Pushes to `main` also get
   only a status.
 * A failure, a wait for main, or a pass with notes gets **one comment per pull
@@ -201,6 +205,45 @@ the same way, that shared interruption alone does not make the pull request
 wait. It can still get `success` when the validator passes and no other
 problem remains. That status does not establish that the fetch completed.
 
+**One pull request cannot stop the others, or answer for them.** Whatever goes
+wrong with one, in its data or in posting about it, is recorded as its `error`, and
+the next is checked. A failed artifact download or Git fetch operation gets up
+to three attempts. The waits before retries are 2 seconds and then 10 seconds.
+For each run, artifact downloads share 120 seconds for tries that fail and the waits
+after them, and the upstream script has a separate 120 seconds. A retry is skipped if
+its wait would exceed what is left, and once nothing is left no other artifact is asked for. A download that is cut off has failed. An oversized
+artifact, or one that GitHub refuses for good (such as 404, 410 or 451), is not asked for again.
+If a fetch still fails, in either of the two runs, a line about that module which
+only the pull request's run prints counts for nobody: a check was not made, or main's
+run could not say the same. Without problems of its own the pull request then gets an
+`error`, and is checked again. What is about a version that it changes itself is
+its own to get right, with two exceptions. Without the versions before it, everything
+that a version can do looks new, so those lines wait for a complete run. And if GitHub
+gave no answer about its artifact, rather than that there is no such file, the lines
+that only say so wait too. If only main's fetch of an unchanged version fails, adding a
+different version does not count as repairing main.
+
+Main itself, and a pull request that is checked with its own tools, get such an
+`error` if everything that fails is about modules for which something could not be
+fetched. An asset or a repository that is gone for good looks the same, so it is an
+`error` there too, and not a `failure`. If both runs fail alike although main passed by
+itself, the pull request gets an `error` too, because main isn't checked again. The
+status names main's modules and the log has the lines: something main needs has gone since.
+
+What this machine reads of a pull request has limits. Its head is fetched by itself,
+within two minutes, and each git command has limits on time, memory and output. All heads
+of one run get a quarter of an hour together, and what is left has its turn in the next
+run. The local copy of the repository is thrown away and fetched again once it is larger
+than 4 GB, and a git lock that a stopped run left there is removed. The data files are counted before they are read. More data than
+fits is a `failure` of that pull request, and too long a time an `error`. A try is recorded before a box is paid for, so one that never ends,
+because this machine was stopped, counts too. Whoever had their last turn the longest ago
+goes first, whatever they pushed since, and a new pull request queues from when it was
+opened. All pull requests of one author share a place, except the registry owner's. A check is a turn, and so is a head that can't be fetched or has moved. An hour into a run no other check starts, because one may take an hour and three
+quarters and systemd stops a run after three hours. A verdict that
+is there stays, even if its head can no longer be fetched. If this program itself failed
+in a check, it exits with 1, and the timer's service shows that. A status names the kind
+of error, and the words of git, burst or GitHub are only in the log.
+
 The comment groups what is the pull request's by module, with every problem before
 any disclosure. Each list, also the one of entries to paste, is cut when it gets
 long, and says how many more there are; if the whole is still too long for GitHub, its end is left out and the top
@@ -225,7 +268,9 @@ needed; conflicts with main`.
 directory) records each `(target, sha)` checked. A `success` or a `failure` is
 final. On the first run only main's head is checked; after that, every
 first-parent commit pushed to main since the last one checked (up to ten per
-run).
+run). An older commit that ends in an `error` gets at most three attempts.
+Backfill stops at a completed commit, even if an older one still has attempts
+left. Checks of the current head continue until it has a verdict.
 
 ```
 python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py status
@@ -291,10 +336,11 @@ a fork editing main's allowlist entries is refused, that no failed run ends as a
 success (also with the lines `tools/ci/validate.py` prints for a small registry),
 that a pull request which fails only as main does has to wait and one that repairs
 main does not, that no text from one is live in the comment, that the entries it
-offers make the next run pass, that a fork pull request that changes `tools/` is
-shipped main's tools and only plain data files, that each SHA is checked once, that
-the PR comment is edited rather than reposted, and that an unreachable droplet is
-reported once and retried. `remote.py`'s guards
+offers make the next run pass, that a pull request which breaks the check does not
+stop the next one, that a fork pull request that changes `tools/` is shipped main's
+tools and only plain data files, that each SHA is checked once, that the PR comment
+is edited rather than reposted, and that an unreachable droplet is reported once and
+retried. `remote.py`'s guards
 (extraction, URL allow-list, homepages, hooks) are tested without a droplet.
 What is not covered by tests: the real `tailscale ssh` transport and the
 Bazel build, which are exercised by real runs only.

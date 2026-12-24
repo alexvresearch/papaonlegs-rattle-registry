@@ -9,14 +9,19 @@ repository by a local git repository built here.
     python3 -m unittest discover -s tools/droplet-check -v
 """
 
+import collections
+import contextlib
 import copy
+import glob
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -24,6 +29,7 @@ import tempfile
 import time
 import unittest
 import unittest.mock
+import urllib.error
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -32,6 +38,7 @@ sys.dont_write_bytecode = True
 import droplet_check as dc  # noqa: E402
 import remote  # noqa: E402
 
+remote.WAITS = (0, 0)  # no test waits for a download that fails
 DATA = os.path.join(HERE, "testdata")
 
 
@@ -236,6 +243,40 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(state, "failure")
         self.assertIn("Python port", desc)
 
+    def test_a_run_that_fails_only_for_what_the_box_could_not_fetch_is_an_error(self):
+        """A failure is final: main stayed one for good after a single network error."""
+        scan, stale = "  unacknowledged curdle@0.1.0 provenance-unavailable\n", "  note stale allowlist entry other@1 cap-net\n"
+        gone = "  FAIL %s@0.2.1: artifact is not in the cache, so its integrity could not be checked\n"
+        fetch = {"exit": 1, "output": "FAIL curdle@0.1.0: fetch failed, so cannot archive 1 (1): no answer after 134 ms"}
+        same, differs = {"exit": 0, "output": "all 1 runs identical"}, {"exit": 1, "output": "1 of 1 run(s) differ"}
+        again = "no verdict: something could not be fetched on the box for %s; checked again"
+
+        def judge(plan, *lines, fetch=fetch, unfetched=("tar",), differential=same, **more):
+            run = failing_run(*lines, **more)
+            state, desc, _, _ = dc.verdict(plan, {"builds": {"tools": {"ok": True}}, "notes": [], "runs": [run],
+                                                  "fetch_upstream": fetch, "unfetched": list(unfetched),
+                                                  "differential": differential})
+            self.assertLessEqual(len(desc), 140)
+            return state, desc
+        for plan in (dc.plan_main("a" * 40, "k"), self.plan()):
+            self.assertEqual(judge(plan, scan + stale), ("error", again % "curdle"))
+            self.assertEqual(judge(plan, scan, gone % "tar" + gone % "a", unfetched=["tar", "a"]),
+                             ("error", again % "a, curdle, tar"))
+            five = ["tar", "a", "d", "c", "b"]
+            self.assertEqual(judge(plan, "", "".join(gone % m for m in five), unfetched=five, fetch={}),
+                             ("error", again % "a, b, c and 2 more"))
+            # Anything else that fails is a failure as before, also if the network failed as well.
+            for lines, more in (((scan + "  unacknowledged coilson@0.1.2 binary:x\n",), {}),
+                                ((scan, gone % "tar"), {"unfetched": ()}),
+                                ((scan, "  FAIL x\n"), {}),
+                                ((scan,), {"more": 1}),
+                                ((scan,), {"fetch": dict(fetch, output=fetch["output"] + "\nFAIL coilson@0.1.2: no tag v0.1.2")}),
+                                ((scan,), {"fetch": {"exit": 1, "output": "FAIL curdle@0.1.0: o/curdle has no tag v0.1.0"}}),
+                                ((scan,), {"differential": differs}), ((scan,), {"differential": None})):
+                self.assertEqual(judge(plan, *lines, **more)[0], "failure", (lines, more))
+            # What is acknowledged fails nothing.
+            self.assertEqual(judge(plan)[0], "success")
+
     def test_fence_outgrows_backticks_in_output(self):
         self.assertEqual(dc.fence("a ```` b"), "`````")
         self.assertNotIn("10.1.2.3", dc.ipv4_free("from 10.1.2.3 and 100.64.0.1"))
@@ -370,6 +411,34 @@ class MergeData(unittest.TestCase):
         self.assertEqual(len(info["problems"]), 2)
         self.assertEqual(files["site/catalog.json"], main["site/catalog.json"])
 
+    def test_json_that_cannot_be_written_again(self):
+        """Nested too deep, or with half a surrogate pair, it used to end the check of every pull request."""
+        main, base = self.trees()
+        base = dict(main)
+        own = {"modules/m/metadata.json": b"{}"}
+        added = {dc.CATALOG: lambda x: x["modules"].update(m="DEEP"), dc.CAPABILITIES: lambda x: x.update(m={"1": "DEEP"}),
+                 dc.ALLOWLIST: lambda x: x["entries"].append(dict(entry("m", "1", "cap-io"), more="DEEP"))}
+        for depth, applied in ((90, True), (400, False), (3000, False), (300000, False)):
+            for path, add in added.items():
+                x = json.loads(main[path])
+                add(x)
+                deep = j(x).replace(b'"DEEP"', b"[" * depth + b"]" * depth)
+                files, info = dc.merge_data(main, dict(main, **own, **{path: deep}), base, [path, *own])
+                self.assertIn("modules/m/metadata.json", files)
+                if applied:
+                    self.assertEqual((json.loads(files[path]), info["problems"]), (json.loads(deep), []))
+                else:
+                    self.assertEqual(files[path], main[path])
+                    self.assertIn("nested too deep", info["problems"][0])
+        with unittest.mock.patch.object(dc, "MAX_JSON", len(main[dc.CATALOG]) - 1):
+            files, info = dc.merge_data(main, dict(main, **own, **{dc.CATALOG: b"{}"}), base, [dc.CATALOG, *own])
+        self.assertIn("too large", info["problems"][0])
+        half = json.loads(main[dc.CATALOG])
+        half["modules"]["m"] = {"proof": "\ud800 \u00e9 \udfff", "\udc00": "\U0001f600"}
+        files, info = dc.merge_data(main, dict(main, **own, **{dc.CATALOG: j(half)}), base, [dc.CATALOG, *own])
+        self.assertEqual((json.loads(files[dc.CATALOG]), info["problems"]), (half, []))
+        self.assertIn('"\\ud800 \u00e9 \\udfff"'.encode(), files[dc.CATALOG])
+
     def test_owner_may_change_mains_entries_and_those_modules_count_as_touched(self):
         main, base = self.trees()
         base = dict(main)
@@ -496,12 +565,15 @@ class Attribution(unittest.TestCase):
         plan["conflicted_files"] = ["README.md", "site/catalog.json"]
         return plan
 
-    def judge(self, merged, main=None, changed=None):
+    def judge(self, merged, main=None, changed=None, *, main_lines=None):
         """((state, description), the report) for a run on the merged data and one on main's own."""
         main = main or failing_run()
         result = dict(recorded("result-pull-3-merged.json"), runs=[merged], baseline=main,
                       fetch_upstream=merged["fetch_upstream"])
-        state, desc, _, _, sections = dc.scoped_verdict(self.plan(changed=changed), result)
+        state, desc, _, blocks, sections = dc.scoped_verdict(self.plan(changed=changed), result)
+        if main_lines is not None:
+            listed = dict(blocks).get("what main's own data fails on", "")
+            self.assertCountEqual(listed.splitlines(), main_lines)
         self.assertLessEqual(len(desc), 140)
         return (state, desc), "\n".join(sections)
 
@@ -561,7 +633,7 @@ class Attribution(unittest.TestCase):
                                       (out, {"fx%": ["1%2B2"]}, False), (out.split("\n", 1)[1], {"fx%": ["1+2"]}, False),
                                       (out.split("\n", 1)[1], {"fx%25": ["1%2B2"]}, True)):
             run = {"output": text + "FAILED - 1 unallowlisted finding(s)\nFAILED \u2014 1 problem(s)\n", "exit": 1}
-            groups, on_main = dc.attribute(run, run, changed)
+            groups, on_main, _ = dc.attribute(run, run, changed)
             self.assertEqual(len(on_main), 1)
             name = "fx%" if text is out else "fx%25"
             self.assertEqual({m: (g["label"], g["disclosures"]) for m, g in groups.items()},
@@ -569,12 +641,12 @@ class Attribution(unittest.TestCase):
 
     def test_a_name_with_other_bytes_is_compared_as_it_is(self):
         run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%FF@1 cap-net\n"}
-        groups, _ = dc.attribute(run, run, {"fx\udcff": ["1"]})
+        groups, _, _ = dc.attribute(run, run, {"fx\udcff": ["1"]})
         self.assertEqual({m: g["disclosures"] for m, g in groups.items()}, {"fx\udcff": [("1", "cap-net")]})
 
     def test_a_percent_sign_means_nothing_in_an_old_report(self):
         run = {"output": "  unacknowledged m@1 tar-name-non-ascii:docs/%FF.md\n"}
-        groups, _ = dc.attribute(run, None, {})
+        groups, _, _ = dc.attribute(run, None, {})
         self.assertEqual((groups["m"]["problems"], groups["m"]["disclosures"]), ([], [("1", "tar-name-non-ascii:docs/%FF.md")]))
 
     def test_the_comment_shows_the_reported_name_and_offers_the_real_one(self):
@@ -588,7 +660,7 @@ class Attribution(unittest.TestCase):
     def test_mix_raw_upstream_and_escaped_scan_names(self):
         run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n",
                "upstream": "FAIL fx%@1: first\nFAIL fx%25@1: second\n"}
-        groups, on_main = dc.attribute(run, None, {})
+        groups, on_main, _ = dc.attribute(run, None, {})
         self.assertEqual(on_main, [])
         self.assertEqual(groups["fx%"]["disclosures"], [("1", "cap-net")])
         self.assertEqual(groups["fx%"]["label"], "fx%25")
@@ -605,7 +677,7 @@ class Attribution(unittest.TestCase):
                          "  unacknowledged m@1 tar-link:../bad\n"
                          "  unacknowledged m@1 tar-link:inside\n"
                          "  unacknowledged m@2 tar-link:outside\n"}
-        groups, _ = dc.attribute(run, None, {})
+        groups, _, _ = dc.attribute(run, None, {})
         self.assertEqual(len(groups["m"]["problems"]), 8)
         self.assertEqual(groups["m"]["disclosures"], [])
 
@@ -628,7 +700,7 @@ class Attribution(unittest.TestCase):
             escape = dc.ESCAPED_REPORT + "\n  " + word + " m@1 tar-link-escape:docs/latest\n"
             run = {"output": escape + "  unacknowledged m@1 tar-link:docs/latest\n"}
             baseline = {"output": escape} if word == "unacknowledged" else None
-            groups, _ = dc.attribute(run, baseline, {})
+            groups, _, _ = dc.attribute(run, baseline, {})
             self.assertEqual(groups["m"]["disclosures"], [])
             self.assertEqual(len(groups["m"]["problems"]), 1)
 
@@ -661,7 +733,7 @@ class Attribution(unittest.TestCase):
     def test_structural_and_scan_labels_with_at_signs(self):
         run = {"output": "  FAIL a%40b@1%402: no source.json\n" + dc.ESCAPED_REPORT
                + "\n  unacknowledged a%40b@1%402 cap-net\n"}
-        groups, other = dc.attribute(run, None, {})
+        groups, other, _ = dc.attribute(run, None, {})
         self.assertEqual(other, [])
         self.assertEqual(len(groups["a@b"]["problems"]), 1)
         self.assertEqual(groups["a@b"]["disclosures"], [("1%402", "cap-net")])
@@ -774,6 +846,21 @@ class Attribution(unittest.TestCase):
         got, text = self.judge(stale, copy.deepcopy(stale), {"curdle": [None]})
         self.assertEqual((got[0], "note:" in text), ("success", False))
 
+    def test_a_stale_entry_after_a_fetch_recovers_is_only_a_note(self):
+        stale = failing_run("  note stale allowlist entry curdle@0.1.0 provenance-unavailable\n")
+        main = failing_run(fetch={"exit": 1, "output": "FAIL curdle@0.1.0: fetch failed for o/curdle"})
+        got, text = self.judge(stale, main)
+        self.assertEqual(got[0], "success")
+        self.assertIn("allowlist entry " + dc.code("curdle@0.1.0 provenance-unavailable") + " matches no finding", text)
+
+    def test_an_interrupted_fetch_cannot_hide_a_confirmed_failure_on_main(self):
+        shared = "  unacknowledged curdle@0.2.0 cap-net\n"
+        main = failing_run(shared, fetch={"exit": 1, "output": "FAIL curdle@0.1.0: fetch failed for o/curdle"})
+        own = "  unacknowledged rattle_parallel@0.1.0 binary:x.so\n"
+        got, text = self.judge(failing_run(shared + own), main)
+        self.assertEqual(got, ("failure", self.ONE + "; main is failing too"))
+        self.assertIn("#### main is failing", text)
+
     def test_a_line_is_excused_only_as_often_as_main_prints_it(self):
         line = "  unacknowledged curdle@0.1.0 artifact-missing\n"
         got, text = self.judge(failing_run(line * 3), failing_run(line * 2))
@@ -875,6 +962,73 @@ class Attribution(unittest.TestCase):
         got, _ = self.judge(failing_run(fetch={"exit": 1, "output": crash % "an int"}),
                             failing_run(fetch={"exit": 1, "output": crash % "a list"}))
         self.assertEqual(got, ("failure", self.ONE))
+
+    def test_a_fetch_that_fails_in_one_run_only_is_nobodys_failure(self):
+        """One run does hundreds of them. An error is tried again, and a failure would be the pull request's for good."""
+        scan = "  unacknowledged curdle@0.1.0 provenance-unavailable\n"
+
+        def lost(after, scan=scan):
+            return failing_run(scan, fetch={"exit": 1, "output": "FAIL curdle@0.1.0: fetch failed, so cannot archive 1 (1): "
+                                                                 "no answer after %d ms" % after})
+        again = ("error", "no verdict: something could not be fetched on the box for curdle; checked again")
+        tar = "  FAIL rattle_tar@0.2.1 artifact-missing\n"
+        for merged, main in ((lost(134), None), (lost(134, ""), None),  # its finding is acknowledged
+                             (lost(134), lost(12)),  # the same, but not word for word
+                             (lost(134), failing_run(tar))):
+            self.assertEqual(self.judge(merged, main)[0], again)
+        # In both runs alike, it is how main is.
+        got, text = self.judge(lost(134), lost(134))
+        self.assertEqual(got, ("pending", self.WAITS))
+        self.assertIn("#### main is failing, not this pull request", text)
+        # In main's alone it does not mean that main fails, unless something else does too.
+        self.assertEqual(self.judge(failing_run(), lost(134)), self.judge(failing_run()))
+        self.assertEqual(self.judge(failing_run(), lost(134), {"curdle": ["0.2.0"]}), self.judge(failing_run()))
+        self.assertEqual(self.judge(failing_run(tar), lost(134))[0], ("failure", self.ONE.replace("3 modules", "4 modules")))
+        self.assertEqual(self.judge(failing_run(), lost(134, scan + tar))[0], ("success", self.REPAIRS))
+        # A wait is explained, also if main's run could not fetch something else of the same module.
+        both = "  unacknowledged curdle@0.2.0 cap-net\n"
+        reported = ["curdle@0.1.0 provenance-unavailable",
+                    "curdle@0.1.0: fetch failed, so cannot archive 1 (1): no answer after 134 ms"]
+        got, text = self.judge(failing_run(both), lost(134, scan + both),
+                               main_lines=reported + ["curdle@0.2.0 cap-net"])
+        self.assertEqual(got, ("pending", self.WAITS))
+        self.assertIn("#### main is failing, not this pull request", text)
+        # Both downloads failed. Main's own log keeps its timing even when the
+        # pull request has a separate problem and the two fetch messages differ.
+        own = "  unacknowledged rattle_parallel@0.1.0 binary:x.so\n"
+        got, text = self.judge(lost(12, scan + own), lost(134), main_lines=reported)
+        self.assertEqual(got, ("failure", self.ONE + "; main is failing too"))
+        self.assertIn("#### `rattle_parallel`", text)
+        self.assertNotIn("#### `curdle`", text)
+        # But what main fails on itself may not show in its run then, so it is not held against the pull request.
+        differs = failing_run("  unacknowledged curdle@0.1.0 provenance-differs:src/lib.rt\n")
+        self.assertEqual(self.judge(differs, copy.deepcopy(differs))[0], ("pending", self.WAITS))
+        for changed, state in ((None, "error"), ({"curdle": ["", "0.2.0"]}, "error"), ({"curdle": ["0.1.0"]}, "failure"),
+                               ({"curdle": [None]}, "failure")):
+            self.assertEqual(self.judge(differs, lost(134), changed)[0][0], state, changed)
+        # A pull request answers for what it changes, for what else fails, and for what was fetched and is wrong.
+        self.assertEqual(self.judge(lost(134), changed={"curdle": ["", "0.2.0"]})[0], again)
+        for changed in ({"curdle": ["0.1.0"]}, {"curdle": [None]}):
+            self.assertEqual(self.judge(lost(134), changed=changed)[0][0], "failure", changed)
+            self.assertEqual(self.judge(failing_run(), lost(134), changed)[0], ("success", self.REPAIRS))
+        (state, desc), text = self.judge(lost(134, scan + "  unacknowledged coilson@0.1.2 binary:x\n"))
+        self.assertEqual((state, desc), ("failure", "4 modules: 1 problem, 0 disclosures needed; conflicts with main"))
+        self.assertNotIn("curdle", text)
+        plan = self.plan()
+        notes = dc.scoped_verdict(plan, dict(recorded("result-pull-3-merged.json"), runs=[failing_run("  FAIL x\n")],
+                                             baseline=failing_run(), unfetched=["m2", "curdle"]))[2]
+        self.assertNotIn("Something could not be fetched", "".join(notes))  # nothing follows from it
+        notes = dc.scoped_verdict(plan, dict(recorded("result-pull-3-merged.json"), runs=[failing_run("  FAIL x\n" + scan)],
+                                             baseline=failing_run(), unfetched=["m2", "curdle"]))[2]
+        self.assertIn("Something could not be fetched on the box for `curdle`. What follows from that is not counted here.", notes)
+        gone = failing_run(scan, fetch={"exit": 1, "output": "FAIL curdle@0.1.0: o/fetch failed has no tag v0.1.0"})
+        self.assertEqual(self.judge(gone)[0][0], "failure")
+
+    def test_a_module_that_fetch_upstream_cannot_read_is_named(self):
+        (state, desc), text = self.judge(failing_run(fetch={"exit": 1, "output": "FAIL aa: metadata.json is not a JSON object"}))
+        self.assertEqual((state, desc), ("failure", "4 modules: 1 problem, 0 disclosures needed; conflicts with main"))
+        self.assertIn("#### `aa`", text)
+        self.assertIn("- provenance: `aa: metadata.json is not a JSON object`", text)
 
     def test_without_mains_own_run_everything_counts(self):
         result = dict(recorded("result-pull-3-merged.json"), runs=[failing_run("  unacknowledged curdle@0.1.0 artifact-missing\n")])
@@ -1024,7 +1178,7 @@ class Attribution(unittest.TestCase):
         self.assertEqual(dc.failing_items("  allowed m@1.0.0 cap-net\n"), [])
         items = dc.failing_items("  FAIL m@1.0.0: no source.json\n", "FAIL m@1.0.0: abc is on no branch or tag of o/r\n")
         self.assertEqual([(i["type"], i["module"]) for i in items], [("check", "m"), ("upstream", "m")])
-        groups, _ = dc.attribute({"output": "", "upstream": "FAIL m@1.0.0: abc is on no branch or tag of o/r\n"},
+        groups, _, _ = dc.attribute({"output": "", "upstream": "FAIL m@1.0.0: abc is on no branch or tag of o/r\n"},
                                  None, {})
         self.assertTrue(groups["m"]["problems"][0].startswith("mirror pin not on a ref"))
 
@@ -1218,7 +1372,7 @@ class RealLines(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.mkdtemp(prefix="droplet-check-real-")
         self.addCleanup(shutil.rmtree, self.t)
-        self.assets = {}  # what each URL downloads; any other is gone
+        self.assets = {}  # what each URL downloads; any other fails
         self.runs = {}
         self.main = {"bazel_registry.json": b"{}\n", dc.CATALOG: j({"modules": {}}), dc.CAPABILITIES: b"{}\n",
                      dc.ALLOWLIST: j({"bcr_modules": ["platforms"], "entries": []})}
@@ -1245,22 +1399,34 @@ class RealLines(unittest.TestCase):
         """The release artifact of a version of main's is gone, so main fails: two lines."""
         del self.assets[json.loads(self.main["modules/%s/%s/source.json" % (module, version)])["url"]]
 
-    def validate(self, files):
-        """The validator's run on this data. Main's own is asked for again and again, and run once."""
-        key = hashlib.sha256(repr((sorted(files.items()), sorted(self.assets))).encode()).hexdigest()
+    def validate(self, files, lost=()):
+        """The validator's run on this data, where the downloads for the modules in `lost` fail. Main's own is asked
+        for again and again, and run once."""
+        key = hashlib.sha256(repr((sorted(files.items()), sorted(self.assets), lost)).encode()).hexdigest()
         if key not in self.runs:
-            self.runs[key] = self.validator(os.path.join(self.t, key), files)
+            self.runs[key] = self.validator(os.path.join(self.t, key), files, lost)
         return self.runs[key]
 
-    def validator(self, d, files):
+    def validator(self, d, files, lost):
+        # What is in `lost` got no answer, and what is not in `assets` is not there.
+        gone = [json.loads(files[p])["url"] for p in files if p.endswith("/source.json") and p.split("/")[1:3] in lost]
+
+        def fetch(url):
+            if url in gone:
+                raise urllib.error.URLError("no answer")
+            if url not in self.assets:
+                raise urllib.error.HTTPError(url, 404, "", {}, None)
+            return self.assets[url]
         remote.extract(dc.pack(files), d + "/data", data_only=True, compressed=False)
-        remote.fetch_artifacts(d + "/data", d + "/artifacts", d + "/cache", fetch=self.assets.__getitem__)
+        got = remote.fetch_artifacts(d + "/data", d + "/artifacts", d + "/cache", fetch=fetch)
         p = subprocess.run([sys.executable, "-I", "-B", self.VALIDATE, d + "/data", "--artifacts", d + "/artifacts", "--scan"],
                            stdout=subprocess.PIPE)
-        return {"exit": p.returncode, "output": p.stdout.decode()}
+        return {"exit": p.returncode, "output": p.stdout.decode(), "unfetched": got["failed"], "unfetched_versions": got["failed_versions"],
+                "unanswered": got["unanswered"]}
 
-    def judge(self, *changes, owner=False):
-        """(state, description, report) for a pull request that makes these changes to main's data."""
+    def judge(self, *changes, owner=False, lost=(), main_lost=()):
+        """(state, description, report) for a pull request that makes these changes to main's data. `lost` and
+        `main_lost` are the [module, version]s that could not be downloaded in only one of the two runs."""
         head = dict(self.main)
         for c in changes:
             head.update(c)
@@ -1269,8 +1435,10 @@ class RealLines(unittest.TestCase):
         files, info = dc.merge_data(self.main, head, self.main, changed, owner=owner)
         plan = dc.plan_pr(recorded("pull-3.json"), [], "9" * 40, "k", "k2")
         plan.update(merge_info=info, mergeable=True)
-        result = {"builds": {"tools": {"ok": True, "log": ""}}, "notes": [], "runs": [dict(self.validate(files))],
-                  "baseline": dict(self.validate(self.main))}
+        run = dict(self.validate(files, lost))
+        result = {"builds": {"tools": {"ok": True, "log": ""}}, "notes": [], "unfetched": run.pop("unfetched"),
+                  "unfetched_versions": run.pop("unfetched_versions"), "unanswered": run.pop("unanswered"), "runs": [run],
+                  "baseline": dict(self.validate(self.main, main_lost))}
         remote.clean(result, "/run")
         state, desc, _, _, sections = dc.scoped_verdict(plan, dc.address_free(result))
         return state, desc, "\n".join(sections)
@@ -1296,6 +1464,100 @@ class RealLines(unittest.TestCase):
                             ({"x.so": b"\x7fELF\0"}, ("failure", "1 module: 1 problem, 0 disclosures needed; main is "
                                                                  "failing too"))):
             self.assertEqual(self.judge(self.version("zeta", "0.1.0", files))[:2], want)
+
+    def test_a_download_that_fails_in_one_run_only_is_nobodys_failure(self):
+        new, zeta = self.version("new", "1.0.0"), (["zeta", "0.1.0"],)
+        again = ("error", "no verdict: something could not be fetched on the box for zeta; checked again")
+        self.assertEqual(self.judge(new, lost=zeta)[:2], again)
+        self.assertEqual(self.judge(new, main_lost=zeta), self.judge(new))
+        self.assertEqual(self.judge(new, lost=zeta, main_lost=zeta)[0], "pending")
+        # What main lacks may be what the one that changes the module repairs.
+        self.assertEqual(self.judge(self.version("zeta", "0.1.0", {"README": b"again\n"}), main_lost=zeta)[:2],
+                         ("success", "1 module: 0 problems, 0 disclosures needed; main is failing, and passes with this PR merged"))
+        # The pull request's own problems are its own, and only those; so is its own download.
+        state, desc, text = self.judge(self.version("new", "1.0.0", {"x.so": b"\x7fELF\0"}), lost=zeta)
+        self.assertEqual((state, desc), ("failure", "1 module: 1 problem, 0 disclosures needed"))
+        self.assertNotIn("zeta", text)
+        nothing = ("error", "no verdict: something could not be fetched on the box for new; checked again")
+        own = (["new", "1.0.0"],)
+        self.assertEqual(self.judge(new, lost=own)[:2], nothing)
+        self.assertEqual(self.judge(dict(new, **self.allow(entry("new", "1.0.0", "cap-fs"))), lost=own)[:2], nothing)
+        # What is wrong with it apart from that still counts, and so does an artifact that is not there.
+        address = self.version("new", "2.0-10.0.0.1")
+        self.assertEqual(self.judge(address, lost=(["new", "2.0-10.0.0.1"],))[:2], nothing)
+        state, _, text = self.judge(dict(new, **{"modules/new/1.0.0/extra": b"x", "modules/new/metadata.json": b"{}"}), lost=own)
+        self.assertEqual(state, "failure")
+        self.assertNotIn("not in the cache", text)
+        wrong = dict(new, **self.allow(entry("new", "1.0.0", "cap-fs")),
+                     **{"modules/new/1.0.0/MODULE.bazel": b'module(name = "new", version = "9")\n'})
+        state, _, text = self.judge(wrong, lost=own)  # what is said of that very version, without its bytes
+        self.assertEqual(state, "failure")
+        self.assertNotIn("not in the cache", text)
+        self.assertNotIn("matches no finding", text)
+        url = json.loads(new["modules/new/1.0.0/source.json"])["url"]
+        asset = self.assets.pop(url)
+        self.assertEqual(self.judge(new)[:2], ("failure", "1 module: 2 problems, 0 disclosures needed"))
+        self.assets[url] = asset
+        # Another version of the same module, which main has, is not.
+        later = self.version("zeta", "0.2.0", older=["0.1.0"])
+        self.assertEqual(self.judge(later, lost=zeta)[:2], again)
+        self.assertEqual(self.judge(later, main_lost=zeta), self.judge(later))
+        # Bytes that are not the recorded ones are main's own fault, and its run cannot say so without them.
+        at = "modules/zeta/0.1.0/source.json"
+        self.main[at] = j(dict(json.loads(self.main[at]), integrity="sha256-" + "A" * 43 + "="))
+        self.assertEqual(self.judge(new)[0], "pending")
+        self.assertEqual(self.judge(new, main_lost=zeta)[:2], again)
+
+    def test_without_one_version_the_next_seems_to_gain_what_it_can_do(self):
+        source = {"src/lib.rt": b"use std::fs;\npub fn f() { let _ = fs::read(\"x\"); }\n"}
+        self.main.update(self.version("duo", "1.0.0", source))
+        self.main.update(self.version("duo", "2.0.0", source, older=["1.0.0"]))
+        entries = [entry("duo", v, f) for v in ("1.0.0", "2.0.0") for f in ("cap-fs", "cap-io")]
+        self.main.update(self.allow(*entries))
+        new, first = self.version("new", "1.0.0"), (["duo", "1.0.0"],)
+        self.assertEqual(self.judge(new)[0], "success")
+        self.assertIn("duo@2.0.0 new-cap-fs", self.validate(self.main, first)["output"])
+        again = ("error", "no verdict: something could not be fetched on the box for duo; checked again")
+        self.assertEqual(self.judge(new, lost=first)[:2], again)
+        # So does a new version of the same module, although that one is the pull request's own.
+        third = dict(self.version("duo", "3.0.0", source, older=["1.0.0", "2.0.0"]),
+                     **self.allow(*entries, *[entry("duo", "3.0.0", f) for f in ("cap-fs", "cap-io")]))
+        second = (["duo", "2.0.0"],)
+        self.assertEqual(self.judge(third)[0], "success")
+        for main_lost in ((), second):
+            self.assertEqual(self.judge(third, lost=second, main_lost=main_lost)[:2], again)
+        # What it gained compared with a version that is there, and anything else about it, still counts.
+        net = {"src/lib.rt": b"use std::{fs, net};\npub fn f() { let _ = fs::read(\"x\"); }\n"}
+        self.assertEqual(self.judge(dict(third, **self.version("duo", "3.0.0", net, older=["1.0.0", "2.0.0"])), lost=second)[0], "failure")
+        self.assertEqual(self.judge(dict(third, **self.version("duo", "3.0.0", net, older=["1.0.0", "2.0.0"])))[0], "failure")
+        self.assertEqual(self.judge(third, lost=(["duo", "3.0.0"],))[0], "error")
+        self.assertEqual(self.judge(dict(third, **self.version("duo", "3.0.0", net, older=["1.0.0", "2.0.0"])), lost=(["zeta", "0.1.0"],))[0],
+                         "failure")
+
+    def test_what_another_module_lacks_does_not_excuse_a_gain(self):
+        """Here the sources of duo could not be fetched, but all of its versions are there."""
+        line = "  unacknowledged duo@3.0.0 new-cap-net\n"
+        for gone, want in (("duo@2.0.0", []), ("zeta@0.1.0", ["duo"])):
+            run = dict(failing_run(line), unfetched=["duo", "zeta"], unfetched_versions=[gone])
+            groups, _, lost = dc.attribute(run, failing_run(), {"duo": {"3.0.0"}})
+            self.assertEqual((sorted(groups), "duo" in lost), (want, not want))
+
+    def test_what_a_pull_request_crowds_out_is_its_own_doing(self):
+        """Nothing failed on the network then."""
+        with unittest.mock.patch.object(remote, "MAX_ARTIFACTS", 2):
+            state, _, text = self.judge(self.version("new", "1.0.0"))
+        self.assertEqual(state, "failure")
+        self.assertIn("#### `zeta`", text)
+        # The same file name as zeta's artifact, in a module that comes later.
+        name = json.loads(self.main["modules/zeta/0.1.0/source.json"])["url"].rsplit("/", 1)[1]
+        new = self.version("zz", "1.0.0")
+        source = json.loads(new["modules/zz/1.0.0/source.json"])
+        data = self.assets[source["url"]]
+        source["url"] = "https://github.com/o/other/releases/download/v1/" + name
+        self.assets[source["url"]] = data
+        state, _, text = self.judge(dict(new, **{"modules/zz/1.0.0/source.json": j(source)}))
+        self.assertEqual(state, "failure")
+        self.assertIn("#### `zeta`", text)
 
     def test_a_version_that_main_fails_on_cannot_be_swapped(self):
         """The checks of it that main fails did not run for the pull request either, but its bytes are other ones."""
@@ -1497,11 +1759,39 @@ class EndToEnd(unittest.TestCase):
         # --recheck of the PR checks its head again
         self.assertEqual(self.checker(d).run(recheck="3"), {"pr/3": "failure"})
 
-    def test_a_droplet_that_was_reachable_returns_no_result(self):
-        self.assertEqual(self.checker(FakeDroplet(None)).run(), {"main": "error", "pr/3": "error"})
-        errors = [desc for _, state, desc in self.gh.statuses() if state == "error"]
-        self.assertEqual(errors, [dc.UNREACHABLE, dc.UNREACHABLE])
+    def test_a_box_that_was_refused_is_no_try(self):
+        """burst can be out of boxes or money although it answers: that is found out only when one is asked for."""
+        dc.record(self.db, "pr/3", self.head, "error", "no result", tried=True)
+        d = FakeDroplet(None)
+        d.metered = True
+        for _ in range(dc.BURST_TRIES + 1):
+            self.assertEqual(self.checker(d).run(), {"main": "unreachable", "pr/3": "unreachable"})
+            self.assertEqual(self.gh.statuses(), [(self.main[:7], "pending", "running the Rattle validator"),
+                                                  (self.main[:7], "error", dc.UNREACHABLE),
+                                                  (self.head[:7], "error", dc.UNREACHABLE)])  # once, however long it lasts
+        self.assertEqual(dc.previous(self.db, "main", self.main), ("error", dc.UNREACHABLE, 0))
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", dc.UNREACHABLE, 1))
+        self.assertEqual(len(d.bundles), dc.BURST_TRIES + 1)  # after main's, no other is asked for
         self.assertEqual(self.gh.comment_writes(), [])
+        self.assertEqual(self.checker(FakeDroplet(self.result)).run(), {"main": "failure", "pr/3": "failure"})
+
+    def test_a_try_counts_once(self):
+        for desc, tried, tries in ((dc.STARTED, False, 1), ("it broke", True, 1), ("it broke", True, 2), (dc.STARTED, False, 3),
+                                   ("it broke", False, 3)):
+            dc.record(self.db, "pr/3", self.head, "error", desc, tried=tried)
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", desc, tries))
+
+    def test_an_outage_gives_no_try_back_and_ends_no_wait(self):
+        """A run that was stopped may have paid for its box, and one that failed three times waits its six hours."""
+        dc.record(self.db, "main", self.main, "error", dc.STARTED)
+        for _ in range(dc.BURST_TRIES):
+            dc.record(self.db, "pr/3", self.head, "error", dc.STARTED)
+        for d, got in ((FakeDroplet(self.result, up=False), "unreachable"), (FakeDroplet(None), "unreachable")):
+            d.metered = True
+            self.assertEqual(self.checker(d).run(), {"main": got, "pr/3": "waiting"})
+            self.assertEqual(dc.previous(self.db, "main", self.main), ("error", dc.UNREACHABLE, 1))
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", dc.STARTED, dc.BURST_TRIES))
+            self.assertTrue(dc.cooling(self.db, "pr/3", self.head))
 
     def test_unreachable_droplet_reports_error_once_and_retries(self):
         down = FakeDroplet(self.result, up=False)
@@ -1511,6 +1801,20 @@ class EndToEnd(unittest.TestCase):
         self.checker(down).run()
         self.assertEqual(len([s for s in self.gh.statuses() if s[1] == "error"]), 2)  # not posted again
         self.assertEqual(self.checker(FakeDroplet(self.result)).run(), {"main": "failure", "pr/3": "failure"})
+
+    def test_refused_outage_status_does_not_stop_the_poll_or_cost_a_try(self):
+        checker = self.checker(FakeDroplet(self.result, up=False))
+        status = checker.status
+
+        def refuse(sha, state, desc, url=None):
+            if sha != self.main:
+                raise RuntimeError("status refused")
+            return status(sha, state, desc, url)
+
+        checker.status = refuse
+        self.assertEqual(checker.run(), {"main": "unreachable", "pr/3": "unreachable"})
+        for target, sha in (("main", self.main), ("pr/3", self.head)):
+            self.assertEqual(dc.previous(self.db, target, sha), ("error", dc.UNREACHABLE, 0))
 
     def test_a_metered_box_is_not_paid_for_again_and_again(self):
         broken = FakeDroplet({"error": "no result"})
@@ -1536,6 +1840,701 @@ class EndToEnd(unittest.TestCase):
         self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")
         self.assertEqual(self.checker(down).run(only="main"), {"main": "unreachable"})
         self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})  # not another wait first
+
+    def test_only_the_head_of_main_is_tried_for_ever(self):
+        """While an asset of main's is gone every commit of main is an error, and each try of one takes ten minutes."""
+        dc.record(self.db, "main", "0" * 40, "success", "")
+        for n in "12":
+            write(self.up, "modules/m/metadata.json", '{"versions": ["1.0.%s"]}\n' % n)
+            git("commit", "-q", "-a", "-m", n, cwd=self.up)
+        head, broken = git("rev-parse", "HEAD", cwd=self.up), FakeDroplet({"error": "no result"})
+        broken.metered = True
+        for paid in [3 * (n + 1) for n in range(dc.BURST_TRIES)] + [3 * dc.BURST_TRIES + 1]:
+            self.gh.writes.clear()
+            self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")
+            self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})
+            self.assertEqual(len(broken.bundles), paid)
+        self.assertEqual({s[0] for s in self.gh.statuses()}, {head[:7]})
+
+    def second(self):
+        """Another pull request, #2. GitHub lists the newest first, but it is checked before #3."""
+        git("checkout", "-q", "-b", "fork2", self.main, cwd=self.up)
+        write(self.up, "modules/m4/metadata.json", '{"versions": []}\n')
+        git("add", ".", cwd=self.up)
+        git("commit", "-q", "-m", "fork2", cwd=self.up)
+        head = git("rev-parse", "HEAD", cwd=self.up)
+        git("update-ref", "refs/pull/2/head", head, cwd=self.up)
+        git("checkout", "-q", "main", cwd=self.up)
+        repo = "repos/%s/" % dc.REPO
+        listed = copy.deepcopy(self.gh.responses[repo + "pulls?state=open"][0])
+        listed["number"], listed["head"]["sha"] = 2, head
+        self.gh.responses[repo + "pulls?state=open"].append(listed)
+        self.gh.responses[repo + "pulls/2"] = dict(copy.deepcopy(self.gh.responses[repo + "pulls/3"]), number=2, mergeable=True)
+        self.gh.responses[repo + "pulls/2"]["head"]["sha"] = head
+        self.gh.responses[repo + "pulls/2/files"] = [{"filename": "modules/m4/metadata.json"}]
+        self.gh.responses[repo + "issues/2/comments"] = []
+        dc.record(self.db, "main", self.main, "success", "")
+        return head
+
+    def test_one_pull_request_cannot_stop_the_others(self):
+        """Whatever goes wrong with #3, #2 is checked, and #3 is not paid for again and again."""
+        self.second()
+        real, files = self.gh.api, self.mirror.data_files
+
+        def refusing(part):
+            def api(method, path, body=None):
+                if part in path:
+                    raise RuntimeError("gh api: Body is too long\nor so")
+                return real(method, path, body)
+            return unittest.mock.patch.object(self.gh, "api", api)
+
+        def data_files(sha):
+            if sha == self.head:
+                raise RuntimeError("data paths exceed 5 bytes")
+            return files(sha)
+        for broken, paid, tries in (
+                (unittest.mock.patch.object(self.mirror, "data_files", data_files), 0, dc.BURST_TRIES),
+                (refusing("/pulls/3/files"), 0, 0),  # before a box is asked for, so it costs nothing and is no try
+                (refusing("/issues/3/comments"), dc.BURST_TRIES, dc.BURST_TRIES),
+                (refusing("/statuses/" + self.head), 0, dc.BURST_TRIES)):
+            self.db.execute("DELETE FROM checks WHERE target != 'main'")
+            self.gh.writes.clear()
+            d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()))
+            d.metered = True
+            with broken:
+                polls = [self.checker(d).run() for _ in range(dc.BURST_TRIES + 1)]
+            self.assertEqual(polls, [{"pr/3": "error", "pr/2": "success"}] + [{"pr/3": "error"}] * (dc.BURST_TRIES - 1)
+                             + [{"pr/3": "waiting" if tries else "error"}])
+            self.assertEqual(len(d.bundles), 1 + paid)
+            state, desc, tried = dc.previous(self.db, "pr/3", self.head)
+            self.assertEqual((state, tried), ("error", tries))
+            self.assertRegex(desc, r"^the check itself broke: RuntimeError$")
+            said = [s for s in self.gh.statuses() if s[0] == self.head[:7]]
+            self.assertEqual(said[-1:], [] if paid == 0 and not said else [(self.head[:7], "error", desc)])
+            if not tries:
+                self.assertEqual(len(said), 1)  # GitHub takes a thousand statuses for one commit
+        self.assertEqual(said, [])  # the last one could not say it
+        self.assertTrue(any("Traceback" in line for line in self.logs))
+
+    def test_a_dry_run_that_breaks_records_and_posts_nothing(self):
+        self.second()
+        checker = dc.Checker(self.gh, FakeDroplet(None), self.mirror, self.db, log=self.logs.append, script=dc.remote_script(),
+                             dry_run=True)
+        with unittest.mock.patch.object(checker.droplet, "run", side_effect=ValueError("no JSON")):
+            self.assertEqual(checker.run(), {"pr/3": "error", "pr/2": "error"})
+        self.assertEqual((self.gh.writes, dc.previous(self.db, "pr/3", self.head)), ([], None))
+
+    def test_an_error_of_the_state_file_ends_the_run(self):
+        """Without it, nothing would stop the next run from paying again."""
+        self.second()
+        d = FakeDroplet(self.result)
+        with unittest.mock.patch.object(dc, "record", side_effect=sqlite3.OperationalError("disk full")):
+            for _ in range(2):
+                with self.assertRaises(sqlite3.OperationalError):
+                    self.checker(d).run()
+        self.assertEqual(len(d.bundles), 0)
+
+    def test_a_try_that_never_ends_counts(self):
+        """The machine can be stopped at any moment, and so can this program: nothing in it sees that."""
+        self.second()
+        d = FakeDroplet(self.result)
+        d.metered = True
+        for stop, tries in zip((KeyboardInterrupt, SystemExit, KeyboardInterrupt), (1, 2, 3)):
+            with unittest.mock.patch.object(d, "run", side_effect=stop), self.assertRaises(stop):
+                self.checker(d).run(only="3")
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", dc.STARTED, tries))
+        self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "waiting"})
+        self.db.execute("DELETE FROM checks WHERE target='pr/3'")
+        with unittest.mock.patch.object(d, "run", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.checker(d).run(only="3")
+        failing = FakeDroplet({"error": "no result"})
+        self.checker(failing).run(only="3")
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[2], 2)  # and one that ends counts once
+
+    def test_main_that_passed_by_itself_is_not_waited_for(self):
+        self.second()
+        gone = failing_run("  unacknowledged curdle@0.1.0 provenance-unavailable\n")
+        d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[gone], baseline=dict(gone)))
+        for main_state, want in (("success", ("error", "no verdict: main passed by itself, but failed in this run (`curdle`); checked again")),
+                                 ("failure", ("pending", unittest.mock.ANY)), ("error", ("pending", unittest.mock.ANY))):
+            self.db.execute("DELETE FROM checks")
+            dc.record(self.db, "main", self.main, main_state, "")
+            self.checker(d).run(only="2")
+            row = [r for r in self.db.execute("SELECT state, description FROM checks WHERE target='pr/2'")]
+            self.assertEqual(row, [want], main_state)
+        self.assertEqual([l for l in self.logs if l.startswith("main: ")], ["main: curdle@0.1.0 provenance-unavailable"])
+
+    def test_a_lock_that_a_stopped_run_left_stops_no_later_one(self):
+        self.checker(FakeDroplet(self.result)).run()
+        git("checkout", "-q", "main", cwd=self.up)
+        git("commit", "-q", "--allow-empty", "-m", "more", cwd=self.up)
+        locks = [os.path.join(self.mirror.path, p + ".lock") for p in ("refs/heads/main", "refs/pull/3", "packed-refs")]
+        for f in locks:
+            write(os.path.dirname(f), os.path.basename(f), "")
+        with self.assertRaises(dc.GitFailed):  # git may still be using one that is new
+            self.mirror.fetch({3: self.head})
+        for f in locks:
+            os.utime(f, (time.time() - dc.STALE_LOCK - 5,) * 2)
+        self.assertEqual(self.mirror.fetch({3: self.head}), {})
+        self.assertEqual([f for f in locks if os.path.exists(f)], [])
+        self.assertEqual(self.mirror.rev("main"), git("rev-parse", "main", cwd=self.up))
+
+    def test_a_head_that_cannot_be_fetched_is_its_own_error(self):
+        """Not for want of trying: a huge one takes at most FETCH_TIME, and only as often as a paid try."""
+        self.second()
+        real, tried = self.mirror.run, []
+
+        def run(*args, **more):
+            if args[0] == "fetch" and "pull/3" in args[-1]:
+                tried.append(more["timeout"])
+                write(self.mirror.path, "objects/pack/tmp_pack_x", "half of it")
+                raise dc.GitFailed("git fetch: no end after 120 seconds")
+            return real(*args, **more)
+        d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()))
+        d.metered = True
+        with unittest.mock.patch.object(self.mirror, "run", run):
+            checker = self.checker(d)
+            polls = [checker.run()] + [self.checker(d).run() for _ in range(dc.BURST_TRIES)]
+            self.assertTrue(checker.broke)
+            self.assertEqual([p.get("pr/2") for p in polls], ["success"] + [None] * dc.BURST_TRIES)
+            self.assertEqual(tried, [dc.FETCH_TIME] * dc.BURST_TRIES)
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head),
+                             ("error", "the check itself broke: git fetch: no end after 120 seconds", dc.BURST_TRIES))
+            self.checker(d).run(recheck="3")
+            self.checker(d).run(recheck=self.head[:9])
+            self.assertEqual(len(tried), dc.BURST_TRIES + 2)
+        self.assertFalse(os.path.exists(os.path.join(self.mirror.path, "objects/pack/tmp_pack_x")))
+        checker = self.checker(d)
+        self.assertIn(checker.run(recheck="3")["pr/3"], ("success", "failure"))
+        self.assertFalse(checker.broke)
+
+    def test_a_head_is_fetched_once_and_one_that_is_not_there_yet_is_no_error(self):
+        self.second()
+        real, asked = self.mirror.run, []
+
+        def run(*args, **more):
+            if args[0] == "fetch":
+                asked.append(args[-1])
+            return real(*args, **more)
+        d = FakeDroplet({"error": "no result"})
+        git("update-ref", "-d", "refs/pull/3/head", cwd=self.up)
+        with unittest.mock.patch.object(self.mirror, "run", run):
+            checker = self.checker(d)
+            checker.run()
+            self.assertFalse(checker.broke)
+            self.assertIsNone(dc.previous(self.db, "pr/3", self.head))
+            self.assertEqual([a.split(":")[0] for a in asked], ["+refs/heads/main", "+refs/pull/2/head", "+refs/pull/3/head"])
+            git("update-ref", "refs/pull/3/head", self.head, cwd=self.up)
+            del asked[:]
+            self.checker(d).run()
+            self.checker(d).run()
+        self.assertEqual([a.split(":")[0] for a in asked], ["+refs/heads/main", "+refs/pull/3/head", "+refs/heads/main"])
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[0], "error")
+
+    def test_a_finished_verdict_stays_when_its_head_cannot_be_fetched(self):
+        """A pull request that goes back to a revision it had is not fetched for it, and one that waits for main waits."""
+        self.second()
+        d = FakeDroplet(self.result)
+        for state in ("success", "failure", "pending"):
+            self.db.execute("DELETE FROM checks WHERE target != 'main'")
+            dc.record(self.db, "pr/3", self.head, state, "as it was")
+            dc.record(self.db, "pr/2", "0" * 40, "success", "")
+            self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z' WHERE target='main'")
+            fetched = []
+
+            def fetch(prs, skip, missed):
+                dc.Mirror.fetch(self.mirror, {})
+                due = [n for n, sha in prs.items() if not skip(n, sha)]
+                fetched.extend(due)
+                return {n: dc.GitFailed("gone") for n in due}
+            with unittest.mock.patch.object(self.mirror, "fetch", fetch):
+                self.checker(d).run()
+            self.assertEqual(fetched, [2])
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head), (state, "as it was", 0))
+
+    def test_a_waiting_head_is_not_fetched_until_it_is_due(self):
+        self.mirror.fetch({})
+        dc.record(self.db, "pr/3", self.head, "pending", "main is failing")
+        self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z' WHERE target='main'")
+        asked, real = [], self.mirror.run
+
+        def run(*args, **more):
+            asked.append(args[-1].split(":")[0]) if args[0] == "fetch" else None
+            return real(*args, **more)
+        with unittest.mock.patch.object(self.mirror, "run", run):
+            self.checker(FakeDroplet(self.result)).run()
+            self.assertEqual(asked, ["+refs/heads/main"])
+            self.checker(FakeDroplet(self.result)).run(recheck=self.head[:7])
+        self.assertEqual(asked[1:], ["+refs/heads/main", "+refs/pull/3/head"])
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[0], "failure")
+
+    def test_the_last_one_served_goes_last(self):
+        """Whatever it pushed since: a new head doesn't bring it to the front, and neither does being new."""
+        self.second()
+        d = FakeDroplet({"error": "no result"})
+
+        def order(turns, opened=()):
+            self.db.execute("DELETE FROM checks WHERE target != 'main'")
+            self.db.execute("DELETE FROM turns")
+            for n, year in turns.items():
+                self.db.execute("INSERT INTO turns VALUES (?, ?)", (n, "%d-01-01T00:00:00Z" % year))
+            for p in self.gh.responses["repos/%s/pulls?state=open" % dc.REPO]:
+                p["created_at"] = "%d-06-01T00:00:00Z" % dict(opened).get(p["number"], 2020)
+            got = list(self.checker(d).run())
+            self.assertEqual(self.turns(), [2, 3])  # both have had one now
+            return got
+        self.assertEqual(order({}), ["pr/2", "pr/3"])
+        self.assertEqual(order({}, {2: 2022, 3: 2021}), ["pr/3", "pr/2"])
+        self.assertEqual(order({2: 2022, 3: 2021}), ["pr/3", "pr/2"])
+        self.assertEqual(order({2: 2021, 3: 2022}), ["pr/2", "pr/3"])
+        self.assertEqual(order({2: 2021}, {3: 2022}), ["pr/2", "pr/3"])
+        self.assertEqual(order({2: 2022}, {3: 2021}), ["pr/3", "pr/2"])
+        self.db.execute("DELETE FROM turns")
+        for n, part in ((3, .25), (2, .5)):  # of the same second
+            with unittest.mock.patch.object(dc.time, "time", lambda: 1.8e9 + part):
+                self.checker(d).had_turn(n)
+        self.assertEqual([n for n, in self.db.execute("SELECT pr FROM turns ORDER BY at, pr")], [3, 2])
+
+    def test_one_author_has_one_place(self):
+        """However many pull requests they have, and however often they push."""
+        pr = lambda n, author, year: {"number": n, "user": {"login": "a%s" % author, "id": author} if author else None,  # noqa: E731
+                                      "created_at": "%d-06-01T00:00:00Z" % year, "head": {"sha": "%040d" % n, "repo": None}}
+        prs = [pr(1, 7, 2020), pr(2, 7, 2020), pr(3, 7, 2020), pr(4, 8, 2021), pr(5, None, 2022), pr(6, None, 2022), pr(9, 7, 2020)]
+        checker = self.checker(FakeDroplet(None))
+
+        def order(prs=prs):
+            return [p["number"] for p in checker.queue(prs, lambda n, sha: n != 9)]
+        self.assertEqual(order(), [1, 4, 5, 6, 2, 3, 9])
+        last = checker.had_turn(1)  # and that holds in the next run, also for one that they open then
+        self.assertEqual(order(), [4, 5, 6, 2, 3, 1, 9])
+        self.assertEqual(order([pr(10, 7, 2019), pr(4, 8, 2021)]), [4, 10])
+        order()
+        checker.no_turn(1, last)
+        self.assertEqual(order(), [1, 4, 5, 6, 2, 3, 9])
+        self.assertEqual(self.db.execute("SELECT * FROM authors").fetchall(), [])
+        # A turn long ago brings nobody to the front, and an outage leaves it as it was.
+        self.db.execute("INSERT INTO authors VALUES (7, '2019')")
+        self.assertEqual(order([pr(10, 7, 2023), pr(4, 8, 2021)]), [4, 10])
+        order()
+        checker.no_turn(1, checker.had_turn(1))
+        self.assertEqual(self.db.execute("SELECT * FROM authors").fetchall(), [(7, "2019")])
+        self.db.execute("DELETE FROM authors")
+        # The owner's own are one place each: nobody else has them wait.
+        for p in prs[:3]:
+            p.update(user={"login": dc.OWNER, "id": 7}, head=dict(p["head"], repo={"full_name": dc.REPO}))
+        self.assertEqual(order(), [1, 2, 3, 4, 5, 6, 9])
+        checker.had_turn(1)
+        self.assertEqual(self.db.execute("SELECT * FROM authors").fetchall(), [])
+
+    def test_trying_ends(self):
+        """What never gives a result would otherwise take an hour of the queue four times a day."""
+        d = FakeDroplet({"error": "no result"})
+        d.metered = True
+        dc.record(self.db, "main", self.main, "success", "")
+
+        def again(d=d, others=True, **more):
+            self.db.execute("UPDATE checks SET updated='2000-01-01T00:00:00Z' WHERE target='pr/3'")
+            if others:
+                self.checker(d).answered("pr/4")
+            return self.checker(d).run(only="3", **more)
+
+        def missed(n, seen=0):
+            self.db.execute("INSERT OR REPLACE INTO misses VALUES ('pr/3',?,?,?)", (self.head, n, seen))
+        for k in range(1, dc.MAX_TRIES):
+            self.assertEqual(again(), {"pr/3": "error"}, k)
+        # While nobody else has a result either, it can be the box, and that is not held against anybody.
+        for _ in range(dc.MAX_TRIES):
+            self.assertEqual(again(others=False), {"pr/3": "error"})
+        self.gh.writes.clear()
+        self.assertEqual(again(), {"pr/3": "failure"})
+        final = dc.GAVE_UP % dc.MAX_TRIES + "droplet run failed: no result"
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[:2], ("failure", final))
+        self.assertEqual([(b["state"], b["description"]) for _, path, b in self.gh.writes if "/statuses/" in path][-1], ("failure", final))
+        self.assertFalse([w for w in self.gh.writes if "/comments" in w[1]])
+        self.assertEqual(again(), {})
+        self.assertEqual(again(recheck="3"), {"pr/3": "error"})
+        dry = self.checker(d)
+        for dry.dry_run, want in ((True, "error"), (False, "failure")):
+            missed(dc.MAX_TRIES)
+            self.assertEqual(dry.settled("pr/3", self.head, "error", "x")[0], want)
+        # The same for one whose own check breaks this program, and never for main or for want of a machine.
+        for target, tries, want in (("pr/3", dc.MAX_TRIES - 1, "failure"), ("pr/3", dc.MAX_TRIES - 2, "error"), ("main", 50, "error")):
+            sha = self.head if target == "pr/3" else self.main
+            for began in (False, True):
+                with self.subTest(target=target, tries=tries, began=began):
+                    self.db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,'error',?,?,'')",
+                                    (target, sha, dc.STARTED if began else "", 1))
+                    missed(tries)
+                    item = self.gh.responses["repos/%s/pulls/3" % dc.REPO] if target == "pr/3" else sha
+                    self.assertEqual(self.checker(d).broken(target, item, ValueError("x"), tried=not began), want)
+        # It is final only once GitHub has it.
+        self.db.execute("INSERT OR REPLACE INTO checks VALUES ('pr/3',?,'error','',1,'')", (self.head,))
+        missed(dc.MAX_TRIES - 1)
+        refusing = self.checker(d)
+        with unittest.mock.patch.object(refusing, "status", side_effect=RuntimeError):
+            self.assertEqual(refusing.broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], ValueError("x"), tried=True), "error")
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[0], "error")
+        # What fails before the check has started doesn't count, and neither does want of a machine.
+        self.assertEqual(self.checker(d).broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], ValueError("x")), "error")
+        missed(dc.MAX_TRIES - 1)
+        self.assertEqual(again(FakeDroplet(None)), {"pr/3": "unreachable"})
+        self.assertEqual(self.db.execute("SELECT n FROM misses").fetchall(), [(dc.MAX_TRIES - 1,)])
+        # A new push starts again, and so does a result.
+        self.db.execute("UPDATE misses SET sha='old'")
+        self.assertEqual(again(), {"pr/3": "error"})
+        self.assertEqual(self.db.execute("SELECT sha, n FROM misses").fetchall(), [(self.head, 1)])
+        self.assertEqual(again(recheck=self.head[:8]), {"pr/3": "error"})
+        self.assertEqual(self.db.execute("SELECT n FROM misses").fetchall(), [(1,)])
+        self.assertEqual(again(FakeDroplet(self.result)), {"pr/3": "failure"})  # by the validator
+        self.assertEqual(self.db.execute("SELECT n FROM misses").fetchall(), [])
+
+    def test_giving_up_is_no_result_for_the_others(self):
+        d = FakeDroplet({"error": "no result"})
+        dc.record(self.db, "main", self.main, "success", "")
+        self.db.execute("INSERT INTO misses VALUES ('pr/3',?,?,-1)", (self.head, dc.MAX_TRIES - 1))
+        self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "failure"})
+        self.assertEqual(self.db.execute("SELECT * FROM answers").fetchall(), [])
+        self.db.execute("DELETE FROM checks WHERE target='pr/3'")
+        self.assertEqual(self.checker(FakeDroplet(self.result)).run(only="3"), {"pr/3": "failure"})  # by the validator
+        self.checker(d).answered("pr/2")
+        self.checker(d).answered("pr/3")
+        self.assertEqual(self.db.execute("SELECT * FROM answers ORDER BY n").fetchall(), [("pr/2", 2), ("pr/3", 3)])
+
+    def test_a_check_that_is_cut_off_every_time_ends_too(self):
+        """The machine goes down in it, or systemd ends it: nobody is there to say so, and it must not go on for ever."""
+        dc.record(self.db, "main", self.main, "success", "")
+        cut, stop = FakeDroplet(self.result), type("Stop", (BaseException,), {})
+        cut.run = unittest.mock.Mock(side_effect=stop)
+        for k in range(dc.MAX_TRIES):
+            self.checker(cut).answered("pr/4")
+            with self.assertRaises(stop):
+                self.checker(cut).run(only="3")
+        self.checker(cut).answered("pr/4")
+        self.assertEqual(self.checker(cut).run(only="3"), {"pr/3": "failure"})
+        self.assertEqual(cut.run.call_count, dc.MAX_TRIES)
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[:2], ("failure", dc.GAVE_UP % dc.MAX_TRIES + "the check was cut off"))
+        self.assertEqual(self.gh.writes[-1][2]["state"], "failure")
+        # Main is tried for as long as it takes.
+        self.db.execute("UPDATE checks SET state='error', description=? WHERE target='main'", (dc.STARTED,))
+        self.db.execute("INSERT INTO misses VALUES ('main',?,?,-1)", (self.main, dc.MAX_TRIES))
+        self.assertEqual(self.checker(FakeDroplet({"error": "no result"})).run(only="main"), {"main": "error"})
+
+    def test_nobody_gives_up_because_of_main(self):
+        """Main fails in the run of a pull request, though it passed by itself: only the owner can repair that."""
+        d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()))
+        d.metered = True
+        dc.record(self.db, "main", self.main, "success", "")
+        with unittest.mock.patch.object(dc, "scoped_verdict", return_value=("pending", "main is failing", [], [], [])):
+            for _ in range(dc.MAX_TRIES + 1):
+                self.db.execute("UPDATE checks SET updated='2000-01-01T00:00:00Z' WHERE target='pr/3'")
+                self.checker(d).answered("pr/4")
+                self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "error"})
+        # So it is if main's own tools don't build, its own data has no end, or something of a module that this
+        # pull request doesn't touch is gone. And none of it counts later.
+        self.db.execute("UPDATE checks SET updated='2000-01-01T00:00:00Z' WHERE target='pr/3'")
+        unbuilt = FakeDroplet(dict(self.result, builds={"tools": {"ok": False}}))
+        self.assertEqual(self.checker(unbuilt).run(only="3"), {"pr/3": "error"})
+        self.assertIn("did not build", dc.previous(self.db, "pr/3", self.head)[1])
+        good = dict(self.result, baseline=self.result["runs"][0])
+        plan = {"notes": [], "merge_info": {"touched": ["new"], "problems": [], "notes": [], "conflicts": []}, "tools_label": "main's",
+                "trust": "fork", "workspace": "src-main"}
+        cut = {"exit": 137, "output": "Killed"}
+        for result in (dict(good, builds={"tools": {"ok": False}}), dict(good, runs=[cut], baseline=cut)):
+            for judge in (dc.scoped_verdict, dc.verdict)[:1 if result["builds"]["tools"]["ok"] else 2]:
+                self.assertEqual((judge(plan, result)[0], plan.pop("mains")), ("error", True))
+        for lost, mains in (({"dep"}, True), ({"dep", "new"}, False)):
+            with unittest.mock.patch.object(dc, "attribute", return_value=({}, [], lost)):
+                self.assertEqual((dc.scoped_verdict(plan, good)[0], plan.pop("mains")), ("error", mains))
+        self.assertEqual(self.db.execute("SELECT * FROM misses").fetchall(), [])
+
+    def test_too_much_is_the_pull_requests_failure_and_no_alarm(self):
+        head = self.gh.responses["repos/%s/pulls/3" % dc.REPO]
+        for error in (dc.TooMuch("git ls-tree: more than 5 bytes"), dc.GitFailed("git ls-tree: no end after 5 seconds")):
+            over = isinstance(error, dc.TooMuch)
+            checker = self.checker(FakeDroplet(self.result))
+            self.assertEqual(checker.broken("pr/3", head, error), "failure" if over else "error")
+            self.assertEqual(checker.broke, not over)
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head)[1],
+                             "FAILED: more than this check takes: git ls-tree: more than 5 bytes" if over else
+                             "the check itself broke: git ls-tree: no end after 5 seconds")
+        checker = self.checker(FakeDroplet(self.result))
+        self.assertEqual((checker.broken("main", self.main, dc.TooMuch("x")), checker.broke), ("error", True))
+        # If main itself is too large, no pull request is to blame.
+        self.db.execute("DELETE FROM checks")
+        dc.record(self.db, "main", self.main, "success", "")
+        with unittest.mock.patch.object(dc, "MAX_DATA", 5):
+            self.assertEqual(self.checker(FakeDroplet(self.result)).run(only="3"), {"pr/3": "error"})
+        with unittest.mock.patch.object(dc, "MAX_DATA", 5), self.assertRaises(dc.GitFailed) as raised:
+            self.mirror.mains_files(self.main)
+        self.assertNotIsInstance(raised.exception, dc.TooMuch)
+        with unittest.mock.patch.object(self.mirror, "git", side_effect=dc.TooMuch("x")), self.assertRaises(dc.GitFailed) as raised:
+            self.mirror.archive(self.main)
+        self.assertNotIsInstance(raised.exception, dc.TooMuch)
+
+    def test_what_other_programs_say_stays_in_the_log(self):
+        secret = "/home/somebody/private: exit 1 on a box"
+        self.assertEqual(dc.read_result(b"", 1, secret.encode())["error"], "no result (exit 1)")
+        dc.record(self.db, "main", self.main, "success", "")
+        for error, says in ((RuntimeError(secret), "its machine failed"), (subprocess.TimeoutExpired(secret, 1), "no end after 105 minutes"),
+                            (None, "no result (exit 1)"), (OSError(secret), "the check itself broke: OSError")):
+            d = FakeDroplet(self.result)
+            d.run = unittest.mock.Mock(side_effect=error, return_value=dc.read_result(b"", 1, secret.encode()))
+            self.db.execute("DELETE FROM checks WHERE target='pr/3'")
+            self.gh.writes.clear()
+            self.logs.clear()
+            self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "error"})
+            self.assertIn(says, dc.previous(self.db, "pr/3", self.head)[1])
+            self.assertNotIn("somebody", str(self.gh.writes))
+            if not isinstance(error, subprocess.TimeoutExpired):
+                self.assertIn("somebody", "\n".join(self.logs))
+        self.checker(d).broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], dc.GitFailed(secret, 128))
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[1], "the check itself broke: GitFailed")
+
+    def test_the_token_is_for_gh_alone_and_this_machines_git_settings_for_nobody(self):
+        self.mirror.renew()
+        with tempfile.TemporaryDirectory() as home:
+            write(home, ".gitconfig", "[merge]\n\trenames = false\n[core]\n\tattributesFile = %s/attributes\n" % home)
+            write(home, ".config/git/attributes", "*.json merge=union\n")
+            env = {"HOME": home, "GH_TOKEN": "t", "GIT_CONFIG_NOSYSTEM": "0"}
+            with unittest.mock.patch.dict(os.environ, env):
+                for name in ("XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"):
+                    os.environ.pop(name, None)
+                self.assertEqual(self.mirror.run("config", "--get", "merge.renames")[0], 1)
+                self.assertIn(b"unspecified", self.mirror.git("check-attr", "merge", "--", "a.json"))
+                gh = dc.GitHub(os.environ.pop("GH_TOKEN"))
+                with unittest.mock.patch.object(dc.subprocess, "run") as run:
+                    run.return_value = subprocess.CompletedProcess([], 0, b"{}", b"")
+                    gh.api("GET", "user")
+                    self.assertEqual(run.call_args.kwargs["env"]["GH_TOKEN"], "t")
+                    dc.GitHub().api("GET", "user")
+                    self.assertIsNone(run.call_args.kwargs["env"])
+
+    def turns(self):
+        """Who had a turn this year."""
+        return [n for n, in self.db.execute("SELECT pr FROM turns WHERE at > '2025' ORDER BY pr")]
+
+    def test_what_is_a_turn(self):
+        self.second()
+        both = {n: p["head"]["sha"] for p in self.gh.responses["repos/%s/pulls?state=open" % dc.REPO] for n in [p["number"]]}
+        with unittest.mock.patch.object(dc, "FETCH_TOTAL", -1):
+            self.checker(FakeDroplet(self.result)).run()
+        self.assertEqual(self.turns(), [])  # neither was fetched
+        # Here but not checked is none, or a run that ends early would send those who wait to the end again and again.
+        with unittest.mock.patch.object(dc, "RUN_TIME", -1):
+            self.checker(FakeDroplet(self.result)).run()
+        self.assertEqual([self.mirror.rev("refs/pull/%d" % n) for n in both], list(both.values()))
+        self.assertEqual(self.turns(), [])
+        self.checker(FakeDroplet(self.result, up=False)).run()
+        self.assertEqual(self.turns(), [])
+        self.assertEqual(self.checker(FakeDroplet(None)).run(only="3"), {"pr/3": "unreachable"})
+        self.assertEqual(self.turns(), [])
+        self.db.execute("INSERT INTO turns VALUES (3, '2021')")
+        self.assertEqual(self.checker(FakeDroplet(None)).run(only="3"), {"pr/3": "unreachable"})
+        self.assertEqual(self.db.execute("SELECT * FROM turns").fetchall(), [(3, "2021")])
+        self.db.execute("DELETE FROM checks WHERE target != 'main'")
+        dry = self.checker(FakeDroplet(self.result))
+        dry.dry_run = True
+        dry.run(only="3")
+        self.assertEqual(self.turns(), [])
+        # A head that moves had one, whether that was while it was fetched or later.
+        self.gh.responses["repos/%s/pulls/3" % dc.REPO]["head"]["sha"] = "0" * 40
+        self.assertEqual(self.checker(FakeDroplet(self.result)).run(only="3"), {"pr/3": None})
+        self.assertEqual(self.turns(), [3])
+        for error in (None, dc.GitFailed("no end after 120 seconds")):
+            self.db.execute("DELETE FROM turns")
+            for p in self.gh.responses["repos/%s/pulls?state=open" % dc.REPO]:
+                p["head"]["sha"] = "0" * 40
+            git_ = self.mirror.git
+
+            def fails(*args, **more):
+                if error and args[0] == "fetch" and "pull" in args[-1]:
+                    raise error
+                return git_(*args, **more)
+            with unittest.mock.patch.object(self.mirror, "git", fails):
+                self.checker(FakeDroplet(self.result)).run(only="2")
+            self.assertEqual(self.turns(), [2, 3])
+
+    def test_a_run_ends_before_it_is_stopped(self):
+        self.second()
+        d, now = FakeDroplet({"error": "no result"}), [0]
+        real = d.run
+
+        def slow(*args):
+            now[0] += dc.RUN_TIME + 1
+            return real(*args)
+        with unittest.mock.patch.object(d, "run", slow), unittest.mock.patch.object(dc.time, "monotonic", lambda: now[0]):
+            self.assertEqual(self.checker(d).run(), {"pr/2": "error"})
+            self.assertIn("1 left for the next run", self.logs)
+            self.assertEqual(self.checker(d).run(), {"pr/3": "error"})
+            # Fetching is a part of the run.
+            fetch = self.mirror.fetch
+
+            def long(*args):
+                now[0] += dc.RUN_TIME + 1
+                return fetch(*args)
+            with unittest.mock.patch.object(self.mirror, "fetch", long):
+                self.assertEqual(self.checker(d).run(), {})
+            self.assertIn("2 left for the next run", self.logs)
+        with open(os.path.join(HERE, "systemd", "rattle-droplet-check.service")) as f:
+            hours = int(re.search(r"^TimeoutStartSec=([0-9]+)h$", f.read(), re.M).group(1))
+        self.assertLessEqual(dc.RUN_TIME + dc.BOX_TIME + 900, hours * 3600)
+        self.assertGreaterEqual(dc.BOX_TIME, 3000 + 3000)  # the job's own limit, and as long to wait for a box
+
+    def test_heads_have_limits_of_time_and_space(self):
+        self.second()
+        both = {2: "0" * 40, 3: "0" * 40}
+        self.mirror.fetch({})
+        for limit, value in (("FETCH_TOTAL", -1), ("MAX_MIRROR", 0)):
+            asked, real = [], self.mirror.run
+
+            def run(*args, **more):
+                asked.append(args[-1].split(":")[0]) if args[0] == "fetch" else None
+                return real(*args, **more)
+            with unittest.mock.patch.object(dc, limit, value), unittest.mock.patch.object(self.mirror, "run", run):
+                self.assertEqual(self.mirror.fetch(both), {})
+            self.assertEqual(asked, ["+refs/heads/main"])
+        self.mirror.fetch({3: self.head})
+        write(self.mirror.path, "objects/pack/old.pack", "x" * 5000)
+        size = self.mirror.size()
+        self.assertGreater(size, 5000)
+        with unittest.mock.patch.object(dc, "MAX_MIRROR", size + 1000):
+            self.mirror.fetch({})
+        self.assertEqual(self.mirror.rev("refs/pull/3"), self.head)
+        with unittest.mock.patch.object(dc, "MAX_MIRROR", size - 1000):
+            self.mirror.fetch({})
+        with self.assertRaises(dc.GitFailed):
+            self.mirror.rev("refs/pull/3")  # it started again
+        self.assertEqual(self.mirror.rev("main"), self.main)
+        self.assertEqual(glob.glob(glob.escape(self.mirror.path) + "*"), [self.mirror.path])
+
+    def test_a_mirror_is_whole_or_not_there(self):
+        """Whatever a run that is stopped was doing with it, also in the middle of deleting one."""
+        self.mirror.fetch({3: self.head})
+        for name, module in (("rmtree", dc.shutil), ("rename", dc.os), ("run", dc.subprocess)):
+            stopped = 0
+            for calls in range(5):
+                real, left = getattr(module, name), [calls]
+
+                def stop(*args, **more):
+                    if not left[0]:
+                        if name == "rmtree" and os.path.isdir(args[0]):
+                            real(os.path.join(args[0], "refs"))
+                        raise KeyboardInterrupt
+                    left[0] -= 1
+                    return real(*args, **more)
+                with unittest.mock.patch.object(module, name, stop), unittest.mock.patch.object(dc, "MAX_MIRROR", 0):
+                    try:
+                        self.mirror.renew()
+                    except KeyboardInterrupt:
+                        stopped += 1
+                self.mirror.fetch({})
+                self.assertEqual(self.mirror.rev("main"), self.main)
+                self.assertEqual(glob.glob(glob.escape(self.mirror.path) + "*"), [self.mirror.path])
+            self.assertGreater(stopped, 1)
+
+    def test_asking_for_conflicts_leaves_nothing_behind(self):
+        for branch, text in (("one", "1\n" * 50), ("two", "2\n" * 50)):
+            git("checkout", "-q", "-b", branch, self.main, cwd=self.up)
+            write(self.up, "notes.txt", text)
+            git("add", ".", cwd=self.up)
+            git("commit", "-q", "-m", branch, cwd=self.up)
+            git("update-ref", "refs/pull/%d/head" % (7 if branch == "one" else 8), "HEAD", cwd=self.up)
+        heads = {n: git("rev-parse", "refs/pull/%d/head" % n, cwd=self.up) for n in (7, 8)}
+        git("checkout", "-q", "main", cwd=self.up)
+        self.assertEqual(self.mirror.fetch(heads), {})
+        size = self.mirror.size()
+        self.assertEqual(self.mirror.conflicted(heads[7], heads[8]), ["notes.txt"])
+        self.assertEqual(self.mirror.conflicted(self.main, heads[8]), [])
+        self.assertEqual(self.mirror.size(), size)
+
+    def test_the_service_shows_when_this_program_fails(self):
+        self.second()
+        for error, code in ((ValueError("no JSON"), 1), (RuntimeError("the box is gone"), 0)):
+            self.db.execute("DELETE FROM checks")
+            given = []
+
+            def github(token):
+                given.append((token, os.environ.get("GH_TOKEN")))
+                return self.gh
+            with unittest.mock.patch.dict(os.environ, GH_TOKEN="t"), \
+                    unittest.mock.patch.multiple(dc, GitHub=github, Burst=lambda: FakeDroplet(None), Mirror=lambda: self.mirror,
+                                              open_db=lambda: self.db, HOST="burst", LOCK_PATH=os.path.join(self.t, "lock%d" % code)), \
+                    unittest.mock.patch.object(FakeDroplet, "run", side_effect=error), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(dc.main(["droplet_check.py", "run", "--only", "2"]), code)
+            self.assertEqual(json.loads(out.getvalue().splitlines()[-1]), {"pr/2": "error"})
+            self.assertEqual(given, [("t", None)])  # for gh, and out of reach of everything else that is started
+
+    def test_git_keeps_to_its_limits(self):
+        self.mirror.fetch({})
+        with self.assertRaisesRegex(dc.TooMuch, "^git rev-list: more than 5 bytes$") as e:
+            self.mirror.git("rev-list", "--all", limit=5)
+        self.assertIsNone(e.exception.code)
+        self.assertEqual(len(self.mirror.git("rev-parse", "main", limit=41)), 41)
+        start = time.monotonic()
+        with self.assertRaisesRegex(dc.GitFailed, "^git -c: no end after 1 seconds$") as e:
+            self.mirror.git("-c", "alias.wait=!echo x; sleep 60", "wait", timeout=1)
+        self.assertNotIsInstance(e.exception, dc.TooMuch)  # that can be this machine's doing
+        fake = os.path.join(self.t, "bin")
+        write(fake, "git", "#!/bin/sh\necho $$ > %s/first\nsleep 60 >/dev/null & echo $! > %s/second\nexec >&-\nwait\n" % (fake, fake))
+        os.chmod(os.path.join(fake, "git"), 0o755)
+        with unittest.mock.patch.dict(os.environ, PATH=fake + ":" + os.environ["PATH"]):
+            with self.assertRaisesRegex(dc.GitFailed, "^git gc: no end after 1 seconds$"):  # its output is closed, and it still runs
+                self.mirror.git("gc", timeout=1)
+        self.assertLess(time.monotonic() - start, 30)
+        for name in ("first", "second"):  # and what it started is gone too
+            with open(os.path.join(fake, name)) as f:
+                pid = int(f.read())
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("the %s process still runs" % name)
+        with self.assertRaises(dc.GitFailed) as e:
+            self.mirror.git("rev-parse", "--verify", "nothing")
+        self.assertEqual(e.exception.code, 128)
+        self.assertIn("fatal: Needed a single revision", str(e.exception))
+        limits = self.mirror.git("-c", "alias.limits=!ulimit -d; ulimit -f", "limits").split()
+        if sys.platform == "linux":
+            self.assertEqual(int(limits[0]), dc.GIT_MEMORY >> 10)
+            self.assertIn(int(limits[1]), (dc.GIT_FILE >> 10, dc.GIT_FILE >> 9))  # the shell's blocks are 512 or 1024 bytes
+
+    def test_a_file_under_many_names_is_not_read_that_often(self):
+        git("checkout", "-q", "-b", "many", self.main, cwd=self.up)
+        for i in range(50):
+            write(self.up, "modules/many/%d" % i, "x" * 1000)
+        git("add", ".", cwd=self.up)
+        git("commit", "-q", "-m", "many", cwd=self.up)
+        self.mirror.fetch({})
+        self.mirror.git("fetch", "-q", "origin", "many")
+        head = git("rev-parse", "HEAD", cwd=self.up)
+        whole = sum(map(len, self.mirror.data_files(head)[0].values()))
+        real, asked = self.mirror.run, []
+
+        def run(*args, **more):
+            asked.append(args[0])
+            return real(*args, **more)
+        with unittest.mock.patch.object(self.mirror, "run", run):
+            with unittest.mock.patch.object(dc, "MAX_DATA", whole - 1), self.assertRaisesRegex(dc.TooMuch, "the data paths hold more"):
+                self.mirror.data_files(head)
+            self.assertEqual(asked, ["ls-tree"])
+            with unittest.mock.patch.object(dc, "MAX_DATA", whole):
+                self.assertEqual(len(self.mirror.data_files(head)[0]), len(self.mirror.data_files(self.main)[0]) + 50)
+            with unittest.mock.patch.object(dc, "MAX_LISTING", 200):
+                for ask in (lambda: self.mirror.data_files(head), lambda: self.mirror.changed(self.main, head)):
+                    with self.assertRaisesRegex(dc.GitFailed, "more than 200 bytes"):
+                        ask()
+
+    def test_no_common_history_is_not_a_guess(self):
+        self.mirror.fetch({})
+        empty = self.mirror.git("-c", "user.name=x", "-c", "user.email=x@example.invalid", "commit-tree", "-m", "x", self.main + "^{tree}")
+        self.assertIsNone(self.mirror.merge_base(self.main, empty.decode().strip()))
+        self.assertEqual(self.mirror.merge_base(self.main, self.main), self.main)
+        with self.assertRaises(dc.GitFailed):
+            self.mirror.merge_base(self.main, "0" * 40)
 
     def test_state_file_is_private(self):
         path = os.path.join(self.t, "state", "droplet-check.db")
@@ -1663,9 +2662,11 @@ class StaleForkEndToEnd(unittest.TestCase):
                 self.assertEqual(poll(), {}, state)
             self.assertEqual(len(d.bundles), paid)
             main_was("success", "2999-01-01T00:00:00Z")
+            # Main passes by itself, and the same data failed here: there is nothing left to wait for.
+            self.assertEqual(poll(), {"pr/3": "error"})
+            # Nor does it wait for ever: main can recover without a commit.
+            self.db.execute("DELETE FROM checks")
             self.assertEqual(poll(), {"pr/3": "pending"})
-            # Nor for ever: main can recover without a commit.
-            self.db.execute("DELETE FROM checks WHERE target='main'")
             self.assertEqual(poll(), {})
             for ago, want in ((dc.BURST_WAIT - 60, {}), (dc.BURST_WAIT + 60, {"pr/3": "pending"})):
                 self.db.execute("UPDATE checks SET updated=?", (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago)),))
@@ -1762,7 +2763,7 @@ exec bash -c "${@: -1}"
 
     def test_a_job_that_dies_is_an_error_not_a_verdict(self):
         r = self.box().run(b"import sys; sys.exit('boom')\n", b"bundle")
-        self.assertIn("boom", r["error"])
+        self.assertEqual((r["error"], r["said"]), ("no result (exit 1)", "boom"))
         self.assertFalse(os.path.exists(self.job))
 
     def test_reachable(self):
@@ -1840,7 +2841,7 @@ class Remote(unittest.TestCase):
                     remote, BASE=base, REPORT=5, extract=mock.DEFAULT,
                     fetch_upstream=mock.Mock(return_value={"exit": 0, "output": ""}),
                     build=mock.Mock(return_value={"ok": True, "bindir": "b", "log": ""}),
-                    fetch_artifacts=mock.Mock(return_value={"fetched": 0, "reused": 0, "notes": []}),
+                    fetch_artifacts=mock.Mock(return_value={"fetched": 0, "reused": 0, "notes": [], "failed": [], "failed_versions": [], "unanswered": []}),
                     live_hooks=mock.Mock(return_value=[]), sh=mock.Mock(side_effect=[(1, "x" * n) for n in lengths])):
                 result = remote.run(path, hashlib.sha256(bundle).hexdigest())
             if reports is None:
@@ -1879,6 +2880,8 @@ class Remote(unittest.TestCase):
                     "https://raw.githubusercontent.com/a/b/main/x.tar.gz",
                     "file:///root/.ssh/id_ed25519"):
             self.assertFalse(remote.artifact_url_allowed(bad), bad)
+        for odd in "\x00\x1f\x7f \n":  # nothing that can't be asked for: that would look like no answer
+            self.assertFalse(remote.artifact_url_allowed(ok + odd + "x"), repr(odd))
         self.assertTrue(remote.redirect_allowed("https://release-assets.githubusercontent.com/x?sig=1"))
         self.assertFalse(remote.redirect_allowed("http://objects.githubusercontent.com/x"))
         self.assertFalse(remote.redirect_allowed("https://100.64.0.1/x"))
@@ -1911,6 +2914,149 @@ class Remote(unittest.TestCase):
         r = remote.fetch_artifacts(root, tempfile.mkdtemp(), cache, fetch)
         self.assertEqual((r["fetched"], r["reused"]), (1, 1))
         self.assertNotIn("https://example.com/b.tar.gz", calls)
+
+    def test_an_odd_checksum_or_a_long_list_of_homepages_ends_nothing(self):
+        root = tempfile.mkdtemp()
+        write(root, "modules/a/1/source.json", '{"url": "https://github.com/o/r/releases/download/v1/a.tar.gz", "integrity": "\\ud800"}')
+        r = remote.fetch_artifacts(root, tempfile.mkdtemp(), tempfile.mkdtemp(), lambda url: b"x")
+        self.assertEqual((r["fetched"], r["failed"]), (1, []))
+        for n, notes in ((remote.REPORT + 1, []), (5, ["provenance not fetched: xxxxx"])):
+            said = []
+            with unittest.mock.patch.object(remote, "homepage_problems", lambda data: ["x" * n]):
+                if notes:
+                    self.assertIsNone(remote.fetch_upstream("", root, "", said)["exit"])
+                else:
+                    self.assertRaises(remote.ReportTooLong, remote.fetch_upstream, "", root, "", said)
+            self.assertEqual(said, notes)
+
+    def test_a_burst_that_refuses_gave_no_box(self):
+        """One that burst started is paid for, and one whose job printed something was there. How long it took says
+        nothing: burst may have waited for its turn."""
+        start, end = b"burst: starting fresh-1 (on DO, s, $0.036 an hour)\n", b"burst: the budget is used up"
+        for code, out, said, refused in ((1, b"", end, True), (1, b"", start + end, False), (1, b"x", end, False),
+                                         (0, b"", end, False), (None, None, None, True), (None, b"", end, True),
+                                         (None, None, start, False), (None, b"x", end, False)):
+            def run(cmd, **more):
+                if code is None:
+                    raise subprocess.TimeoutExpired(cmd, more["timeout"], out, said)
+                return subprocess.CompletedProcess(cmd, code, out, said)
+            burst = dc.Burst(job=os.path.join(tempfile.mkdtemp(), "job"))
+            with unittest.mock.patch.object(dc.subprocess, "run", run):
+                if refused:
+                    self.assertIsNone(burst.run(b"script", b"bundle"))
+                elif code is None:
+                    self.assertRaises(subprocess.TimeoutExpired, burst.run, b"script", b"bundle")
+                else:
+                    self.assertIn("the budget is used up", burst.run(b"script", b"bundle")["said"])
+
+    def test_what_is_nested_deeply_does_not_grow(self):
+        deep = b'{"modules": {"m": ' + b"[" * 90 + b"1," * 5000 + b"1" + b"]" * 90 + b"}}"
+        self.assertLess(len(dc._dump(dc._json(deep))), 2 * len(deep))
+
+    def test_a_download_is_tried_three_times(self):
+        root = tempfile.mkdtemp()
+        for m in "abcd":
+            write(root, "modules/%s/1/source.json" % m, json.dumps(
+                {"url": "https://github.com/o/r/releases/download/v1/%s.tar.gz" % m, "integrity": "x"}))
+        write(root, "modules/e/1/source.json", "[" * 300000)  # not a source.json at all, for the validator to say
+        write(root, "modules/e/metadata.json", "[" * 300000)
+
+        def run(*waits, slow=0, error=urllib.error.URLError("no answer"), gone=()):
+            """How often each was tried, each wait, and the modules without a download. GitHub says of those in `gone`
+            that there is no such file. b's works the third time, c's never, and d's is too large, whenever it is
+            asked for."""
+            tries, waited = collections.Counter(), []
+
+            def fetch(url):
+                m = url[-8]
+                tries[m] += 1
+                if m == "d":
+                    raise ValueError("larger than 5 bytes")
+                if m == "c" or m == "b" and tries[m] < 3:
+                    clock[0] += slow
+                    raise error
+                return b"x"
+            clock = [0]
+            with unittest.mock.patch.object(remote, "WAITS", waits), \
+                    unittest.mock.patch.object(remote.time, "monotonic", lambda: clock[0]), \
+                    unittest.mock.patch.object(remote.time, "sleep", waited.append):
+                r = remote.fetch_artifacts(root, tempfile.mkdtemp(), tempfile.mkdtemp(), fetch)
+            why = {m: type(error).__name__ if tries[m] else "TimeoutError" for m in r["failed"]}
+            if tries["d"]:
+                why["d"] = "ValueError"
+            self.assertEqual(r["notes"], ["%s@1: download failed (%s)" % n for n in why.items()])
+            self.assertEqual(r["fetched"], 4 - len(why))
+            self.assertEqual(r["failed_versions"], [m + "@1" for m in r["failed"]])
+            self.assertEqual(r["unanswered"], [m + "@1" for m in r["failed"] if m not in gone])
+            return dict(tries), waited, r["failed"]
+        self.assertEqual(run(2, 10), ({"a": 1, "b": 3, "c": 3, "d": 1}, [2, 10, 2, 10], ["c"]))
+        # A box without network waits 120 seconds in all, and then asks for nothing more.
+        self.assertEqual(run(60, 60), ({"a": 1, "b": 3}, [60, 60], ["c", "d"]))
+        self.assertEqual(run(60, 61), ({"a": 1, "b": 2, "c": 2}, [60, 60], ["b", "c", "d"]))
+        self.assertEqual(run(2, 10, slow=20), ({"a": 1, "b": 3, "c": 3}, [2, 10, 2, 10], ["c", "d"]))  # with c's last try
+        # The time that a try took before it failed counts too, and what is not there is asked for once.
+        self.assertEqual(run(2, 10, slow=60), ({"a": 1, "b": 2}, [2], ["b", "c", "d"]))
+        self.assertEqual(run(2, 10, slow=36), ({"a": 1, "b": 3, "c": 1}, [2, 10], ["c", "d"]))  # c's only try used up the rest
+        for code, tries in ((404, 1), (410, 1), (414, 1), (451, 1), (403, 3), (408, 3), (425, 3), (429, 3), (503, 3)):
+            e = urllib.error.HTTPError("https://x.example", code, "", {}, None)
+            self.assertEqual(run(2, 10, error=e, gone="bc" if tries == 1 else "")[0], {"a": 1, "b": tries, "c": tries, "d": 1})
+        self.assertEqual(remote.homepage_problems(root), [])
+
+    def test_a_download_that_is_cut_off_has_failed(self):
+        whole = b"x" * 100
+
+        def reply(sent):
+            raw = io.BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n" + sent)
+            response = http.client.HTTPResponse(unittest.mock.Mock(makefile=lambda mode: raw))
+            response.begin()
+            return unittest.mock.patch.object(urllib.request.OpenerDirector, "open", return_value=response)
+        with reply(whole):
+            self.assertEqual(remote.download("https://github.com/x"), whole)
+        with reply(whole[:50]), self.assertRaises(http.client.IncompleteRead):
+            remote.download("https://github.com/x")
+        with reply(whole), unittest.mock.patch.object(remote, "MAX_ARTIFACT", 99), self.assertRaises(ValueError):
+            remote.download("https://github.com/x")
+
+    def test_a_file_name_that_cannot_be_saved_is_the_pull_requests_own(self):
+        root, out = tempfile.mkdtemp(), tempfile.mkdtemp()
+        for m, n in (("fits", 255), ("long", 256)):
+            write(root, "modules/%s/1/source.json" % m, json.dumps(
+                {"url": "https://github.com/o/r/releases/download/v1/" + "a" * n, "integrity": "x"}))
+        r = remote.fetch_artifacts(root, out, tempfile.mkdtemp(), lambda url: b"x")
+        self.assertEqual((os.listdir(out), r["failed"]), (["a" * 255], []))
+        self.assertEqual(r["notes"], ["long@1: not fetched: the name of the file is too long to save it"])
+
+    def test_what_a_run_sends_back(self):
+        """remote.run itself, with everything that needs a box replaced."""
+        base = tempfile.mkdtemp()
+        plan = {"target": "pr/3", "sha": "a" * 40, "tools_key": "k", "tools_label": "main's", "workspace": "w", "output_base": "o",
+                "differential": False}
+        tools = io.BytesIO()
+        with tarfile.open(fileobj=tools, mode="w:gz") as t:
+            t.addfile(tarfile.TarInfo("MODULE.bazel"), io.BytesIO())
+        data = dc.bundle(plan, tools.getvalue(), dc.pack({"modules/m/1/a": b"new"}), baseline=dc.pack({"modules/m/1/a": b"old"}))
+        path = os.path.join(base, "bundle.tar")
+        with open(path, "wb") as f:
+            f.write(data)
+
+        def which(d):
+            with open(os.path.join(d, "modules/m/1/a")) as f:
+                return f.read()
+
+        def fetch_artifacts(root, out, cache):
+            return {"fetched": 1, "reused": 0, "notes": [which(root) + " note"], "failed": [which(root)],
+                    "failed_versions": [which(root) + "@1"], "unanswered": [which(root) + "@2"]}
+        with unittest.mock.patch.multiple(
+                remote, BASE=base, fetch_artifacts=fetch_artifacts, build=lambda *a: {"ok": True, "log": "", "bindir": "/b"},
+                fetch_upstream=lambda tree, d, out, notes: {"exit": 1, "output": "FAIL %s@1.2.3.4: from 100.64.0.1" % which(d)},
+                validate=lambda b, d, art, up: {"exit": 1, "output": "%s/modules/m/1.2.3.4 is %s" % (d, which(d))}):
+            r = remote.run(path, hashlib.sha256(data).hexdigest())
+        self.assertEqual([x["output"] for x in r["runs"]], ["modules/m/1.2.3.4 is new"])
+        self.assertEqual((r["unfetched"], r["unfetched_versions"], r["unanswered"], r["fetch_upstream"], r["notes"]),
+                         (["new"], ["new@1"], ["new@2"], {"exit": 1, "output": "FAIL new@1.2.3.4: from <address>"}, ["new note"]))
+        self.assertEqual(r["baseline"], {"exit": 1, "output": "modules/m/1.2.3.4 is old", "unfetched": ["old"], "notes": ["old note"],
+                                         "fetch_upstream": {"exit": 1, "output": "FAIL old@1.2.3.4: from <address>"}})
+        self.assertEqual(os.listdir(os.path.join(base, "runs")), [])
 
     def test_homepages_that_climb_out_of_the_clone_cache_are_refused(self):
         root = tempfile.mkdtemp()

@@ -450,6 +450,14 @@ class Attribution(unittest.TestCase):
         _, info = self.merge({self.src: b'{"url": "x"}'})
         self.assertEqual(self.judge(info, silent, silent), "failure")
 
+    def test_a_failed_download_uses_the_scope_of_each_line(self):
+        fetch = "FAIL zeta@1: fetch failed, connection timed out\n"
+        _, info = self.merge({dc.ALLOWLIST: data(entries=[self.entry])})
+        self.assertEqual(self.judge(info, self.report(fetch), self.report()), "error")
+        self.assertEqual(self.judge(info, self.report(fetch, self.finding), self.report()), "failure")
+        _, info = self.merge({self.src: b'{"url": "changed"}'})
+        self.assertEqual(self.judge(info, self.report(fetch), self.report()), "failure")
+
     def test_only_the_owner_can_remove_an_entry_without_a_key(self):
         for malformed in (dict(self.entry, module=None), dict(self.entry, finding=[]), dict(self.entry, version={}), None):
             with self.subTest(malformed=malformed):

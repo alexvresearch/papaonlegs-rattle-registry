@@ -10,6 +10,9 @@ outside the clone cache. With a pin per version, each mirrored version is
 compared with its own pin and every other one with its tag. No network.
 
     python3 -I tools/scan/testdata/test_fetch_upstream.py <repo-root>
+
+It also checks that a module that cannot be read, or a network that fails (played by
+a git that fails on cue), neither stops the script nor reads as something else.
 """
 
 import json
@@ -46,6 +49,42 @@ def run(script, root, out, cache, base):
     p = subprocess.run([sys.executable, "-I", script, root, out, "--cache", cache, "--github-base", base],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     return p.returncode, p.stdout.decode(), os.path.exists(os.path.join(out, "fx_m@1.0.0.tar"))
+
+
+# A git whose network fails: the next `left` commands of the kind $FLAKY do not get through.
+FLAKY_GIT = """#!/bin/sh
+n=$(cat "$LEFT")
+if [ "$1" = "$FLAKY" ] && [ "$n" -gt 0 ]; then
+    echo $((n - 1)) > "$LEFT"
+    if [ "$1" = archive ]; then
+        printf "%s\\n" "fatal: unable to access 'x': no answer" "fatal: could not fetch 1234 from promisor remote" >&2
+    else echo "fatal: unable to access 'x': no answer" >&2; echo "after $n ms" >&2; fi
+    exit 128
+fi
+PATH=${PATH#*:}; export PATH
+exec git "$@"
+"""
+# The script, but each wait is printed and not waited.
+# Each command seems to take $SLOW seconds.
+IMPATIENT = ("import itertools, os, runpy, sys, time; time.sleep = lambda s: print('waited %d' % s); del sys.argv[0]; "
+             "time.monotonic = itertools.count(0, int(os.environ['SLOW'])).__next__; "
+             "runpy.run_path(sys.argv[0], run_name='__main__')")
+
+
+def run_flaky(kind, times, script, root, t, base, slow=0):
+    """run(), without a cache, where the first `times` git commands of this kind fail; and how long each wait was."""
+    d = tempfile.mkdtemp(dir=t)
+    with open(os.path.join(d, "git"), "w") as f:
+        f.write(FLAKY_GIT)
+    os.chmod(os.path.join(d, "git"), 0o755)
+    with open(os.path.join(d, "left"), "w") as f:
+        f.write("%d\n" % times)
+    env = dict(os.environ, PATH=d + ":" + os.environ["PATH"], FLAKY=kind, LEFT=os.path.join(d, "left"), SLOW=str(slow))
+    p = subprocess.run([sys.executable, "-I", "-c", IMPATIENT, script, root, os.path.join(d, "out"), "--github-base", base],
+                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = p.stdout.decode()
+    return (p.returncode, out, os.path.exists(os.path.join(d, "out", "fx_m@1.0.0.tar")),
+            [int(line.split()[1]) for line in out.splitlines() if line.startswith("waited ")])
 
 
 def main(argv):
@@ -106,6 +145,77 @@ def cases(script, t):
 
     rc, out, made = run(script, r, os.path.join(t, "out-fork2"), os.path.join(t, "cache2"), url)
     check("... also from a fresh clone", rc != 0 and not made and "is on no branch or tag" in out, out)
+
+    # One network error in hundreds of commands must not fail a run, nor read as something else.
+    def released(versions=("1.0.0",), homepage="https://github.com/own/up"):
+        """Use a fresh registry. The fetcher reads every version directory, even unlisted ones."""
+        r = tempfile.mkdtemp(dir=t)
+        registry(r, good)
+        for v in versions:
+            os.makedirs(os.path.join(r, "modules", "fx_m", v), exist_ok=True)
+        with open(os.path.join(r, "modules", "fx_m", "metadata.json"), "w") as f:
+            json.dump({"homepage": homepage, "versions": list(versions)}, f)
+        with open(os.path.join(r, "site", "catalog.json"), "w") as f:
+            f.write('{"modules": {}}')
+        return r
+
+    r = released()
+    git("tag", "v1.0.0", good, cwd=bare)
+    for kind in ("ls-remote", "clone", "fetch", "archive"):
+        for times, waits in ((0, []), (1, [2]), (2, [2, 10])):
+            rc, out, made, waited = run_flaky(kind, times, script, r, t, url)
+            check("git %s failing %d time(s) in a row is tried again" % (kind, times),
+                  rc == 0 and made and waited == waits, out)
+        rc, out, made, waited = run_flaky(kind, 1000, script, r, t, url)
+        check("... and failing for good is said to be that",
+              rc == 1 and not made and waited == [2, 10] and "\nFAIL fx_m@1.0.0: fetch failed, so " in out
+              and "no tag" not in out and "on no branch" not in out and out.count("\n") == 3, out)
+    r = released(["1.0.%d" % n for n in range(40)])
+    rc, out, made, waited = run_flaky("ls-remote", 1000, script, r, t, url)
+    check("retry waits stop after 120 seconds but every version is tried",
+          rc == 1 and out.count("fetch failed") == 40 and waited == [2, 10] * 10, out)
+    rc, out, made, waited = run_flaky("ls-remote", 1000, script, r, t, url, slow=60)
+    check("the time until a try fails is part of them",
+          rc == 1 and out.count("fetch failed") == 40 and waited == [2], out)
+    r = released(homepage="https://github.com/own/up/tree/main/no such promisor remote")
+    rc, out, made, waited = run_flaky("none", 0, script, r, t, url)
+    check("a folder that upstream does not have is no network error",
+          rc == 1 and not made and waited == [] and out.startswith("FAIL fx_m@1.0.0: cannot archive ")
+          and out.count("\n") == 1, out)
+    r = released()
+    git("tag", "-d", "v1.0.0", cwd=bare)
+    rc, out, made, waited = run_flaky("none", 0, script, r, t, url)
+    check("nor is a missing tag", rc == 1 and not made and waited == []
+          and out == "FAIL fx_m@1.0.0: own/up has no tag v1.0.0\n", out)
+
+    # A module that cannot be read must not stop the check of those after it.
+    r = os.path.join(t, "reg-unread")
+    registry(r, good)
+    os.makedirs(os.path.join(r, "modules", "aa", "1.0.0"))
+    at = os.path.join(r, "modules", "aa", "metadata.json")
+    for name, text in (("missing", None), ("empty", ""), ("a trailing comma", '{"homepage": "",}'),
+                       ("a list", "[]"), ("not text", '{"homepage": 5}'),
+                       ("no argument for git", '{"homepage": "https://github.com/own/up/tree/x/a\\u0000b"}'),
+                       ("half a character", '{"homepage": "https://github.com/own/up/tree/x/\\ud800"}'), ("too deep", "[" * 200000)):
+        if text is not None:
+            with open(at, "w") as f:
+                f.write(text)
+        with open(os.path.join(r, "site", "catalog.json"), "w") as f:
+            json.dump({"modules": {"aa": {}, "fx_m": {"mirror": True, "mirror_pin": good}}}, f)
+        rc, out, made = run(script, r, os.path.join(t, "out-unread-" + name), cache, url)
+        check("a module whose metadata is %s fails alone" % name,
+              rc == 1 and made and out.startswith("FAIL aa: ") and out.count("\n") == 2, out)
+
+    with open(at, "w") as f:
+        f.write('{"homepage": "https://github.com/own/up"}')
+    for n, pin in enumerate((None, False, 12, [good], {"1.0.0": None})):
+        with open(os.path.join(r, "site", "catalog.json"), "w") as f:
+            json.dump({"modules": {"aa": {"mirror": True, "mirror_pin": pin},
+                                   "fx_m": {"mirror": True, "mirror_pin": good}}}, f)
+        rc, out, made = run(script, r, os.path.join(t, "out-pin-%d" % n), cache, url)
+        check("a malformed mirror_pin (%s) fails only its own version" % type(pin).__name__,
+              rc == 1 and made and out.startswith("FAIL aa@1.0.0: mirrored, but mirror_pin names no commit\n"
+                                                  "ok   fx_m@1.0.0: ") and out.count("\n") == 2, out)
 
     # Owner and repository name directories in the cache: ".." must not reach
     # outside it. Before this was checked, the cache's grandparent was rmtree'd.
