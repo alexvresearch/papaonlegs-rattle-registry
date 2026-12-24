@@ -2835,13 +2835,13 @@
       "module": "rattle_tls",
       "version": "0.1.0",
       "finding": "cap-fs",
-      "reason": "std::fs only in examples/client/src/main.rt and examples/server/src/main.rt, which read the certificate and key files named on their command line. The Rattle library opens no file; rustls-native-certs, in Rust, reads the system's root certificates when a client is given no roots. Disclosed in catalog caveats."
+      "reason": "The scan takes the foreign function open in experiments/foreign/src/main.rt for a call that opens a file; it is a decryption. The Rattle library opens no file; rustls-native-certs, in Rust, reads the system's root certificates when a client is given no roots. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_tls",
       "version": "0.1.0",
       "finding": "cap-io",
-      "reason": "The library imports std::io for the error and result types of the Transport trait and performs its IO only through the caller's Transport. The example programs open TCP sockets and print. Disclosed in catalog caveats."
+      "reason": "The library imports std::io for the error and result types of the Transport trait and performs its IO only through the caller's Transport. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_tls",
