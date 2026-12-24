@@ -549,6 +549,24 @@ class Attribution(unittest.TestCase):
             self.assertEqual({m: (g["label"], g["disclosures"]) for m, g in groups.items()},
                              {name: ("fx%25", [("1%2B2", "cap-net")])} if theirs else {}, (text, changed))
 
+    def test_a_name_with_other_bytes_is_compared_as_it_is(self):
+        run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%FF@1 cap-net\n"}
+        groups, _ = dc.attribute(run, run, {"fx\udcff": ["1"]})
+        self.assertEqual({m: g["disclosures"] for m, g in groups.items()}, {"fx\udcff": [("1", "cap-net")]})
+
+    def test_a_percent_sign_means_nothing_in_an_old_report(self):
+        run = {"output": "  unacknowledged m@1 tar-name-non-ascii:docs/%FF.md\n"}
+        groups, _ = dc.attribute(run, None, {})
+        self.assertEqual((groups["m"]["problems"], groups["m"]["disclosures"]), ([], [("1", "tar-name-non-ascii:docs/%FF.md")]))
+
+    def test_the_comment_shows_the_reported_name_and_offers_the_real_one(self):
+        result = recorded("result-pull-3-merged.json")
+        result["runs"][0]["output"] = (dc.ESCAPED_REPORT + "\n  unacknowledged fx%2541@1%2541 cap-net\n"
+                                       "FAILED - 1 unallowlisted finding(s)\nFAILED \u2014 1 problem(s)\n")
+        text = "\n".join(dc.scoped_verdict(self.plan(), result)[-1])
+        self.assertIn("- `fx%2541@1%2541 cap-net`", text)
+        self.assertIn('"module": "fx%41",\n  "version": "1%41",', text)
+
     def test_mix_raw_upstream_and_escaped_scan_names(self):
         run = {"output": dc.ESCAPED_REPORT + "\n  unacknowledged fx%25@1 cap-net\n",
                "upstream": "FAIL fx%@1: first\nFAIL fx%25@1: second\n"}
@@ -603,7 +621,7 @@ class Attribution(unittest.TestCase):
         state, desc, _, _, sections = dc.scoped_verdict(self.plan(), result)
         self.assertEqual(state, "failure")
         self.assertIn("1 problem, 0 disclosures needed", desc)
-        self.assertIn("invalid UTF-8, fix upstream", "\n".join(sections))
+        self.assertIn("- invalid UTF-8, fix upstream: `rattle_parallel@1 tar-name-non-ascii:docs/%FF.md`", "\n".join(sections))
         self.assertNotIn("Entries to add", "\n".join(sections))
 
     def test_only_new_reports_decode_allowlist_fields(self):
@@ -905,6 +923,23 @@ class Attribution(unittest.TestCase):
         got, text = self.judge(dict(failing_run(), exit=1))
         self.assertEqual(got, ("failure", self.ONE))
         self.assertIn("- the validator failed (exit 1) without saying on what", text)
+
+    def test_the_line_on_escaped_names_is_known_and_only_as_a_whole(self):
+        for line, shown in ((dc.ESCAPED_REPORT, False), (dc.ESCAPED_REPORT + " BLOCKED", True)):
+            run = failing_run(more=1)
+            run["output"] = run["output"].replace("\nmalicious-code scan", "\n" + line + "\nmalicious-code scan", 1)
+            got, text = self.judge(run)
+            self.assertEqual(got, ("failure", self.ONE))
+            self.assertEqual("percent-escaped" in text, shown, text)
+
+    def test_only_a_line_feed_ends_a_line(self):
+        """A name can hold another line end and what looks like a failing line, which would hide a failure not read."""
+        run = failing_run("  unacknowledged rattle_parallel@0.1.0 hatch-axiom:aX  unacknowledged m@1 cap-net\n", more=1)
+        got, text = self.judge(run)
+        for end in "\r\x0b\x0c\x1c\x85\u2028":
+            other = self.judge(dict(run, output=run["output"].replace("aX  un", "a%s  un" % end)))
+            self.assertEqual(other[0], got, ascii(end))
+        self.assertEqual(got, ("failure", "3 modules: 1 problem, 1 disclosure needed; conflicts with main"))
 
     def test_a_name_with_backticks_stays_in_its_code_span(self):
         self.assertEqual([dc.code(t) for t in ("a b", "a`b", "`a", "a``b`")], ["`a b`", "``a`b``", "`` `a ``", "``` a``b` ```"])
