@@ -602,10 +602,13 @@ class Attribution(unittest.TestCase):
             self.assertEqual(dc.classify(f), ("problem", kind), f)
 
     def test_a_name_that_can_pass_for_another_is_a_problem(self):
-        for name in ("src/lib.r\u017f", "WOR\u212aSPACE", "\uff42uild", "a\u00a0b\u00e9", "\u00e9%E2%80%8B", "\u00e9%0A"):
+        for name in ("src/lib.r\u017f", "WOR\u212aSPACE", "\uff42uild", "a\u00a0b\u00e9", "\u00e9%E2%80%8B", "\u00e9%0A",
+                     "BUILD\ufe0f.bazel", "src/lib\u3164.rt", "a\u2800b", "x\U000e0100", "src/l\u0456b.rt", "\u0412UILD", "\u0430_1b",
+                     "src\uff0flib.rt", "lib\uff0ert"):
             self.assertEqual(dc.classify("tar-name-non-ascii:" + name),
                              ("problem", "a name that can pass for another"), ascii(name))
-        for name in ("docs/01_\u521d\u8bc6Rattle.md", "caf\u00e9.md", "\u03b1.antt", "\u00e9 100%25", "%FF.md"):
+        for name in ("docs/01_\u521d\u8bc6Rattle.md", "caf\u00e9.md", "\u03b1.antt", "\u00e9 100%25", "%FF.md",
+                     "FAQ\uff08\u4e2d\u6587\uff09\uff1a1.md", "\u043f\u0440\u0438\u0432\u0435\u0442.md", "\u03b1\u03b2-test.antt"):
             self.assertEqual(dc.classify("tar-name-non-ascii:" + name), ("disclosure", None), ascii(name))
 
     def test_both_wordings_of_a_finding_are_read(self):

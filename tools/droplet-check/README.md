@@ -146,7 +146,8 @@ The comment groups what is the pull request's by module, as
 * **Problems**: integrity and structure, provenance, a mirror pin on no
   branch or tag, archive and tar tricks, binaries and opaque content, text
   tricks, build-time execution, claim mismatches, names that can pass for
-  another, and capabilities or escape hatches gained since the previous version;
+  another, and capabilities or escape hatches gained since the preceding version
+  or the last full release;
 * **Disclosures needed**: `cap-*`, `claim-*-undisclosed`, `hatch-*`,
   `build-local-path` and other names outside ASCII, each with the exact `security/allowlist.json` entry to
   paste, its `reason` left for the contributor to write, and a link to

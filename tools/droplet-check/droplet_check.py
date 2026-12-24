@@ -442,12 +442,20 @@ DISCLOSURES = ("claim-dialect-undisclosed", "claim-io-undisclosed", "claim-unsaf
                "tar-name-non-ascii")
 
 
+# Characters that show nothing although Unicode counts them as marks, letters or symbols.
+UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+# As in the scan's text-mixed-script: a word of ASCII letters with Greek or Cyrillic ones among them.
+MIXED = re.compile("[a-zA-Z][0-9_]*[\u0370-\u04ff]|[\u0370-\u04ff][0-9_]*[a-zA-Z]")
+
+
 def lookalike(name):
-    """Could a disk or a reader take this name for another one? True if it hides
-    a character, or has one that stands for a plain ASCII one."""
-    return any(c.isascii() and not c.isprintable() or not c.isascii() and (
-        unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ"
-        or any(x.isascii() for x in unicodedata.normalize("NFKC", c.casefold()))) for c in name)
+    """Could a disk or a reader take this name for another one? True if it hides a character, has one that stands
+    for a plain letter, digit or one of `.`, `_`, `-` and `/`, or mixes alphabets within a word."""
+    def stands_for_plain(c):
+        return any(x.isascii() and (x.isalnum() or x in "._-/") for x in unicodedata.normalize("NFKC", c.casefold()))
+    return bool(UNSEEN.search(name) or MIXED.search(name)) or any(
+        c.isascii() and not c.isprintable() or not c.isascii() and (
+            unicodedata.category(c) != "Cs" and unicodedata.category(c)[0] in "CZ" or stands_for_plain(c)) for c in name)
 
 
 def classify(finding):

@@ -1084,14 +1084,15 @@ fn is_foreign(rel: &[u8]) -> bool {
         || ends(l, ".s") || ends(l, ".asm")
 }
 
-/// Bazel loads tools/build_rules/prelude_bazel into every BUILD file.
+/// Bazel loads tools/build_rules/prelude_bazel into every BUILD file, and
+/// MODULE.bazel can include files that end in .MODULE.bazel.
 pub fn is_starlark(rel: &[u8]) -> bool {
     let low = lower(basename(rel));
     let b = low.as_slice();
     same(b, "build".as_bytes()) || same(b, "build.bazel".as_bytes())
         || same(b, "module.bazel".as_bytes()) || same(b, "workspace".as_bytes())
         || same(b, "workspace.bazel".as_bytes()) || same(b, "prelude_bazel".as_bytes())
-        || ends(b, ".bzl") || ends(b, ".scl")
+        || ends(b, ".bzl") || ends(b, ".scl") || ends(b, ".module.bazel")
 }
 
 fn is_bazelrc(rel: &[u8]) -> bool {
@@ -2209,38 +2210,6 @@ pub fn predecessor(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize, releases_
         j = j.saturating_add(1);
     }
     best
-}
-
-/// For a prerelease, the first job that holds its own release.
-pub fn own_release(mods: &Vec<Vec<u8>>, vers: &Vec<Vec<u8>>, i: usize) -> Option<usize> {
-    let mi = item(mods, i);
-    let vi = item(vers, i);
-    if release(vi) {
-        return None;
-    }
-    let mut base: Vec<u8> = Vec::new();
-    let mut before: bool = true;
-    for &c in vi.iter() {
-        if c == b'-' {
-            before = false;
-        }
-        if before {
-            base.push(c);
-        }
-    }
-    let own = base.as_slice();
-    let mut found: Option<usize> = None;
-    let mut j: usize = 0;
-    for mj in mods.iter() {
-        let vj = item(vers, j);
-        if found.is_none() && same(mj.as_slice(), mi) && release(vj) && !version_less(vj, own)
-            && !version_less(own, vj)
-        {
-            found = Some(j);
-        }
-        j = j.saturating_add(1);
-    }
-    found
 }
 
 /// Gunzip and scan, or the finding that says why not.

@@ -629,9 +629,10 @@ def is_code(rel):
 
 def is_starlark(rel):
     b = folded(basename(rel))
-    # Bazel loads tools/build_rules/prelude_bazel into every BUILD file.
+    # Bazel loads tools/build_rules/prelude_bazel into every BUILD file, and
+    # MODULE.bazel can include files that end in .MODULE.bazel.
     return b in (b"build", b"build.bazel", b"module.bazel", b"workspace",
-                 b"workspace.bazel", b"prelude_bazel") or b.endswith((b".bzl", b".scl"))
+                 b"workspace.bazel", b"prelude_bazel") or b.endswith((b".bzl", b".scl", b".module.bazel"))
 
 
 def is_foreign(rel):
@@ -1154,8 +1155,7 @@ def mirror_provenance(entry, found):
 
 def diff_versions(versions):
     """Compare to the highest strictly lower version, keeping the first
-    of any ties. A release also compares to the last lower release, and a
-    prerelease to its own release: it may be published after that."""
+    of any ties. A release also compares to the last lower release."""
     ordered = sorted(((version_key(v.version), v) for v in versions), key=lambda pair: pair[0])
     prev = first = last_key = last_release = None
     for key, cur in ordered:
@@ -1163,12 +1163,7 @@ def diff_versions(versions):
             if last_key is not None and last_key[1]:
                 last_release = first
             prev, first, last_key = first, cur, key
-        if key[1]:
-            also = last_release
-        else:
-            own = version_key(cur.version.partition("-")[0])
-            also = next((v for k, v in ordered if k == own), None)
-        for before in (prev, also):
+        for before in (prev, last_release if key[1] else None):
             if before is None:
                 continue
             for c in cur.caps - before.caps:
