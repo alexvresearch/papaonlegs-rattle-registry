@@ -42,7 +42,8 @@ minutes, and only when a revision needs checking does it run `burst run --fresh`
 toolchain and a warm build cache, that is destroyed after that one check. So no verdict depends on what ran
 there before. The job runs as an ordinary user. The bundle, its checksums and the rules below are the same.
 Because each try costs money, a revision whose check fails to *run* three times is left alone for six hours;
-`--recheck` tries it at once. Polls that find no box available don't count.
+`--recheck` tries it at once. Polls that find no box available don't count, and neither does one that `burst`
+refuses, or that fails before a box is asked for (GitHub doesn't answer, say).
 `tools/stats/refresh-site.sh` renders the site the same way.
 
 To use an always-on machine instead, set `DROPLET_CHECK_HOST` to an ssh target such as `root@build-machine`
@@ -207,7 +208,7 @@ the next is checked. A failed artifact download or Git fetch operation gets up
 to three attempts. The waits before retries are 2 seconds and then 10 seconds.
 For each run, artifact downloads share 120 seconds for tries that fail and the waits
 after them, and the upstream script has a separate 120 seconds. A retry is skipped if
-its wait would exceed what is left. A download that is cut off has failed. An oversized
+its wait would exceed what is left, and once nothing is left no other artifact is asked for. A download that is cut off has failed. An oversized
 artifact, or one that is not there (404 or 410), is not asked for again.
 If a fetch still fails, in either of the two runs, a line about that module which
 only the pull request's run prints counts for nobody: a check was not made, or main's
@@ -221,13 +222,18 @@ Main itself, and a pull request that is checked with its own tools, get such an
 `error` if everything that fails is about modules for which something could not be
 fetched. An asset or a repository that is gone for good looks the same, so it is an
 `error` there too, and not a `failure`. If both runs fail alike although main passed by
-itself, the pull request gets an `error` too, because main isn't checked again.
+itself, the pull request gets an `error` too, because main isn't checked again. The
+status names main's modules and the log has the lines: something main needs has gone since.
 
 What this machine reads of a pull request has limits. Its head is fetched by itself,
-within two minutes, and each git command has limits on time, memory and output. The
-data files are counted before they are read. Going over a limit is an `error` of that
+within two minutes, and each git command has limits on time, memory and output. All heads
+of one run get a quarter of an hour together, and what is left has its turn in the next
+run. The local copy of the repository is thrown away and fetched again once it is larger
+than 4 GB. The data files are counted before they are read. Going over a limit is an `error` of that
 pull request. A try is recorded before a box is paid for, so one that never ends,
-because this machine was stopped, counts too. If this program itself failed in a check,
+because this machine was stopped, counts too. Whoever has had the fewest tries goes first,
+and after two hours a run starts no other check, because systemd stops it after three. A
+verdict that is there stays, even if its head can no longer be fetched. If this program itself failed in a check,
 it exits with 1, and the timer's service shows that.
 
 The comment groups what is the pull request's by module, with every problem before

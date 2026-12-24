@@ -246,10 +246,13 @@ def download(url):
 
 def patient(fetch, budget=120):
     """Try each download up to three times. All calls share `budget` seconds for tries that failed and the waits after
-    them, so a box without network ends too. What is too large or not there fails at once."""
+    them. Once that is used up nothing more is asked for, so a box without network ends too. What is too large or not
+    there fails at once."""
     def again(url):
         nonlocal budget
-        for wait in WAITS:
+        if budget <= 0:
+            raise TimeoutError("the time for downloads that fail is used up")
+        for wait in (*WAITS, None):
             start = time.monotonic()
             try:
                 return fetch(url)
@@ -257,11 +260,10 @@ def patient(fetch, budget=120):
                 raise  # this script's own limit on the size
             except Exception as e:  # noqa: BLE001 - the last try's error is the one reported
                 budget -= time.monotonic() - start
-                if wait > budget or getattr(e, "code", None) in (404, 410):
+                if wait is None or wait > budget or getattr(e, "code", None) in (404, 410):
                     raise
             budget -= wait
             time.sleep(wait)
-        return fetch(url)
     return again
 
 
@@ -290,7 +292,7 @@ def fetch_artifacts(root, out, cache, fetch=download):
         if len(name.encode("utf-8", "replace")) > 255:
             notes.append("%s@%s: not fetched: the name of the file is too long to save it" % (module, version))
             continue
-        key = hashlib.sha256(("%s %s" % (integrity, url)).encode()).hexdigest()
+        key = hashlib.sha256(("%s %s" % (integrity, url)).encode("utf-8", "surrogatepass")).hexdigest()
         cached = os.path.join(cache, key)
         data = None
         if os.path.isfile(cached):
@@ -408,6 +410,7 @@ def limited(what, out):
 def fetch_upstream(tools_tree, data, out, notes):
     bad = homepage_problems(data)
     if bad:
+        limited("the list of refused homepages", "\n".join(bad))
         notes += ["provenance not fetched: " + b for b in bad]
         return {"exit": None, "output": "refused to run fetch_upstream.py:\n" + "\n".join(bad)}
     rc, log = sh([sys.executable, "-I", os.path.join(tools_tree, "tools", "scan", "fetch_upstream.py"),

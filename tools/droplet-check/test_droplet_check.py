@@ -1735,10 +1735,18 @@ class EndToEnd(unittest.TestCase):
         # --recheck of the PR checks its head again
         self.assertEqual(self.checker(d).run(recheck="3"), {"pr/3": "failure"})
 
-    def test_a_droplet_that_was_reachable_returns_no_result(self):
-        self.assertEqual(self.checker(FakeDroplet(None)).run(), {"main": "error", "pr/3": "error"})
-        errors = [desc for _, state, desc in self.gh.statuses() if state == "error"]
-        self.assertEqual(errors, [dc.UNREACHABLE, dc.UNREACHABLE])
+    def test_a_box_that_was_refused_is_no_try(self):
+        """burst can be out of boxes or money although it answers: that is found out only when one is asked for."""
+        dc.record(self.db, "pr/3", self.head, "error", "no result", tried=True)
+        d = FakeDroplet(None)
+        d.metered = True
+        for _ in range(dc.BURST_TRIES + 1):
+            self.assertEqual(self.checker(d).run(), {"main": "unreachable", "pr/3": "unreachable"})
+        self.assertEqual(dc.previous(self.db, "main", self.main), ("error", dc.UNREACHABLE, 0))
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", dc.UNREACHABLE, 1))
+        self.assertEqual(len(d.bundles), dc.BURST_TRIES + 1)  # after main's, no other is asked for
+        errors = {(sha, desc) for sha, state, desc in self.gh.statuses() if state == "error"}
+        self.assertEqual(errors, {(self.main[:7], dc.UNREACHABLE), (self.head[:7], dc.UNREACHABLE)})
         self.assertEqual(self.gh.comment_writes(), [])
 
     def test_unreachable_droplet_reports_error_once_and_retries(self):
@@ -1805,7 +1813,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual({s[0] for s in self.gh.statuses()}, {head[:7]})
 
     def second(self):
-        """Another pull request, #2. GitHub lists the newest first, so it comes after #3."""
+        """Another pull request, #2. GitHub lists the newest first, but it is checked before #3."""
         git("checkout", "-q", "-b", "fork2", self.main, cwd=self.up)
         write(self.up, "modules/m4/metadata.json", '{"versions": []}\n')
         git("add", ".", cwd=self.up)
@@ -1840,8 +1848,11 @@ class EndToEnd(unittest.TestCase):
             if sha == self.head:
                 raise RuntimeError("data paths exceed 5 bytes")
             return files(sha)
-        for broken, paid in ((unittest.mock.patch.object(self.mirror, "data_files", data_files), 0), (refusing("/pulls/3/files"), 0),
-                             (refusing("/issues/3/comments"), dc.BURST_TRIES), (refusing("/statuses/" + self.head), 0)):
+        for broken, paid, tries in (
+                (unittest.mock.patch.object(self.mirror, "data_files", data_files), 0, dc.BURST_TRIES),
+                (refusing("/pulls/3/files"), 0, 0),  # before a box is asked for, so it costs nothing and is no try
+                (refusing("/issues/3/comments"), dc.BURST_TRIES, dc.BURST_TRIES),
+                (refusing("/statuses/" + self.head), 0, dc.BURST_TRIES)):
             self.db.execute("DELETE FROM checks WHERE target != 'main'")
             self.gh.writes.clear()
             d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()))
@@ -1849,13 +1860,15 @@ class EndToEnd(unittest.TestCase):
             with broken:
                 polls = [self.checker(d).run() for _ in range(dc.BURST_TRIES + 1)]
             self.assertEqual(polls, [{"pr/3": "error", "pr/2": "success"}] + [{"pr/3": "error"}] * (dc.BURST_TRIES - 1)
-                             + [{"pr/3": "waiting"}])
+                             + [{"pr/3": "waiting" if tries else "error"}])
             self.assertEqual(len(d.bundles), 1 + paid)
-            state, desc, tries = dc.previous(self.db, "pr/3", self.head)
-            self.assertEqual((state, tries), ("error", dc.BURST_TRIES))
+            state, desc, tried = dc.previous(self.db, "pr/3", self.head)
+            self.assertEqual((state, tried), ("error", tries))
             self.assertRegex(desc, r"^the check itself broke: RuntimeError: (data paths exceed 5 bytes|gh api: Body is too long\\nor so)$")
             said = [s for s in self.gh.statuses() if s[0] == self.head[:7]]
             self.assertEqual(said[-1:], [] if paid == 0 and not said else [(self.head[:7], "error", desc)])
+            if not tries:
+                self.assertEqual(len(said), 1)  # GitHub takes a thousand statuses for one commit
         self.assertEqual(said, [])  # the last one could not say it
         self.assertTrue(any("Traceback" in line for line in self.logs))
 
@@ -1898,13 +1911,14 @@ class EndToEnd(unittest.TestCase):
         self.second()
         gone = failing_run("  unacknowledged curdle@0.1.0 provenance-unavailable\n")
         d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[gone], baseline=dict(gone)))
-        for main_state, want in (("success", ("error", "no verdict: main passes by itself, and failed in this run; checked again")),
+        for main_state, want in (("success", ("error", "no verdict: main passed by itself, but failed in this run (`curdle`); checked again")),
                                  ("failure", ("pending", unittest.mock.ANY)), ("error", ("pending", unittest.mock.ANY))):
             self.db.execute("DELETE FROM checks")
             dc.record(self.db, "main", self.main, main_state, "")
             self.checker(d).run(only="2")
             row = [r for r in self.db.execute("SELECT state, description FROM checks WHERE target='pr/2'")]
             self.assertEqual(row, [want], main_state)
+        self.assertEqual([l for l in self.logs if l.startswith("main: ")], ["main: curdle@0.1.0 provenance-unavailable"])
 
     def test_a_head_that_cannot_be_fetched_is_its_own_error(self):
         """Not for want of trying: a huge one takes at most FETCH_TIME, and only as often as a paid try."""
@@ -1950,13 +1964,96 @@ class EndToEnd(unittest.TestCase):
             checker.run()
             self.assertFalse(checker.broke)
             self.assertIsNone(dc.previous(self.db, "pr/3", self.head))
-            self.assertEqual([a.split(":")[0] for a in asked], ["+refs/heads/main", "+refs/pull/3/head", "+refs/pull/2/head"])
+            self.assertEqual([a.split(":")[0] for a in asked], ["+refs/heads/main", "+refs/pull/2/head", "+refs/pull/3/head"])
             git("update-ref", "refs/pull/3/head", self.head, cwd=self.up)
             del asked[:]
             self.checker(d).run()
             self.checker(d).run()
         self.assertEqual([a.split(":")[0] for a in asked], ["+refs/heads/main", "+refs/pull/3/head", "+refs/heads/main"])
         self.assertEqual(dc.previous(self.db, "pr/3", self.head)[0], "error")
+
+    def test_a_finished_verdict_stays_when_its_head_cannot_be_fetched(self):
+        """A pull request that goes back to a revision it had is not fetched for it, and one that waits for main waits."""
+        self.second()
+        d = FakeDroplet(self.result)
+        for state in ("success", "failure", "pending"):
+            self.db.execute("DELETE FROM checks WHERE target != 'main'")
+            dc.record(self.db, "pr/3", self.head, state, "as it was")
+            dc.record(self.db, "pr/2", "0" * 40, "success", "")
+            self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z' WHERE target='main'")
+            fetched = []
+
+            def fetch(prs):
+                fetched.extend(prs)
+                return {n: dc.GitFailed("gone") for n in prs}
+            with unittest.mock.patch.object(self.mirror, "fetch", fetch):
+                self.mirror.git("fetch", "-q", "origin", "+refs/heads/main:refs/heads/main") if os.path.isdir(self.mirror.path) \
+                    else dc.Mirror.fetch(self.mirror, {})
+                self.checker(d).run()
+            self.assertEqual(fetched, [2, 3] if state == "pending" else [2])
+            self.assertEqual(dc.previous(self.db, "pr/3", self.head), (state, "as it was", 0))
+
+    def test_the_fewest_tries_go_first(self):
+        head2 = self.second()
+        d = FakeDroplet({"error": "no result"})
+        self.assertEqual(list(self.checker(d).run()), ["pr/2", "pr/3"])
+        self.checker(d).run(only="2")
+        self.assertEqual(list(self.checker(d).run()), ["pr/3", "pr/2"])
+        self.assertEqual([dc.previous(self.db, *t)[2] for t in (("pr/2", head2), ("pr/3", self.head))], [3, 2])
+
+    def test_a_run_ends_before_it_is_stopped(self):
+        self.second()
+        d, now = FakeDroplet({"error": "no result"}), [0]
+        real = d.run
+
+        def slow(*args):
+            now[0] += dc.RUN_TIME + 1
+            return real(*args)
+        with unittest.mock.patch.object(d, "run", slow), unittest.mock.patch.object(dc.time, "monotonic", lambda: now[0]):
+            self.assertEqual(self.checker(d).run(), {"pr/2": "error"})
+            self.assertIn("1 left for the next run", self.logs)
+            self.assertEqual(self.checker(d).run(), {"pr/3": "error"})
+
+    def test_heads_have_limits_of_time_and_space(self):
+        self.second()
+        both = {2: "0" * 40, 3: "0" * 40}
+        self.mirror.fetch({})
+        for limit, value in (("FETCH_TOTAL", -1), ("MAX_MIRROR", 0)):
+            asked, real = [], self.mirror.run
+
+            def run(*args, **more):
+                asked.append(args[-1].split(":")[0]) if args[0] == "fetch" else None
+                return real(*args, **more)
+            with unittest.mock.patch.object(dc, limit, value), unittest.mock.patch.object(self.mirror, "run", run):
+                self.assertEqual(self.mirror.fetch(both), {})
+            self.assertEqual(asked, ["+refs/heads/main"])
+        self.mirror.fetch({3: self.head})
+        write(self.mirror.path, "objects/pack/old.pack", "x" * 5000)
+        size = self.mirror.size()
+        self.assertGreater(size, 5000)
+        with unittest.mock.patch.object(dc, "MAX_MIRROR", size + 1000):
+            self.mirror.fetch({})
+        self.assertEqual(self.mirror.rev("refs/pull/3"), self.head)
+        with unittest.mock.patch.object(dc, "MAX_MIRROR", size - 1000):
+            self.mirror.fetch({})
+        with self.assertRaises(dc.GitFailed):
+            self.mirror.rev("refs/pull/3")  # it started again
+        self.assertEqual(self.mirror.rev("main"), self.main)
+
+    def test_asking_for_conflicts_leaves_nothing_behind(self):
+        for branch, text in (("one", "1\n" * 50), ("two", "2\n" * 50)):
+            git("checkout", "-q", "-b", branch, self.main, cwd=self.up)
+            write(self.up, "notes.txt", text)
+            git("add", ".", cwd=self.up)
+            git("commit", "-q", "-m", branch, cwd=self.up)
+            git("update-ref", "refs/pull/%d/head" % (7 if branch == "one" else 8), "HEAD", cwd=self.up)
+        heads = {n: git("rev-parse", "refs/pull/%d/head" % n, cwd=self.up) for n in (7, 8)}
+        git("checkout", "-q", "main", cwd=self.up)
+        self.assertEqual(self.mirror.fetch(heads), {})
+        size = self.mirror.size()
+        self.assertEqual(self.mirror.conflicted(heads[7], heads[8]), ["notes.txt"])
+        self.assertEqual(self.mirror.conflicted(self.main, heads[8]), [])
+        self.assertEqual(self.mirror.size(), size)
 
     def test_the_service_shows_when_this_program_fails(self):
         self.second()
@@ -2245,9 +2342,10 @@ exec bash -c "${@: -1}"
 """)
         os.chmod(stub, 0o755)
         env = {"PATH": os.path.join(self.t, "bin") + ":" + os.environ["PATH"], "HOME": self.t}
-        patch = unittest.mock.patch.dict(os.environ, env)
-        patch.start()
-        self.addCleanup(patch.stop)
+        # This box is there at once, so nothing here fails too soon to have had one.
+        for patch in (unittest.mock.patch.dict(os.environ, env), unittest.mock.patch.object(dc, "NO_BOX", 0)):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.job = os.path.join(self.t, "job")
 
     def box(self):
@@ -2416,6 +2514,41 @@ class Remote(unittest.TestCase):
         self.assertEqual((r["fetched"], r["reused"]), (1, 1))
         self.assertNotIn("https://example.com/b.tar.gz", calls)
 
+    def test_an_odd_checksum_or_a_long_list_of_homepages_ends_nothing(self):
+        root = tempfile.mkdtemp()
+        write(root, "modules/a/1/source.json", '{"url": "https://github.com/o/r/releases/download/v1/a.tar.gz", "integrity": "\\ud800"}')
+        r = remote.fetch_artifacts(root, tempfile.mkdtemp(), tempfile.mkdtemp(), lambda url: b"x")
+        self.assertEqual((r["fetched"], r["failed"]), (1, []))
+        for n, notes in ((remote.REPORT + 1, []), (5, ["provenance not fetched: xxxxx"])):
+            said = []
+            with unittest.mock.patch.object(remote, "homepage_problems", lambda data: ["x" * n]):
+                if notes:
+                    self.assertIsNone(remote.fetch_upstream("", root, "", said)["exit"])
+                else:
+                    self.assertRaises(remote.ReportTooLong, remote.fetch_upstream, "", root, "", said)
+            self.assertEqual(said, notes)
+
+    def test_a_burst_that_refuses_gave_no_box(self):
+        """One that fails later may have paid for a box, and one that printed something had it."""
+        for code, out, seconds, refused in ((1, b"", 2, True), (1, b"", dc.NO_BOX, False), (1, b"x", 2, False), (0, b"", 2, False)):
+            now = [0]
+
+            def run(cmd, **more):
+                now[0] += seconds
+                return subprocess.CompletedProcess(cmd, code, out, b"burst: the budget is used up")
+            burst = dc.Burst(job=os.path.join(tempfile.mkdtemp(), "job"))
+            with unittest.mock.patch.object(dc.subprocess, "run", run), \
+                    unittest.mock.patch.object(dc.time, "monotonic", lambda: now[0]):
+                result = burst.run(b"script", b"bundle")
+            if refused:
+                self.assertIsNone(result)
+            else:
+                self.assertIn("the budget is used up", result["error"])
+
+    def test_what_is_nested_deeply_does_not_grow(self):
+        deep = b'{"modules": {"m": ' + b"[" * 90 + b"1," * 5000 + b"1" + b"]" * 90 + b"}}"
+        self.assertLess(len(dc._dump(dc._json(deep))), 2 * len(deep))
+
     def test_a_download_is_tried_three_times(self):
         root = tempfile.mkdtemp()
         for m in "abcd":
@@ -2443,17 +2576,20 @@ class Remote(unittest.TestCase):
                     unittest.mock.patch.object(remote.time, "monotonic", lambda: clock[0]), \
                     unittest.mock.patch.object(remote.time, "sleep", waited.append):
                 r = remote.fetch_artifacts(root, tempfile.mkdtemp(), tempfile.mkdtemp(), fetch)
-            self.assertEqual(r["notes"], ["%s@1: download failed (%s)" % (m, type(error).__name__) for m in r["failed"]]
-                             + ["d@1: download failed (ValueError)"])
-            self.assertEqual(r["fetched"], 3 - len(r["failed"]))
+            why = {m: type(error).__name__ if tries[m] else "TimeoutError" for m in r["failed"]}
+            if tries["d"]:
+                why["d"] = "ValueError"
+            self.assertEqual(r["notes"], ["%s@1: download failed (%s)" % n for n in why.items()])
+            self.assertEqual(r["fetched"], 4 - len(why))
             self.assertEqual(r["failed_versions"], [m + "@1" for m in r["failed"]])
             return dict(tries), waited, r["failed"]
         self.assertEqual(run(2, 10), ({"a": 1, "b": 3, "c": 3, "d": 1}, [2, 10, 2, 10], ["c"]))
-        # A box without network waits 120 seconds in all, and then goes on without.
-        self.assertEqual(run(60, 60), ({"a": 1, "b": 3, "c": 1, "d": 1}, [60, 60], ["c"]))
-        self.assertEqual(run(60, 61), ({"a": 1, "b": 2, "c": 2, "d": 1}, [60, 60], ["b", "c"]))
+        # A box without network waits 120 seconds in all, and then asks for nothing more.
+        self.assertEqual(run(60, 60), ({"a": 1, "b": 3}, [60, 60], ["c", "d"]))
+        self.assertEqual(run(60, 61), ({"a": 1, "b": 2, "c": 2}, [60, 60], ["b", "c", "d"]))
         # The time that a try took before it failed counts too, and what is not there is asked for once.
-        self.assertEqual(run(2, 10, slow=60), ({"a": 1, "b": 2, "c": 1, "d": 1}, [2], ["b", "c"]))
+        self.assertEqual(run(2, 10, slow=60), ({"a": 1, "b": 2}, [2], ["b", "c", "d"]))
+        self.assertEqual(run(2, 10, slow=36), ({"a": 1, "b": 3, "c": 1}, [2, 10], ["c", "d"]))  # c's only try used up the rest
         for code, tries in ((404, 1), (410, 1), (503, 3)):
             e = urllib.error.HTTPError("https://x.example", code, "", {}, None)
             self.assertEqual(run(2, 10, error=e)[0], {"a": 1, "b": tries, "c": tries, "d": 1})

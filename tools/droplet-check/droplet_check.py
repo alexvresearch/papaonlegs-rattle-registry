@@ -40,6 +40,7 @@ database there is read.
 import argparse
 import calendar
 import collections
+import contextlib
 import fcntl
 import glob
 import hashlib
@@ -84,6 +85,10 @@ GIT_FILE = 1024 << 20
 GIT_OUTPUT = 128 << 20
 GIT_TIME = 600
 FETCH_TIME = 120         # for the head of one pull request
+FETCH_TOTAL = 900        # for the heads of one run; the rest wait for the next one
+MAX_MIRROR = 4 << 30     # bytes; a larger mirror is thrown away and fetched again
+RUN_TIME = 2 * 3600      # no new check starts later than this into a run: systemd ends one after three hours
+NO_BOX = 30              # seconds; a burst that fails sooner than this never had a box
 MAX_LISTING = 16 << 20   # names of files
 MAX_DATA = 64 << 20
 MAX_JSON = 8 << 20      # of one file; Python needs twenty times as much for some
@@ -221,7 +226,8 @@ def _json(data):
 
 def _dump(obj):
     # JSON can spell half a surrogate pair and UTF-8 cannot: it stays spelled out, for the validator to judge.
-    text = re.sub("[\ud800-\udfff]", lambda m: "\\u%04x" % ord(m.group()), json.dumps(obj, indent=2, ensure_ascii=False))
+    # No indentation: with it, a small file that is nested deeply grows a hundredfold.
+    text = re.sub("[\ud800-\udfff]", lambda m: "\\u%04x" % ord(m.group()), json.dumps(obj, ensure_ascii=False))
     return (text + "\n").encode("utf-8")
 
 
@@ -1258,6 +1264,7 @@ def scoped_verdict(plan, result):
 
     if main_fails:
         listed = sorted({i["text"] for i in on_main})
+        plan["main_failing"], plan["main_lines"] = sorted({i["module"] or "the registry" for i in on_main}), listed[:20]
         if state == "failure":
             what = (". Those are main's to fix, and count against this pull request only where they are about a "
                     "version it changes.")
@@ -1557,7 +1564,7 @@ def end(p):
 
 class Mirror:
     def __init__(self, path=MIRROR, url="https://github.com/%s.git" % REPO):
-        self.path, self.url = path, url
+        self.path, self.url, self.env = path, url, {}
 
     def run(self, *args, data=b"", limit=GIT_OUTPUT, timeout=GIT_TIME):
         """(exit status, output, error output) of a git command that keeps to the limits, or GitFailed."""
@@ -1566,7 +1573,7 @@ class Mirror:
             given.write(data)
             given.seek(0)
             p = subprocess.Popen(["git", "-C", self.path, *args], stdin=given, stdout=subprocess.PIPE, stderr=said,
-                                 start_new_session=True, preexec_fn=git_limits if sys.platform == "linux" else None)
+                                 env=dict(os.environ, **self.env), start_new_session=True, preexec_fn=git_limits if sys.platform == "linux" else None)
             try:
                 while True:
                     if not select.select([p.stdout], [], [], max(0, until - time.monotonic()))[0]:
@@ -1588,6 +1595,18 @@ class Mirror:
             said.seek(max(0, said.seek(0, os.SEEK_END) - 4000))
             return p.returncode, bytes(out), said.read().decode(errors="replace").strip()
 
+    @contextlib.contextmanager
+    def scratch(self):
+        """In here, what git writes goes to a folder that is deleted afterwards: a merge writes each file that it
+        makes, however large, and nobody needs those later."""
+        with tempfile.TemporaryDirectory() as new:
+            self.env = {"GIT_OBJECT_DIRECTORY": new,
+                        "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.path.join(self.path, "objects")}
+            try:
+                yield
+            finally:
+                self.env = {}
+
     def git(self, *args, **more):
         code, out, said = self.run(*args, **more)
         if code != 0:
@@ -1597,17 +1616,29 @@ class Mirror:
     def sweep(self):
         """Delete what a fetch that was stopped left: only one run at a time uses this mirror."""
         for f in glob.glob(os.path.join(glob.escape(self.path), "objects", "pack", "tmp_*")):
-            os.unlink(f)
+            with contextlib.suppress(FileNotFoundError):  # git may tidy up at the same time
+                os.unlink(f)
+
+    def size(self):
+        total = 0
+        for folder, _, files in os.walk(self.path):
+            for f in files:
+                with contextlib.suppress(FileNotFoundError):
+                    total += os.lstat(os.path.join(folder, f)).st_size
+        return total
 
     def fetch(self, prs):
-        """Get main, and then each {pull request: head} that is not here yet by itself, so that a huge one takes nobody
-        else's time. Returns {pull request: why its head could not be fetched}."""
+        """Get main, and then each {pull request: head} that is not here yet by itself and in this order, so that a
+        huge one takes nobody else's time. Returns {pull request: why its head could not be fetched}. What the limits
+        on time and space leave out is in neither place, and has its turn in a later run."""
+        if os.path.isdir(self.path) and self.size() > MAX_MIRROR:
+            shutil.rmtree(self.path)  # it holds every head there ever was, and is only a copy
         if not os.path.isdir(self.path):
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
             subprocess.run(["git", "init", "-q", "--bare", self.path], check=True)
             self.git("remote", "add", "origin", self.url)
         self.git("fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/heads/main")
-        failed = {}
+        failed, until = {}, time.monotonic() + FETCH_TOTAL
         for n, sha in prs.items():
             ref = "refs/pull/%d" % n
             try:
@@ -1615,6 +1646,8 @@ class Mirror:
                     continue
             except GitFailed:
                 pass
+            if time.monotonic() > until or self.size() > MAX_MIRROR:
+                break
             try:
                 self.git("fetch", "-q", "--no-tags", "origin", "+%s/head:%s" % (ref, ref), timeout=FETCH_TIME)
             except GitFailed as e:
@@ -1662,7 +1695,8 @@ class Mirror:
     def conflicted(self, a, b):
         """The files a merge of a and b would conflict in ([] if none), or None
         if this git cannot say."""
-        code, out, _ = self.run("merge-tree", "--write-tree", "--name-only", "--no-messages", a, b, limit=MAX_LISTING)
+        with self.scratch():
+            code, out, _ = self.run("merge-tree", "--write-tree", "--name-only", "--no-messages", a, b, limit=MAX_LISTING)
         if code not in (0, 1):
             return None
         lines = [l for l in out.decode("utf-8", "replace").split("\n") if l]
@@ -1771,12 +1805,15 @@ class Burst:
                "$DROPLET_CHECK_OUTPUT_BASES && echo '%s  %s' | sha256sum -c --quiet && "
                "timeout 3000 python3 -I %s run bundle.tar %s") % (
             hashlib.sha256(script).hexdigest(), name, name, hashlib.sha256(bundle).hexdigest())
+        began = time.monotonic()
         try:
             # Long, because it may have to wait its turn. Killing burst stops the job on the box too.
             p = subprocess.run(["burst", "run", "--fresh", "--size", self.size, "--", cmd], cwd=self.job,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=9000)
         finally:
             shutil.rmtree(self.job, ignore_errors=True)
+        if p.returncode != 0 and not p.stdout and time.monotonic() - began < NO_BOX:
+            return None  # refused, for want of a box or of money: nothing ran and nothing was paid for
         return read_result(p.stdout, p.returncode, p.stderr)
 
 
@@ -1895,14 +1932,17 @@ def waiting(db, target, sha, main_sha, now=None):
     return (time.time() if now is None else now) - last < BURST_WAIT
 
 
-def record(db, target, sha, state, desc):
-    """attempts counts the tries that reached a machine since the last one that gave a result: an unreachable one
-    started nothing and cost nothing. A try counts from its start, so one that never ends does too."""
+def record(db, target, sha, state, desc, tried=False):
+    """attempts counts the tries since the last one that gave a result. A try counts from its start, so one that never
+    ends does too, and is taken back if it turns out that there was no machine. What fails before that costs nothing
+    and doesn't count, unless the pull request made it slow (`tried`)."""
     prev = previous(db, target, sha)
-    new = desc == STARTED or desc != UNREACHABLE and not (prev and prev[1] == STARTED)
+    began = prev is not None and prev[1] == STARTED
+    count = (prev[2] if prev and prev[0] == "error" else 0) + (desc == STARTED or tried and not began)
+    if desc == UNREACHABLE and began:
+        count -= 1
     db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
-               (target, sha, state, desc, (prev[2] if prev and prev[0] == "error" else 0) + new,
-                time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+               (target, sha, state, desc, count, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
     db.commit()
 
 
@@ -1960,10 +2000,18 @@ class Checker:
 
     def targets(self, only=None, recheck=None):
         """[(target, plan-input)] still to check, oldest main commit first."""
-        prs = self.gh.pages("repos/%s/pulls?state=open" % REPO)
-        heads = {p["number"]: p["head"]["sha"] for p in prs}
-        failed = self.mirror.fetch({n: sha for n, sha in heads.items() if recheck and (
-            str(n) == recheck or sha.startswith(recheck)) or not cooling(self.db, "pr/%d" % n, sha)})
+        def tries(p):
+            row = previous(self.db, "pr/%d" % p["number"], p["head"]["sha"])
+            return (row[2] if row else 0, p["number"])
+
+        # Whoever has had the fewest tries goes first, so that one that never ends delays the others once.
+        prs = sorted(self.gh.pages("repos/%s/pulls?state=open" % REPO), key=tries)
+
+        def wanted(target, sha):
+            return not done(self.db, target, sha) and not cooling(self.db, target, sha)
+        failed = self.mirror.fetch({p["number"]: p["head"]["sha"] for p in prs if recheck and (
+            str(p["number"]) == recheck or p["head"]["sha"].startswith(recheck))
+            or wanted("pr/%d" % p["number"], p["head"]["sha"])})
         main = self.mirror.rev("main")
         out = []
         if recheck:
@@ -1993,11 +2041,13 @@ class Checker:
             if only not in (None, str(p["number"])):
                 continue
             target, sha = "pr/%d" % p["number"], p["head"]["sha"]
-            if p["number"] in failed:
-                self.broken(target, p, failed[p["number"]])
-            elif waiting(self.db, target, sha, main):
+            if done(self.db, target, sha):
+                continue
+            if waiting(self.db, target, sha, main):
                 self.log("%s %s: main was failing; checked again once it passes" % (target, sha[:7]))
-            elif not done(self.db, target, sha):
+            elif p["number"] in failed:
+                self.broken(target, p, failed[p["number"]], tried=True)
+            else:
                 out.append((target, p))
         return main, out
 
@@ -2028,7 +2078,7 @@ class Checker:
             except RuntimeError:
                 fetched = None
             if fetched != item["head"]["sha"]:
-                self.log("#%d moved while fetching; next run" % pr)
+                self.log("#%d: its head isn't here yet; next run" % pr)
                 return
             detail = self.gh.api("GET", "repos/%s/pulls/%d" % (REPO, pr))
             if detail.get("mergeable") is None:
@@ -2066,6 +2116,9 @@ class Checker:
             result = self.droplet.run(self.script, bundle(plan, tools, data, main_tgz, main_key, baseline))
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             result = {"error": str(e)[:200]}
+        if result is None:
+            self.unavailable(target, sha)
+            return "unreachable"
         result = address_free(result)
         sections = None
         if plan.get("merge"):
@@ -2075,7 +2128,11 @@ class Checker:
         main_row = previous(self.db, "main", main_sha)
         if state == "pending" and main_row and main_row[0] == "success":
             # Main passed by itself, and isn't checked again: there is nothing to wait for.
-            state, desc = "error", "no verdict: main passes by itself, and failed in this run; checked again"
+            # What it needs may have gone since: whoever reads this has to know where to look.
+            state, desc = "error", "no verdict: main passed by itself, but failed in this run (%s); checked again" % (
+                names(plan.get("main_failing") or ["see the log"], 3))
+            for line in plan.get("main_lines") or ():
+                self.log("main: %s" % printable(line))
         if odd and state == "success":
             state, desc = "failure", "FAILED: data paths hold symlinks or submodules"
         if self.dry_run:
@@ -2110,15 +2167,18 @@ class Checker:
             main_sha[:7], ", ".join(info["touched"]) or "none", len(info["problems"])))
         return pack(files), odd, pack(main_files)
 
-    def broken(self, target, item, error):
-        """Record that this check broke, and say so if that works. It counts as a try, because a box may have been
-        paid for: after BURST_TRIES of them it waits like any other error."""
+    def broken(self, target, item, error, tried=False):
+        """Record that this check broke, and say so if that works and is new. One that had started counts as a try,
+        because a box may have been paid for: after BURST_TRIES of them it waits like any other error."""
         sha = item if target == "main" else item["head"]["sha"]
         self.broke = True
         self.log("%s %s: the check broke\n%s" % (target, sha[:7], printable("".join(traceback.format_exception(error)), "\n")))
         if not self.dry_run:
             desc = "the check itself broke: %s" % printable("%s: %s" % (type(error).__name__, error))[:100]
-            record(self.db, target, sha, "error", desc)
+            before = previous(self.db, target, sha)
+            record(self.db, target, sha, "error", desc, tried)
+            if before is not None and before[1] == desc:
+                return "error"  # GitHub takes a thousand statuses for one commit
             try:
                 self.status(sha, "error", desc)
             except Exception as e:  # noqa: BLE001
@@ -2128,8 +2188,11 @@ class Checker:
     def run(self, only=None, recheck=None):
         main, todo = self.targets(only, recheck)
         self.log("main is %s; %d to check" % (main[:7], len(todo)))
-        results = {}
+        results, began = {}, time.monotonic()
         for target, item in todo:
+            if time.monotonic() - began > RUN_TIME:
+                self.log("%d left for the next run" % (len(todo) - len(results)))
+                break
             try:
                 r = self.check(target, item, main)
             except Exception as e:  # noqa: BLE001 - one pull request must not stop the check of the others
