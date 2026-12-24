@@ -530,11 +530,17 @@ def attribute(run, baseline, touched):
         ours = [i["identity"] is None or i["identity"] in touched for i in mine]
         pr = [i for i, o in zip(mine, ours) if o]
         on_main = [i for i, o in zip(mine, ours) if not o and i["type"] != "stale"]
-    # The ordinary link disclosure is only useful for internal links.
-    # An outside member keeps the archive name, including any trailing slash.
-    unsafe = {(i["identity"], i["version"], i["finding"].partition(":")[2].rstrip("/"))
-              for i in pr if i["type"] == "finding"
-              and i["finding"].partition(":")[0] in ("tar-link-escape", "tar-outside-prefix", "tar-unsafe-path")}
+    # Check the whole report. An escape can already be allowed or
+    # attributed to the baseline. Neither makes its link an internal one.
+    # Use the exact printed fields on both sides of this comparison.
+    unsafe = set()
+    pattern = re.compile(r"^  (?:allowed|unacknowledged|FAIL) ([^ @:]+)@([^ :]+) "
+                         r"(?:tar-link-escape|tar-outside-prefix|tar-unsafe-path)(?::(.*))?$")
+    for line in run.get("output", "").splitlines():
+        match = pattern.fullmatch(line)
+        if match:
+            mod, ver, path = match.groups()
+            unsafe.add((mod, ver, (path or "").rstrip("/")))
     groups = {}
     for i in pr:
         g = groups.setdefault(i["identity"] or "", {"problems": [], "disclosures": [], "notes": []})
@@ -546,8 +552,8 @@ def attribute(run, baseline, touched):
         elif i["type"] == "finding":
             kind, what = classify(i["finding"])
             rule, _, path = i["finding"].partition(":")
-            if rule == "tar-link" and (i["identity"], i["version"], path.rstrip("/")) in unsafe:
-                g["notes"].append("link also reported as unsafe: " + code_span(i["text"]))
+            if rule == "tar-link" and (i["module"], i["version"], path.rstrip("/")) in unsafe:
+                g["problems"].append("link also reported as unsafe: " + code_span(i["text"]))
                 continue
             if kind == "disclosure" and escaped and not allowlist_stubs(
                     i["module"], [(i["version"], i["finding"])], escaped=True):
