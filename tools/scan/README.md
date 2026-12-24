@@ -37,7 +37,7 @@ Other programs unpack the same archives, Bazel first of all, and they don't all
 read odd headers the same way. The walk checks the format rules in
 [SECURITY.md](../../SECURITY.md#one-plain-form-of-archive) and reports each
 violation as `tar-odd-header:<what>`. A bad checksum can stop the walk early
-with `tar-bad-header` alone. The duplicate check folds ASCII letters only.
+with `tar-bad-header` alone. The duplicate check folds ASCII letters, `ſ` and the Kelvin sign only.
 Names outside ASCII get a separate finding for manual review.
 
 ## What is proved
@@ -66,7 +66,7 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     `--action_env`/`--remote_cache`/foreign `--registry`, a Trojan Source
     branch, a zero-width identifier, a Cyrillic homoglyph, a build file, a
     source file and a proof with one odd byte in a comment, two that start like
-    a binary, the same files under names in another case, under a name outside
+    a binary, a `genrule` in an `.scl` file, a prelude, the same files under names in another case, under a name outside
     ASCII and behind links, names that would end a line of the report, a
     dependency behind a string, a symlink and a hard link escaping the prefix, `..` and absolute paths, setuid, a device node, an
     executable non-script, content after the end of the archive, a corrupt

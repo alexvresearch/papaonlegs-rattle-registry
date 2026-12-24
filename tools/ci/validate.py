@@ -433,7 +433,7 @@ def read(path):
     try:
         with open(path, "rb") as f:
             return f.read()
-    except OSError:
+    except (OSError, ValueError):  # ValueError: the path has a NUL
         return None
 
 

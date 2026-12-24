@@ -20,9 +20,9 @@ The scan covers what that guarantee does not reach:
 | 1 | **Build-time code execution**: `genrule`, `sh_binary`/`sh_test`, `ctx.actions.run`/`run_shell`, `repository_ctx.execute`/`download`, repository rules and module extensions, `local_path_override`/`local_repository`, `git_override`/`http_archive`, `register_toolchains`, a `bazel_dep` on a module in neither this registry nor the BCR, and `.bazelrc` flags such as `--action_env`, `--repo_env`, `--remote_*`, `--bes_*`, `--credential_helper`, `--override_module`, `--@…` and `--registry` pointing anywhere unexpected | Bazel runs these before or around compilation; no proof covers them |
 | 2 | **The capability surface of the code**: `#![dialect(Rust)]` and `.rs` files, `unsafe`, `extern`/`asm fn`/intrinsics, `#[unconfined]` and `#[partial]` items, and which std IO modules are imported (`std::fs`, `net`, `process`, `env`, `os::*`, `io`), including through nested `use std::{...}` groups (a file whose groups would expand past four times its size plus 64 KiB is reported as `use-groups-large` instead) — summarised per version as `pure` / `io` / `fs` / `net` / `process` / `env` / `os` / `unsafe` / `dialect`, and checked against the proof mark and caveats in `site/catalog.json` | `#[unconfined]` is allowed; the question is whether the module *says* it does IO |
 | 3 | **Proof escape hatches**: `axiom` and `Prim.Axiom` in AnTT files; `axioms = [...]`, `unproved = [...]`, `unproved_tests = [...]`, `proved = False`, `proves_on_build = False` and `rattle_logic(...)` in Bazel files; foreign functions (`extern "C"`, `asm fn`), whose contracts become axioms | These are legitimate features; a verdict that rests on them trusts more than it appears to |
-| 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the preceding version in release and prerelease order. A release also compares with the preceding release, skipping prereleases | A patch release that quietly gains `net` is the classic attack |
+| 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the preceding version in release and prerelease order. A release also compares with the preceding release, skipping prereleases, and a prerelease with its own release | A patch release that quietly gains `net` is the classic attack |
 | 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link (`tar-link`: a link gives a file a second name, so a `BUILD.bazel` that points to `notes.txt` would be scanned as a text file), above all none resolving outside the prefix (`tar-link-escape`); no file name with a character outside ASCII (`tar-name-non-ascii`: a disk that ignores case, as a Mac's does, takes a few of them for plain letters, so `ſrc/lib.rt` opens as `src/lib.rt`); no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions; a build or source file that starts like one is read all the same); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, headers in the supported formats (`tar-odd-header:<what>`, [below](#one-plain-form-of-archive)), and agreement between the registry's two tar readers on the sequence of member names and data offsets | An extractor, a build or a reviewer can be shown something different from what the scan read |
-| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones. A build or source file that isn't plain text (it holds a NUL, or a byte that isn't valid UTF-8) is reported as `text-odd-bytes` and read all the same; any other file that isn't text is left alone | The compiler sees different code from the reviewer |
+| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones. A build or source file, C and assembly included, that isn't plain text (it holds a NUL, or a byte that isn't valid UTF-8) is reported as `text-odd-bytes` and read all the same; any other file that isn't text is left alone | The compiler sees different code from the reviewer |
 | 7 | **Provenance** compares each archive file by file against `git archive` of the author's `v<version>` tag or the mirror's pinned commit. Both use the repository and optional subdirectory in `metadata.json`'s `homepage`. When `site/catalog.json` names a `repo`, the validator checks that `homepage` links that same GitHub repository or a folder in it. | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
 
 For a mirror, `mirror_pin` in `site/catalog.json` names the upstream commit,
@@ -43,18 +43,19 @@ and `source.json`. The only fields allowed in `source.json` are `url`,
 `integrity` and optional `strip_prefix`, all strings. This excludes fields
 such as `patches`, `overlay`, `mirror_urls` and `archive_type`.
 
-The scan ignores ASCII case when it classifies files by name. A
-case-insensitive disk can open `build.bazel` when Bazel asks for `BUILD.bazel`.
+What a file is read as goes by its name, in any case: a disk that ignores case,
+as a Mac's does, opens `build.bazel` when Bazel asks for `BUILD.bazel`. Such a
+disk also takes `ſ` for `s` and the Kelvin sign `K` for `k`, and so does the scan.
 
 Every finding has an id, `<rule>` or `<rule>:<path>` (for example `cap-net`,
 `build-genrule:BUILD.bazel`, `tar-link-escape:escape`), and fails the scan
 unless it is allowlisted. The scan prints each one as `allowed` or
 `unacknowledged`, not as `FAIL`: a finding is something a reviewer has to look
 at, not a verdict that the module is malicious. Many are disclosures (a
-capability, a proof escape hatch, a `local_path_override`, a file name outside
-ASCII) that need an allowlist entry with an honest reason. Others (provenance,
-tar tricks, binaries, text tricks, build-time execution, claim mismatches) are
-problems to fix. The `rattle-validate (droplet)` comment on a pull request
+capability, a proof escape hatch, a `local_path_override`, a file name in
+another script) that need an allowlist entry with an honest reason. Others (provenance,
+tar tricks, binaries, text tricks, names that can pass for another, build-time
+execution, claim mismatches) are problems to fix. The `rattle-validate (droplet)` comment on a pull request
 sorts them by module.
 
 The comment flags every unacknowledged `tar-link` for manual review. A link
@@ -94,7 +95,7 @@ finding identifies a rule in this table.
 | `names` | One record of each kind at most before a member, with the header's link field empty except on a hard or symbolic link | Of two names some take the first, others the last |
 | `name` | UTF-8 paths without control characters or `\`. Each segment must be nonempty, differ from `.` and `..`, and have no drive prefix such as `C:`. Only folders end in `/` | `src/./lib.rt` is a second `src/lib.rt` to Bazel |
 | `link` | A hard link names an earlier file. A symbolic link uses the same segment rules as files, except that leading `..` segments are allowed. The target cannot start with the complete strip prefix as a path component | Bazel before 9.4 may remove that prefix from a relative target |
-| `twice` | Each name once after folding ASCII `A`–`Z` to `a`–`z`, and nothing below a link or a file under that comparison | Of a link and a file with one name, GNU tar keeps the last and Bazel the link |
+| `twice` | Each name once after folding ASCII `A`–`Z` to `a`–`z`, `ſ` to `s` and the Kelvin sign to `k`, and nothing below a link or a file under that comparison | Of a link and a file with one name, GNU tar keeps the last and Bazel the link |
 | `end` | Two blocks of zeros or more, and whole blocks | An archive that was cut short |
 
 Names outside ASCII get a separate `tar-name-non-ascii` finding. For example,
@@ -212,8 +213,9 @@ Add an entry to [`security/allowlist.json`](security/allowlist.json):
 }
 ```
 
-* The key is the module, the **exact** version and the exact finding id the
-  scan printed. There are no wildcards: a new version has to be acknowledged
+* The key is the module, the **exact** version and the exact finding id, with
+  its percent-escapes undone: the scan prints `proofs/100%.antt` as
+  `proofs/100%25.antt`, and the entry needs the first. There are no wildcards: a new version has to be acknowledged
   again, which is the point of the supply-chain diff.
 * The `reason` is required (ten bytes or more) and should say what the code
   does and why that is expected, so that a reviewer can check it.
