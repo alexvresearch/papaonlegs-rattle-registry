@@ -1,0 +1,6 @@
+module(name = "rattlesnake", version = "0.3.0")
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

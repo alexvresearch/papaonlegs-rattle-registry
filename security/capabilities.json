@@ -689,6 +689,15 @@
       "io"
     ]
   },
+  "rattlesnake": {
+    "0.3.0": [
+      "dialect",
+      "fs",
+      "net",
+      "env",
+      "io"
+    ]
+  },
   "rattlestack_core": {
     "0.0.0-20261222": [
       "pure"
