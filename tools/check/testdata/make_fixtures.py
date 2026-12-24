@@ -13,14 +13,16 @@ Writes <out-dir>/<case>/{registry,artifacts,upstream}/ and <out-dir>/cases.json.
 """
 
 import base64
+import errno
 import gzip
 import hashlib
 import io
 import json
 import os
-import shutil
 import sys
 import tarfile
+import tempfile
+from pathlib import Path
 
 M, V = "fx_a", "1.0.0"
 PREFIX = "%s-%s" % (M, V)
@@ -100,7 +102,7 @@ def base():
 ENTRY = "modules/%s/%s/" % (M, V)
 
 
-def cases():
+def cases(*, case_sensitive=True, raw_names=True):
     """(check id, mutate(case) -> None, expected line, args), and True if no
     other failure may be printed."""
     def put(path, data):
@@ -194,10 +196,16 @@ def cases():
     yield "probe-entry-files-integrity", extra_and_drift, [folder, "  FAIL fx_a@1.0.0: integrity mismatch"], std
     yield "entry-files", put(ENTRY + "presubmit.yml", b"tasks: {}\n"), folder, std
     for i, extra in enumerate(["patches/fix.patch", "overlay/BUILD.bazel", "source.json~", "Source.json", ".hidden", "MODULE.bazel.lock"]):
+        if extra == "Source.json" and not case_sensitive:
+            print("Skipping probe-entry-files-%d because Source.json aliases source.json" % i)
+            continue
         yield "probe-entry-files-%d" % i, put(ENTRY + extra, b"x\n"), folder, std
     yield "probe-entry-files-link", lambda c: c["links"].append((ENTRY + "patches", "../../..")), folder, std
     # A name that is not UTF-8.
-    yield "probe-entry-files-bytes", put(ENTRY + "MODULE.bazel\udcff", b"x\n"), folder, std
+    if raw_names:
+        yield "probe-entry-files-bytes", put(ENTRY + "MODULE.bazel\udcff", b"x\n"), folder, std
+    else:
+        print("Skipping probe-entry-files-bytes because the filesystem requires UTF-8 names")
 
     members = "  FAIL fx_a@1.0.0: source.json permits only url, integrity and strip_prefix, each at most once and as text"
     evil = "https://evil.example/fx_a.tar.gz"
@@ -479,6 +487,9 @@ def cases():
             # makes an identifier textual, even with a long run of digits.
             "1-00018446744073709551615 1-18446744073709551615 1-18446744073709551616x 1.0.0",
             "1.0.0-9999999999 1.0.0-10000000000 1.0.0-20261222123456 1.0.0-20261222123457 1.0.0-18446744073709551615 1.0.0"]):
+        # Keep the uppercase-before-lowercase check even where B and b alias.
+        if not case_sensitive:
+            good = good.replace("1.0.0-B ", "1.0.0-Z ")
         yield "probe-versions-order-good-%d" % i, versions(good), None, std
 
     # A mirror's archive is an asset of a release in this registry's own
@@ -752,11 +763,30 @@ def write_tree(root, files):
             f.write(data)
 
 
+def filesystem(out):
+    """Probe the output volume, which may differ from the system temp directory."""
+    with tempfile.TemporaryDirectory(dir=out) as probe:
+        directory = Path(probe)
+        (directory / "source.json").touch()
+        case_sensitive = not (directory / "Source.json").exists()
+        try:
+            (directory / "name\udcff").touch()
+        except UnicodeEncodeError:
+            return case_sensitive, False
+        except OSError as exc:
+            if exc.errno not in (errno.EILSEQ, errno.EINVAL):
+                raise
+            return case_sensitive, False
+        return case_sensitive, True
+
+
 def main(out):
-    shutil.rmtree(out, ignore_errors=True)
-    os.makedirs(out)
+    os.makedirs(out, exist_ok=True)
+    if os.listdir(out):
+        sys.exit("Choose a new or empty fixture directory")
+    case_sensitive, raw_names = filesystem(out)
     index = []
-    for name, mutate, expect, args, *only in cases():
+    for name, mutate, expect, args, *only in cases(case_sensitive=case_sensitive, raw_names=raw_names):
         c = base()
         mutate(c)
         d = os.path.join(out, name)
