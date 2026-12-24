@@ -113,8 +113,9 @@ Each has a fixture in `tools/check/testdata`.
 
 What it means: the upstream author agreed to this listing, where it links. What
 it does not mean: it does not make the author a maintainer of the entry, which
-only `maintainers` in `metadata.json` does, and that stays empty unless the
-author asks to maintain it. A reaction, a thank-you or a merged packaging pull
+only `maintainers` in `metadata.json` does. That stays empty, on a mirror too,
+unless the author has agreed in public to be named there, and it names the
+GitHub account that said so. A reaction, a thank-you or a merged packaging pull
 request does not establish approval. Even explicit approval of a listing says
 nothing about whether the author reviewed a repack. When the author starts
 publishing release assets, new versions point at those. Previously mirrored
