@@ -66,6 +66,12 @@ class FuzzTarTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "signal 9.*input.tar.gz"):
                 fuzz.unpack("tar", "input.tar.gz", self.work)
 
+    def test_a_program_that_skips_a_member_and_exits_0_has_said_so(self):
+        for status, said, want in ((0, b"", ""), (0, b"can't", "exit 0: can't"), (1, b"", "exit 1: ")):
+            with self.subTest(status=status, said=said), \
+                    mock.patch.object(fuzz.subprocess, "run", return_value=subprocess.CompletedProcess([], status, stderr=said)):
+                self.assertEqual(fuzz.unpack("busybox", "input.tar.gz", self.work), want)
+
     def test_fifo_counts_as_a_difference_even_after_an_error(self):
         (self.work / "out").mkdir()
 
@@ -82,6 +88,13 @@ class FuzzTarTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "did not end in 0.2 seconds.*input.tar.gz"):
                 fuzz.patient([sys.executable, "-I", "-c", "import time; time.sleep(60)"], "input.tar.gz")
 
+    def test_a_scanner_that_never_ends_is_fatal(self):
+        self.rattle.write_text("#!/usr/bin/env python3\nimport time\ntime.sleep(60)\n")
+        argv = [str(FUZZ), str(ROOT), str(self.work), "--archives", "1", "--scan", str(self.scan), "--rattle", str(self.rattle)]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(fuzz, "PATIENCE", 0.5), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, "rattle did not end in 5 seconds"):
+                fuzz.main()
+
     def test_what_a_failed_program_left_behind(self):
         want = {b"d": "folder", b"d/a": ("file", b"hello\n"), b"d/l": ("link", b"a")}
         for tree in ({}, {b"d": "folder"}, want, {b"d/a": ("file", b"hel")}):
@@ -96,20 +109,24 @@ class FuzzTarTest(unittest.TestCase):
         fx = fuzz.load("make_fixtures", FUZZ.with_name("make_fixtures.py"))
         archive = fx.gz(fx.member(fuzz.P + "/a.txt", "hello\n") + fx.END)
         real_unpack = fuzz.unpack
-        for text, status in ((b"hel", 0), (b"other", 1)):
+        for text, error, status, counts in (
+                (b"hel", "failed after a file", 0, "0 differ, 1 refused"), (b"other", "failed after a file", 1, "1 differ, 0 refused"),
+                (b"hello\n", "exit 0: a remark", 0, "0 differ, 0 refused"), (b"hel", "exit 0: skipped a part", 0, "0 differ, 1 refused"),
+                (b"other", "exit 0: a remark", 1, "1 differ, 0 refused"), (b"hel", "", 1, "1 differ, 0 refused")):
             def unpack(program, path, into):
                 if Path(path).name == "control.tar.gz":
                     return real_unpack("tarfile", path, into)
                 (Path(into) / fuzz.P).mkdir()
                 (Path(into) / fuzz.P / "a.txt").write_bytes(text)
-                return "failed after a file"
+                return error
 
             out = io.StringIO()
             argv = [str(FUZZ), str(ROOT), str(self.work), "--archives", "1"]
-            with self.subTest(text=text), mock.patch.object(sys, "argv", argv), redirect_stdout(out), \
+            with self.subTest(text=text, error=error), mock.patch.object(sys, "argv", argv), redirect_stdout(out), \
                     mock.patch.object(fuzz.shutil, "which", return_value=None), \
                     mock.patch.object(fuzz.Maker, "archive", return_value=archive), mock.patch.object(fuzz, "unpack", unpack):
                 self.assertEqual(fuzz.main(), status, out.getvalue())
+            self.assertEqual(out.getvalue().count(counts), 2, out.getvalue())
 
     def test_a_long_link_target_is_told_from_a_long_name(self):
         fx = fuzz.load("make_fixtures", FUZZ.with_name("make_fixtures.py"))

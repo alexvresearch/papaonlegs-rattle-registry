@@ -77,8 +77,8 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     `tools/check/testdata`);
   * by the archive fuzzer, which runs GNU tar and Python tarfile, plus
     BusyBox and bsdtar when installed. Each successful extraction must
-    match the scanner. The fuzzer counts refusals separately and fails on
-    a signal. Bazel and the Rattle comparison are opt-in. After a change
+    match the scanner. The fuzzer counts refusals separately, unless other
+    files were unpacked by then, and fails on a signal or a timeout. Bazel and the Rattle comparison are opt-in. After a change
     to the archive reader, run this from the repository root on a fresh
     Linux box with the validator built.
 
