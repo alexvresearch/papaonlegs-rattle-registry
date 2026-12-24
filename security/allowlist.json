@@ -2616,6 +2616,12 @@
       "reason": "The standalone example module's local_path_override pointing rattlestack_core at ../.. (the repository root). Not part of this module's build; Bazel never reads it for a consumer."
     },
     {
+      "module": "rattlestack_core",
+      "version": "0.3.0",
+      "finding": "build-local-path:examples/standalone/MODULE.bazel",
+      "reason": "The separate consumer example points rattlestack_core at ../.. to build against its own checkout. The release root MODULE.bazel declares just rattlestack_core 0.3.0 and its dependency on rattle. An external consumer builds without the override."
+    },
+    {
       "module": "vial",
       "version": "0.1.0",
       "finding": "cap-io",

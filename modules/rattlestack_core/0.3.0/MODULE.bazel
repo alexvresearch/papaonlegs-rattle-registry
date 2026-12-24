@@ -1,0 +1,3 @@
+module(name = "rattlestack_core", version = "0.3.0")
+
+bazel_dep(name = "rattle")

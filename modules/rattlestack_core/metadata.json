@@ -1,9 +1,15 @@
 {
     "homepage": "https://github.com/rattle-stack/core",
-    "maintainers": [],
+    "maintainers": [
+        {
+            "github": "DevSingh05",
+            "github_user_id": 144313105
+        }
+    ],
     "repository": [],
     "yanked_versions": {},
     "versions": [
-        "0.0.0-20261222"
+        "0.0.0-20261222",
+        "0.3.0"
     ]
 }
