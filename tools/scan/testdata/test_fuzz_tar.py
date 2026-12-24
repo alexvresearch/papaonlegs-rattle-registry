@@ -85,6 +85,28 @@ class FuzzTarTest(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "tar failed to unpack .*control.tar.gz"):
                         fuzz.main()
 
+    def test_bazel_version_must_match(self):
+        box = fuzz.Bazel(str(self.work), "9.4.0")
+        for status, text in [(0, b"bazel 9.3.1\n"), (1, b"bazel 9.4.0\n")]:
+            result = subprocess.CompletedProcess([], status, stdout=text, stderr=b"")
+            with mock.patch.object(box, "bazel", return_value=result), self.assertRaisesRegex(SystemExit, "Expected bazel"):
+                box.check_version()
+
+    def test_forward_and_missing_hard_links(self):
+        scan = mock.Mock()
+        scan.walk.return_value = ([
+            {"name": b"a", "kind": 49, "link": b"b"},
+            {"name": b"b", "kind": 49, "link": b"c"},
+            {"name": b"c", "kind": 48, "link": b"", "data": b"ok"},
+            {"name": b"d", "kind": 49, "link": b"missing"},
+            {"name": b"e", "kind": 49, "link": b"e"},
+        ], [])
+        tree = fuzz.scan_tree(scan, b"")
+        self.assertEqual(tree[b"a"], ("file", b"ok"))
+        self.assertEqual(tree[b"b"], tree[b"c"])
+        self.assertEqual(tree[b"e"], "unresolved hard link")
+        self.assertIn("unresolved hard link", fuzz.first_difference({b"d": tree[b"d"]}, {}))
+
     def test_bazel_refusal_requires_an_extraction_error_naming_one_input(self):
         box = fuzz.Bazel(str(self.work), "test")
         names = ["0000000.tar.gz", "0000001.tar.gz"]
@@ -127,6 +149,8 @@ class FuzzTarTest(unittest.TestCase):
             return ""
 
         def bazel(box, action, *args):
+            if action == "version":
+                return subprocess.CompletedProcess([], 0, stdout=b"bazel test\n", stderr=b"")
             if action == "query":
                 batch = (Path(box.dir) / "list.txt").read_text().splitlines()
                 repo = Path(box.base) / "external/+ext+all"
