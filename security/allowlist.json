@@ -2733,19 +2733,19 @@
       "module": "rattle_transport",
       "version": "0.1.0",
       "finding": "build-dep-external:rules_rust",
-      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 for 0.0.0-20261221, whose MODULE.bazel differs only in the version, from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
     },
     {
       "module": "rattle_transport",
       "version": "0.1.0",
       "finding": "build-dep-external:rules_shell",
-      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 for 0.0.0-20261221, whose MODULE.bazel differs only in the version, from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
     },
     {
       "module": "rattle_transport",
       "version": "0.1.0",
       "finding": "build-extension-use:MODULE.bazel",
-      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust, dev_dependency = True) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings. A dev-dependency extension use is ignored when rattle_transport is not the root module (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust, dev_dependency = True) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings. A dev-dependency extension use is ignored when rattle_transport is not the root module (checked on 2026-12-22 for 0.0.0-20261221, whose MODULE.bazel differs only in the version, from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
     },
     {
       "module": "rattle_transport",
@@ -2757,7 +2757,7 @@
       "module": "rattle_transport",
       "version": "0.1.0",
       "finding": "build-register-toolchains:MODULE.bazel",
-      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): ignored when rattle_transport is not the root module, so it registers nothing in a consumer (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): ignored when rattle_transport is not the root module, so it registers nothing in a consumer (checked on 2026-12-22 for 0.0.0-20261221, whose MODULE.bazel differs only in the version, from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
     },
     {
       "module": "rattle_transport",
@@ -2967,19 +2967,19 @@
       "module": "rattle_service",
       "version": "0.1.0",
       "finding": "build-dep-external:rules_rust",
-      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+      "reason": "bazel_dep(rules_rust, 0.74.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 for 0.0.0-20261221, whose MODULE.bazel differs only in the version, from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
     },
     {
       "module": "rattle_service",
       "version": "0.1.0",
       "finding": "build-dep-external:rules_shell",
-      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+      "reason": "bazel_dep(rules_shell, 0.8.0) in MODULE.bazel: a BCR module, the same version Rattle's own MODULE.bazel depends on, so in a consumer it resolves to the version already in the graph (checked on 2026-12-22 for 0.0.0-20261221, whose MODULE.bazel differs only in the version, from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
     },
     {
       "module": "rattle_service",
       "version": "0.1.0",
       "finding": "build-extension-use:MODULE.bazel",
-      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust, dev_dependency = True) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings. A dev-dependency extension use is ignored when rattle_service is not the root module (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+      "reason": "use_extension(@rules_rust//rust:extensions.bzl, rust, dev_dependency = True) with rust.toolchain repeating Rattle's nightly 2026-08-15 settings. A dev-dependency extension use is ignored when rattle_service is not the root module (checked on 2026-12-22 for 0.0.0-20261221, whose MODULE.bazel differs only in the version, from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
     },
     {
       "module": "rattle_service",
@@ -2991,7 +2991,7 @@
       "module": "rattle_service",
       "version": "0.1.0",
       "finding": "build-register-toolchains:MODULE.bazel",
-      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): ignored when rattle_service is not the root module, so it registers nothing in a consumer (checked on 2026-12-22 from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
+      "reason": "register_toolchains(\"@rust_toolchains//:all\", dev_dependency = True): ignored when rattle_service is not the root module, so it registers nothing in a consumer (checked on 2026-12-22 for 0.0.0-20261221, whose MODULE.bazel differs only in the version, from clean consumers (plain Rattle, and one with its own rust.toolchain 1.86.0 and rust_binary), with and without this module: bazel mod graph shows no version change, the same Rust toolchains are selected, and nothing new is fetched besides the module itself)."
     },
     {
       "module": "rattle_service",
