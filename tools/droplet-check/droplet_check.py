@@ -456,8 +456,8 @@ def checked_bcr_names(allowlist):
 
 
 def repeats(path, data):
-    """What stands more than once in this shared file, with the number of further copies: a key of one object, an
-    allowlist entry for the same finding, a name in `bcr_modules`. Whoever reads the file sees one of them."""
+    """What stands more than once in this JSON file, with the number of further copies: a key of one object, and in the
+    allowlist an entry for the same finding or a name in `bcr_modules`. Whoever reads the file sees one of them."""
     out = collections.Counter()
 
     def fields(pairs):
@@ -465,7 +465,8 @@ def repeats(path, data):
             out["key", key] += n - 1
         return dict(pairs)
     try:
-        x = json.loads(data.decode("utf-8"), object_pairs_hook=fields)
+        # Python refuses to convert a longer number, and other readers don't.
+        x = json.loads(data.decode("utf-8"), object_pairs_hook=fields, parse_int=lambda n: int(n) if len(n) < 4000 else n)
     except (AttributeError, ValueError, RecursionError):  # main's can be missing or malformed
         return out
     if path == ALLOWLIST:
@@ -1029,6 +1030,17 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     changed = set(changed)
     after = {p: data for p, data in main.items() if p not in changed}
     after.update((p, head[p]) for p in changed if p in head)
+
+    for p in sorted(changed & after.keys()):
+        parts = p.split("/")
+        if module_of(p) and (parts[2:] == ["metadata.json"] or parts[3:] == ["source.json"]):
+            if len(after[p]) > MAX_JSON:
+                problems.append("%s is too large for this check to read." % code(p))
+                continue
+            again = sorted(key for (_, key), n in repeats(p, after[p]).items() if n > 0)
+            if again:
+                problems.append("It repeats %s in %s. Each key may stand only once in its object, because programs "
+                                "differ in what they make of a second one." % (names(again), code(p)))
 
     had, has = folders(main), folders(after)
     files = {}  # {module: {version: what is different in its folder}}; "" for what is in none

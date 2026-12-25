@@ -709,7 +709,7 @@ class Published(unittest.TestCase):
                               ({d + "MODULE.bazel": b"module(name = 'dep')\nbazel_dep(name = 'evil')\n"}, "`MODULE.bazel`"),
                               ({d + "MODULE.bazel": b"", d + "source.json": j(elsewhere)}, "`MODULE.bazel`, `source.json`"),
                               ({d + "new": b""}, "`new`"), ({d + "MODULE.bazel": None}, "`MODULE.bazel`"),
-                              ({d + "source.json": None}, "`source.json`"), ({d + "source.json": twice}, "`source.json`"),
+                              ({d + "source.json": None}, "`source.json`"),
                               ({d + "source.json": json.dumps(elsewhere).encode()}, "`source.json`"),
                               ({d + "source.json": j(dict(self.SOURCE, url=[]))}, "`source.json`"),
                               ({d + "source.json": j([])}, "`source.json`"), ({d + "source.json": b"{"}, "`source.json`")):
@@ -717,6 +717,11 @@ class Published(unittest.TestCase):
                 (problem,), notes, removed = self.judge(change, author)
                 self.assertIn("It changes `dep@1.0.0`, which main has published (%s)" % shown, problem)
                 self.assertEqual((notes, removed), ([], []))
+        for author in (self.KEEPER, self.OWNER):
+            (repeat, problem), notes, removed = self.judge({d + "source.json": twice}, author)
+            self.assertIn("It repeats `integrity` in `%ssource.json`" % d, repeat)
+            self.assertIn("It changes `dep@1.0.0`, which main has published (`source.json`)", problem)
+            self.assertEqual((notes, removed), ([], []))
 
     def test_only_the_url_may_change(self):
         new = "https://github.com/owner/dep2/releases/download/v1/dep.tar.gz"

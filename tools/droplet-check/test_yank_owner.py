@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import droplet_check as dc  # noqa: E402
@@ -114,6 +115,45 @@ class YankOwner(unittest.TestCase):
             head = tree(YANK)
             head[META] = raw
             self.denied(tree(YANK), head)
+
+    def test_a_module_s_own_files_repeat_no_key(self):
+        source = "modules/sample/%s/source.json"
+        main = {**tree(YANK), source % 1: b'{"url":"u","integrity":"i"}'}
+        for path, raw, key in ((META, b'{"versions":["1","2"],"yanked_versions":{"1":"withdrawn","1":"withdrawn"}}', "`1`"),
+                               (META, b'{"versions":["1"],"versions":["1","2"],"yanked_versions":{"1":"withdrawn"}}', "`versions`"),
+                               (source % 3, b'{"url":"u","url":"u","integrity":"i"}', "`url`"),
+                               (source % 3, b'{"url":"u","\\ud800":1,"\\ud800":2}', "`\\ud800`"),
+                               ("modules/fresh/metadata.json", b'{"versions":[],"versions":[]}', "`versions`"),
+                               ("modules/fresh/metadata.json", b'{"versions":[],"versions":[],"x":' + b"1" * 5000 + b"}", "`versions`")):
+            for owner in (False, True):
+                with self.subTest(path=path, raw=raw, owner=owner):
+                    problems = review(main, {**main, path: raw}, owner=owner)[2]
+                    found = [p for p in problems if p.startswith("It repeats ")]
+                    self.assertEqual(len(found), 1, problems)
+                    self.assertTrue(found[0].startswith("It repeats %s in `%s`." % (key, path)), found)
+        # The same key in two objects is no repeat, nor is one that stands in a file the branch leaves alone.
+        fine = {**main, source % 3: b'{"url":"u","more":{"url":"u"},"list":[{"url":1},{"url":2}]}'}
+        self.assertFalse([p for p in review(main, fine)[2] if "repeats" in p])
+        odd = {**main, META: b'{"versions":["1"],"versions":["1","2"]}'}
+        self.assertFalse([p for p in review(odd, {**odd, source % 3: b"{}"})[2] if "repeats" in p])
+        # Nor is one in a file that isn't the module's metadata or a version's source.
+        for path in ("modules/sample/3/metadata.json", "modules/sample/source.json", "modules/sample/3/x/source.json"):
+            self.assertFalse([p for p in review(main, {**main, path: b'{"a":1,"a":2}'})[2] if "repeats" in p], path)
+        gone = {p: data for p, data in odd.items() if p != META}
+        self.assertFalse([p for p in review(odd, gone)[2] if "repeats" in p])
+
+    def test_a_module_s_own_file_that_is_too_large_is_not_read(self):
+        main = tree()
+        for path in (META, "modules/sample/3/source.json", "modules/fresh/metadata.json"):
+            data = b'{"versions":["1","2"]}'
+            for limit, count in ((len(data), 0), (len(data) - 1, 1)):
+                for owner in (False, True):
+                    with self.subTest(path=path, limit=limit, owner=owner), mock.patch.object(dc, "MAX_JSON", limit), \
+                            mock.patch.object(dc, "repeats", wraps=dc.repeats) as read:
+                        problems = review(main, {**main, path: data}, owner=owner)[2]
+                        large = [p for p in problems if "too large for this check to read" in p]
+                        self.assertEqual((len(large), read.call_count), (count, 1 - count), problems)
+                        self.assertTrue(all("`%s`" % path in p for p in large))
 
     def test_leave_other_files_alone(self):
         main = tree(YANK)

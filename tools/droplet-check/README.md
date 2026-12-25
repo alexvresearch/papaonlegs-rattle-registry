@@ -254,6 +254,8 @@ is checked with its own tools:
   Another change of `metadata.json`, or of that `repo`, is a problem for them, and a
   note for the owner. So is a file beside `metadata.json` in a module's folder, and
   a module that main had and removed, or a version with such a number.
+* A `metadata.json` or `source.json` that it adds or changes may not repeat a key in
+  one object, whoever asks: programs differ in what they make of a second one. Nor may it be larger than 8 MiB.
 * Only the registry owner may add, change or remove entries in `yanked_versions`,
   even on a new module. Open an issue to request a change. Report suspected
   malware [privately](../../SECURITY.md#reporting-a-malicious-module).
