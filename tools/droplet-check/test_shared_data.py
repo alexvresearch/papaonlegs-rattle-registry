@@ -92,6 +92,22 @@ class SharedData(unittest.TestCase):
         self.assertEqual(json.loads(files[dc.ALLOWLIST]), {"entries": [], "other": 1, "bcr_modules": ["zlib"]})
         self.assertFalse(info["problems"])
 
+    def test_nothing_may_be_repeated_that_main_does_not_repeat(self):
+        """If one of the copies were removed later, the other would stay unseen."""
+        a = {"module": "alpha", "version": "1", "finding": "cap-net", "reason": "a"}
+        for path, raw in ((dc.ALLOWLIST, encoded({"entries": [a, a]})), (dc.ALLOWLIST, encoded({"entries": [a, dict(a, reason="b")]})),
+                          (dc.ALLOWLIST, encoded({"entries": [5, 5]})), (dc.ALLOWLIST, encoded({"entries": [], "bcr_modules": ["x", "x"]})),
+                          (dc.ALLOWLIST, b'{"entries":[{"module":"beta"}],"entries":[]}'),
+                          (dc.CATALOG, b'{"modules":{"alpha":{"proof":"x","proof":"y"}}}'),
+                          (dc.CAPABILITIES, b'{"alpha":{"1":["net"],"1":["io"]}}')):
+            self.rejected(path, raw)
+            self.assertIn("may stand there only once", "\n".join(self.merge(path, raw)[1]["problems"]))
+        # What main repeats already may stay.
+        self.main[dc.ALLOWLIST] = b'{"entries":[5,5],"_comment":1,"_comment":2,"bcr_modules":["x","x"]}'
+        files, info = self.merge(dc.ALLOWLIST, self.main[dc.ALLOWLIST].replace(b"[5,5]", b"[5," + encoded(a) + b",5]"), owner=True)
+        self.assertEqual(info["problems"], [])
+        self.assertIn(a, json.loads(files[dc.ALLOWLIST])["entries"])
+
     def test_invalid_capabilities_and_removing_the_last_version(self):
         for x in (None, [], {}, {"1": None}, {"1": []}, {"1": [None]}, {"1": "io"}):
             self.rejected(dc.CAPABILITIES, encoded({"alpha": x}))

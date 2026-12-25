@@ -74,13 +74,27 @@ class Repairs(unittest.TestCase):
     def test_allowlist_repair_counts_duplicate_entries_but_ignores_order(self):
         a = dict(module="alpha", version="1", finding="cap-net", reason="uses a network client")
         b = dict(a, module="beta")
-        for entries, touched in (([a, b], ["alpha"]), ([b, a, b], ["alpha", "beta"]),
-                                 ([a, a, b, b], ["beta"]), ([b, a, a], []), ([dict(a, reason="another"), a, b], ["alpha"])):
+        for entries, touched in (([a, b], ["alpha"]), ([b, a, a], []), ([dict(a, reason="another"), a, b], ["alpha"])):
             with self.subTest(entries=entries):
                 before = data(entries=[a, a, b], bcr_modules=None)
                 after = data(entries=entries, bcr_modules=[])
                 actual, info = self.merge(dc.ALLOWLIST, before, after)
                 self.assertEqual((actual, info["problems"], info["touched"]), (after, [], touched))
+
+    def test_a_repair_may_not_repeat_anything_new(self):
+        a = dict(module="alpha", version="1", finding="cap-net", reason="uses a network client")
+        before = data(entries=[a, a], bcr_modules=None)
+        for after in (data(entries=[a, a, a]), data(entries=[a, dict(a, module="beta"), dict(a, module="beta")]),
+                      data(entries=[a], bcr_modules=["zlib", "zlib"])):
+            with self.subTest(after=after):
+                actual, info = self.merge(dc.ALLOWLIST, before, after)
+                self.assertEqual(actual, before)
+                self.assertIn("may stand there only once", "\n".join(info["problems"]))
+
+    def test_a_repair_notes_every_other_key_of_the_catalogue(self):
+        actual, info = self.merge(dc.CATALOG, data(modules={"alpha": None}, gone=1, same=2), data(modules={"alpha": {}}, same=2, new=None))
+        self.assertEqual(info["problems"], [])
+        self.assertIn("It changes `gone`, `new` in `site/catalog.json`.", info["notes"])
 
     def test_concurrent_edits_cannot_be_overwritten_by_a_repair_or_serialized_with_nan(self):
         after = data(alpha={"1": ["io"]})
@@ -100,7 +114,7 @@ class Repairs(unittest.TestCase):
 
     def test_replacing_a_malformed_allowlist_checks_all_bcr_names(self):
         before = data(entries=[], bcr_modules=None)
-        for names in (["zlib", None], [5], ["m"] * 2 + ["x" * 161], [str(n) for n in range(51)]):
+        for names in (["zlib", None], [5], ["m"] * 2, ["m", "x" * 161], [str(n) for n in range(51)]):
             with self.subTest(names=names):
                 actual, info = self.merge(dc.ALLOWLIST, before, data(entries=[], bcr_modules=names))
                 self.assertEqual(actual, before)
@@ -144,11 +158,30 @@ class DirectHead(unittest.TestCase):
 
     def test_a_changed_file_is_checked_at_the_head_even_when_the_merge_is_valid(self):
         main = {dc.ALLOWLIST: data(entries=[])}
-        head = {dc.ALLOWLIST: data(entries=[], extra=None)}
+        head = {dc.ALLOWLIST: data(entries=None)}
         merged = {dc.ALLOWLIST: data(entries=[], _comment="merged")}
         state, body = self.check(main, head, [dc.ALLOWLIST], merged)
         self.assertEqual(state, "failure")
         self.assertIn("shared registry data is malformed", body)
+
+    def test_a_merge_is_read_in_full_too(self):
+        for path, root in ((dc.ALLOWLIST, {"entries": []}), (dc.CATALOG, {"modules": {}}), (dc.CAPABILITIES, {})):
+            with self.subTest(path=path):
+                state, body = self.check({path: data(**root)}, {path: data(**root)}, [path], {path: data(**root) + b"}"})
+                self.assertEqual(state, "failure")
+                self.assertIn("shared registry data is malformed", body)
+
+    def test_what_main_changed_since_is_not_the_heads_change(self):
+        """The head still has main's old values, and the merge has the new ones."""
+        for path, root, new in ((dc.CATALOG, {"modules": {}}, {"modules": {"alpha": {}}}),
+                                (dc.ALLOWLIST, {"entries": []}, {"entries": [], "bcr_modules": ["zlib"]})):
+            for old, now in ((dict(_comment="old", other=1), dict(_comment="new", other=2)), (dict(_comment="old", other=1), {})):
+                with self.subTest(path=path, now=now):
+                    state, body = self.check({path: data(**root, **now)}, {path: data(**new, **old)}, [path],
+                                             {path: data(**new, **now)})
+                    self.assertEqual(state, "success")
+                    self.assertNotIn("_comment", body)
+                    self.assertNotIn("`other`", body)
 
     def test_the_capabilities_are_checked_at_the_head_too(self):
         state, body = self.check({dc.CAPABILITIES: b"{}"}, {dc.CAPABILITIES: b'{"alpha":null}'}, [dc.CAPABILITIES])
@@ -172,6 +205,9 @@ class DirectHead(unittest.TestCase):
                 self.assertIn("_comment", body)
                 self.assertNotIn("were left out", body)
                 self.assertNotIn("_comment", self.check(main, head, [], merged=main)[1])
+        state, body = self.check({dc.CATALOG: data(modules={})}, {dc.CATALOG: data(modules={}, other=1)}, [dc.CATALOG])
+        self.assertEqual(state, "success")
+        self.assertIn("It changes `other` in", body)
 
     def test_bcr_names_are_checked_even_when_the_owners_tools_pass(self):
         main = {dc.ALLOWLIST: data(entries=[], bcr_modules=["had_before"])}

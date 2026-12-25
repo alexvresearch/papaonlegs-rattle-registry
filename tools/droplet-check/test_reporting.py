@@ -212,7 +212,7 @@ class ReportLimits(unittest.TestCase):
 
     def test_every_name_applied_is_shown_in_full_even_with_long_notes(self):
         requested = ["m%02d" % i + "x" * 157 for i in range(50)]
-        names, info = self.merge(requested[::-1] + ["platforms", requested[-1]], owner=True)
+        names, info = self.merge(requested[::-1], owner=True)
         self.assertEqual(names, ["platforms"] + requested)
         self.assertEqual(info["problems"], [])
         flood = [dc.code("📁" * 300)] * 50

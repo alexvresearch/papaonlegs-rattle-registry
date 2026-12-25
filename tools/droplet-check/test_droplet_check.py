@@ -684,11 +684,15 @@ class Published(unittest.TestCase):
             self.main["modules/dep/%s/MODULE.bazel" % v] = b"module(name = 'dep')\n"
 
     def judge(self, change, author=KEEPER, base=None):
-        """published's answer to a pull request with these new contents of files; None removes one."""
+        """published and the metadata check in merge_data. None removes a file."""
         base = self.main if base is None else base
         head = {p: data for p, data in dict(base, **change).items() if data is not None}
         changed = sorted(p for p in set(base) | set(head) if base.get(p) != head.get(p))
-        return dc.published(self.main, head, base, changed, author, author == self.OWNER)
+        owner = author == self.OWNER
+        problems, notes, removed = dc.published(self.main, head, base, changed, author, owner)
+        metadata = [p for p in changed if p.endswith("/metadata.json")]
+        _, info = dc.merge_data(self.main, head, base, metadata, owner)
+        return problems + info["problems"], notes, removed
 
     def meta(self, **more):
         return {"modules/dep/metadata.json": j(dict(self.META, **more))}
@@ -807,11 +811,10 @@ class Published(unittest.TestCase):
         yanks = {"1.0.0": "slow", "1.1.0": "`wrong`\n# x"}
         for more in ({"versions": ["1.2.0", "1.0.0", "1.1.0"]}, {"versions": ["1.0.0", "1.1.0", "1.2.0"]}):
             self.assertEqual(self.judge(self.meta(**more)), ([], [], []))
-        for author in (self.KEEPER, self.OWNER):
-            problems, (note,), removed = self.judge(self.meta(yanked_versions=yanks), author)
-            self.assertEqual((problems, removed), ([], []))
-            self.assertIn("It yanks `dep@1.1.0`, so Bazel refuses to build with it: ", note)
-            self.assertIn("wrong", note)
+        problems, (note,), removed = self.judge(self.meta(yanked_versions=yanks), self.OWNER)
+        self.assertEqual((problems, removed), ([], []))
+        self.assertIn("It yanks `dep@1.1.0`.", note)
+        self.assertIn("wrong", note)
         for more, keys in (({"homepage": "https://x"}, "`homepage`"), ({"maintainers": [], "homepage": None}, "`homepage`, `maintainers`"),
                            ({"repository": ["github:x/y"]}, "`repository`"), ({"versions": ["1.1.0", "1.0.0"]}, "`versions`"),
                            ({"versions": ["1.0.0", "1.1.0", "1.1.0"]}, "`versions`"), ({"versions": ["1.0.0", "1.1.0", 1]}, "`versions`"),
@@ -819,7 +822,8 @@ class Published(unittest.TestCase):
                            ({"yanked_versions": {}}, "`yanked_versions`"), ({"yanked_versions": {"1.0.0": "x"}}, "`yanked_versions`"),
                            ({"yanked_versions": {"1.1.0": "x"}}, "`yanked_versions`"), ({"yanked_versions": []}, "`yanked_versions`")):
             (problem,), notes, _ = self.judge(self.meta(**more))
-            self.assertIn("It changes %s in `modules/dep/metadata.json`. For a module that main has" % keys, problem)
+            self.assertIn("It changes %s in `modules/dep/metadata.json`." % keys, problem)
+            self.assertIn("Open an issue" if "yanked_versions" in more else "For a module that main has", problem)
             self.assertEqual(notes, [])
             problems, (note,), _ = self.judge(self.meta(**more), self.OWNER)
             self.assertEqual((problems, note), ([], "It changes %s in `modules/dep/metadata.json`." % keys))
@@ -1729,9 +1733,10 @@ class NothingLive(unittest.TestCase):
         head = {"modules/m/metadata.json": j({"versions": ["1", "2"], "yanked_versions": {name: bad}, bad: 1}),
                 "modules/m/1/source.json": source("b" + bad), "modules/m/2/source.json": b"{}", "modules/m/2/" + name: b"",
                 dc.CATALOG: j({"modules": {"m": {"repo": "x" + bad}}})}
-        problems, notes, _ = dc.published(main, head, main, sorted(head), {"login": bad})
-        self.assertEqual((len(problems), len(notes)), (5, 2), (problems, notes))
-        self.check(self.body({"merge_info": {"touched": [], "problems": problems, "notes": notes, "conflicts": []}}), 11)
+        for owner, counts in ((False, (5, 1)), (True, (1, 5))):
+            problems, notes, _ = dc.published(main, head, main, sorted(head), {"login": bad}, owner)
+            self.assertEqual((len(problems), len(notes)), counts, (problems, notes))
+            self.check(self.body({"merge_info": {"touched": [], "problems": problems, "notes": notes, "conflicts": []}}), 9)
 
     def test_names_in_lists(self):
         fork = dc.plan_pr(recorded("pull-3.json"), ["tools/" + self.BAD], "9" * 40, "k", "k2")

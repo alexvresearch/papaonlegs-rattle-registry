@@ -115,5 +115,5 @@ body:
           required: true
         - label: The repository has a LICENSE file.
           required: true
-        - label: I understand published versions are immutable, and a bad release is fixed by publishing a new one and yanking the old.
+        - label: I understand published versions are immutable, and a bad release is fixed by publishing a new one and asking for the old one to be yanked.
           required: true

@@ -147,7 +147,9 @@ of main's fixes. So a pull request checked with main's tools is checked as
 The checker first reads each changed shared file as a whole. It refuses a
 missing file, non-finite JSON numbers, unpaired surrogates and malformed
 objects. When a key occurs more than once the last value wins, as in the
-validator. All values still have to pass the number, text and nesting checks.
+validator. All values still have to pass the number, text and nesting checks. But a
+pull request may not add such a copy, of a key, an allowlist entry or a name in
+`bcr_modules`: if somebody removed one of them later, the other would stay.
 Catalogue entries must be objects, and a mirror's pin a text, or one text for
 each version. A change to another top-level key of the catalogue is only noted. The allowlist needs an entries array.
 An unrecognized new or modified allowlist key is a problem. Capabilities
@@ -162,11 +164,13 @@ every module named in the replacement counts. The replacement allowlist
 must list all its `bcr_modules` as text and the report must fit every name.
 
 When the owner's tools differ from main's, the same comparison determines
-which shared files changed. The checker validates those files at the pull
-request's actual head. For an ordinary allowlist edit it reports and limits
+which shared files changed. The checker reads those files at the pull
+request's actual head and as Git merges them, and takes the changes from the
+merge. For an ordinary allowlist edit it reports and limits
 the `bcr_modules` names that the merge adds. Names still on an old branch
 that main has since removed do not count if the merge keeps them removed.
-The report notes changes to `_comment` in the catalogue and allowlist.
+The report notes changes to `_comment` in the allowlist, and to any key of the
+catalogue beside `modules`.
 A per-entry merge leaves those comments on main as they were. A direct
 check or a whole-file repair uses the proposed comments.
 
@@ -229,10 +233,16 @@ is checked with its own tools:
 * A module that main has can only be changed by the owner, by who main names in its
   `maintainers` (by `github_user_id`; by login only if there is none), and by the
   owner of its `repo` in main's catalogue, if GitHub says that the repository is still there under that name,
-  is theirs, and is older than its place in that catalogue. They may add versions once each, and yank them.
+  is theirs, and is older than its place in that catalogue. They may add versions once each.
   Another change of `metadata.json`, or of that `repo`, is a problem for them, and a
   note for the owner. So is a file beside `metadata.json` in a module's folder, and
   a module that main had and removed, or a version with such a number.
+* Only the registry owner may add, change or remove entries in `yanked_versions`,
+  even on a new module. Open an issue to request a change. Report suspected
+  malware [privately](../../SECURITY.md#reporting-a-malicious-module).
+  An absent field and an empty object mean the same thing. If a merge conflicts,
+  the check compares each entry with the branch point and with main so that an
+  older copy of the metadata does not count as a request to change a yank.
 
 If a module's author is not in its `maintainers` yet, the comment says so. Add them on
 main, and check the pull request again with `--recheck`.
