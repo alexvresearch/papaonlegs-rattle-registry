@@ -1355,15 +1355,19 @@
         "parsing",
         "encoding"
       ],
+      "proof": "#![total]",
       "licence": "Apache-2.0; tests/fixtures (termstate's spec tests) are MIT, see tests/fixtures/LICENSE-MIT",
       "repo": "RattleNative/rattle-osc7501",
-      "tests": "termstate's language-neutral spec vectors (parse, scan, store) through a driver; 20 #[test] functions; Node tests of the Wasm build",
+      "tests": "termstate's language-neutral spec vectors (parse, scan, store) through a driver, with public API tests and generated streams; #[test] functions; planted-bug checks of the proofs; Node tests of the Wasm build",
       "deps": [
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "v0.9.0 (3926598341a20f80d7e3ab186081e452f63cffd4, also upstream main HEAD)",
-      "caveats": "Pre-1.0 by its author's account: the API may change before 1.0. The library @rattle_osc7501//osc7501 declares no crate-level mark: its plain-Rattle parts (base64.rt, records.rt and the checks in lib.rt) carry #[total] and contracts function by function, and six of its modules (decode.rs, encode.rs, model.rs, scan.rs, store.rs, text.rs) are Rust dialect, which Rattle proves memory safe only. The library does no IO. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. The archive also carries wasm/, a Cargo build of the same sources for WebAssembly whose build.rs runs tests/compat.sh with bash (process, fs, env) and whose adapter.rs exports extern \"C\" functions with unsafe (Cargo only, never built by Bazel); bench/ and examples/ (Rust-dialect programs; bench reads its arguments with std::env); and tests/, including termstate's MIT-licensed fixtures, one of which deliberately holds a U+202E bidi override as test data."
+      "mirror_pin": {
+        "0.9.0": "v0.9.0 (3926598341a20f80d7e3ab186081e452f63cffd4)"
+      },
+      "author_approval": "https://github.com/RattleNative/rattle-osc7501/issues/1#issuecomment-8053365752",
+      "caveats": "Pre-1.0 by its author's account: the API may change before 1.0, and upstream marks 0.11.0 as a pre-release. 0.11.0 is the author's own release: the source archive attached to upstream's tag v0.11.0. 0.9.0 is this registry's unmodified copy of the tag v0.9.0, whose release had no source archive. In 0.11.0 the library @rattle_osc7501//osc7501 is #![total], and contracts say what its encoder, decoder, scanner and store updates return. Upstream's docs/VERIFICATION.md says what is proved and what isn't. These public functions have no contract of their own: feature_probe, Report::new, Store::get and Store::effective_app. One module, model.rs (the types and Report::new), is still Rust dialect. 0.9.0 is not total as a crate: its plain-Rattle parts carry #[total] and contracts function by function, and six of its modules (decode.rs, encode.rs, model.rs, scan.rs, store.rs, text.rs) are Rust dialect, which Rattle proves memory safe only. The library does no IO. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency. The archives also carry, outside of the library: wasm/, a Cargo build of the same sources for WebAssembly whose build.rs runs tests/compat.sh with bash (process, fs, env) and whose adapter.rs exports extern \"C\" functions with unsafe (Cargo only, never built by Bazel); bench/ and examples/ (Rust-dialect programs; bench reads its arguments with std::env); and tests/, with a Rust-dialect driver that reads its arguments and termstate's MIT-licensed fixtures, one of which deliberately holds a U+202E bidi override as test data."
     },
     "rattle_varint": {
       "description": "LEB128 variable-length integers: unsigned LEB128 for u64 and ZigZag LEB128 for i64 (as in Protocol Buffers and WebAssembly), encoders and decoders proved against a short specification with a proved round trip.",
