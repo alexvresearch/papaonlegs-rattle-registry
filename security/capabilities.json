@@ -488,6 +488,16 @@
       "env",
       "os",
       "io"
+    ],
+    "0.3.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "net",
+      "process",
+      "env",
+      "os",
+      "io"
     ]
   },
   "rattle_orderbook": {
