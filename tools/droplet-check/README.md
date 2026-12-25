@@ -13,7 +13,7 @@ Rattle verdict is the authoritative one.
 ```
 maintainer's machine (systemd user timer, every 10 min)        build droplet
 --------------------------------------------------------        -------------
-gh api: open PRs, main, mergeability, changed files
+gh api: open PRs, main, mergeability
 git fetch main + refs/pull/N/head into a local bare mirror
 pack one bundle:  trusted tree (git archive)  ------------>  remote.py, under flock:
                   data under test (plain files)               build //tools/validate from the
@@ -109,8 +109,8 @@ is not running what it claims to.
   revision. Check the status of the current commit. Pushes to `main` also get
   only a status.
 * A failure, a wait for main, or a pass with notes gets **one comment per pull
-  request**. Notes can cover a conflict with main, tool changes the check did
-  not run or refused artifact URLs. The comment includes the
+  request**. Notes can cover conflicts with main, files outside the checked data,
+  tool changes left untested and refused artifact URLs. The comment includes the
   validator's output, collapsed. Of a long one it shows up to 10,000 characters
   at each end and says how many of the output's characters it leaves out. Later
   revisions edit the same comment. A clean pass updates an existing comment
@@ -180,7 +180,7 @@ of main's fixes. So a pull request checked with main's tools is checked as
   other than the owner, the comment lists the disclosures the author accepts
   and their reasons, even on a pass. For long lists it gives a count of the
   remaining entries.
-* This works when a git merge would conflict (`README.md`, or the text of
+* This works when a git merge would conflict (`MODULES.md`, or the text of
   `site/catalog.json`): the comment names the conflicting files and says the
   conflict has to be resolved, but it does not affect the verdict.
 
@@ -208,6 +208,34 @@ main, and check the pull request again with `--recheck`.
 
 Merge with a merge commit or a squash. "Rebase and merge" replays the branch's commits one by one, and what comes of
 that is not what was checked. A pass is about main as it was when the check began.
+
+**Whatever else a pull request changes is named.** The validator looks at the data
+paths only. So the comment lists the files outside the data, such as `site/install.sh`. The list for readers, `MODULES.md`, is ignored on both
+sides of this rule. A change to just that list and `site/install.sh` gets a note
+about `site/install.sh`.
+
+* If the pull request changes data too and is not the owner's, that is a problem. The
+  files belong in a pull request of their own, where they are what somebody reads.
+* Otherwise it is a note.
+* The checks on GitHub always run from the pull request's own files. If it changes
+  those (`.github/`, `tools/ci`, `tools/check`, `tools/scan`), the comment says that a
+  pass there proves nothing until somebody has read the change.
+
+**The badges say what the scan found.** A completed run must report a `scan` line
+for every version the pull request changes whose `source.json` is still present.
+Its entry in `security/capabilities.json` must match the scan. An unreadable
+artifact fails separately. Removing a version means removing its badge too.
+When the owner changes the tools, the scan uses the branch's own data, but
+the checker compares badges and removals against Git's merge result. If the
+changed version would have a different `source.json` after merging, update
+the branch from main to get a scan of that source. When Git reports a conflict,
+the checker compares the branch with its merge base. A check on GitHub compares
+badges as well, with the pull request's own code.
+
+Older validators print paths with literal line breaks. The checker recognizes
+continuations of allowed findings using the scanned allowlist. A line inside
+one cannot establish that a version was scanned. It still compares conflicting
+rows, and ignores stale allowlist notes printed after all the scan jobs.
 
 The droplet validates that merged tree with main's tools, and **main's own
 data with the same binary** (`baseline.tar` in the bundle). A failing line is
@@ -376,8 +404,9 @@ other things, that a stale fork that conflicts with main is checked with
 main's allowlist and catalogue and judged on its own three modules only, that
 a fork editing main's allowlist entries or accepting its own problems is refused,
 that nobody can rewrite a published version, also where the diff that GitHub shows
-says nothing of it, that no failed run ends as a
-success (also with the lines `tools/ci/validate.py` prints for a small registry),
+says nothing of it, that no file outside of the data changes without a word, that no
+failed run ends as a success (also with the lines `tools/ci/validate.py` prints for a
+small registry),
 that a pull request which fails only as main does has to wait and one that repairs
 main does not, that no text from one is live in the comment, that the entries it
 offers make the next run pass, that a pull request which breaks the check does not

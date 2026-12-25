@@ -102,6 +102,12 @@ BCR_ADDITIONS = 50
 BCR_WIDTH = 160         # ASCII characters per displayed name, including any JSON quoting
 
 DATA_PATHS = ("modules", "bazel_registry.json", "site/catalog.json", "security")
+# The list of modules for readers. It changes with the data, and nothing is made from it.
+MODULE_LIST = "MODULES.md"
+# What the checks on GitHub run, always from the pull request's own files.
+HOSTED_CHECKS = (".github", "tools/ci", "tools/check", "tools/scan", "tools/stats", "tools/droplet-check")
+# The tree without any file. Git knows it in every repository.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 # Paths whose content decides what //tools/validate builds into.
 BUILD_PATHS = ("tools", "third_party", "MODULE.bazel", "MODULE.bazel.lock", ".bazelrc",
                ".bazelversion", "BUILD", "BUILD.bazel", "REPO.bazel", "WORKSPACE", "WORKSPACE.bazel")
@@ -116,19 +122,34 @@ def is_owner_pr(pr):
     return head.get("full_name") == REPO and (pr.get("user") or {}).get("login") == OWNER
 
 
-def changed_build_paths(files):
-    """Files a pull request changes that would change the validator itself."""
-    out = []
-    for f in files:
-        for name in {f.get("filename"), f.get("previous_filename")} - {None}:
-            top = name.split("/", 1)[0]
-            if top in BUILD_PATHS or name in BUILD_PATHS:
-                out.append(name)
-    return sorted(set(out))
+def within(path, places):
+    return any(path == p or path.startswith(p + "/") for p in places)
 
 
-def plan_pr(pr, files, main_sha, main_key, pr_key):
-    """What to build, what to run and what to say, for one pull request revision.
+def beside_the_data(paths, owner):
+    """What to say of the files a pull request changes that no validator looks at: (problems, notes)."""
+    beside = [p for p in paths if p != MODULE_LIST and not within(p, DATA_PATHS)]
+    if not beside:
+        return [], []
+    # What somebody runs comes first, so that it can't be behind the names that don't fit.
+    beside.sort(key=lambda p: (not within(p, HOSTED_CHECKS), not within(p, (*BUILD_PATHS, "site", "firebase.json"))))
+    shown = names(beside, 20)
+    if len(shown.encode()) > 5200:  # leave room for the warning about untested tools too
+        shown = names(beside)
+    text = "It changes %s outside of the registry's data, which the validator does not look at: %s." % (
+        plural(len(beside), "file"), shown)
+    if any(within(p, HOSTED_CHECKS) for p in beside):
+        text += (" The checks on GitHub ran with this pull request's own version of their code, so a pass there proves "
+                 "nothing until somebody has read it.")
+    if owner or not any(within(p, DATA_PATHS) for p in paths):
+        return [], [text]
+    return [text + " Changes to modules have to come without others: put these in a pull request of their own."], []
+
+
+def plan_pr(pr, paths, main_sha, main_key, pr_key):
+    """What to build, what to run and what to say, for one pull request revision
+    that changes these paths. They come from git (Checker.trees), because GitHub's
+    list of them ends at 3,000.
 
     `merge` is True when the pull request's data is checked as a data-level
     merge onto main (merge_data) and judged only on what it is responsible
@@ -136,7 +157,7 @@ def plan_pr(pr, files, main_sha, main_key, pr_key):
     pull request that changes the tools keeps checking its own head with its
     own tools, as before."""
     sha = pr["head"]["sha"]
-    notes = []
+    problems, notes = beside_the_data(paths, is_owner_pr(pr))
     if is_owner_pr(pr):
         same = pr_key == main_key
         plan = {
@@ -162,10 +183,10 @@ def plan_pr(pr, files, main_sha, main_key, pr_key):
             "differential": False,
             "merge": True,
         }
-        tools = changed_build_paths(files)
+        tools = [p for p in paths if within(p, BUILD_PATHS)]  # what the validator is built from
         if tools:
             shown = names(tools)
-            notes.append("This pull request changes the validator (%s). Those changes were **not run**: "
+            notes.insert(0, "This pull request changes the validator (%s). Those changes were **not run**: "
                          "a pull request that is not from the owner's own branch is checked with main's tools "
                          "on its data only, so a maintainer has to review the tool changes by hand." % shown)
     if pr.get("mergeable") is False and not plan["merge"]:
@@ -175,14 +196,14 @@ def plan_pr(pr, files, main_sha, main_key, pr_key):
     plan["sha"] = sha
     plan["main_sha"] = main_sha
     plan["mergeable"] = pr.get("mergeable")
-    plan["notes"] = notes
+    plan["problems"], plan["notes"] = problems, notes
     return plan
 
 
 def plan_main(sha, key):
     return {"trust": "main", "sha": sha, "tools_sha": sha, "tools_key": key, "tools_label": "main's",
             "workspace": "src-main", "output_base": "registry-check", "compare_main": False,
-            "differential": True, "merge": False, "notes": []}
+            "differential": True, "merge": False, "problems": [], "notes": []}
 
 
 # ---------------------------------------------------------------------------
@@ -537,7 +558,7 @@ def merge_data(main, head, base, changed, owner=False):
     for p in sorted(changed):
         if module_of(p) is not None or p in (CATALOG, ALLOWLIST, CAPABILITIES):
             continue
-        if not any(p == d or p.startswith(d + "/") for d in DATA_PATHS):
+        if not within(p, DATA_PATHS):
             continue
         if owner:
             if p in head:
@@ -550,7 +571,8 @@ def merge_data(main, head, base, changed, owner=False):
     # An exception is for the bytes that somebody looked at. Main's entries can be older than a version of that name.
     had, has = folders(main), folders(files)
     came, went = has - had, had - has
-    known = [_allow_key(e) for e in allow_entries(main)]
+    kept = {_canon(e) for e in allow_entries(files)}  # not those that the same change removes or replaces
+    known = [_allow_key(e) for e in allow_entries(main) if _canon(e) in kept]
     early = [k for k in known if k and k[:2] in came and classify(k[2].replace("%", "%25"))[0] != "disclosure"]
     if early:
         shown = names(["%s@%s %s" % k for k in early])
@@ -766,9 +788,12 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     def problem_or_note(what, to_others, to_owner=""):
         (notes if owner else problems).append(what + (to_owner if owner else to_others))
 
-    # Names that differ only in case are the same here too.
-    old, now_there = {(m.lower(), v.lower()) for m, v in folders(once)}, {m.lower() for m, _ in had}
-    back = {m for m, _ in has if m.lower() in {x for x, _ in old} - now_there}
+    # Names that differ only in case are the same here too. A module can be there without a version.
+    def modules(tree):
+        return {p.split("/")[1] for p in tree if module_of(p) and p.count("/") > 1}
+    old = {(m.lower(), v.lower()) for m, v in folders(once)}
+    lost = {m.lower() for m in modules(once)} - {m.lower() for m in modules(main)}
+    back = {m for m in modules(after) if m.lower() in lost}
     if back:
         problem_or_note("It publishes the module %s again, which main had and removed." % names(sorted(back)),
                         " A maintainer of this registry decides whether it comes back.")
@@ -865,6 +890,7 @@ OTHER = re.compile(r"  (ok  |allowed|note) |scan \S+: caps=|%s( \(see SECURITY\.
 # A finding id ends with the line: the path in it may contain spaces.
 FINDING = re.compile(r"^  (FAIL|unacknowledged) ([^\s@:]+)@([^\s:]+) (\S.*)$")
 CHECK_FAIL = re.compile(r"^  FAIL ([^\s@:]+)(?:@([^\s:]+))?: (.*)$")
+SCANNED = re.compile(r"^scan ([^\s@:]+)@([^\s:]+): caps=(\S+) unconfined=\d+ partial=\d+$")
 STALE = re.compile(r"^  note stale allowlist entry ([^ @]+)@([^ ]+) (.+)$")
 # These labels are also legal module names. Only the registry-wide messages
 # use these prefixes. The allowlist also has a count of malformed entries.
@@ -1091,6 +1117,82 @@ def unknown_diagnostics(lines):
             block.append(line)
     if block:
         yield "\n".join(block)
+
+
+def badge_rows(output, scanned):
+    """Collect scan results and which of them have evidence outside a diagnostic.
+
+    Older validators print paths verbatim. A multiline allowed finding can
+    be recognized from the actual allowlist, and stale entries are printed
+    only after the last job. Keep *all* candidate values for the mismatch
+    check so an ambiguous continuation cannot hide a contradictory row.
+    """
+    continuations = collections.defaultdict(list)
+    entries = obj_in(scanned or {}, ALLOWLIST).get("entries")
+    for entry in entries if isinstance(entries, list) else []:
+        key = _allow_key(entry)
+        if key:
+            first, *rest = ("  allowed %s@%s %s" % key).split("\n")
+            if rest:
+                continuations[first].append(rest)
+
+    lines = output.split("\n")
+    found, evidence = {}, set()
+    label, through = None, -1
+    for n in range(scan_start(lines), len(lines)):
+        line = lines[n]
+        row = SCANNED.match(line)
+        if row:
+            found.setdefault(row.group(1, 2), []).append(row.group(3).split(","))
+            if n > through:
+                evidence.add(row.group(1, 2))
+                label = "%s@%s" % row.group(1, 2)
+        elif n <= through:
+            continue
+        elif line.startswith("  note stale allowlist entry "):
+            break
+        elif line.startswith("  allowed "):
+            # An allowed finding always belongs to the preceding job.
+            # Otherwise its apparent last line is not independent evidence.
+            if not label or not line.startswith("  allowed " + label + " "):
+                through = n + 1
+            for rest in continuations.get(line, ()):
+                if lines[n + 1:n + 1 + len(rest)] == rest:
+                    through = max(through, n + len(rest))
+    return found, evidence
+
+
+def badges(output, capabilities, changed, files=None, scanned=None):
+    """Where security/capabilities.json, which the site's badges are made from, does not say what this run's scan found
+    about the versions a pull request changes (versions_changed), as problems. Check the proposed files even when
+    the validator scanned the owner's branch directly. Without a tree, require a result for every named version."""
+    if summary_line(output)[0] is None:
+        return []  # it did not finish, and counts as failed for that
+    # Without its artifact a version looks like one that can do nothing, and fails for that already.
+    unread = {(i["module"], i["version"]) for i in failing_items(output)
+              if i["type"] == "finding" and i["finding"] in ("artifact-missing", "artifact-not-gzip")}
+    found, evidence = badge_rows(output, files if scanned is None else scanned)
+    out = []
+    for key in ((m, v) for m in sorted(changed) for v in changed[m] if v):
+        entries, name = obj(capabilities, key[0]), code("%s@%s" % key)
+        source = "modules/%s/%s/source.json" % key
+        if files is not None and source not in files:
+            if key[1] in entries:
+                out.append("`security/capabilities.json` has an entry for %s, which is not there." % name)
+            continue
+        if files is not None and scanned is not None and scanned.get(source) != files[source]:
+            out.append("The scan did not check the merged `source.json` for %s. Update the branch from main." % name)
+            continue
+        if key not in evidence:
+            out.append("The scan has no result for %s, so its capabilities cannot be checked." % name)
+            continue
+        said = entries.get(key[1])
+        other = [x for x in found[key] if x != said]
+        if other and key not in unread:
+            out.append("`security/capabilities.json` %s for %s, and the scan found %s. The site shows what that file says, "
+                       "so it has to be the same." % ("has nothing" if said is None else "says " + code(_canon(said)), name,
+                                                      code(_canon(other[0]))))
+    return out
 
 
 def run_items(run, main_output=None):
@@ -1782,6 +1884,10 @@ def address_free(result):
 # GitHub, through gh
 # ---------------------------------------------------------------------------
 
+class GitHubFailed(RuntimeError):
+    """GitHub gave no answer, or refused: not the doing of the pull request that is being checked."""
+
+
 class GitHub:
     def __init__(self, token=None):
         self.env = dict(os.environ, GH_TOKEN=token) if token else None
@@ -1790,10 +1896,13 @@ class GitHub:
         cmd = ["gh", "api", "--method", method, "-H", "Accept: application/vnd.github+json", path]
         if body is not None:
             cmd += ["--input", "-"]
-        p = subprocess.run(cmd, input=json.dumps(body).encode() if body is not None else None,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, env=self.env)
+        try:
+            p = subprocess.run(cmd, input=json.dumps(body).encode() if body is not None else None,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, env=self.env)
+        except subprocess.TimeoutExpired:
+            raise GitHubFailed("gh api %s %s: no answer after 120 seconds" % (method, path)) from None
         if p.returncode != 0:
-            raise RuntimeError("gh api %s %s: %s" % (method, path, p.stderr.decode(errors="replace").strip()))
+            raise GitHubFailed("gh api %s %s: %s" % (method, path, p.stderr.decode(errors="replace").strip()))
         return json.loads(p.stdout) if p.stdout.strip() else None
 
     def pages(self, path):
@@ -2014,7 +2123,8 @@ class Mirror:
             raise GitFailed("git merge-tree: %s" % (said or "exit %d" % code), code)
         tree, *files = [l for l in out.decode("utf-8", "replace").split("\n") if l]
         if code and not files:
-            raise GitFailed("git merge-tree: a conflict in no file")  # or it would look like none
+            # Or it would look like none. Git can't tell where a new file belongs if one side has split its folder in two.
+            raise TooMuch("a conflict with main that is in no single file; merge main into it, and resolve that")
         return None if code else tree, files
 
     def removed(self, main):
@@ -2071,11 +2181,6 @@ class Mirror:
                 out_files[name] = out[nl + 1: nl + 1 + size]
                 pos = nl + 1 + size + 1
         return out_files, odd
-
-    def data_tar(self, sha):
-        """The data paths of `sha` as a tar of regular files, and what was left out."""
-        files, odd = self.data_files(sha)
-        return pack(files), odd
 
 
 def pack(files):
@@ -2499,12 +2604,15 @@ class Checker:
             if detail.get("mergeable") is None:
                 time.sleep(3)
                 detail = self.gh.api("GET", "repos/%s/pulls/%d" % (REPO, pr))
-            files = self.gh.pages("repos/%s/pulls/%d/files" % (REPO, pr))
             sha = detail["head"]["sha"]
             if sha != item["head"]["sha"]:
                 self.log("#%d moved while planning; next run" % pr)
                 return
-            plan = plan_pr(detail, files, main_sha, main_key, self.mirror.tools_key(sha))
+            trees, odd, conflicts = self.trees(main_sha, sha)
+            author = detail.get("user") or {}
+            owned = () if is_owner_pr(detail) else self.owned(trees, author, main_sha)  # if GitHub gives no answer, nothing is paid for yet
+            plan = plan_pr(detail, trees[3], main_sha, main_key, self.mirror.tools_key(sha))
+            plan["conflicted_files"] = conflicts
         plan["target"] = target
         self.log("check %s %s (%s tools, %s)" % (target, sha[:7], plan["tools_label"], plan["trust"]))
         if not self.dry_run:
@@ -2513,35 +2621,39 @@ class Checker:
         if not said:  # it may be refused again
             self.status(sha, "pending", "running the Rattle validator")
 
-        baseline, problems, removed, owner = None, [], [], plan["trust"] == "owner"
+        baseline, problems, removed, owner = None, plan["problems"], [], plan["trust"] == "owner"
         if pr is not None:
-            trees, odd, plan["conflicted_files"] = self.trees(main_sha, sha)
-            author = detail.get("user") or {}
-            problems, notes, removed = published(*trees, author, owner=owner, once=self.mirror.removed(main_sha),
-                                                 owned=() if owner else self.owned(trees, author, main_sha))
-            if plan["conflicted_files"] and self.mirror.several_bases(main_sha, sha):
+            rewritten, notes, removed = published(*trees, author, owner=owner, owned=owned, once=self.mirror.removed(main_sha))
+            problems += rewritten
+            unclear = bool(plan["conflicted_files"]) and self.mirror.several_bases(main_sha, sha)
+            if unclear:
                 problems.append("It conflicts with main, and git finds more than one point where the two parted, so it can't "
                                 "be told what merging it would undo. Merge main into it and resolve the conflict.")
             plan["notes"] += notes
-        if plan.get("merge"):
-            files, plan["merge_info"] = merge_data(*trees, owner=owner)
-            data, baseline = pack(files), pack(trees[0])
+        if plan["merge"]:
+            files, info = merge_data(*trees, owner=owner)
+            proposed, changed = files, info["changed"]
+            plan["merge_info"], baseline = info, pack(trees[0])
         else:
-            data, odd = self.mirror.data_tar(sha)
+            files, odd = self.mirror.data_files(sha)
+            if pr is not None:
+                # An owner's new tools run on the branch, but badges are
+                # published from Git's merge. On conflict trees() instead
+                # compares the branch itself with its merge base.
+                proposed, changed = trees[1], versions_changed(trees[2], trees[1])
         if odd:
             warning = "The data paths hold entries that are not plain files, which the droplet does not take: " + names(odd)
-            if plan.get("merge"):
+            if plan["merge"]:
                 plan["nonplain"] = warning
             else:
                 problems.insert(0, warning)
-        if plan.get("merge"):
-            plan["merge_info"]["problems"] += problems
-            self.log("merge onto main %s: touched %s, %d problem(s)" % (main_sha[:7], ", ".join(
-                plan["merge_info"]["touched"]) or "none", len(plan["merge_info"]["problems"]) + bool(odd)))
+        if plan["merge"]:
+            self.log("merge onto main %s: touched %s, %d problem(s)" % (
+                main_sha[:7], ", ".join(info["touched"]) or "none", len(info["problems"]) + len(problems) + bool(odd)))
         tools = self.mirror.archive(plan["tools_sha"])
         main_tgz = self.mirror.archive(main_sha) if plan["compare_main"] else None
         try:
-            result = self.droplet.run(self.script, bundle(plan, tools, data, main_tgz, main_key, baseline))
+            result = self.droplet.run(self.script, bundle(plan, tools, pack(files), main_tgz, main_key, baseline))
         except subprocess.TimeoutExpired:
             result = {"error": "no end after %d minutes" % (BOX_TIME // 60)}
         except RuntimeError as e:
@@ -2554,8 +2666,12 @@ class Checker:
             self.unavailable(target, sha, refused=True, said=said)
             return "unreachable"
         result = address_free(result)
+        if pr is not None and result is not None and result.get("runs"):
+            problems += badges(result["runs"][0]["output"], obj_in(proposed, CAPABILITIES), changed,
+                               proposed, scanned=files)
         sections = None
-        if plan.get("merge"):
+        if plan["merge"]:
+            info["problems"] += problems
             state, desc, notes, blocks, sections = scoped_verdict(plan, result)
         else:
             state, desc, notes, blocks = verdict(plan, result)
@@ -2563,7 +2679,10 @@ class Checker:
                 sections = ["", problems_heading(problems), ""] + bullets(problems)
                 if state == "success":
                     state = "failure"
-                    desc = "FAILED: " + ("data paths hold symlinks or submodules" if odd else "it changes what main has published")
+                    desc = "FAILED: " + ("data paths hold symlinks or submodules" if odd else
+                                         "it changes what main has published" if rewritten else
+                                         "resolve the conflict with main first" if unclear else
+                                         "security/capabilities.json does not match the scan")
         main_row, mains = previous(self.db, "main", main_sha), state == "pending" or plan.get("mains")
         if state == "pending" and main_row and main_row[0] == "success":
             # Main passed by itself, and isn't checked again: there is nothing to wait for.
@@ -2624,7 +2743,7 @@ class Checker:
         if base is None:
             # No common history, so git would not merge it. It is judged as if its files were laid over main's.
             head, odd = self.mirror.data_files(sha)
-            return (main, head, main, sorted(set(head) | {o.rsplit(" (", 1)[0] for o in odd})), odd, []
+            return (main, head, main, self.mirror.changed(EMPTY_TREE, sha)), odd, []
         with self.mirror.scratch():  # the tree is there only in here
             tree, conflicts = self.mirror.merge(main_sha, sha)
             if tree is not None:
@@ -2655,8 +2774,9 @@ class Checker:
 
     def broken(self, target, item, error, tried=False):
         """Record that this check broke, and say so if that works and is new. One that had started counts as a try,
-        because a box may have been paid for: after BURST_TRIES of them it waits like any other error. A pull request
-        that is over a limit has failed, and this program hasn't."""
+        because a box may have been paid for, and so does one that what it checks made fail (`tried`): after
+        BURST_TRIES of them it waits like any other error. A
+        pull request that is over a limit has failed, and this program hasn't."""
         sha = item if target == "main" else item["head"]["sha"]
         over = target != "main" and isinstance(error, TooMuch)
         self.broke |= not over
@@ -2694,7 +2814,7 @@ class Checker:
             try:
                 r = self.check(target, item, main)
             except Exception as e:  # noqa: BLE001 - one pull request must not stop the check of the others
-                r = self.broken(target, item, e)
+                r = self.broken(target, item, e, tried=not isinstance(e, GitHubFailed))
             results[target] = r
             if r == "unreachable":
                 # Mark the rest too, so each shows why it has no verdict yet.

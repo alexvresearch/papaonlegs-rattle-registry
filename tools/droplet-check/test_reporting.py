@@ -317,6 +317,15 @@ class ReportLimits(unittest.TestCase):
         self.assertIn("`remote note`", body)
         self.assertIn(p["nonplain"], body)
 
+    def test_wide_paths_leave_both_service_warnings_visible(self):
+        paths = ["tools/ci/%02d/" % i + "📁" * 110 for i in range(30)]
+        p = dc.plan_pr({"head": {"sha": "1" * 40}}, paths, "2" * 40, "k", "k2")
+        p["notes"] += [dc.code("x" * 300)] * 100
+        body = report(p, result())
+        self.assertIn("Those changes were **not run**", body)
+        self.assertIn("It changes 30 files outside", body)
+        self.assertIn("The checks on GitHub ran", body)
+
 
 if __name__ == "__main__":
     unittest.main()
