@@ -4089,13 +4089,13 @@
       "module": "rattle_network",
       "version": "0.3.0",
       "finding": "cap-env",
-      "reason": "The timing programs in compare/, //drivers/xdp/echo and the examples read their arguments with std::env; the Cargo comparison programs read RATTLE_SO, RATTLE_WHOLE, RATTLE_GROUPS, SMOLTCP and debugging switches, and ffi/rust/build.rs reads RATTLE_NETWORK_DIR. No library crate reads the environment. Disclosed in catalog caveats."
+      "reason": "The timing programs in compare/, //drivers/xdp/echo and the examples read their arguments with std::env; the Cargo comparison programs read RATTLE_SO, RATTLE_WHOLE, RATTLE_GROUPS, RATTLE_RIVALS, RATTLE_RAW, ROUNDS, SMOLTCP and the debugging switches COUNTERS, TRACE and ONE, and ffi/rust/build.rs reads RATTLE_NETWORK_DIR. No library crate reads the environment. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_network",
       "version": "0.3.0",
       "finding": "cap-fs",
-      "reason": "compare/src/main.rs and compare/src/transport.rs read smoltcp's fuzz corpus with std::fs. compare/stack/src/linux.rs, which times Linux's own sockets, opens /proc/thread-self/ns/net and writes tcp_timestamps and tcp_sack in /proc/sys/net/ipv4 of the network namespaces that it makes, and compare/stack/src/bin/tap.rs, smoltcp's server for comparison, opens /dev/net/tun. Other files are counted because an extern \"C\" file uses the word open, which is the stack's own function and not a file system call; in drivers/xdp it is the function that opens an AF_XDP socket. No library crate reads or writes files. Disclosed in catalog caveats."
+      "reason": "compare/src/main.rs and compare/src/transport.rs read smoltcp's fuzz corpus with std::fs. compare/stack/src/linux.rs, which times Linux's own sockets, opens /proc/thread-self/ns/net and writes tcp_timestamps and tcp_sack in /proc/sys/net/ipv4 of the network namespaces that it makes, and compare/stack/src/bin/tap.rs, smoltcp's server for comparison, opens /dev/net/tun. compare/stack/src/rivals.rs appends its numbers to the file named by $RATTLE_RAW, and creates it, if that is set. A test of the Rust wrapper, ffi/rust/tests/two.rs, reads /dev/urandom. Other files are counted because an extern \"C\" file uses the word open, which is the stack's own function and not a file system call; in drivers/xdp it is the function that opens an AF_XDP socket. No library crate reads or writes files. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_network",
@@ -4119,7 +4119,7 @@
       "module": "rattle_network",
       "version": "0.3.0",
       "finding": "cap-process",
-      "reason": "Two Cargo comparison programs start processes with std::process::Command: compare/stack/src/main.rs runs itself and the program named by $RATTLE_WHOLE, and compare/stack/src/bin/multicast.rs runs itself and the program named by $RATTLE_GROUPS. The first also runs ip and ethtool in the network namespaces that it makes to time Linux's own sockets (compare/stack/src/linux.rs), which needs root. drivers/random calls std::process::exit if the kernel gives no random numbers, and test programs and examples exit with it. No Rattle crate starts a process. Disclosed in catalog caveats."
+      "reason": "Two Cargo comparison programs start processes with std::process::Command: compare/stack/src/main.rs runs itself, the program named by $RATTLE_WHOLE, and with rivals.rs the programs named in $RATTLE_RIVALS, and compare/stack/src/bin/multicast.rs runs itself and the program named by $RATTLE_GROUPS. The first also runs ip and ethtool in the network namespaces that it makes to time Linux's own sockets (compare/stack/src/linux.rs), which needs root, and nstat there if COUNTERS is set. drivers/random calls std::process::exit if the kernel gives no random numbers, and test programs and examples exit with it. No Rattle crate starts a process. Disclosed in catalog caveats."
     },
     {
       "module": "rattle_network",
