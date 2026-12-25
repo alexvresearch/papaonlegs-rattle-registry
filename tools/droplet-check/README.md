@@ -276,7 +276,9 @@ by the time limit. If that was `fetch_upstream.py`, there is no verdict but an
 stops there. On main's data it only adds a note if the merged run passes and its
 own fetch had no problems. The check counts a run as unfinished even if the
 validator already printed a summary. For main itself such a run is an `error`, so
-it is made again. If the validator times out on main's
+it is made again. If only the run on the merged data times out, that is a
+`failure`, because the same box got through main's. If the box was just slow, a
+maintainer can check it again with `--recheck`. If the validator times out on main's
 data, a failing merged run gets an `error` because it lacks a completed
 comparison. A dry run shows both validator logs. On GitHub only the status
 changes, and it says which runs timed out. If the merged run passes, a

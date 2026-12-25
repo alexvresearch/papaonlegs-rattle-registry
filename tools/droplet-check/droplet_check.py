@@ -1572,7 +1572,7 @@ def scoped_verdict(plan, result):
     if baseline is not None and baseline["upstream_timeout"]:
         # What main's own data fails is not known then.
         if not passes or run["upstream_exit"] != 0 or reports_failures(run["output"]):
-            plan["mains"] = not run["upstream_timeout"]
+            # Both fetches share the time, so this can be up to the pull request: it counts as a try.
             return "error", FETCH_TIMEOUT, notes, blocks, []
         notes.append("No completed comparison because fetch_upstream.py exceeded its time limit on main's own data.")
         baseline = None
@@ -1591,6 +1591,7 @@ def scoped_verdict(plan, result):
                 plan["mains"] = True
                 return "error", desc, notes, blocks, []
             notes.append("No completed comparison because " + desc + ".")
+            baseline = None  # nor does what it printed until then say that main fails
         else:
             main_fails = baseline.get("exit") != 0 or summary_line(baseline["output"])[0] == "FAILED"
     changed = merge.get("changed") or {}

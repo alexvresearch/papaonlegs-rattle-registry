@@ -160,8 +160,10 @@ class RemoteFailures(unittest.TestCase):
 
     def test_a_timeout_on_main_leaves_no_comparison_for_a_failing_run(self):
         failed = subprocess.CompletedProcess([], 1, "  FAIL m: bad\nFAILED — 1 problem\n".encode())
+        cut = subprocess.TimeoutExpired(["validate"], 1200, output=b"  FAIL m: bad\n")
         timeout = subprocess.TimeoutExpired(["validate"], 1200, output=self.passed.stdout)
-        for run, expected in ((failed, "error"), (self.passed, "success")):
+        for run, timeout, expected in ((failed, timeout, "error"), (self.passed, timeout, "success"),
+                                       (failed, cut, "error"), (self.passed, cut, "success")):
             result = self.job(self.fetched, run, self.fetched, timeout, baseline=True)
             state, desc, notes, blocks, _ = dc.scoped_verdict(self.plan, result)
             self.assertEqual(state, expected)
@@ -329,7 +331,9 @@ class RemoteFailures(unittest.TestCase):
                                             (self.fetched, self.contradictory, self.passed, "error"),
                                             (missing, self.passed, self.passed, "error")):
             result = self.job(fetched, merged, timeout, main, baseline=True)
-            state, desc, notes = dc.scoped_verdict(self.plan, result)[:3]
+            plan = dict(self.plan, mains=None)
+            state, desc, notes = dc.scoped_verdict(plan, result)[:3]
+            self.assertFalse(plan["mains"])  # so the error counts, and the tries come to an end
             self.assertEqual(state, want)
             self.assertNotIn("main is failing", desc)
             self.assertEqual("exceeded its time limit on main's own data" in " ".join(notes), want == "success")
