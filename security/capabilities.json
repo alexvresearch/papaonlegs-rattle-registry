@@ -305,6 +305,14 @@
       "io"
     ]
   },
+  "rattle_encoder": {
+    "0.1.0": [
+      "unsafe",
+      "fs",
+      "env",
+      "io"
+    ]
+  },
   "rattle_fin": {
     "0.1.0": [
       "pure"

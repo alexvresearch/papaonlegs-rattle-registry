@@ -4708,6 +4708,30 @@
       "version": "0.1.0",
       "finding": "text-mixed-script:tests/cases/src/main.rt",
       "reason": "Line 87 of the test program only: a made-up vocabulary written as one string whose entries are separated by the escape \\n, so the letter n of the escape stands directly before the entries ε and ω (Greek lines of that vocabulary, to test text in another script). Read: no word mixes scripts; no identifier and no library source is involved."
+    },
+    {
+      "module": "rattle_encoder",
+      "version": "0.1.0",
+      "finding": "cap-env",
+      "reason": "Only the two programs beside the library read their arguments: tools/convert (turns a published safetensors file into the library's own file; arguments are the two paths, the number of heads, the pooling and the bit width) and the test program. The library reads no argument and no variable."
+    },
+    {
+      "module": "rattle_encoder",
+      "version": "0.1.0",
+      "finding": "cap-fs",
+      "reason": "`read` in src/file.rt opens the one model file whose path the caller gives, and reads it a block at a time; it writes nothing. tools/convert reads one file and writes one, both named by its arguments; the test program writes and reads made-up model files in a temporary folder, and some of its commands read and write files named by its arguments. Both programs also read /proc/self/status, to print how much memory they used. Nothing else touches a file."
+    },
+    {
+      "module": "rattle_encoder",
+      "version": "0.1.0",
+      "finding": "cap-io",
+      "reason": "`read` is the library's only #[unconfined] function (and #[partial], because it reads a file). The other is `main` of tools/convert. No network, and no other program is started."
+    },
+    {
+      "module": "rattle_encoder",
+      "version": "0.1.0",
+      "finding": "cap-unsafe",
+      "reason": "Two blocks in src/inner.rt (lines 32 and 63): `f32x8::from_slice_unchecked` and `copy_to_slice_unchecked` in the two inner loops (a dot product and four rows added to one), which load 8 floats without a test at run time. Std's contracts ask for 8 remaining elements at each call, and the proofs show it from the loop conditions and the functions' `requires` on the lengths; the build fails without them. Two independent readers checked that the stated preconditions are what the unchecked calls need, also at the offsets +8, +16 and +24. No pointer arithmetic, no transmute, no FFI."
     }
   ]
 }
