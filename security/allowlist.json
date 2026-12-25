@@ -4732,6 +4732,30 @@
       "version": "0.1.0",
       "finding": "cap-unsafe",
       "reason": "Two blocks in src/inner.rt (lines 32 and 63): `f32x8::from_slice_unchecked` and `copy_to_slice_unchecked` in the two inner loops (a dot product and four rows added to one), which load 8 floats without a test at run time. Std's contracts ask for 8 remaining elements at each call, and the proofs show it from the loop conditions and the functions' `requires` on the lengths; the build fails without them. Two independent readers checked that the stated preconditions are what the unchecked calls need, also at the offsets +8, +16 and +24. No pointer arithmetic, no transmute, no FFI."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.2",
+      "finding": "cap-env",
+      "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.2",
+      "finding": "cap-fs",
+      "reason": "A store on disk: //store and //cli create, lock, read, write, rename and remove files in the store's folder (named by MOULT_DIR or --dir; there is no default), in a folder the user names for import, export, backup and restore, and in a temporary folder for selftest. They read /dev/urandom (a store's salt, and the code that is shown at the terminal), open /dev/tty to print the code that makes a note the user's, and look at /proc/PID to say whether the last writer still runs. No network, and no other program is started."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.2",
+      "finding": "cap-io",
+      "reason": "//mcp:moult_mcp serves MCP on stdin and stdout through rattle_mcp; //cli:moult reads hook input on stdin and prints to stdout and stderr. //core:moult_core is #![total] and does no IO. Disclosed in caveats."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.2",
+      "finding": "minified:mcp/src/lib.rt",
+      "reason": "Line 18 (1,664 bytes) is one raw string constant, REMEMBER: the JSON Schema of the moult_remember tool, with its fifteen property descriptions in English. Read: plain JSON text that the server sends to an MCP client, nothing encoded."
     }
   ]
 }
