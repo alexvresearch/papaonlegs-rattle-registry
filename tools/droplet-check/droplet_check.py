@@ -131,8 +131,9 @@ def within(path, places):
 
 def hosted(path):
     """Whether the checks on GitHub can run this file. They start Python in the main folder, so a Python file there, or
-    in a new folder of it, can take the place of one of Python's own modules."""
-    return within(path, HOSTED_CHECKS) or path.endswith((".py", ".pyc", ".so")) and not within(path, ("tools", "site"))
+    in a new folder of it, can take the place of one of Python's own modules. So can a link to such a folder."""
+    return (within(path, HOSTED_CHECKS) or path.endswith((".py", ".pyc", ".so")) and not within(path, ("tools", "site"))
+            or path.isidentifier() and path != "LICENSE")
 
 
 def beside_the_data(paths, owner):
@@ -1982,6 +1983,10 @@ class GitHub:
 # The local mirror
 # ---------------------------------------------------------------------------
 
+class Moved(RuntimeError):
+    """The pull request was closed, or got another head, while its check ran."""
+
+
 class GitFailed(RuntimeError):
     """`code` is git's exit status, or None if this program stopped it."""
     def __init__(self, what, code=None):
@@ -2538,7 +2543,7 @@ class Checker:
             return None
         detail = self.gh.api("GET", "repos/%s/pulls/%d" % (REPO, pr))
         if detail["state"] != "open" or detail["head"]["sha"] != sha:
-            raise RuntimeError("pull request closed or moved")
+            raise Moved("pull request closed or moved")
         if cid is None:
             reply = self.gh.api("POST", "repos/%s/issues/%d/comments" % (REPO, pr), {"body": body})
         else:
@@ -2569,7 +2574,7 @@ class Checker:
 
     def deliver(self, target, sha, status_only=False):
         """Retry either GitHub write without changing the recorded verdict, age or attempt count."""
-        key = target, sha
+        key, moved = (target, sha), False
         state, desc, _ = previous(self.db, *key)
         body, create, comment, status, url = self.db.execute(
             "SELECT body, create_comment, need_comment, need_status, url FROM reports WHERE target=? AND sha=?", key
@@ -2598,6 +2603,7 @@ class Checker:
                 raise
             except Exception as e:  # noqa: BLE001 - a GitHub failure must not turn a verdict into a new check
                 self.log("%s %s: comment still due (%s)" % (target, sha[:7], type(e).__name__))
+                moved = isinstance(e, Moved)
             else:
                 with self.db:
                     if reply is not None:
@@ -2616,7 +2622,9 @@ class Checker:
                     self.db.execute("UPDATE reports SET need_status=0 WHERE target=? AND sha=?", key)
                 status = False
         if comment or status:
-            self.broke = True  # a later run tries again, but if GitHub goes on refusing, the service has to show it
+            # A later run tries again, but if GitHub goes on refusing, the service has to show it. A pull request that
+            # moved is no refusal.
+            self.broke |= status or not moved
             return "undelivered"
         return state
 
@@ -2671,6 +2679,8 @@ class Checker:
                     self.db.execute("DELETE FROM checks WHERE " + where, args)
                     self.db.execute("DELETE FROM misses WHERE " + where, args)
                     self.db.execute("DELETE FROM errors WHERE " + where, args)
+                    # A newer commit that passed cuts off the usual backfill, also if this try comes to nothing.
+                    self.db.executemany("INSERT OR IGNORE INTO deferred_main VALUES (?)", [(s,) for _, s in out])
                     # A running status superseded the previous report on this SHA, too. If a
                     # restricted recheck drops its replacement, restore the newest surviving one.
                     for sha, in outstanding:

@@ -224,8 +224,8 @@ about `site/install.sh`.
 * Otherwise it is a note.
 * The checks on GitHub always run from the pull request's own files. If it changes
   those (`.github/`, `tools/ci`, `tools/check`, `tools/scan`, `tools/stats`,
-  `tools/droplet-check`, or a Python file outside of `tools` and `site`), the comment
-  says that a pass there proves nothing until somebody has read the change.
+  `tools/droplet-check`, or outside of `tools` and `site` a Python file or a link that
+  Python could take for a folder of them), the comment says that a pass there proves nothing until somebody has read the change.
 * It names up to 20 files, starting with those, and counts the rest.
 
 **The badges say what the scan found.** A completed run must report a `scan` line

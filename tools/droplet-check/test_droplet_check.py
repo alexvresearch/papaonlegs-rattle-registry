@@ -198,7 +198,7 @@ class Plans(unittest.TestCase):
             self.assertEqual(said(pr, paths + files), [[], [text]])
         # The checks on GitHub are the pull request's own too.
         for path, own in ((".github/workflows/ci.yml", True), ("tools/ci/scan.py", True), ("tools/scan/fetch_upstream.py", True),
-                          ("tools/check/testdata/x", True), ("tools/stats/x", True), ("tools/droplet-check/x", True), ("unittest.py", True), ("json/__init__.py", True), ("x.so", True),
+                          ("tools/check/testdata/x", True), ("tools/stats/x", True), ("tools/droplet-check/x", True), ("unittest.py", True), ("json/__init__.py", True), ("x.so", True), ("json", True), ("LICENSE", False), ("docs/json", False),
                           ("site/x.py", False), ("tools/cinema.py", False), ("x.python", False), ("tools/cinema", False), (".github.md", False), ("modules.txt", False),
                           ("site/catalog.json.js", False), ("MODULES.md/x", False)):
             for pr, paths in ((fork, PATHS), (fork, []), (owner, [])):
