@@ -2141,6 +2141,23 @@
         "std"
       ],
       "caveats": "Every function is #[total]; there is no crate-level mark. Proved: totality, that encode and pieces never give more than `most` numbers, and that every number is a line of the vocabulary (from a final check of the result, not from the hash table). Tested, not proved: which pieces come out. The known differences from the reference are characters that its older Unicode tables don't know (this library has Unicode 17.0.0), and, on purpose, that [SEP], [CLS] or [MASK] typed in a text are split as text. BERT uncased only. A vocabulary is trusted input: the caller checks its checksum. src/tables.rt is made from the Unicode Character Database, under the Unicode licence in the archive."
+    },
+    "rattle_encoder": {
+      "description": "A BERT-class sentence encoder on one CPU core: the numbers of a text's word pieces in, a vector of length 1 out. For the small English models of 384 numbers and 3 to 12 layers, such as bge-micro-v2, all-MiniLM-L6-v2 and bge-small-en-v1.5. It reads a published safetensors file (32- or 16-bit floats) or its own checksummed file with 8-bit weights, packs vectors into bytes, and scores a question against stored rows. Eight floats at a time in plain Rattle: no C, no assembly.",
+      "tags": [
+        "machine-learning",
+        "math",
+        "simd",
+        "search"
+      ],
+      "proof": "#[total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-encoder",
+      "tests": "165 checks, incl. 26 kinds of damaged files; against PyTorch on three published models (bge-micro-v2: largest difference 2.4e-07 with full weights, lowest cosine 0.9997 with 8-bit weights, 43 texts); 21 planted errors",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Every function but `read` is #[total]; `read` opens a file and is #[partial] #[unconfined]. Proved: totality, that the two inner loops with unchecked loads stay inside their slices (the only `unsafe`, two blocks in src/inner.rt, with the preconditions that std asks for proved at each call), and that comparing stored rows gives one score a row without overflow. Tested, not proved: every number that comes out; that they are the model's is measured against PyTorch on made-up texts. A model file is untrusted input and is checked (sizes before anything is reserved, a limit of 2 GiB, overlapping or duplicate tensors, numbers that aren't finite), but `convert` can't see a model's config.json and assumes erf GELU, epsilon 1e-12 and absolute positions. Ships no weights. Needs x86-64-v3 like every Rattle program, and a program that uses it should be built with `o3`, or it runs about twelve times slower."
     }
   }
 }
