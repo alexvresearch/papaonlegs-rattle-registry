@@ -2124,6 +2124,23 @@
         "std"
       ],
       "caveats": "Proved: totality, and that search returns the best k, in order, of a list with exactly one hit for each document that matches and that the filter keeps, scored by a written-out function of the index's tables. Tested, not proved: that the tables hold what was added, and that the function is BM25. In memory only; a term's count in a document stops at 255."
+    },
+    "rattle_wordpiece": {
+      "description": "Text into the word pieces of a BERT \"uncased\" vocabulary, as Hugging Face tokenizers gives them: clean-up, CJK spacing, lower-casing, accents off, punctuation split, greedy longest match with ##, [CLS] and [SEP], a limit on the count. The numbers that a small sentence encoder such as bge-micro-v2 or all-MiniLM-L6-v2 is fed. It reads a vocab.txt that the caller gives it as text.",
+      "tags": [
+        "text",
+        "unicode",
+        "machine-learning",
+        "parsing"
+      ],
+      "proof": "#[total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-wordpiece",
+      "tests": "61 checks; against Hugging Face tokenizers 1.0.1 on every code point (1,033 of 2,224,128 differ) and 30,000 made-up texts (100 differ); 21 planted errors",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Every function is #[total]; there is no crate-level mark. Proved: totality, that encode and pieces never give more than `most` numbers, and that every number is a line of the vocabulary (from a final check of the result, not from the hash table). Tested, not proved: which pieces come out. The known differences from the reference are characters that its older Unicode tables don't know (this library has Unicode 17.0.0), and, on purpose, that [SEP], [CLS] or [MASK] typed in a text are split as text. BERT uncased only. A vocabulary is trusted input: the caller checks its checksum. src/tables.rt is made from the Unicode Character Database, under the Unicode licence in the archive."
     }
   }
 }

@@ -705,6 +705,11 @@
       "env"
     ]
   },
+  "rattle_wordpiece": {
+    "0.1.0": [
+      "pure"
+    ]
+  },
   "rattle_words": {
     "0.1.0": [
       "pure"
