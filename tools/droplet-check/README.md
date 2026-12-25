@@ -256,6 +256,9 @@ is checked with its own tools:
   a module that main had and removed, or a version with such a number.
 * A `metadata.json` or `source.json` that it adds or changes may not repeat a key in
   one object, whoever asks: programs differ in what they make of a second one. Nor may it be larger than 8 MiB.
+* A new module's name may not be the same as another one's here when case is ignored and each
+  run of dots, hyphens or underscores counts as one underscore. In the owner's pull requests
+  that is a note, unless the two differ only in case.
 * Only the registry owner may add, change or remove entries in `yanked_versions`,
   even on a new module. Open an issue to request a change. Report suspected
   malware [privately](../../SECURITY.md#reporting-a-malicious-module).

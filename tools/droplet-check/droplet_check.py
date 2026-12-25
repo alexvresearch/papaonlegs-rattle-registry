@@ -1134,6 +1134,18 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     if back:
         problem_or_note("It publishes the module %s again, which main had and removed." % names(sorted(back)),
                         " A maintainer of this registry decides whether it comes back.")
+    spelled = {}
+    for m in sorted(modules(main)):
+        spelled.setdefault(folded_name(m), []).append(m)
+    for m in sorted(modules(after) - modules(main)):
+        alike = spelled.setdefault(folded_name(m), [])
+        same = next((n for n in alike if n.lower() != m.lower()), None)  # case alone is looked at above
+        alike.append(m)
+        if same:
+            problem_or_note("It adds the module %s, and %s %s. The names differ only in case, dots, hyphens and "
+                            "underscores, so one is easily taken for the other." % (
+                                code(m), "main has" if same in modules(main) else "also", code(same)),
+                            " Choose another name, or ask a maintainer of this registry.")
     again = sorted((m, v) for m, v in has - had if m not in back and (m.lower(), v.lower()) in old)
     if again:
         problem_or_note("It publishes %s again, which main had and removed." % names(["%s@%s" % x for x in again]),
