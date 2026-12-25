@@ -26,7 +26,7 @@ body:
     id: module_name
     attributes:
       label: Module name
-      description: Exactly as your MODULE.bazel declares it, in the `module(name = ...)` call. Underscores, not hyphens.
+      description: Exactly as your MODULE.bazel declares it, in the `module(name = ...)` call. Underscores, not hyphens. The name can't be one that this registry or the Bazel Central Registry has. Case is ignored for that, and dots, hyphens and underscores count as the same.
       placeholder: my_module
     validations:
       required: true

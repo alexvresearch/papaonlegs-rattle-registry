@@ -49,6 +49,58 @@ class RegistryGitHub(GitHub):
         return super().api(method, path, body)
 
 
+class OwnNames(unittest.TestCase):
+    """Names that are easily taken for one that this registry has."""
+
+    def judge(self, main, new, owner=False, gone=()):
+        trees = modules(*main), modules(*(set(main) | set(new)) - set(gone))
+        changed = sorted(set(trees[0]) ^ set(trees[1]))
+        problems, notes, _ = dc.published(*trees, trees[0], changed, {"login": "author", "id": 1}, owner)
+        return [[x for x in found if "easily taken for the other" in x] for found in (problems, notes)]
+
+    def test_a_new_name_that_looks_like_one_on_main(self):
+        for new in ("rattle-crypto", "rattle.crypto", "Rattle-Crypto", "rattle__crypto", "rattle.-_crypto"):
+            with self.subTest(new=new):
+                (problem,), notes = self.judge(["rattle_crypto", "zlib"], [new])
+                self.assertTrue(problem.startswith("It adds the module `%s`, and main has `rattle_crypto`." % new), problem)
+                self.assertIn("Choose another name", problem)
+                self.assertEqual(notes, [])
+                problems, (note,) = self.judge(["rattle_crypto", "zlib"], [new], owner=True)
+                self.assertEqual(problems, [])
+                self.assertNotIn("Choose another name", note)
+
+    def test_two_new_names_that_look_alike(self):
+        (problem,), _ = self.judge(["zlib"], ["a.b", "a_b"])
+        self.assertTrue(problem.startswith("It adds the module `a_b`, and also `a.b`."), problem)
+
+    def test_a_renamed_module(self):
+        (problem,), _ = self.judge(["a_b"], ["a-b"], gone=["a_b"])
+        self.assertTrue(problem.startswith("It adds the module `a-b`, and main has `a_b`."), problem)
+
+    def test_other_names_and_those_that_main_has_already(self):
+        self.assertEqual(self.judge(["rattle_crypto"], ["rattlecrypto", "rattle_crypto2", "crypto"]), [[], []])
+        self.assertEqual(self.judge(["a_b", "a-b"], ["c"]), [[], []])
+
+    def test_a_name_that_differs_only_in_case_is_reported_once(self):
+        for owner in (False, True):
+            trees = modules("a_b"), modules("a_b", "A_B")
+            problems, notes, _ = dc.published(*trees, trees[0], ["modules/A_B/metadata.json"], {"login": "author", "id": 1}, owner)
+            self.assertEqual(len([x for x in problems if "such as a Mac's" in x]), 1, problems)
+            self.assertFalse([x for x in problems + notes if "easily taken for the other" in x])
+
+    def test_a_twin_in_case_does_not_hide_the_other(self):
+        (problem,), _ = self.judge(["a_b"], ["A_B", "a-b"])
+        self.assertTrue(problem.startswith("It adds the module `a-b`, and main has `a_b`."), problem)
+        _, (note,) = self.judge(["A-B", "a.b"], ["a-b"], owner=True, gone=["A-B"])
+        self.assertTrue(note.startswith("It adds the module `a-b`, and main has `a.b`."), note)
+
+    def test_a_module_with_only_a_version(self):
+        main = modules("a_b")
+        after = dict(main, **{"modules/a-b/1.0.0/source.json": b"{}"})
+        problems, _, _ = dc.published(main, after, main, ["modules/a-b/1.0.0/source.json"], {"login": "author", "id": 1}, False)
+        self.assertEqual(len([x for x in problems if "easily taken for the other" in x]), 1, problems)
+
+
 class ModuleNames(unittest.TestCase):
     def setUp(self):
         root = tempfile.TemporaryDirectory()
@@ -66,6 +118,7 @@ class ModuleNames(unittest.TestCase):
         self.mirror.fetch.return_value = {}
         self.mirror.rev.side_effect = lambda ref: MAIN if ref == "main" else HEAD
         self.mirror.first_parent.return_value = [MAIN]
+        self.mirror.on_main.side_effect = lambda sha: sha == MAIN
         self.mirror.tools_key.return_value = "tools"
         self.mirror.archive.return_value = b"tools"
         self.mirror.merge_base.return_value = BASE
@@ -152,6 +205,62 @@ class ModuleNames(unittest.TestCase):
         self.assertEqual(self.poll(), {"pr/3": "success"})
         self.assertEqual(self.poll(only="main"), {"main": "success"})
         self.assertEqual(self.gh.lookups, [])
+
+    def advance(self, sha, main):
+        self.files[sha] = main
+        self.mirror.rev.side_effect = lambda ref: sha if ref == "main" else HEAD
+
+    def test_refresh_reuses_the_same_additions_until_they_change(self):
+        self.files[HEAD] = self.files[MERGED] = modules("example")
+        self.assertEqual(self.poll(), {"pr/3": "success"})
+        self.advance("4" * 40, {})
+        self.gh.reply = RuntimeError("offline")
+        self.assertEqual(self.poll(), {})
+        self.assertEqual(len(self.gh.lookups), 1)
+        self.box.run.assert_called_once()
+
+    def test_refresh_retries_a_new_name_without_another_build(self):
+        self.files[HEAD] = self.files[MERGED] = self.files[MAIN] = modules("rules-cc")
+        self.assertEqual(self.poll(), {"pr/3": "success"})
+        self.assertEqual(self.gh.lookups, [])
+        # The same proposed tree now adds a name that used to be on main.
+        self.advance("4" * 40, {})
+        self.gh.reply = RuntimeError("offline")
+        self.assertEqual(self.poll(), {"pr/3": "error"})
+        self.assertEqual(self.gh.statuses[-1][1]["state"], "error")
+        self.gh.reply = listing("rules_cc")
+        self.assertEqual(self.poll(), {"pr/3": "failure"})
+        self.assertIn("rules-cc", self.gh.comments[1]["body"])
+        self.assertIn("rules_cc", self.gh.comments[1]["body"])
+        self.assertEqual(len(self.gh.lookups), 2)
+        self.box.run.assert_called_once()
+
+    def test_refresh_compares_a_name_that_is_new_because_main_dropped_it(self):
+        """It changes no other file than before, so the pass is not withdrawn: this comparison is the only one."""
+        self.gh.owner = True
+        page = {"modules/rules-cc/README": b"docs"}
+        self.files[MAIN] = self.files[BASE] = modules("rules-cc")
+        self.files[HEAD] = self.files[MERGED] = {**modules("rules-cc"), **page}
+        self.assertEqual(self.poll(), {"pr/3": "success"})
+        self.assertEqual(self.gh.lookups, [])
+        self.advance("4" * 40, {})
+        self.files[MERGED] = page
+        self.gh.reply = dict(listing("rules_cc"), truncated=True)
+        self.assertEqual(self.poll(), {"pr/3": "error"})
+        self.gh.reply = listing("rules_cc")
+        self.assertEqual(self.poll(), {"pr/3": "failure"})
+        self.assertIn("New module `rules-cc` conflicts with `rules_cc`", self.gh.comments[1]["body"])
+        self.assertEqual(len(self.gh.lookups), 2)
+        self.box.run.assert_called_once()
+
+    def test_refresh_sees_a_name_like_one_that_main_has_by_now(self):
+        self.files[HEAD] = self.files[MERGED] = modules("a-b")
+        self.assertEqual(self.poll(), {"pr/3": "success"})
+        self.advance("4" * 40, modules("a_b"))
+        self.files[MERGED] = modules("a-b", "a_b")
+        self.assertEqual(self.poll(), {"pr/3": "failure"})
+        self.assertIn("It adds the module `a-b`, and main has `a_b`.", self.gh.comments[1]["body"])
+        self.box.run.assert_called_once()
 
     def test_an_existing_module_edit_or_removal_needs_no_lookup(self):
         self.files[MAIN] = self.files[BASE] = modules("re2", "rules_cc")

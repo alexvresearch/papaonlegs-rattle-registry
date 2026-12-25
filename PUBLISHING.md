@@ -5,7 +5,10 @@
 From the registry checkout, download the file you attached to your GitHub
 release and run the publisher. The release asset's name must end in
 `.tar.gz` or `.tgz`. Include the module and version in the filename so it
-has its own place in the cache. Choose a version that has never been listed
+has its own place in the cache. A new module needs a name that neither this
+registry nor the [Bazel Central Registry](https://registry.bazel.build) has.
+Case is ignored for that, and dots, hyphens and underscores count as the same.
+Choose a version that has never been listed
 and omit build metadata such as `+build` from the version. Bazel drops that
 suffix when looking up a registry entry. Use nonempty, dot-separated groups
 of ASCII letters and digits. The first hyphen starts a prerelease, which can

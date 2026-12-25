@@ -79,6 +79,11 @@ gh release create v0.1.0 my-module-0.1.0.tar.gz</code></pre>
     name = "my_module",
     version = "0.1.0",
 )</code></pre>
+  <p>
+    A new module needs a name that neither this registry nor the
+    <a href="https://registry.bazel.build">Bazel Central Registry</a> has. Case is
+    ignored for that, and dots, hyphens and underscores count as the same.
+  </p>
 
   <h2>2. Run the publisher</h2>
   <p>

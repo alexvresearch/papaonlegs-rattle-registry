@@ -2525,6 +2525,10 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(checker.broke)
             self.assertEqual([p.get("pr/2") for p in polls], ["success"] + [None] * dc.BURST_TRIES)
             self.assertEqual(tried, [dc.FETCH_TIME] * dc.BURST_TRIES)
+            # GitHub has heard of it once, and a run that has nothing new to say is no failure.
+            self.assertEqual([b["state"] for _, path, b in self.gh.writes if path.endswith("/statuses/" + self.head)], ["error"])
+            quiet = self.checker(d)
+            self.assertEqual((quiet.run(), quiet.broke), ({"pr/3": "waiting"}, False))
             self.assertEqual(dc.previous(self.db, "pr/3", self.head),
                              ("error", "the check itself broke: git fetch: no end after 120 seconds", dc.BURST_TRIES))
             self.checker(d).run(recheck="3")
@@ -2573,10 +2577,13 @@ class EndToEnd(unittest.TestCase):
                 dc.Mirror.fetch(self.mirror, {})
                 due = [n for n, sha in prs.items() if not skip(n, sha)]
                 fetched.extend(due)
+                for n in due:
+                    missed(n)
                 return {n: dc.GitFailed("gone") for n in due}
             with unittest.mock.patch.object(self.mirror, "fetch", fetch):
                 self.checker(d).run()
-            self.assertEqual(fetched, [2])
+            self.assertEqual(fetched, [2, 3] if state == "success" else [2])  # that one's permissions are read again
+            self.assertEqual(self.turns(), [2])  # and that is no turn: nothing was due
             self.assertEqual(dc.previous(self.db, "pr/3", self.head), (state, "as it was", 0))
 
     def test_a_waiting_head_is_not_fetched_until_it_is_due(self):
@@ -2818,6 +2825,7 @@ class EndToEnd(unittest.TestCase):
         for error in (dc.TooMuch("git ls-tree: more than 5 bytes"), dc.GitFailed("git ls-tree: no end after 5 seconds")):
             over = isinstance(error, dc.TooMuch)
             checker = self.checker(FakeDroplet(self.result))
+            checker.targets(only="3")
             self.assertEqual(checker.broken("pr/3", head, error), "failure" if over else "error")
             self.assertEqual(checker.broke, not over)
             self.assertEqual(dc.previous(self.db, "pr/3", self.head)[1],

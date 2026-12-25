@@ -256,6 +256,9 @@ is checked with its own tools:
   a module that main had and removed, or a version with such a number.
 * A `metadata.json` or `source.json` that it adds or changes may not repeat a key in
   one object, whoever asks: programs differ in what they make of a second one. Nor may it be larger than 8 MiB.
+* A new module's name may not be the same as another one's here when case is ignored and each
+  run of dots, hyphens or underscores counts as one underscore. In the owner's pull requests
+  that is a note, unless the two differ only in case.
 * Only the registry owner may add, change or remove entries in `yanked_versions`,
   even on a new module. Open an issue to request a change. Report suspected
   malware [privately](../../SECURITY.md#reporting-a-malicious-module).
@@ -267,7 +270,30 @@ If a module's author is not in its `maintainers` yet, the comment says so. Add t
 main, and check the pull request again with `--recheck`.
 
 Merge with a merge commit or a squash. "Rebase and merge" replays the branch's commits one by one, and what comes of
-that is not what was checked. A pass is about main as it was when the check began.
+that is not what was checked.
+
+A pass records a validator run for one PR head. Whenever main changes, or the
+author or head repository changes, the checker recomputes the merge and checks
+listing permissions, yanks and published files locally before reusing that pass.
+A pass saved before these checks were added is checked again once.
+A changed set of new modules triggers a fresh name comparison. A confirmed refusal
+replaces the pass, including a pass still waiting to be posted. Correct the
+listing and request `--recheck` for a new verdict.
+
+An incomplete lookup puts the status in error until a later poll can repeat the
+local checks, and so does a file on main that can't be read. The paid validation
+and its attempt count are preserved. The git commands for one pass may take two minutes
+together, and after a quarter of an hour in one run no look at another pass starts. The
+rest are in error until a later run. Each run starts with those that have waited longest.
+
+If merging it with the newer main is more than this check takes, or conflicts in no
+single file, the pass is dropped, and the check then fails and says why, without a box.
+
+The local comparison does not rerun the scan or the build against the newer main,
+with two exceptions. The pass is dropped, and the pull request is checked again in its
+turn, if merging it now changes files that it did not change before, for example because
+main has merged something that the branch undoes. The same happens if main has taken back
+an allowlist entry of one of its modules, or any name in `bcr_modules`.
 
 **Whatever else a pull request changes is named.** The validator looks at the data
 paths only. So the comment lists the files outside the data, such as `site/install.sh`. The list for readers, `MODULES.md`, is ignored on both
@@ -368,7 +394,9 @@ problem remains. That status does not establish that the fetch completed.
 
 **One pull request cannot stop the others, or answer for them.** Whatever goes
 wrong with one, in its data or in posting about it, is recorded as its `error`, and
-the next is checked. A failed artifact download or Git fetch operation gets up
+the next is checked. There is one exception: GitHub keeps one status per commit, so a second
+pull request of the same commit can turn it red (see [State](#state)). Close that one, and the next
+poll repairs the status. A failed artifact download or Git fetch operation gets up
 to three attempts. The waits before retries are 2 seconds and then 10 seconds.
 For each run, artifact downloads share 120 seconds for tries that fail and the waits
 after them, and the upstream script has a separate 120 seconds. A retry is skipped if
@@ -400,7 +428,7 @@ fits is a `failure` of that pull request, and too long a time an `error`. A try 
 because this machine was stopped, counts too. Whoever had their last turn the longest ago
 goes first, whatever they pushed since, and a new pull request queues from when it was
 opened. All pull requests of one author share a place, except the registry owner's. A check is a turn, and so is a head that can't be fetched or has moved. An hour into a run no other check starts, because one may take an hour and three
-quarters and systemd stops a run after three hours. A verdict that
+quarters and systemd stops a run after three hours. A failure that
 is there stays, even if its head can no longer be fetched. If this program itself failed
 in a check, or GitHub refused a write, it exits with 1, and the timer's service shows that. A status names the kind
 of error, and the words of git, burst or GitHub are only in the log.
@@ -426,8 +454,9 @@ needed; conflicts with main`.
 ## State
 
 `~/.local/share/rattle-registry/droplet-check.db` (SQLite, 0600, in the 0700
-directory) records each `(target, sha)` checked. A `success` or a `failure` is
-final. On the first run only main's head is checked; after that, every
+directory) records each `(target, sha)` checked. A `failure` is
+final, and so is the `success` of a commit of main. A pull request keeps its `success` as
+long as [what it rests on](#data-level-merge-onto-main-and-what-a-pull-request-is-responsible-for) holds. On the first run only main's head is checked; after that, every
 first-parent commit pushed to main since the last one checked (up to ten per
 run). An older commit that ends in an `error` gets at most three attempts.
 Backfill stops at a completed commit, even if an older one still has attempts
@@ -452,6 +481,24 @@ acknowledgement can repeat an edit or status. The log names any missing step.
 Queued main statuses are eligible as long as the commit is still on main,
 including commits beyond the ten-commit limit for new checks.
 
+GitHub displays one status per commit and context. Only the main check
+writes that status for commits on main, including older commits. If Git
+cannot confirm ancestry, the checker defers PR status writes. Each PR
+still has its own verdict and comment. Elsewhere, when open PRs share a
+commit, any failure takes precedence, followed by error and then pending
+(including an unchecked PR). Only a pass for every PR gives a shared
+success. The status names the PRs that decide it, and omits comment links until one PR
+remains. After 900 statuses for one commit the last one is an error that asks for another
+commit, because GitHub takes a thousand and then keeps what is there.
+
+Each poll considers all open PRs on the selected commits. Moving, closing
+or reopening one can change the shared status without a new build. A
+restricted run can refresh a sibling's cached permission to establish the
+shared result. Its individual comment and any build wait for a poll that
+selects it. An outage can leave an old status visible until delivery resumes. So can a run
+that is under way, for up to three hours: it goes by main and the open PRs as they
+were when it started.
+
 ```
 python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py status
 python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py run --recheck 3        # PR #3's head again
@@ -461,7 +508,7 @@ python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py run --o
 
 `--recheck` accepts a PR number or an unambiguous commit hash of 7 to 40 hex
 digits. It discards the selected saved checks and reports together, keeping
-the PR comment ID. `--only` restricts both delivery and checks. `--dry-run`
+the PR comment ID. `--only` restricts comment delivery, status targets and builds. `--dry-run`
 can still spend money on a box and prints the report. It skips delivery and
 leaves saved results unchanged, including with `--recheck`.
 
@@ -482,8 +529,8 @@ journalctl --user -u rattle-droplet-check.service -n 50
 
 See the header of [`install.sh`](install.sh) for the token it needs.
 
-Verdicts of the version before stay as they are. When the new one is stricter,
-check every open pull request again that the old one called a success (each is a
+Failures of the version before stay as they are, and its passes get the local look
+described above. When the new one is stricter in what it scans or builds, check every open pull request again that the old one called a success (each is a
 new run, so about ten minutes; if it says that another check is running, repeat it
 when that is done):
 
