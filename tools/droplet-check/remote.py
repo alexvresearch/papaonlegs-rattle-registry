@@ -43,6 +43,7 @@ What runs on untrusted data, and why it is safe to run as root:
 """
 
 import base64
+import errno
 import hashlib
 import http.client
 import io
@@ -80,6 +81,8 @@ NAME = r"\.*[A-Za-z0-9_+-][A-Za-z0-9._+-]*"
 ARTIFACT_URL = re.compile(rf"https://github\.com/{NAME}/{NAME}/releases/download/{NAME}/{NAME}")
 HOMEPAGE = re.compile(r"https://github\.com/([^/]+)/([^/]+)(?:/tree/[^/]+/(.+))?$")
 SAFE_NAME = re.compile(NAME)
+DEPTH = 64  # folders in a data path; tarfile makes them one inside the other, so a deep one would end this program
+FETCH_TIME = 1800  # seconds for both runs of fetch_upstream.py together, so that the job can still report
 REPORT = 4 * 1024 * 1024  # characters; main's whole registry takes a few hundred thousand
 IPV4 = re.compile(r"(?<![@\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
 
@@ -123,6 +126,8 @@ def safe_members(tar, data_only):
                 raise ValueError("unsupported member type: %r" % m.name)
         if data_only and not m.isdir() and not is_data_path(name.rstrip("/")):
             raise ValueError("not a data path: %r" % m.name)
+        if data_only and len(parts) > DEPTH:
+            raise ValueError("a path of %d parts, and the limit is %d: %r" % (len(parts), DEPTH, m.name[:200]))
         m.name = name
         out.append(m)
     return out
@@ -136,7 +141,19 @@ def extract(data, dest, data_only, compressed):
             m.mode = (m.mode & 0o755) | (0o700 if m.isdir() else 0o600)
             m.uid = m.gid = 0
             m.uname = m.gname = "root"
-        t.extractall(dest, members=members, filter="fully_trusted" if not data_only else "data")
+        try:
+            t.extractall(dest, members=members, filter="fully_trusted" if not data_only else "data")
+        except OSError as e:
+            # Only a name inside the data tree can be the author's to fix. Failure to
+            # create the tree itself, a full disk or a broken tools tree is the box's.
+            if not data_only or e.errno not in (errno.ENAMETOOLONG, errno.ENOTDIR, errno.EISDIR, errno.EEXIST):
+                raise
+            prefix = os.path.join(dest, "")
+            name = os.fsdecode(e.filename or "")
+            if name and not name.startswith(prefix):
+                raise
+            where = repr(name[len(prefix):]) if name else "a data path"
+            raise ValueError("cannot write %s (%s)" % (where, os.strerror(e.errno))) from None
 
 
 def homepage_problems(root):
@@ -417,26 +434,50 @@ def limited(what, out):
         raise ReportTooLong("%s is too long (%d characters)" % (what, len(out)))
 
 
-def fetch_upstream(tools_tree, data, out, notes):
+def check_data(what, cmd, timeout, env=None):
+    """A check that hits its own limit is an unfinished run. Keep the output up to that point."""
+    try:
+        rc, out = sh(cmd, env=env, timeout=timeout)
+        limited(what, out)
+    except subprocess.TimeoutExpired as e:
+        out = (e.output or b"").decode("utf-8", "replace")
+        if out and not out.endswith("\n"):
+            out += "\n"
+        limited(what, out)
+        return {"exit": 124, "timeout": timeout, "output": out + "Time limit of %d seconds reached\n" % timeout}
+    return {"exit": rc, "output": out}
+
+
+def fetch_upstream(tools_tree, data, out, notes, timeout=FETCH_TIME):
     bad = homepage_problems(data)
     if bad:
         limited("the list of refused homepages", "\n".join(bad))
         notes += ["provenance not fetched: " + b for b in bad]
         return {"exit": None, "output": "refused to run fetch_upstream.py:\n" + "\n".join(bad)}
-    rc, log = sh([sys.executable, "-I", os.path.join(tools_tree, "tools", "scan", "fetch_upstream.py"),
-                  data, out, "--cache", os.path.join(BASE, "cache", "clones")],
-                 env=git_env(), timeout=1800)
-    limited("the report of fetch_upstream.py", log)
-    return {"exit": rc, "output": "\n".join(l for l in log.rstrip("\n").split("\n") if not l.startswith("ok "))}
+    result = check_data("the report of fetch_upstream.py", [
+        sys.executable, "-I", "-u", os.path.join(tools_tree, "tools", "scan", "fetch_upstream.py"),
+        data, out, "--cache", os.path.join(BASE, "cache", "clones")], env=git_env(), timeout=timeout)
+    result["output"] = "\n".join(l for l in result["output"].rstrip("\n").split("\n") if not l.startswith("ok "))
+    return result
 
 
 def validate(binary, data, artifacts, upstream):
-    rc, out = sh([binary, data, "--artifacts", artifacts, "--scan", "--upstream", upstream], timeout=1200)
-    limited("the validator's report", out)
-    return {"exit": rc, "output": out}
+    return check_data("the validator's report", [binary, data, "--artifacts", artifacts, "--scan", "--upstream", upstream],
+                      timeout=1200)
 
 
 def run(bundle_path, want_sha):
+    try:
+        return _run(bundle_path, want_sha)
+    except subprocess.TimeoutExpired as e:
+        # Only building the tools, making fixtures and the differential can reach here.
+        return {"error": "preparing or comparing the tools exceeded %s seconds" % e.timeout}
+    except OSError as e:
+        # Do not post the box's paths or the command line.
+        return {"error": "the box reported %s" % errno.errorcode.get(e.errno, type(e).__name__)}
+
+
+def _run(bundle_path, want_sha):
     with open(bundle_path, "rb") as f:
         bundle = f.read()
     got = hashlib.sha256(bundle).hexdigest()
@@ -490,8 +531,12 @@ def run(bundle_path, want_sha):
         result["unfetched"], result["unfetched_versions"] = art["failed"], art["failed_versions"]
         result["unanswered"] = art["unanswered"]
         upstream = os.path.join(run_dir, "upstream")
+        start = time.monotonic()
         result["fetch_upstream"] = fetch_upstream(tree, data, upstream, result["notes"])
+        fetch_left = max(60, int(FETCH_TIME - (time.monotonic() - start)))
         result["live_hooks"] = len(live_hooks(os.path.join(BASE, "cache", "clones")))
+        if result["fetch_upstream"].get("timeout"):
+            return result  # there is no verdict without it, so nothing more is worth the time
 
         r = validate(os.path.join(tools["bindir"], "validate"), data, artifacts, upstream)
         r["tools"] = job["tools_label"]
@@ -509,7 +554,7 @@ def run(bundle_path, want_sha):
                                    os.path.join(BASE, "cache", "artifacts"))
             bup = os.path.join(run_dir, "upstream-baseline")
             bnotes = []
-            bfu = fetch_upstream(tree, bdata, bup, bnotes)
+            bfu = fetch_upstream(tree, bdata, bup, bnotes, fetch_left)
             b = validate(os.path.join(tools["bindir"], "validate"), bdata, os.path.join(run_dir, "artifacts-baseline"), bup)
             b["fetch_upstream"] = bfu
             b["notes"] = bart["notes"] + bnotes

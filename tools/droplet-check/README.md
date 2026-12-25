@@ -68,6 +68,11 @@ taken, and a symlink or submodule there is reported and fails the check (a
 symlink could otherwise make the validator read, and the comment print, a
 file from the droplet). The droplet extracts the data again through a filter
 that refuses anything but plain files and directories under those paths.
+The check refuses a name that is too long or that needs the same path to be
+both a file and a directory. The status says that extraction failed and the
+pull request comment gives the reason. If the box runs out of space, loses
+permission to write or cannot unpack the trusted tools, the check reports a
+retryable `error`.
 
 A fork PR that changes `tools/`, `third_party/`, `MODULE.bazel` or other
 build inputs is still checked with main's tools, and its comment says the
@@ -219,8 +224,8 @@ about `site/install.sh`.
 * Otherwise it is a note.
 * The checks on GitHub always run from the pull request's own files. If it changes
   those (`.github/`, `tools/ci`, `tools/check`, `tools/scan`, `tools/stats`,
-  `tools/droplet-check`, or a Python file outside of `tools` and `site`), the comment
-  says that a pass there proves nothing until somebody has read the change.
+  `tools/droplet-check`, or outside of `tools` and `site` a Python file or a link that
+  Python could take for a folder of them), the comment says that a pass there proves nothing until somebody has read the change.
 * It names up to 20 files, starting with those, and counts the rest.
 
 **The badges say what the scan found.** A completed run must report a `scan` line
@@ -260,8 +265,37 @@ The pull request answers for everything else that fails:
   run has the same mismatch and no line in an unknown form names a version the
   pull request changes (the comment shows the lines in no known form that main's
   run does not print);
-* a `fetch_upstream.py` that does not finish, unless main's own ends the same way.
+* a `fetch_upstream.py` that crashes, unless main's own ends the same way.
   When the droplet refuses to start it, the check compares each reason separately.
+
+The validator has 20 minutes per run. `fetch_upstream.py` has 30 minutes for the
+merged data and main's together.
+When either reaches its limit, the box returns the partial output followed
+by the time limit. If that was `fetch_upstream.py`, there is no verdict but an
+`error`, also for main, because the network decides how long it takes, and the box
+stops there. On main's data it only adds a note if the merged run passes and its
+own fetch had no problems. The check counts a run as unfinished even if the
+validator already printed a summary. For main itself such a run is an `error`, so
+it is made again. If only the run on the merged data times out, that is a
+`failure`, because the same box got through main's. If the box was just slow, a
+maintainer can check it again with `--recheck`. If the validator times out on main's
+data, a failing merged run gets an `error` because it lacks a completed
+comparison. A dry run shows both validator logs. On GitHub only the status
+changes, and it says which runs timed out. If the merged run passes, a
+timeout on main's data adds a note and leaves the verdict unchanged.
+
+On main and on an owner's branch that changes the tools, a validator
+passes only if it exits cleanly with a PASS summary and reports no failing
+lines or failed scan. Allowed findings and stale allowlist notes can appear
+in a passing run. A PASS that contradicts failures in the same report
+makes a comparison between the two validators inconclusive. The check
+names the validator responsible in a note. The verdict for the branch
+still comes from the owner's tools.
+
+A timeout in main's comparison run also gets a note. Only completed
+runs can show that the tools disagree. A timeout building tools,
+preparing fixtures or running the differential gives an `error`. The whole
+job still has a separate 50-minute limit.
 
 **A failed validator run cannot pass.** A problem of the pull request's own
 gives it a `failure`. If the validator fails only on main's problems, it is
@@ -439,5 +473,7 @@ tools and only plain data files, that each SHA is checked once, that the PR comm
 is edited rather than reposted, and that an unreachable droplet is reported once and
 retried. `remote.py`'s guards
 (extraction, URL allow-list, homepages, hooks) are tested without a droplet.
+The tests in `test_remote_failures.py` use synthetic bundles, replace all
+commands and downloads, and check the verdict after a file error or timeout.
 What is not covered by tests: the real `tailscale ssh` transport and the
 Bazel build, which are exercised by real runs only.

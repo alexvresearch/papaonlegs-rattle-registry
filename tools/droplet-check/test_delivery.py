@@ -215,6 +215,7 @@ class Delivery(unittest.TestCase):
         self.box.run.side_effect = move
         self.poll()
         self.assertFalse(self.gh.writes)
+        self.assertFalse(self.checker.broke)  # GitHub refused nothing
         self.poll()
         self.assertIn(NEXT[:7], self.gh.comments[1]["body"])
         self.gh.head = HEAD
@@ -239,8 +240,11 @@ class Delivery(unittest.TestCase):
                 self.gh.state = "closed"
             return search(path)
         self.gh.pages = close
+        self.gh.refuse.add("fix this")
         self.poll()
         self.assertFalse(self.gh.writes)
+        self.assertTrue(self.checker.broke)  # for the status, which GitHub did refuse
+        self.gh.refuse.clear()
 
     def test_status_on_an_older_main_commit(self):
         self.mirror.first_parent.return_value = [MAIN, NEXT]
@@ -263,6 +267,17 @@ class Delivery(unittest.TestCase):
             dc.record(self.db, "main", sha, "success", "done")
         self.poll("main", recheck=NEXT[:7])
         self.assertEqual([s for s, _ in self.gh.statuses], [NEXT, NEXT])
+
+    def test_a_recheck_of_an_older_main_commit_outlasts_an_outage(self):
+        for sha in (NEXT, MAIN):
+            dc.record(self.db, "main", sha, "success", "done")
+        self.box.reachable.return_value = False
+        self.poll("main", recheck=NEXT[:7])
+        self.assertFalse(self.box.run.called)
+        self.box.reachable.return_value = True
+        self.poll("main")
+        self.assertEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [NEXT])
+        self.assertEqual(self.poll("main"), {})
 
     def test_recheck_cancels_old_delivery_and_respects_only(self):
         self.gh.refuse.add("POST")
@@ -349,6 +364,17 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.gh.statuses[-1][1]["description"], "box failed")
         self.assertEqual(self.box.run.call_count, dc.BURST_TRIES)
         self.assertTrue(dc.cooling(self.db, "pr/3", HEAD))
+
+    def test_partial_logs_on_error_stay_out_of_github(self):
+        run = {"exit": 124, "timeout": 1200, "output": "private log\nTime limit of 1200 seconds reached\n"}
+        result = {"builds": {"tools": {"ok": True}}, "runs": [run], "baseline": run}
+        self.decision = dc.scoped_verdict(dc.plan_pr(self.gh.detail(), [], MAIN, "k", "k"), result)
+        self.assertIn("private log", self.decision[3][0][1])
+        self.poll()
+        self.assertEqual(self.gh.statuses[-1][1]["state"], "error")
+        self.assertIn("timed out", self.gh.statuses[-1][1]["description"])
+        self.assertNotIn("private log", str(self.gh.statuses))
+        self.assertEqual(self.gh.writes, [])
 
     def test_newer_status_on_shared_sha_wins(self):
         self.gh.head = MAIN
