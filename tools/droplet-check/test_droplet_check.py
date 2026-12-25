@@ -546,7 +546,7 @@ class MergeData(unittest.TestCase):
         main, base = self.trees()
         base = dict(main)
         own = {"modules/m/metadata.json": b"{}", "modules/m/1/source.json": b"{}"}
-        added = {dc.CATALOG: lambda x: x["modules"].update(m="DEEP"), dc.CAPABILITIES: lambda x: x.update(m={"1": "DEEP"}),
+        added = {dc.CATALOG: lambda x: x["modules"].update(m={"proof": "DEEP"}), dc.CAPABILITIES: lambda x: x.update(m={"1": "DEEP"}),
                  dc.ALLOWLIST: lambda x: x["entries"].append(dict(entry("m", "1", "cap-io"), more="DEEP"))}
         for depth, applied in ((90, True), (400, False), (3000, False), (300000, False)):
             for path, add in added.items():
@@ -555,19 +555,22 @@ class MergeData(unittest.TestCase):
                 deep = j(x).replace(b'"DEEP"', b"[" * depth + b"]" * depth)
                 files, info = dc.merge_data(main, dict(main, **own, **{path: deep}), base, [path, *own])
                 self.assertIn("modules/m/metadata.json", files)
-                if applied:
+                if applied and path == dc.CAPABILITIES:
+                    self.assertIn("must list the capabilities", info["problems"][0])
+                    self.assertEqual(files[path], main[path])
+                elif applied:
                     self.assertEqual((json.loads(files[path]), info["problems"]), (json.loads(deep), []))
                 else:
                     self.assertEqual(files[path], main[path])
                     self.assertIn("nested too deep", info["problems"][0])
         with unittest.mock.patch.object(dc, "MAX_JSON", len(main[dc.CATALOG]) - 1):
-            files, info = dc.merge_data(main, dict(main, **own, **{dc.CATALOG: b"{}"}), base, [dc.CATALOG, *own])
+            files, info = dc.merge_data(main, dict(main, **own, **{dc.CATALOG: b'{"modules":{}}'}), base, [dc.CATALOG, *own])
         self.assertIn("too large", info["problems"][0])
         half = json.loads(main[dc.CATALOG])
         half["modules"]["m"] = {"proof": "\ud800 \u00e9 \udfff", "\udc00": "\U0001f600"}
         files, info = dc.merge_data(main, dict(main, **own, **{dc.CATALOG: j(half)}), base, [dc.CATALOG, *own])
-        self.assertEqual((json.loads(files[dc.CATALOG]), info["problems"]), (half, []))
-        self.assertIn('"\\ud800 \u00e9 \\udfff"'.encode(), files[dc.CATALOG])
+        self.assertEqual(files[dc.CATALOG], main[dc.CATALOG])
+        self.assertIn("not valid JSON", info["problems"][0])
 
     def test_owner_may_change_mains_entries_and_those_modules_count_as_touched(self):
         main, base = self.trees()
@@ -3508,6 +3511,14 @@ class Merging(unittest.TestCase):
         self.assertEqual(state, "failure")
         self.assertIn("- " + BESIDE % ("1 file", "`tools/validate/BUILD.bazel`"), body)
         self.assertIn("This pull request changes the validator (`tools/validate/BUILD.bazel`). Those changes were **not run**", body)
+
+    def test_owner_tools_do_not_hide_invalid_shared_data(self):
+        self.branch("pull")
+        self.commit("both", {"tools/validate/BUILD.bazel": "# new tools\n",
+                             "security/allowlist.json": '{"entries":[],"other":null}'})
+        state, desc, body = self.check(owner=True)
+        self.assertEqual((state, desc), ("failure", "FAILED: shared registry data is malformed"))
+        self.assertIn("unrecognized keys", body)
 
     def test_a_badge_that_says_less_than_the_scan(self):
         self.branch("pull")
