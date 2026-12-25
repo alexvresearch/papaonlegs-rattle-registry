@@ -398,6 +398,7 @@ class Attribution(unittest.TestCase):
         self.assertIn("allowlist entry 0 lacks", text)
         self.assertNotIn("allowlist entry 1 lacks", text)
         self.main[dc.ALLOWLIST] = data(entries=[self.entry], bcr_modules=["platforms", 5])
+        bad = dict(bad, finding="cap-net")
         _, info = self.merge({self.meta: data(versions=["1", "2"], homepage=self.homepage), "modules/zeta/2/source.json": b"{}",
                               dc.ALLOWLIST: data(entries=[self.entry, bad], bcr_modules=["platforms", 5])}, owner=False)
         self.assertEqual((info["problems"], info["new_entries"]), ([], [1]))

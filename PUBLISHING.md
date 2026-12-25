@@ -116,8 +116,8 @@ Without a Rattle toolchain, use `python3 -I tools/ci/validate.py` in place
 of `bazel run //tools/validate:validate --` in either validation command.
 
 Review each finding as described in [SECURITY.md](SECURITY.md). Fix the
-problem or explain a legitimate finding in `security/allowlist.json`, then
-rerun the check. Once it passes, refresh the capability badges from the same
+problem or acknowledge a disclosure in `security/allowlist.json`, then rerun
+the check. Only a maintainer can accept any other finding. Once it passes, refresh the capability badges from the same
 full cache and include the result in your pull request.
 
 ```bash

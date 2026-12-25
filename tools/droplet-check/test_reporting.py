@@ -212,7 +212,7 @@ class ReportLimits(unittest.TestCase):
 
     def test_every_name_applied_is_shown_in_full_even_with_long_notes(self):
         requested = ["m%02d" % i + "x" * 157 for i in range(50)]
-        names, info = self.merge(requested[::-1] + ["platforms", requested[-1]])
+        names, info = self.merge(requested[::-1] + ["platforms", requested[-1]], owner=True)
         self.assertEqual(names, ["platforms"] + requested)
         self.assertEqual(info["problems"], [])
         flood = [dc.code("📁" * 300)] * 50
@@ -241,11 +241,12 @@ class ReportLimits(unittest.TestCase):
 
     def test_escaped_bcr_names_remain_distinguishable(self):
         values = ["line\nbreak", r"line\nbreak", " spaced ", "`", ""]
-        names, info = self.merge(values)
-        self.assertEqual(names, ["platforms"] + sorted(values))
-        body = report(plan(merge_info=info), result())
-        for name in values:
-            self.assertIn("`" + json.dumps(name).replace("`", r"\u0060") + "`", body)
+        for owner in (False, True):
+            names, info = self.merge(values, owner)
+            self.assertEqual(names, ["platforms"] + (sorted(values) if owner else []))
+            body = report(plan(merge_info=info), result())
+            for name in values:
+                self.assertIn("`" + json.dumps(name).replace("`", r"\u0060") + "`", body)
 
     def test_run_and_file_diagnostics_survive_both_lists_of_problems(self):
         info = {"problems": ["merge problem " + "x" * 240] * 100, "notes": [], "touched": [], "conflicts": []}
@@ -304,6 +305,17 @@ class ReportLimits(unittest.TestCase):
             for text in ("git hook(s)", "Python port in tools/ci disagrees"):
                 self.assertLess(body.index(text), body.index("remote note"))
             self.assertRegex(body, r"- and \d+ more\n")
+
+    def test_accepted_disclosures_have_their_own_limit(self):
+        _, info = self.merge(["rules_java"])
+        info["accepted"] = ["It accepts " + dc.code("x" * 300)] * 300
+        p = plan(merge_info=info, nonplain="The data paths hold a symlink.")
+        body = report(p, result(notes=["remote note"]))
+        self.assertIn("`rules_java`", body)
+        self.assertIn("It accepts ", body)
+        self.assertRegex(body, r"- and \d+ more\n")
+        self.assertIn("`remote note`", body)
+        self.assertIn(p["nonplain"], body)
 
 
 if __name__ == "__main__":
