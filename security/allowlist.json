@@ -1224,6 +1224,36 @@
       "reason": "std::io Read/Write in pack_repo (the PostgreSQL socket), pack_iotest (scripted in-memory streams that implement Read/Write for fault injection) and the examples. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_pack",
+      "version": "0.6.0",
+      "finding": "cap-dialect",
+      "reason": "Every library crate root is a .rs file (crates/*/src/lib.rs, crates/db/model/src/lib.rs, crates/db/pg_wire/src/lib.rs), and seven of the nine .rt modules say #![dialect(Rust)]; those of pack_check and pack_model are plain Rattle. This is how upstream structures the crates (Cargo builds the same sources). Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.6.0",
+      "finding": "cap-fs",
+      "reason": "One file of pack_db, crates/db/src/postgres/cli.rs (migration commands): write_new() creates a new migration file in a directory that the caller names and never overwrites one, and check_schema() opens the schema snapshot that the caller names for reading. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.6.0",
+      "finding": "cap-net",
+      "reason": "crates/db/pg_wire/src/transport.rs connects to PostgreSQL on Ipv4Addr::LOCALHOST or a Unix socket path that the caller names; crates/http_server/src/serving.rs listens on Ipv4Addr::LOCALHOST; crates/http_client/src/lib.rs connects to the SocketAddr that the caller gives it, plain HTTP only. The other files use the types or are tests. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.6.0",
+      "finding": "cap-io",
+      "reason": "std::io Read/Write on those sockets in pack_pg_wire, pack_http_server and pack_http_client, pack_db's migration commands (standard input, a schema snapshot), pack_iotest's scripted in-memory streams, and pack_log, which writes to the sink that the caller passes. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_pack",
+      "version": "0.6.0",
+      "finding": "new-cap-fs",
+      "reason": "New in 0.6.0: pack_db's migration commands, crates/db/src/postgres/cli.rs, create a new migration file and read a schema snapshot, both at paths that the caller names. 0.5.0 had no such commands. Disclosed in catalog caveats."
+    },
+    {
       "module": "ml_with_rattle",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",

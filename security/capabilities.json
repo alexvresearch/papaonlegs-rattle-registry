@@ -539,6 +539,12 @@
       "dialect",
       "net",
       "io"
+    ],
+    "0.6.0": [
+      "dialect",
+      "fs",
+      "net",
+      "io"
     ]
   },
   "rattle_parallel": {

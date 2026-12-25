@@ -1,9 +1,15 @@
 {
     "homepage": "https://github.com/jrusso1020/rattle-pack",
-    "maintainers": [],
+    "maintainers": [
+        {
+            "github": "jrusso1020",
+            "github_user_id": 7664106
+        }
+    ],
     "repository": [],
     "yanked_versions": {},
     "versions": [
-        "0.5.0"
+        "0.5.0",
+        "0.6.0"
     ]
 }
