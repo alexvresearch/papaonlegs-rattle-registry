@@ -2158,6 +2158,31 @@
         "std"
       ],
       "caveats": "Every function but `read` is #[total]; `read` opens a file and is #[partial] #[unconfined]. Proved: totality, that the two inner loops with unchecked loads stay inside their slices (the only `unsafe`, two blocks in src/inner.rt, with the preconditions that std asks for proved at each call), and that comparing stored rows gives one score a row without overflow. Tested, not proved: every number that comes out; that they are the model's is measured against PyTorch on made-up texts. A model file is untrusted input and is checked (sizes before anything is reserved, a limit of 2 GiB, overlapping or duplicate tensors, numbers that aren't finite), but `convert` can't see a model's config.json and assumes erf GELU, epsilon 1e-12 and absolute positions. Ships no weights. Needs x86-64-v3 like every Rattle program, and a program that uses it should be built with `o3`, or it runs about twelve times slower."
+    },
+    "moult": {
+      "description": "A context store for AI agents that knows what is safe to forget: notes with a kind and a trust that comes from the channel they arrived by, replacement instead of overwriting, forgetting into an archive that can be undone, and a purge for secrets. Word search (BM25), a briefing within a token budget, an MCP server with six tools, four Claude Code hooks, import of Markdown files, export, backup and restore. One program and one folder of files; no service, no model, no network.",
+      "tags": [
+        "database",
+        "storage",
+        "search",
+        "cli"
+      ],
+      "licence": "MIT",
+      "repo": "papaonlegs/moult",
+      "tests": "278 cases on the core and 576 on the store, tools and hooks, 55 at a terminal; on this version 4,000 random sequences compared with a separate model, 12,000 rounds of damaged bytes and 1,600 writers killed at random moments; on 0.1.1, which differs by one fix, 20,000 sequences, 60,000 rounds and 12,800 writers killed; a full disk",
+      "deps": [
+        "std",
+        "coilson",
+        "rattle_crypto",
+        "rattle_journal",
+        "rattle_mcp",
+        "rattle_outline",
+        "rattle_search",
+        "rattle_store",
+        "rattle_time",
+        "rattle_words"
+      ],
+      "caveats": "A program with three libraries, x86-64 Linux only. Only //core:moult_core is #![total]; there, with no axioms, it is proved who may change a record, that a session never replaces, withdraws or purges what the user wrote, that forgetting never takes a protected record, that a replaced record is never current again, and that a briefing keeps to its budget. The store, the MCP server and the command line do the IO and are tested, not proved: that the files hold what the core decided, that a crash loses nothing acknowledged, several writers, purging and backups rest on tests. Every session runs as the same Unix user, so the check that tells the user from a session (a code typed at a terminal) is a guard against a session that was talked into something, not a wall. A purge can't reach backups, exports or old disk blocks. Search is by words only. Not yet tried with real sessions over weeks."
     }
   }
 }
