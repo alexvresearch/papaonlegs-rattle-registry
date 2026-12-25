@@ -198,7 +198,8 @@ class Plans(unittest.TestCase):
             self.assertEqual(said(pr, paths + files), [[], [text]])
         # The checks on GitHub are the pull request's own too.
         for path, own in ((".github/workflows/ci.yml", True), ("tools/ci/scan.py", True), ("tools/scan/fetch_upstream.py", True),
-                          ("tools/check/testdata/x", True), ("tools/stats/x", True), ("tools/droplet-check/x", True), ("tools/cinema", False), (".github.md", False), ("modules.txt", False),
+                          ("tools/check/testdata/x", True), ("tools/stats/x", True), ("tools/droplet-check/x", True), ("unittest.py", True), ("json/__init__.py", True), ("x.so", True),
+                          ("site/x.py", False), ("tools/cinema.py", False), ("x.python", False), ("tools/cinema", False), (".github.md", False), ("modules.txt", False),
                           ("site/catalog.json.js", False), ("MODULES.md/x", False)):
             for pr, paths in ((fork, PATHS), (fork, []), (owner, [])):
                 (text,), = filter(None, said(pr, paths + [path]))
@@ -307,6 +308,11 @@ class Verdicts(unittest.TestCase):
                                                   "differential": differential})
             self.assertLessEqual(len(desc), 140)
             return state, desc
+        # It counts for giving up only if the pull request changes one of these modules.
+        for more, mains in (({}, False), ({"touched": {"other"}}, True), ({"touched": {"other", "curdle"}}, False)):
+            plan = dict(self.plan(), **more)
+            self.assertEqual(judge(plan, scan)[0], "error")
+            self.assertEqual(plan["mains"], mains)
         for plan in (dc.plan_main("a" * 40, "k"), self.plan()):
             self.assertEqual(judge(plan, scan + stale), ("error", again % "curdle"))
             self.assertEqual(judge(plan, scan, gone % "tar" + gone % "a", unfetched=["tar", "a"]),
@@ -2377,28 +2383,39 @@ class EndToEnd(unittest.TestCase):
             if any("modules/m2/" in p for p in files(sha)[0]):
                 raise RuntimeError("data paths exceed 5 bytes")
             return files(sha)
-        for broken, paid, tries in (
-                (unittest.mock.patch.object(self.mirror, "data_files", data_files), 0, dc.BURST_TRIES),
-                (refusing("/pulls/3"), 0, 0),  # before a box is asked for, so it costs nothing and is no try
-                (refusing("/issues/3/comments"), dc.BURST_TRIES, dc.BURST_TRIES),
-                (refusing("/statuses/" + self.head), 0, dc.BURST_TRIES)):
+        for broken, expected, tries in (
+                (unittest.mock.patch.object(self.mirror, "data_files", data_files), "error", dc.BURST_TRIES),
+                (refusing("/pulls/3"), "error", 0),  # GitHub's doing, before a box is asked for: no try
+                (refusing("/issues/3/comments"), "undelivered", 1), (refusing("/statuses/" + self.head), "deferred", 0)):
             self.db.execute("DELETE FROM checks WHERE target != 'main'")
+            self.db.execute("DELETE FROM reports WHERE target != 'main'")
             self.gh.writes.clear()
             d = FakeDroplet(dict(recorded("result-pull-3-merged.json"), runs=[failing_run()], baseline=failing_run()))
             d.metered = True
             with broken:
                 polls = [self.checker(d).run() for _ in range(dc.BURST_TRIES + 1)]
+            said = [s for s in self.gh.statuses() if s[0] == self.head[:7]]
+            if expected != "error":
+                self.assertEqual(polls, [{"pr/3": expected, "pr/2": "success"}] + [{"pr/3": expected}] * dc.BURST_TRIES)
+                if expected == "undelivered":
+                    self.assertEqual(len(d.bundles), 2)
+                    state, desc, tries = dc.previous(self.db, "pr/3", self.head)
+                    self.assertEqual((state, tries), ("failure", 1))
+                    self.assertEqual(said[-1], (self.head[:7], state, desc))
+                else:
+                    self.assertEqual(len(d.bundles), 1)
+                    self.assertIsNone(dc.previous(self.db, "pr/3", self.head))
+                    self.assertFalse(said)
+                continue
             self.assertEqual(polls, [{"pr/3": "error", "pr/2": "success"}] + [{"pr/3": "error"}] * (dc.BURST_TRIES - 1)
                              + [{"pr/3": "waiting" if tries else "error"}])
-            self.assertEqual(len(d.bundles), 1 + paid)
+            self.assertEqual(len(d.bundles), 1)
             state, desc, tried = dc.previous(self.db, "pr/3", self.head)
             self.assertEqual((state, tried), ("error", tries))
             self.assertRegex(desc, r"^the check itself broke: (RuntimeError|GitHubFailed)$")
-            said = [s for s in self.gh.statuses() if s[0] == self.head[:7]]
-            self.assertEqual(said[-1:], [] if paid == 0 and not said else [(self.head[:7], "error", desc)])
+            self.assertEqual(said[-1:], [(self.head[:7], "error", desc)])
             if not tries:
                 self.assertEqual(len(said), 1)  # GitHub takes a thousand statuses for one commit
-        self.assertEqual(said, [])  # the last one could not say it
         self.assertTrue(any("Traceback" in line for line in self.logs))
 
     def test_a_dry_run_that_breaks_records_and_posts_nothing(self):
@@ -2627,9 +2644,22 @@ class EndToEnd(unittest.TestCase):
             self.db.execute("INSERT OR REPLACE INTO misses VALUES ('pr/3',?,?,?)", (self.head, n, seen))
         for k in range(1, dc.MAX_TRIES):
             self.assertEqual(again(), {"pr/3": "error"}, k)
-        # While nobody else has a result either, it can be the box, and that is not held against anybody.
+        # While nobody else has a result either, it can be the box, and that is not held against anybody ...
         for _ in range(dc.MAX_TRIES):
             self.assertEqual(again(others=False), {"pr/3": "error"})
+        # ... but not for ever.
+        kept = self.db.execute("SELECT * FROM misses").fetchall()
+        self.assertEqual(self.db.execute("SELECT * FROM errors").fetchall(), [("pr/3", self.head, 2 * dc.MAX_TRIES - 1)])
+        self.db.execute("UPDATE errors SET n=?", (dc.MOST_ERRORS - 2,))
+        self.assertEqual(again(others=False), {"pr/3": "error"})
+        self.assertEqual(again(others=False), {"pr/3": "failure"})
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[1], dc.GAVE_UP % dc.MOST_ERRORS + "droplet run failed: no result")
+        self.assertEqual(again(recheck="3", others=False), {"pr/3": "error"})
+        self.assertEqual(self.db.execute("SELECT n FROM errors").fetchall(), [(1,)])
+        self.db.execute("UPDATE errors SET sha='old', n=?", (dc.MOST_ERRORS,))
+        self.assertEqual(again(others=False), {"pr/3": "error"})
+        self.db.execute("DELETE FROM misses")
+        self.db.executemany("INSERT INTO misses VALUES (?,?,?,?)", kept)
         self.gh.writes.clear()
         self.assertEqual(again(), {"pr/3": "failure"})
         final = dc.GAVE_UP % dc.MAX_TRIES + "droplet run failed: no result"
@@ -2652,14 +2682,39 @@ class EndToEnd(unittest.TestCase):
                     missed(tries)
                     item = self.gh.responses["repos/%s/pulls/3" % dc.REPO] if target == "pr/3" else sha
                     self.assertEqual(self.checker(d).broken(target, item, ValueError("x"), tried=not began), want)
-        # It is final only once GitHub has it.
+        # An error that GitHub refused is sent the next time, though nothing about it is new.
+        item, slow = self.gh.responses["repos/%s/pulls/3" % dc.REPO], self.checker(d)
+        slow.targets(only="3")
+        self.db.execute("DELETE FROM checks WHERE target='pr/3'")
+        self.db.execute("DELETE FROM misses")
+        with unittest.mock.patch.object(slow, "status", side_effect=RuntimeError):
+            self.assertEqual(slow.broken("pr/3", item, ValueError("x")), "error")
+        for sent in (1, 0):
+            self.gh.writes.clear()
+            self.assertEqual(slow.broken("pr/3", item, ValueError("x")), "error")
+            self.assertEqual(len(self.gh.statuses()), sent)
+        # If GitHub refuses a failure, it is saved, and still due.
         self.db.execute("INSERT OR REPLACE INTO checks VALUES ('pr/3',?,'error','',1,'')", (self.head,))
         missed(dc.MAX_TRIES - 1)
         refusing = self.checker(d)
         with unittest.mock.patch.object(refusing, "status", side_effect=RuntimeError):
-            self.assertEqual(refusing.broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], ValueError("x"), tried=True), "error")
-        self.assertEqual(dc.previous(self.db, "pr/3", self.head)[0], "error")
+            self.assertEqual(refusing.broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], ValueError("x"), tried=True), "failure")
+        self.assertEqual(self.db.execute("SELECT need_status, need_comment FROM reports WHERE target='pr/3'").fetchall(), [(1, 0)])
+        # One that was cut off counts once, also if the next one can't start.
+        kept = self.db.execute("SELECT * FROM misses").fetchall()
+        for table in ("errors", "misses"):
+            self.db.execute("DELETE FROM " + table)
+        self.db.execute("INSERT OR REPLACE INTO checks VALUES ('pr/3',?,'error',?,1,'')", (self.head, dc.STARTED))
+        for _ in range(3):
+            refused = self.checker(d)
+            with unittest.mock.patch.object(refused, "status", side_effect=RuntimeError):
+                refused.run(only="3")
+            self.assertEqual(self.db.execute("SELECT n FROM errors").fetchall(), [(1,)])
+        self.assertEqual(dc.previous(self.db, "pr/3", self.head), ("error", "the check was cut off", 1))
+        self.db.execute("DELETE FROM misses")
+        self.db.executemany("INSERT INTO misses VALUES (?,?,?,?)", kept)
         # What fails before the check has started doesn't count, and neither does want of a machine.
+        self.db.execute("INSERT OR REPLACE INTO checks VALUES ('pr/3',?,'error','',1,'')", (self.head,))
         self.assertEqual(self.checker(d).broken("pr/3", self.gh.responses["repos/%s/pulls/3" % dc.REPO], ValueError("x")), "error")
         missed(dc.MAX_TRIES - 1)
         self.assertEqual(again(FakeDroplet(None)), {"pr/3": "unreachable"})
@@ -2671,6 +2726,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(again(recheck=self.head[:8]), {"pr/3": "error"})
         self.assertEqual(self.db.execute("SELECT n FROM misses").fetchall(), [(1,)])
         self.assertEqual(again(FakeDroplet(self.result)), {"pr/3": "failure"})  # by the validator
+        self.assertEqual(self.db.execute("SELECT * FROM errors").fetchall(), [])
         self.assertEqual(self.db.execute("SELECT n FROM misses").fetchall(), [])
 
     def test_giving_up_is_no_result_for_the_others(self):
@@ -3275,8 +3331,10 @@ class Merging(unittest.TestCase):
         gh = FakeGitHub({"repos/%s/pulls?state=open" % dc.REPO: [pr], "repos/%s/pulls/3" % dc.REPO: pr, "user": {"login": dc.OWNER},
                          "repos/%s/issues/3/comments" % dc.REPO: []})
         dc.Checker(gh, self.droplet, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3", recheck="3")
-        with tarfile.open(fileobj=io.BytesIO(self.droplet.bundles[-1]["data.tar"]), mode="r:") as t:
-            self.sent = {m.name: t.extractfile(m).read().decode() for m in t.getmembers()}
+        self.sent = {}
+        if self.droplet.bundles:
+            with tarfile.open(fileobj=io.BytesIO(self.droplet.bundles[-1]["data.tar"]), mode="r:") as t:
+                self.sent = {m.name: t.extractfile(m).read().decode() for m in t.getmembers()}
         return (*gh.statuses()[-1][1:], "".join(b["body"] for _, p, b in gh.writes if "comments" in p))
 
     def test_a_pull_request_of_the_owners_that_changes_the_tools_is_no_exception(self):
@@ -3297,6 +3355,17 @@ class Merging(unittest.TestCase):
         state, desc, body = self.check(owner=True)
         self.assertEqual((state, desc), ("failure", "FAILED: 1 problem(s), PR's own tools"))
         self.assertIn("**Problems** (1): these have to be fixed", body)
+
+    def test_what_another_module_lacks_does_not_count_against_the_owner(self):
+        self.branch("owner")
+        self.commit("tools", {"tools/validate/BUILD.bazel": "# new tools\n"})
+        self.commit("data", {"modules/dep/1.0.1/source.json": self.SOURCE % "1.0.1"})
+        for module, counted in (("other", 0), ("dep", 1)):
+            self.droplet.result.update(runs=[failing_run("  unacknowledged %s@1.0.0 provenance-unavailable\n" % module)], fetch_upstream={
+                "exit": 1, "output": "FAIL %s@1.0.0: fetch failed, so cannot archive 1 (1): no answer after 134 ms" % module})
+            state, desc, _ = self.check(owner=True)
+            self.assertEqual((state, desc.split(";")[0]), ("error", "no verdict: something could not be fetched on the box for " + module))
+            self.assertEqual(len(self.db.execute("SELECT * FROM misses").fetchall()), counted)
 
     def test_a_version_the_owner_removes_cannot_be_overlooked(self):
         self.branch("owner")
@@ -3645,6 +3714,19 @@ class Merging(unittest.TestCase):
         with self.assertRaises(dc.TooMuch) as raised:
             self.mirror.merge(main, head)
         self.assertIn("in no single file; merge main into it", str(raised.exception))
+        git("checkout", "-q", "pull", cwd=self.up)
+        self.assertEqual(self.check(), ("failure", "FAILED: more than this check takes: a conflict with main that is in no single file; "
+                                        "merge main into it, and resolve that", ""))
+        self.assertEqual(self.sent, {})  # no box was paid for
+
+    def test_a_long_list_of_entries_hides_no_other_problem(self):
+        self.branch("pull")
+        entries = [{"module": "dep", "version": "9.%d" % n, "finding": "tar-link-escape:" + "x" * 200, "reason": "y"} for n in range(150)]
+        self.commit("much", {dc.ALLOWLIST: json.dumps({"entries": entries}) + "\n", "tools/ci/scan.py": "pass\n"})
+        state, _, body = self.check()
+        self.assertEqual(state, "failure")
+        self.assertIn(" more", body)
+        self.assertIn("- " + BESIDE % ("1 file", "`tools/ci/scan.py`") + " The checks on GitHub ran with this", body)
 
     def test_the_validator_sees_what_git_makes_of_the_merge(self):
         self.commit("more", {"modules/dep/metadata.json": self.meta("1.0.0", "1.0.1", "1.0.2", "1.0.3"), **{
@@ -3719,11 +3801,10 @@ class Merging(unittest.TestCase):
         self.assertEqual(len(self.droplet.bundles), paid)
 
     def test_only_a_clean_no_base_result_means_unrelated_histories(self):
-        for rc, out, err in ((0, b"", b""), (0, b"bad\n", b""), (1, b"", b"error: read failed"),
-                             (1, b"unexpected", b""), (-9, b"", b"")):
+        for rc, out, err in ((0, b"", ""), (0, b"bad\n", ""), (1, b"", "error: read failed"),
+                             (1, b"unexpected", ""), (-9, b"", "")):
             with self.subTest(rc=rc, out=out, err=err):
-                reply = subprocess.CompletedProcess([], rc, out, err)
-                with unittest.mock.patch.object(subprocess, "run", return_value=reply):
+                with unittest.mock.patch.object(self.mirror, "run", return_value=(rc, out, err)):
                     with self.assertRaisesRegex(RuntimeError, "git merge-base"):
                         self.mirror.merge_base("main", "pull")
 

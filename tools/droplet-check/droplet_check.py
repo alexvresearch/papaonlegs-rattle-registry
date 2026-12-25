@@ -72,6 +72,7 @@ BURST_SIZE = os.environ.get("DROPLET_CHECK_BURST_SIZE", "m")
 BURST_TRIES = 3         # an error is retried every run, but each try on a burst box costs money, so after
 BURST_WAIT = 6 * 3600   # this many wait this long. --recheck clears it.
 MAX_TRIES = 6            # and after this many without a result a pull request has failed: trying is everybody's time
+MOST_ERRORS = 20         # and after this many it has, though no other check had a result either
 GAVE_UP = "no result in %d tries: push again, or ask a maintainer for another. "
 UNREACHABLE = "build machine unreachable"
 STARTED = "started, and no result yet"  # what stays on record if this program or its machine dies during a check
@@ -126,19 +127,25 @@ def within(path, places):
     return any(path == p or path.startswith(p + "/") for p in places)
 
 
+def hosted(path):
+    """Whether the checks on GitHub can run this file. They start Python in the main folder, so a Python file there, or
+    in a new folder of it, can take the place of one of Python's own modules."""
+    return within(path, HOSTED_CHECKS) or path.endswith((".py", ".pyc", ".so")) and not within(path, ("tools", "site"))
+
+
 def beside_the_data(paths, owner):
     """What to say of the files a pull request changes that no validator looks at: (problems, notes)."""
     beside = [p for p in paths if p != MODULE_LIST and not within(p, DATA_PATHS)]
     if not beside:
         return [], []
     # What somebody runs comes first, so that it can't be behind the names that don't fit.
-    beside.sort(key=lambda p: (not within(p, HOSTED_CHECKS), not within(p, (*BUILD_PATHS, "site", "firebase.json"))))
+    beside.sort(key=lambda p: (not hosted(p), not within(p, (*BUILD_PATHS, "site", "firebase.json"))))
     shown = names(beside, 20)
     if len(shown.encode()) > 5200:  # leave room for the warning about untested tools too
         shown = names(beside)
     text = "It changes %s outside of the registry's data, which the validator does not look at: %s." % (
         plural(len(beside), "file"), shown)
-    if any(within(p, HOSTED_CHECKS) for p in beside):
+    if any(map(hosted, beside)):
         text += (" The checks on GitHub ran with this pull request's own version of their code, so a pass there proves "
                  "nothing until somebody has read it.")
     if owner or not any(within(p, DATA_PATHS) for p in paths):
@@ -1765,6 +1772,7 @@ def verdict(plan, result):
         run = whole(first, result)
         failed = {i["module"] for i in run_items(run) if i["type"] != "stale"}
         if failed <= unfetched(run):
+            plan["mains"] = "touched" in plan and not failed & plan["touched"]
             return "error", no_verdict(failed), notes, blocks
     if not ok:
         desc = "FAILED: %s problem(s), %s" % (n, tools) if word == "FAILED" else "FAILED (exit %d), %s" % (first["exit"], tools)
@@ -2352,6 +2360,13 @@ def open_db(path=DB_PATH):
     # `answers`, the number of the last result of each target.
     db.execute("CREATE TABLE IF NOT EXISTS misses (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL, seen INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS answers (target TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+    # All errors of a pull request that main isn't the reason for.
+    db.execute("CREATE TABLE IF NOT EXISTS errors (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS deferred_main (sha TEXT PRIMARY KEY)")
+    # Keep one rendered report per check. A PR can return to an older head.
+    db.execute("""CREATE TABLE IF NOT EXISTS reports (
+        target TEXT NOT NULL, sha TEXT NOT NULL, body TEXT, create_comment INTEGER NOT NULL,
+        need_comment INTEGER NOT NULL, need_status INTEGER NOT NULL, url TEXT, PRIMARY KEY (target, sha))""")
     db.commit()
     return db
 
@@ -2390,16 +2405,42 @@ def waiting(db, target, sha, main_sha, now=None):
     return (time.time() if now is None else now) - last < BURST_WAIT
 
 
-def record(db, target, sha, state, desc, tried=False, refund=False):
-    """attempts counts the tries since the last one that gave a result. A try counts from its start, so one that never
-    ends does too, and is taken back (`refund`) if it turns out that there was no machine. What fails before that
-    costs nothing and doesn't count, unless the pull request made it slow (`tried`)."""
+def record(db, target, sha, state, desc, tried=False, refund=False, *, report=False, body=None, create=False):
+    """Save a check and any delivery work in one transaction. attempts counts the tries since the last one that gave a
+    result. A try counts from its start, so one that never ends does too, and is taken back (`refund`) if it turns out
+    that there was no machine. What fails before that costs nothing and doesn't count, unless the pull request is the
+    reason (`tried`)."""
     prev = previous(db, target, sha)
     began = prev is not None and prev[1] == STARTED
-    count = (prev[2] if prev and prev[0] == "error" else 0) + (desc == STARTED or tried and not began) - refund
-    db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
-               (target, sha, state, desc, count, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
-    db.commit()
+    attempts = (prev[2] if prev and prev[0] == "error" else 0) + (desc == STARTED or tried and not began) - refund
+    with db:
+        db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
+                   (target, sha, state, desc, attempts, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+        # A status belongs to a SHA and context, even when two PRs share that SHA.
+        db.execute("UPDATE reports SET need_status=0 WHERE sha=? AND need_status", (sha,))
+        db.execute("DELETE FROM reports WHERE target=? AND sha=?", (target, sha))
+        # Once a newer head passes, ordinary backfill stops there. Keep deferred
+        # commits reachable for their remaining attempts, even after a paid error.
+        if target == "main" and (state != "error" or attempts >= BURST_TRIES):
+            db.execute("DELETE FROM deferred_main WHERE sha=?", (sha,))
+        if report:
+            db.execute("INSERT INTO reports VALUES (?,?,?,?,?,1,NULL)", (target, sha, body, create, body is not None))
+
+
+def restore_status(db, sha):
+    """Requeue the latest saved verdict in the caller's transaction, even after a database upgrade."""
+    # record replaces the check on each result. Older databases have no corresponding
+    # reports, so use the insertion order of checks and create a status-only row if needed.
+    db.execute("""INSERT INTO reports
+        SELECT target, sha, NULL, 0, 0, 1, NULL FROM checks WHERE sha=? ORDER BY rowid DESC LIMIT 1
+        ON CONFLICT(target, sha) DO UPDATE SET need_status=1""", (sha,))
+
+
+def posted(db, target, sha, desc):
+    """Is this error the last thing that was recorded, and has GitHub got it?"""
+    prev = previous(db, target, sha)
+    return prev is not None and prev[:2] == ("error", desc) and not db.execute(
+        "SELECT 1 FROM reports WHERE target=? AND sha=? AND need_status", (target, sha)).fetchone()
 
 
 # ---------------------------------------------------------------------------
@@ -2412,7 +2453,7 @@ class Checker:
         self.dry_run = dry_run
         self.script = script if script is not None else remote_script()
         self._me = None
-        self.broke = False  # did this program itself fail in a check?
+        self.broke = False  # did this program itself fail in a check, or a write to GitHub?
         self._authors = {}  # {pull request: its author's id}, for those that share their author's place in the queue
 
     def me(self):
@@ -2426,41 +2467,118 @@ class Checker:
             body["target_url"] = url
         self.log("status %s %s: %s" % (sha[:7], state, body["description"]))
         if not self.dry_run:
-            self.gh.api("POST", "repos/%s/statuses/%s" % (REPO, sha), body)
+            reply = self.gh.api("POST", "repos/%s/statuses/%s" % (REPO, sha), body)
+            if not isinstance(reply, dict):
+                raise ValueError("invalid status reply")
 
-    def comment(self, pr, body, create):
-        """Edit this tool's one comment on the pull request, or create it; its URL."""
+    def comment(self, pr, sha, body, create):
+        """Use the cached ID, or find our own report. A missing reply need not mean a missing write."""
         row = self.db.execute("SELECT comment_id FROM comments WHERE pr=?", (pr,)).fetchone()
         cid = row[0] if row else None
         if cid is None:
             for c in self.gh.pages("repos/%s/issues/%d/comments" % (REPO, pr)):
-                if (c.get("user") or {}).get("login") == self.me() and MARKER in (c.get("body") or ""):
+                if (c.get("body") or "").startswith(MARKER) and (c.get("user") or {}).get("login") == self.me():
                     cid = c["id"]
                     break
-        if self.dry_run:
-            self.log("comment on #%d (%s)" % (pr, "edit %s" % cid if cid else "new" if create else "none"))
+        if cid is None and not create:
             return None
-        c = None
-        if cid is not None:
+        detail = self.gh.api("GET", "repos/%s/pulls/%d" % (REPO, pr))
+        if detail["state"] != "open" or detail["head"]["sha"] != sha:
+            raise RuntimeError("pull request closed or moved")
+        if cid is None:
+            reply = self.gh.api("POST", "repos/%s/issues/%d/comments" % (REPO, pr), {"body": body})
+        else:
             try:
-                c = self.gh.api("PATCH", "repos/%s/issues/comments/%d" % (REPO, cid), {"body": body})
+                reply = self.gh.api("PATCH", "repos/%s/issues/comments/%d" % (REPO, cid), {"body": body})
             except RuntimeError:
-                c = None  # deleted by someone: post a new one if there is something to say
-        if c is None and create:
-            c = self.gh.api("POST", "repos/%s/issues/%d/comments" % (REPO, pr), {"body": body})
-        if c is None:
-            return None
-        self.db.execute("INSERT OR REPLACE INTO comments VALUES (?,?)", (pr, c["id"]))
-        self.db.commit()
-        self.log("comment on #%d: %s" % (pr, c.get("html_url")))
-        return c.get("html_url")
+                # It could have been deleted. Require a fresh search before creating a replacement.
+                with self.db:
+                    self.db.execute("DELETE FROM comments WHERE pr=?", (pr,))
+                raise
+        if not isinstance(reply, dict):
+            raise ValueError("invalid comment reply")
+        return reply
+
+    def comment_matches(self, target, body, url):
+        """A cached link can outlive its comment, or point at a different revision."""
+        pr = int(target.split("/")[1])
+        row = self.db.execute("SELECT comment_id FROM comments WHERE pr=?", (pr,)).fetchone()
+        if not row:
+            return False
+        try:
+            reply = self.gh.api("GET", "repos/%s/issues/comments/%d" % (REPO, row[0]))
+            return reply["id"] == row[0] and reply["html_url"] == url and reply["body"] == body
+        except sqlite3.Error:
+            raise
+        except Exception:  # noqa: BLE001 - an unavailable comment must not block the status
+            return False
+
+    def deliver(self, target, sha, status_only=False):
+        """Retry either GitHub write without changing the recorded verdict, age or attempt count."""
+        key = target, sha
+        state, desc, _ = previous(self.db, *key)
+        body, create, comment, status, url = self.db.execute(
+            "SELECT body, create_comment, need_comment, need_status, url FROM reports WHERE target=? AND sha=?", key
+        ).fetchone()
+        if status_only:
+            # The SHA is still current elsewhere, but this PR no longer owns its report.
+            comment, url = False, None
+        elif status and url and not comment and not self.comment_matches(target, body, url):
+            self.log("%s %s: could not confirm the comment, sending status without a link" % (target, sha[:7]))
+            url = None
+        if comment:
+            pr = int(target.split("/")[1])
+            # A single editable comment serves all revisions. Even a write whose reply goes missing
+            # can supersede the report for an older head. Restore that report if its head returns.
+            url = None
+            with self.db:
+                self.db.execute("UPDATE reports SET need_comment=1, url=NULL WHERE target=? AND body IS NOT NULL",
+                                (target,))
+            try:
+                reply = self.comment(pr, sha, body, create)
+                if reply is not None:
+                    cid, url = reply["id"], reply["html_url"]
+                    if not isinstance(cid, int) or not isinstance(url, str) or not url:
+                        raise ValueError("invalid comment reply")
+            except sqlite3.Error:
+                raise
+            except Exception as e:  # noqa: BLE001 - a GitHub failure must not turn a verdict into a new check
+                self.log("%s %s: comment still due (%s)" % (target, sha[:7], type(e).__name__))
+            else:
+                with self.db:
+                    if reply is not None:
+                        self.db.execute("INSERT OR REPLACE INTO comments VALUES (?,?)", (pr, cid))
+                    self.db.execute("UPDATE reports SET need_comment=0, url=? WHERE target=? AND sha=?", (url, *key))
+                comment = False
+        if status:
+            try:
+                self.status(sha, state, desc, url)
+            except sqlite3.Error:
+                raise
+            except Exception as e:  # noqa: BLE001
+                self.log("%s %s: status still due (%s)" % (target, sha[:7], type(e).__name__))
+            else:
+                with self.db:
+                    self.db.execute("UPDATE reports SET need_status=0 WHERE target=? AND sha=?", key)
+                status = False
+        if comment or status:
+            self.broke = True  # a later run tries again, but if GitHub goes on refusing, the service has to show it
+            return "undelivered"
+        return state
 
     def targets(self, only=None, recheck=None):
-        """[(target, plan-input)] still to check, oldest main commit first."""
+        """Separate deliveries from checks still due, oldest main commit first."""
+        number = recheck is not None and re.fullmatch(r"[1-9][0-9]{0,5}", recheck)
+        if number:
+            if only not in (None, recheck):
+                raise ValueError("--only and --recheck name different targets")
+            only = recheck
+        elif recheck is not None and not re.fullmatch(r"[0-9a-fA-F]{7,40}", recheck):
+            raise ValueError("--recheck needs a PR number or 7 to 40 hex digits")
         prs = self.gh.pages("repos/%s/pulls?state=open" % REPO)
 
         def named(n, sha):
-            return bool(recheck) and (str(n) == recheck or sha.startswith(recheck))
+            return bool(recheck) and (str(n) == recheck or sha.startswith(recheck.lower()))
 
         def due(n, sha):
             target = "pr/%d" % n
@@ -2473,20 +2591,58 @@ class Checker:
         failed = self.mirror.fetch({p["number"]: p["head"]["sha"] for p in prs if due(p["number"], p["head"]["sha"])},
                                    skip, self.had_turn)
         main = self.mirror.rev("main")
-        out = []
+        heads = {"pr/%d" % p["number"]: p["head"]["sha"] for p in prs if only in (None, str(p["number"]))}
+        out, forced, deliveries = [], set(), []
         if recheck:
-            if re.fullmatch(r"\d{1,6}", recheck):
-                for table in ("checks", "misses"):
-                    self.db.execute("DELETE FROM %s WHERE target=?" % table, ("pr/" + recheck,))
-                only = only or recheck
+            if number:
+                target = "pr/" + recheck
+                if target in heads:
+                    forced.add((target, heads[target]))
+                where, args = "target=?", (target,)
             else:
-                rows = self.db.execute("SELECT target FROM checks WHERE sha LIKE ?", (recheck + "%",)).fetchall()
-                for table in ("checks", "misses"):
-                    self.db.execute("DELETE FROM %s WHERE sha LIKE ?" % table, (recheck + "%",))
-                if not rows and len(recheck) >= 7 and self.mirror.on_main(recheck):
-                    out.append(("main", self.mirror.rev(recheck)))
-            self.db.commit()
+                missing = [p["head"]["sha"] for p in prs if p["number"] in failed and p["head"]["sha"].startswith(recheck.lower())]
+                sha = missing[0] if missing else self.mirror.rev(recheck.lower())
+                if only in (None, "main") and not missing and self.mirror.on_main(sha):
+                    out.append(("main", sha))
+                forced.update((target, head) for target, head in heads.items() if head == sha)
+                forced.update(out)
+                where, args = "sha=?", (sha,)
+                if only is not None:
+                    where += " AND target=?"
+                    args += ("main" if only == "main" else "pr/" + only,)
+            if not self.dry_run:
+                with self.db:
+                    outstanding = self.db.execute("SELECT sha FROM reports WHERE need_status AND " + where, args).fetchall()
+                    self.db.execute("DELETE FROM reports WHERE " + where, args)
+                    self.db.execute("DELETE FROM checks WHERE " + where, args)
+                    self.db.execute("DELETE FROM misses WHERE " + where, args)
+                    self.db.execute("DELETE FROM errors WHERE " + where, args)
+                    # A running status superseded the previous report on this SHA, too. If a
+                    # restricted recheck drops its replacement, restore the newest surviving one.
+                    for sha, in outstanding:
+                        restore_status(self.db, sha)
+        if not self.dry_run:
+            selected = set(heads.values())
+            if only in (None, "main"):
+                selected.add(main)
+            rows = self.db.execute("SELECT target, sha, need_status FROM reports WHERE need_comment OR need_status")
+            for target, sha, status in rows:
+                if heads.get(target) == sha:
+                    deliveries.append((target, sha, False))
+                elif status and only is None and sha in selected:
+                    deliveries.append((target, sha, True))
+                elif status and only in (None, "main") and (target == "main" or
+                                                            (only is None and previous(self.db, "main", sha))):
+                    if sha == main or self.mirror.on_main(sha):
+                        deliveries.append((target, sha, True))
         if only in (None, "main"):
+            # A later head may have passed in the meantime, cutting off the usual backfill.
+            deferred = set()
+            for sha, in self.db.execute("SELECT sha FROM deferred_main ORDER BY rowid"):
+                if sha == main or self.mirror.on_main(sha):
+                    deferred.add(sha)
+                    if ("main", sha) not in out:
+                        out.append(("main", sha))
             chain = self.mirror.first_parent(main, MAIN_BACKFILL)
             seen = self.db.execute("SELECT count(*) FROM checks WHERE target='main'").fetchone()[0]
             todo = []
@@ -2496,22 +2652,35 @@ class Checker:
                 before = previous(self.db, "main", sha)
                 if sha == main or before is None or before[2] < BURST_TRIES:
                     todo.append(sha)  # whether main passes is up to its head, so only that is tried for ever
-                if not seen:
-                    break  # first run: main's head only, no backfill of history
+                if not seen and (not deferred or sha in deferred):
+                    break  # never backfill past the first head, even if its running status failed
             out += [("main", s) for s in reversed(todo) if ("main", s) not in out]
+            if len(out) > MAIN_BACKFILL:
+                # Reserve a slot for the head and keep the rest even if the head passes.
+                head = ("main", main)
+                if head in out and head not in out[:MAIN_BACKFILL]:
+                    out.remove(head)
+                    out.insert(MAIN_BACKFILL - 1, head)
+                if not self.dry_run:
+                    with self.db:
+                        self.db.executemany("INSERT OR IGNORE INTO deferred_main VALUES (?)",
+                                            [(s,) for _, s in out[MAIN_BACKFILL:]])
+                out = out[:MAIN_BACKFILL]
         for p in prs:
             if only not in (None, str(p["number"])):
                 continue
             target, sha = "pr/%d" % p["number"], p["head"]["sha"]
-            if done(self.db, target, sha):
+            if (target, sha) in forced and p["number"] not in failed:
+                out.append((target, p))
+            elif (target, sha) not in forced and done(self.db, target, sha):
                 continue
-            if waiting(self.db, target, sha, main):
+            elif (target, sha) not in forced and waiting(self.db, target, sha, main):
                 self.log("%s %s: main was failing; checked again once it passes" % (target, sha[:7]))
             elif p["number"] in failed:
                 self.broken(target, p, failed[p["number"]], tried=True)
             else:
                 out.append((target, p))
-        return main, out
+        return main, out, deliveries, forced
 
     def queue(self, prs, due):
         """In which order they are looked at. Whoever had their last turn the longest ago goes first, whatever they
@@ -2556,27 +2725,14 @@ class Checker:
             self.db.executemany("INSERT INTO authors VALUES (?,?)", last[1])
             self.db.commit()
 
-    def unavailable(self, target, sha, refused=False, said=False):
-        """There is no machine: say so, unless that is there already (`said`, for one that was `refused` when it was
-        asked for). GitHub takes a thousand statuses for one commit, and a budget can be used up for weeks."""
-        prev = previous(self.db, target, sha)
-        if self.dry_run or not refused and prev and prev[1] == UNREACHABLE:
-            return
-        record(self.db, target, sha, "error", UNREACHABLE, refund=refused)
-        if said:
-            return
-        try:
-            self.status(sha, "error", UNREACHABLE)
-        except Exception as e:  # noqa: BLE001 - a failed notification costs no paid attempt
-            self.log("%s %s: could not post the outage status (%s)" % (target, sha[:7], type(e).__name__))
-
-    def check(self, target, item, main_sha):
+    def check(self, target, item, main_sha, offline=False, force=False):
         sha = item if target == "main" else item["head"]["sha"]
         prev = previous(self.db, target, sha)
-        if self.droplet.metered and cooling(self.db, target, sha):
+        if not force and self.droplet.metered and cooling(self.db, target, sha):
             self.log("%s %s failed to run %d times; waiting before the next try" % (target, sha[:7], prev[2]))
             return "waiting"
         if target != "main":
+            # Even an outage status is shared by every PR at this SHA.
             try:
                 fetched = self.mirror.rev("refs/pull/%d" % item["number"])
             except RuntimeError:
@@ -2587,11 +2743,14 @@ class Checker:
         if target != "main" and prev and prev[1] == STARTED:
             state, desc = self.settled(target, sha, "error", "the check was cut off")
             if state != "error":  # nobody was there to say it
-                self.status(sha, state, desc)
-                record(self.db, target, sha, state, desc)
-                return state
-        if not self.droplet.reachable():
-            self.unavailable(target, sha)
+                record(self.db, target, sha, state, desc, report=True)
+                return self.deliver(target, sha)
+            if not self.dry_run:
+                record(self.db, target, sha, state, desc)  # counted, and once is enough
+        if offline or not self.droplet.reachable():
+            if not self.dry_run and not (prev and prev[1] == UNREACHABLE):
+                record(self.db, target, sha, "error", UNREACHABLE, report=True)
+                self.deliver(target, sha)
             return "unreachable"
         last = self.had_turn(item["number"]) if target != "main" else None
         main_key = self.mirror.tools_key(main_sha)
@@ -2613,13 +2772,31 @@ class Checker:
             owned = () if is_owner_pr(detail) else self.owned(trees, author, main_sha)  # if GitHub gives no answer, nothing is paid for yet
             plan = plan_pr(detail, trees[3], main_sha, main_key, self.mirror.tools_key(sha))
             plan["conflicted_files"] = conflicts
+            plan["touched"] = {module_of(p) for p in trees[3]} - {None}
         plan["target"] = target
         self.log("check %s %s (%s tools, %s)" % (target, sha[:7], plan["tools_label"], plan["trust"]))
+        # While burst refuses, which can last for weeks, one status says so: GitHub takes a thousand for one commit.
+        said = posted(self.db, target, sha, UNREACHABLE)
+        try:
+            if not said:
+                self.status(sha, "pending", "running the Rattle validator")
+        except sqlite3.Error:
+            raise
+        except Exception as e:  # noqa: BLE001
+            self.log("%s %s: could not post the running status (%s)" % (target, sha[:7], type(e).__name__))
+            if target == "main" and not self.dry_run:
+                with self.db:
+                    if prev and prev[2] >= BURST_TRIES:
+                        # GitHub may have accepted pending before the reply was lost.
+                        # The head is retried anyway, but once it moves no more attempts
+                        # are allowed for this commit. Preserve a status retry in either case.
+                        restore_status(self.db, sha)
+                    else:
+                        self.db.execute("INSERT OR IGNORE INTO deferred_main VALUES (?)", (sha,))
+            self.broke = True
+            return "deferred"  # no paid work yet, so do not start or extend a cooldown
         if not self.dry_run:
             record(self.db, target, sha, "error", STARTED)  # if this can't be saved, no box is paid for
-        said = prev is not None and prev[1] == UNREACHABLE
-        if not said:  # it may be refused again
-            self.status(sha, "pending", "running the Rattle validator")
 
         baseline, problems, removed, owner = None, plan["problems"], [], plan["trust"] == "owner"
         if pr is not None:
@@ -2663,7 +2840,10 @@ class Checker:
         if result is None:
             if target != "main":
                 self.no_turn(item["number"], last)
-            self.unavailable(target, sha, refused=True, said=said)
+            if not self.dry_run:
+                record(self.db, target, sha, "error", UNREACHABLE, refund=True, report=not said)
+                if not said:
+                    self.deliver(target, sha)
             return "unreachable"
         result = address_free(result)
         if pr is not None and result is not None and result.get("runs"):
@@ -2671,7 +2851,7 @@ class Checker:
                                proposed, scanned=files)
         sections = None
         if plan["merge"]:
-            info["problems"] += problems
+            info["problems"][:0] = problems  # first, so that a long list of entries can't push them out of the comment
             state, desc, notes, blocks, sections = scoped_verdict(plan, result)
         else:
             state, desc, notes, blocks = verdict(plan, result)
@@ -2695,18 +2875,16 @@ class Checker:
             desc = "removes %s%s; %s" % (", ".join(removed[:2]), " and %d more" % (len(removed) - 2) if removed[2:] else "", desc)
         if self.dry_run:
             self.log(comment_body(plan, state, desc, notes, blocks, sections))
-        url = None
+            return state
+        body = None
         if pr is not None and state != "error":
             body = comment_body(plan, state, desc, notes, blocks, sections)
-            url = self.comment(pr, body, create=(state != "success" or bool(notes)))
         elif pr is not None and not mains:  # what main needs is not the pull request's to bring back
             state, desc = self.settled(target, sha, state, desc)
-        self.status(sha, state, desc, url)
-        if not self.dry_run:
-            record(self.db, target, sha, state, desc)
-            if state in ("success", "failure") and not desc.startswith(GAVE_UP.split("%")[0]):
-                self.answered(target)
-        return state
+        record(self.db, target, sha, state, desc, report=True, body=body, create=state != "success" or bool(notes))
+        if not self.dry_run and state in ("success", "failure") and not desc.startswith(GAVE_UP.split("%")[0]):
+            self.answered(target)
+        return self.deliver(target, sha)
 
     def owned(self, trees, author, main_sha):
         """The `repo` of each module that this changes and that is the author's by GitHub's word too. Main has only the
@@ -2755,7 +2933,8 @@ class Checker:
     def settled(self, target, sha, state, desc):
         """This error, or a failure if there have been enough: each try can take an hour of a box and of the queue. An
         error counts only if some other check has had a result since the last one that did. Without that it can be the
-        box, main or an outage, which is nobody's fault here, and nobody is kept waiting by the tries either."""
+        box, main or an outage, which is nobody's fault here, and nobody is kept waiting by the tries either. But they
+        cost money, so there is an end to those too: with the waits, MOST_ERRORS take about four days."""
         if self.dry_run:
             return state, desc
         n, seen = self.db.execute("SELECT n, seen FROM misses WHERE target=? AND sha=?", (target, sha)).fetchone() or (0, -1)
@@ -2763,12 +2942,17 @@ class Checker:
         if results > seen:
             n += 1
             self.db.execute("INSERT OR REPLACE INTO misses VALUES (?,?,?,?)", (target, sha, n, results))
-            self.db.commit()
-        return (state, desc) if n < MAX_TRIES else ("failure", GAVE_UP % n + desc)
+        every = (self.db.execute("SELECT n FROM errors WHERE target=? AND sha=?", (target, sha)).fetchone() or [0])[0] + 1
+        self.db.execute("INSERT OR REPLACE INTO errors VALUES (?,?,?)", (target, sha, every))
+        self.db.commit()
+        if n < MAX_TRIES and every < MOST_ERRORS:
+            return state, desc
+        return "failure", GAVE_UP % (n if n >= MAX_TRIES else every) + desc
 
     def answered(self, target):
         """A box gave this one a result."""
         self.db.execute("DELETE FROM misses WHERE target=?", (target,))
+        self.db.execute("DELETE FROM errors WHERE target=?", (target,))
         self.db.execute("INSERT OR REPLACE INTO answers VALUES (?,(SELECT coalesce(max(n),0)+1 FROM answers))", (target,))
         self.db.commit()
 
@@ -2786,47 +2970,39 @@ class Checker:
             own = isinstance(error, GitFailed) and error.code is None
             state, desc = "error", "the check itself broke: " + (str(error) if own else type(error).__name__)
             before = previous(self.db, target, sha)
-            record(self.db, target, sha, state, desc, tried)
+            said = posted(self.db, target, sha, desc)  # GitHub takes a thousand statuses for one commit
+            record(self.db, target, sha, state, desc, tried, report=not said)
             if over:
                 state, desc = "failure", "FAILED: more than this check takes: %s" % error
             elif target != "main" and (tried or before is not None and before[1] == STARTED):
                 state, desc = self.settled(target, sha, state, desc)
-            if state == "error" and before is not None and before[1] == desc:
-                return state  # GitHub takes a thousand statuses for one commit
-            try:
-                self.status(sha, state, desc)
-            except Exception as e:  # noqa: BLE001
-                self.log("... and that could not be posted: %s" % printable(str(e)))
-                return "error"
             if state != "error":
-                record(self.db, target, sha, state, desc)  # final, so not before it is said
+                record(self.db, target, sha, state, desc, report=True)
+            if state != "error" or not said:
+                self.deliver(target, sha)
             return state
         return "error"
 
     def run(self, only=None, recheck=None):
-        results, began = {}, time.monotonic()
-        main, todo = self.targets(only, recheck)
-        self.log("main is %s; %d to check" % (main[:7], len(todo)))
-        for target, item in todo:
+        results, offline, began = {}, False, time.monotonic()
+        main, todo, deliveries, forced = self.targets(only, recheck)
+        self.log("main is %s; %d to check, %d to deliver" % (main[:7], len(todo), len(deliveries)))
+        for target, sha, status_only in deliveries:
+            results[target] = self.deliver(target, sha, status_only)
+        for k, (target, item) in enumerate(todo):
             if time.monotonic() - began > RUN_TIME:
-                self.log("%d left for the next run" % (len(todo) - len(results)))
+                self.log("%d left for the next run" % (len(todo) - k))
                 break
+            sha = item if target == "main" else item["head"]["sha"]
             try:
-                r = self.check(target, item, main)
+                r = self.check(target, item, main, offline, (target, sha) in forced)
+            except sqlite3.Error:
+                raise  # without durable state, another check could spend money twice
             except Exception as e:  # noqa: BLE001 - one pull request must not stop the check of the others
                 r = self.broken(target, item, e, tried=not isinstance(e, GitHubFailed))
             results[target] = r
             if r == "unreachable":
-                # Mark the rest too, so each shows why it has no verdict yet.
-                for t2, i2 in todo:
-                    if t2 not in results:
-                        sha = i2 if t2 == "main" else i2["head"]["sha"]
-                        if self.droplet.metered and cooling(self.db, t2, sha):
-                            results[t2] = "waiting"  # that goes on, whether there is a box or not
-                            continue
-                        self.unavailable(t2, sha)
-                        results[t2] = "unreachable"
-                break
+                offline = True
         return results
 
 

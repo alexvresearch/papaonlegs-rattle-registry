@@ -44,7 +44,7 @@ there before. The job runs as an ordinary user. The bundle, its checksums and th
 Because each try costs money, a revision whose check fails to *run* three times is left alone for six hours;
 `--recheck` tries it at once. After six errors a pull request gets a `failure` that says so. An error doesn't count
 for that if main is the reason, or if no other check has had a result since the last one that counted: then it can
-be the box or an outage. Polls that find no box available don't count, and neither does one that `burst`
+be the box or an outage. After twenty errors that main isn't the reason for, it gets one in any case. Polls that find no box available don't count, and neither does one that `burst`
 refuses, or that fails before the check has started (GitHub doesn't answer, say). While `burst` goes on refusing,
 the status that says so stays as it is.
 `tools/stats/refresh-site.sh` renders the site the same way.
@@ -218,8 +218,10 @@ about `site/install.sh`.
   files belong in a pull request of their own, where they are what somebody reads.
 * Otherwise it is a note.
 * The checks on GitHub always run from the pull request's own files. If it changes
-  those (`.github/`, `tools/ci`, `tools/check`, `tools/scan`), the comment says that a
-  pass there proves nothing until somebody has read the change.
+  those (`.github/`, `tools/ci`, `tools/check`, `tools/scan`, `tools/stats`,
+  `tools/droplet-check`, or a Python file outside of `tools` and `site`), the comment
+  says that a pass there proves nothing until somebody has read the change.
+* It names up to 20 files, starting with those, and counts the rest.
 
 **The badges say what the scan found.** A completed run must report a `scan` line
 for every version the pull request changes whose `source.json` is still present.
@@ -311,7 +313,7 @@ goes first, whatever they pushed since, and a new pull request queues from when 
 opened. All pull requests of one author share a place, except the registry owner's. A check is a turn, and so is a head that can't be fetched or has moved. An hour into a run no other check starts, because one may take an hour and three
 quarters and systemd stops a run after three hours. A verdict that
 is there stays, even if its head can no longer be fetched. If this program itself failed
-in a check, it exits with 1, and the timer's service shows that. A status names the kind
+in a check, or GitHub refused a write, it exits with 1, and the timer's service shows that. A status names the kind
 of error, and the words of git, burst or GitHub are only in the log.
 
 The comment groups what is the pull request's by module, with every problem before
@@ -342,6 +344,25 @@ run). An older commit that ends in an `error` gets at most three attempts.
 Backfill stops at a completed commit, even if an older one still has attempts
 left. Checks of the current head continue until it has a verdict.
 
+The checker saves the verdict and the GitHub writes still due in one SQLite
+transaction before it tries to send them. If the running status fails, the
+check is deferred before spending money. After a check, a refused comment
+or final status leaves the result in place. The next poll can deliver either
+write independently, even with no box available. A status sent while a comment
+is unavailable has no link. Retrying a write neither consumes an attempt nor
+restarts the wait for main. Actual check errors and checks waiting for main
+keep their usual retry schedule. A database error stops the run.
+
+The private database also retains the rendered report for each revision.
+If a PR returns to an earlier head, the checker can restore its report.
+Only an open PR at the checked revision can receive a comment. The checker
+reads the PR again immediately before sending it, though the head could still
+move during the request. After an ambiguous write it looks for its own marked
+comment before creating another. A crash after a write and before the local
+acknowledgement can repeat an edit or status. The log names any missing step.
+Queued main statuses are eligible as long as the commit is still on main,
+including commits beyond the ten-commit limit for new checks.
+
 ```
 python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py status
 python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py run --recheck 3        # PR #3's head again
@@ -349,8 +370,11 @@ python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py run --r
 python3 -I ~/.local/share/rattle-registry/droplet-check/droplet_check.py run --only main --dry-run
 ```
 
-`--dry-run` runs on the droplet and prints the comment, but posts and records
-nothing.
+`--recheck` accepts a PR number or an unambiguous commit hash of 7 to 40 hex
+digits. It discards the selected saved checks and reports together, keeping
+the PR comment ID. `--only` restricts both delivery and checks. `--dry-run`
+can still spend money on a box and prints the report. It skips delivery and
+leaves saved results unchanged, including with `--recheck`.
 
 On the droplet everything lives in `/root/registry-check` (bundles, trusted
 trees, built binaries by tools hash, the artifact and clone caches) and the
