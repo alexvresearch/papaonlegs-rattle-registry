@@ -461,6 +461,9 @@ class MergeData(unittest.TestCase):
         info = judge(left, both, owner=True)
         self.assertEqual(info["problems"], [])
         self.assertIn("count for the new version too, so look at them again", info["notes"][-1])
+        # An entry that the same change replaces doesn't count for the new version.
+        info = judge(left, tree(["1", "2"], [dict(problem, reason="looked at again"), disclosure]), owner=True)
+        self.assertNotIn("count for the new version", str(info["notes"]))
         # Not for a version that is there, for an entry of another one, or for one that comes together with it.
         for before, after, owner in ((both, tree(["1", "2", "3"], [problem, disclosure]), False),
                                      (left, tree(["1", "3"], [problem, disclosure]), False), (tree(["1"], [disclosure]), both, True),
@@ -3613,6 +3616,7 @@ class Merging(unittest.TestCase):
                            ("modules/EVIL/9/source.json", "It publishes the module `EVIL` again, which main had and removed."),
                            ("modules/dep/2.0-RC1/source.json", "It publishes `dep@2.0-RC1` again, which main had and removed."),
                            ("modules/dep/2.0-rc1/source.json", "It publishes `dep@2.0-rc1` again, which main had and removed."),
+                           ("modules/evil/metadata.json", "It publishes the module `evil` again, which main had and removed."),
                            ("modules/dep/2.0/source.json", None), ("modules/evil2/1.0/source.json", None)):
             for owner in (False, True):
                 problems, notes, _ = dc.published(main, dict(main, **{path: b"{}"}), main, [path], {"login": "o", "id": 5}, owner=owner, once=once)
@@ -3629,9 +3633,18 @@ class Merging(unittest.TestCase):
             self.assertIn("- It changes `modules/README`, `modules/dep/Metadata.json`.", body)
             self.assertEqual("only `metadata.json` has its place" in body, not owner)
 
-    def test_a_conflict_has_a_file(self):
-        with unittest.mock.patch.object(self.mirror, "run", return_value=(1, b"%s\n" % (b"4" * 40), "")), self.assertRaises(dc.GitFailed):
-            self.mirror.merge("a", "b")
+    def test_a_conflict_in_no_file_is_the_authors_to_resolve(self):
+        """Main has a new file in a folder that the branch has split evenly over two others."""
+        self.commit("a folder", {"d/%d" % n: "%d\n" % n * 9 for n in range(4)})
+        self.branch("pull")
+        head = self.commit("split it", dict({"d/%d" % n: None for n in range(4)}, **{"%s/%d" % ("eh"[n % 2], n): "%d\n" % n * 9 for n in range(4)}))
+        git("update-ref", "refs/pull/3/head", head, cwd=self.up)
+        git("checkout", "-q", "main", cwd=self.up)
+        main = self.commit("one more", {"d/new": "new\n"})
+        self.mirror.fetch({3: head})
+        with self.assertRaises(dc.TooMuch) as raised:
+            self.mirror.merge(main, head)
+        self.assertIn("in no single file; merge main into it", str(raised.exception))
 
     def test_the_validator_sees_what_git_makes_of_the_merge(self):
         self.commit("more", {"modules/dep/metadata.json": self.meta("1.0.0", "1.0.1", "1.0.2", "1.0.3"), **{

@@ -571,7 +571,8 @@ def merge_data(main, head, base, changed, owner=False):
     # An exception is for the bytes that somebody looked at. Main's entries can be older than a version of that name.
     had, has = folders(main), folders(files)
     came, went = has - had, had - has
-    known = [_allow_key(e) for e in allow_entries(main)]
+    kept = {_canon(e) for e in allow_entries(files)}  # not those that the same change removes or replaces
+    known = [_allow_key(e) for e in allow_entries(main) if _canon(e) in kept]
     early = [k for k in known if k and k[:2] in came and classify(k[2].replace("%", "%25"))[0] != "disclosure"]
     if early:
         shown = names(["%s@%s %s" % k for k in early])
@@ -787,9 +788,12 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     def problem_or_note(what, to_others, to_owner=""):
         (notes if owner else problems).append(what + (to_owner if owner else to_others))
 
-    # Names that differ only in case are the same here too.
-    old, now_there = {(m.lower(), v.lower()) for m, v in folders(once)}, {m.lower() for m, _ in had}
-    back = {m for m, _ in has if m.lower() in {x for x, _ in old} - now_there}
+    # Names that differ only in case are the same here too. A module can be there without a version.
+    def modules(tree):
+        return {p.split("/")[1] for p in tree if module_of(p) and p.count("/") > 1}
+    old = {(m.lower(), v.lower()) for m, v in folders(once)}
+    lost = {m.lower() for m in modules(once)} - {m.lower() for m in modules(main)}
+    back = {m for m in modules(after) if m.lower() in lost}
     if back:
         problem_or_note("It publishes the module %s again, which main had and removed." % names(sorted(back)),
                         " A maintainer of this registry decides whether it comes back.")
@@ -2119,7 +2123,8 @@ class Mirror:
             raise GitFailed("git merge-tree: %s" % (said or "exit %d" % code), code)
         tree, *files = [l for l in out.decode("utf-8", "replace").split("\n") if l]
         if code and not files:
-            raise GitFailed("git merge-tree: a conflict in no file")  # or it would look like none
+            # Or it would look like none. Git can't tell where a new file belongs if one side has split its folder in two.
+            raise TooMuch("a conflict with main that is in no single file; merge main into it, and resolve that")
         return None if code else tree, files
 
     def removed(self, main):
