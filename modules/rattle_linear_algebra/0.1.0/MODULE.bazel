@@ -1,0 +1,3 @@
+module(name = "rattle_linear_algebra", version = "0.1.0")
+
+bazel_dep(name = "rattle")
