@@ -127,19 +127,25 @@ def within(path, places):
     return any(path == p or path.startswith(p + "/") for p in places)
 
 
+def hosted(path):
+    """Whether the checks on GitHub can run this file. They start Python in the main folder, so a Python file there, or
+    in a new folder of it, can take the place of one of Python's own modules."""
+    return within(path, HOSTED_CHECKS) or path.endswith((".py", ".pyc", ".so")) and not within(path, ("tools", "site"))
+
+
 def beside_the_data(paths, owner):
     """What to say of the files a pull request changes that no validator looks at: (problems, notes)."""
     beside = [p for p in paths if p != MODULE_LIST and not within(p, DATA_PATHS)]
     if not beside:
         return [], []
     # What somebody runs comes first, so that it can't be behind the names that don't fit.
-    beside.sort(key=lambda p: (not within(p, HOSTED_CHECKS), not within(p, (*BUILD_PATHS, "site", "firebase.json"))))
+    beside.sort(key=lambda p: (not hosted(p), not within(p, (*BUILD_PATHS, "site", "firebase.json"))))
     shown = names(beside, 20)
     if len(shown.encode()) > 5200:  # leave room for the warning about untested tools too
         shown = names(beside)
     text = "It changes %s outside of the registry's data, which the validator does not look at: %s." % (
         plural(len(beside), "file"), shown)
-    if any(within(p, HOSTED_CHECKS) for p in beside):
+    if any(map(hosted, beside)):
         text += (" The checks on GitHub ran with this pull request's own version of their code, so a pass there proves "
                  "nothing until somebody has read it.")
     if owner or not any(within(p, DATA_PATHS) for p in paths):
@@ -2845,7 +2851,7 @@ class Checker:
                                proposed, scanned=files)
         sections = None
         if plan["merge"]:
-            info["problems"] += problems
+            info["problems"][:0] = problems  # first, so that a long list of entries can't push them out of the comment
             state, desc, notes, blocks, sections = scoped_verdict(plan, result)
         else:
             state, desc, notes, blocks = verdict(plan, result)

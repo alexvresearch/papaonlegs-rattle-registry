@@ -198,7 +198,8 @@ class Plans(unittest.TestCase):
             self.assertEqual(said(pr, paths + files), [[], [text]])
         # The checks on GitHub are the pull request's own too.
         for path, own in ((".github/workflows/ci.yml", True), ("tools/ci/scan.py", True), ("tools/scan/fetch_upstream.py", True),
-                          ("tools/check/testdata/x", True), ("tools/stats/x", True), ("tools/droplet-check/x", True), ("tools/cinema", False), (".github.md", False), ("modules.txt", False),
+                          ("tools/check/testdata/x", True), ("tools/stats/x", True), ("tools/droplet-check/x", True), ("unittest.py", True), ("json/__init__.py", True), ("x.so", True),
+                          ("site/x.py", False), ("tools/cinema.py", False), ("x.python", False), ("tools/cinema", False), (".github.md", False), ("modules.txt", False),
                           ("site/catalog.json.js", False), ("MODULES.md/x", False)):
             for pr, paths in ((fork, PATHS), (fork, []), (owner, [])):
                 (text,), = filter(None, said(pr, paths + [path]))
@@ -3330,8 +3331,10 @@ class Merging(unittest.TestCase):
         gh = FakeGitHub({"repos/%s/pulls?state=open" % dc.REPO: [pr], "repos/%s/pulls/3" % dc.REPO: pr, "user": {"login": dc.OWNER},
                          "repos/%s/issues/3/comments" % dc.REPO: []})
         dc.Checker(gh, self.droplet, self.mirror, self.db, log=self.logs.append, script=dc.remote_script()).run(only="3", recheck="3")
-        with tarfile.open(fileobj=io.BytesIO(self.droplet.bundles[-1]["data.tar"]), mode="r:") as t:
-            self.sent = {m.name: t.extractfile(m).read().decode() for m in t.getmembers()}
+        self.sent = {}
+        if self.droplet.bundles:
+            with tarfile.open(fileobj=io.BytesIO(self.droplet.bundles[-1]["data.tar"]), mode="r:") as t:
+                self.sent = {m.name: t.extractfile(m).read().decode() for m in t.getmembers()}
         return (*gh.statuses()[-1][1:], "".join(b["body"] for _, p, b in gh.writes if "comments" in p))
 
     def test_a_pull_request_of_the_owners_that_changes_the_tools_is_no_exception(self):
@@ -3711,6 +3714,19 @@ class Merging(unittest.TestCase):
         with self.assertRaises(dc.TooMuch) as raised:
             self.mirror.merge(main, head)
         self.assertIn("in no single file; merge main into it", str(raised.exception))
+        git("checkout", "-q", "pull", cwd=self.up)
+        self.assertEqual(self.check(), ("failure", "FAILED: more than this check takes: a conflict with main that is in no single file; "
+                                        "merge main into it, and resolve that", ""))
+        self.assertEqual(self.sent, {})  # no box was paid for
+
+    def test_a_long_list_of_entries_hides_no_other_problem(self):
+        self.branch("pull")
+        entries = [{"module": "dep", "version": "9.%d" % n, "finding": "tar-link-escape:" + "x" * 200, "reason": "y"} for n in range(150)]
+        self.commit("much", {dc.ALLOWLIST: json.dumps({"entries": entries}) + "\n", "tools/ci/scan.py": "pass\n"})
+        state, _, body = self.check()
+        self.assertEqual(state, "failure")
+        self.assertIn(" more", body)
+        self.assertIn("- " + BESIDE % ("1 file", "`tools/ci/scan.py`") + " The checks on GitHub ran with this", body)
 
     def test_the_validator_sees_what_git_makes_of_the_merge(self):
         self.commit("more", {"modules/dep/metadata.json": self.meta("1.0.0", "1.0.1", "1.0.2", "1.0.3"), **{

@@ -218,8 +218,10 @@ about `site/install.sh`.
   files belong in a pull request of their own, where they are what somebody reads.
 * Otherwise it is a note.
 * The checks on GitHub always run from the pull request's own files. If it changes
-  those (`.github/`, `tools/ci`, `tools/check`, `tools/scan`), the comment says that a
-  pass there proves nothing until somebody has read the change.
+  those (`.github/`, `tools/ci`, `tools/check`, `tools/scan`, `tools/stats`,
+  `tools/droplet-check`, or a Python file outside of `tools` and `site`), the comment
+  says that a pass there proves nothing until somebody has read the change.
+* It names up to 20 files, starting with those, and counts the rest.
 
 **The badges say what the scan found.** A completed run must report a `scan` line
 for every version the pull request changes whose `source.json` is still present.
