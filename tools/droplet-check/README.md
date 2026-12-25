@@ -15,6 +15,7 @@ maintainer's machine (systemd user timer, every 10 min)        build droplet
 --------------------------------------------------------        -------------
 gh api: open PRs, main, mergeability
 git fetch main + refs/pull/N/head into a local bare mirror
+compare new module names with the Bazel Central Registry
 pack one bundle:  trusted tree (git archive)  ------------>  remote.py, under flock:
                   data under test (plain files)               build //tools/validate from the
 sha256 checked on both ends (tailscale ssh)                   trusted tree (--jobs=4, warm
@@ -51,6 +52,22 @@ the status that says so stays as it is.
 
 To use an always-on machine instead, set `DROPLET_CHECK_HOST` to an ssh target such as `root@build-machine`
 in the service's environment (and `DROPLET` for `refresh-site.sh`).
+
+### New module names
+
+Before paying for a build, the maintainer's checker compares new module
+directories in the proposed merge against the Bazel Central Registry (BCR).
+This also applies to the owner's pull requests, including ones that change
+the checker. A new version of an existing module needs no lookup. Pushes to
+`main` skip this check.
+
+The first pull request in a poll that adds a module triggers one GitHub
+`GET repos/bazelbuild/bazel-central-registry/git/trees/main:modules`. The
+checker compares names locally, treating each run of dots, hyphens or
+underscores as one underscore, and upper case as lower case. A match gives a `failure` with the conflicting
+names. A missing, malformed or truncated list gives an `error`. The checker
+shares that result across the poll and tries again next poll. Neither case
+starts a build or consumes a paid attempt.
 
 ## What gets built and run, by who opened the pull request
 
@@ -237,6 +254,8 @@ is checked with its own tools:
   Another change of `metadata.json`, or of that `repo`, is a problem for them, and a
   note for the owner. So is a file beside `metadata.json` in a module's folder, and
   a module that main had and removed, or a version with such a number.
+* A `metadata.json` or `source.json` that it adds or changes may not repeat a key in
+  one object, whoever asks: programs differ in what they make of a second one. Nor may it be larger than 8 MiB.
 * Only the registry owner may add, change or remove entries in `yanked_versions`,
   even on a new module. Open an issue to request a change. Report suspected
   malware [privately](../../SECURITY.md#reporting-a-malicious-module).

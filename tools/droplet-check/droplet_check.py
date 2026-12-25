@@ -65,6 +65,7 @@ import urllib.parse
 
 REPO = "papaonlegs/rattle-registry"
 OWNER = "papaonlegs"
+BCR_TREE = "repos/bazelbuild/bazel-central-registry/git/trees/main:modules"
 CONTEXT = "rattle-validate (droplet)"
 MARKER = "<!-- rattle-validate (droplet) -->"
 # An ssh target, or "burst" for a throwaway box that exists only while there is something to check.
@@ -78,6 +79,9 @@ GAVE_UP = "no result in %d tries: push again, or ask a maintainer for another. "
 UNREACHABLE = "build machine unreachable"
 STARTED = "started, and no result yet"  # what stays on record if this program or its machine dies during a check
 FETCH_TIMEOUT = "no verdict: fetch_upstream.py exceeded its time limit"
+BCR_UNAVAILABLE = "could not read the complete Bazel Central Registry module list, checking again next poll"
+BCR_CONFLICT = "FAILED: new module name conflicts with the Bazel Central Registry"
+NO_JOB = (UNREACHABLE, BCR_UNAVAILABLE, BCR_CONFLICT)
 DATA_REFUSED = "the droplet could not safely extract the data"
 REMOTE_BASE = "/root/registry-check"
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -233,6 +237,48 @@ def module_of(path):
     """The module a data path belongs to, or None if it is not under modules/."""
     parts = path.split("/")
     return parts[1] if len(parts) >= 2 and parts[0] == "modules" and parts[1] else None
+
+
+def added_modules(main, proposed, changed):
+    """New directories in the proposed merge. An unchanged file on an old, conflicting head adds nothing."""
+    def directories(paths):
+        return {module_of(p) for p in paths if p.count("/") >= 2} - {None}
+    return directories(p for p in changed if p in proposed) - directories(main)
+
+
+def folded_name(name):
+    return re.sub(r"[-_.]+", "_", name).lower()
+
+
+def bcr_index(reply):
+    """Read one complete, nonrecursive Git tree. Only subdirectories represent modules."""
+    if not isinstance(reply, dict) or reply.get("truncated") is not False or not isinstance(reply.get("tree"), list):
+        raise ValueError("missing or incomplete BCR tree")
+    names, seen = {}, set()
+    for entry in reply["tree"]:
+        if not isinstance(entry, dict) or entry.get("type") not in ("blob", "tree"):
+            raise ValueError("unrecognized BCR tree entry")
+        path = entry.get("path")
+        if (not isinstance(path, str) or path in ("", ".", "..") or "/" in path or not path.isprintable()
+                or path in seen):
+            raise ValueError("invalid BCR tree path")
+        seen.add(path)
+        if entry["type"] == "tree":
+            names.setdefault(folded_name(path), path)
+    if not names:
+        raise ValueError("empty BCR module list")
+    return names
+
+
+def name_conflict_report(sha, conflicts):
+    """A check before the validator runs needs its own report."""
+    lines = [MARKER, "### Registry module names: FAILED", "", "Revision `%s`" % sha[:7], "",
+             "Choose a different name for each module below. Its name matches a module in the Bazel Central Registry "
+             "when case is ignored and each run of dots, hyphens or underscores counts as one underscore.", ""]
+    lines += ["- %s matches %s" % (code(m), code(other)) for m, other in conflicts[:20]]
+    if len(conflicts) > 20:
+        lines.append("- and %d more" % (len(conflicts) - 20))
+    return "\n".join(lines + ["", "The check stopped before running the Rattle validator.", ""])
 
 
 def folders(tree):
@@ -410,8 +456,8 @@ def checked_bcr_names(allowlist):
 
 
 def repeats(path, data):
-    """What stands more than once in this shared file, with the number of further copies: a key of one object, an
-    allowlist entry for the same finding, a name in `bcr_modules`. Whoever reads the file sees one of them."""
+    """What stands more than once in this JSON file, with the number of further copies: a key of one object, and in the
+    allowlist an entry for the same finding or a name in `bcr_modules`. Whoever reads the file sees one of them."""
     out = collections.Counter()
 
     def fields(pairs):
@@ -419,7 +465,8 @@ def repeats(path, data):
             out["key", key] += n - 1
         return dict(pairs)
     try:
-        x = json.loads(data.decode("utf-8"), object_pairs_hook=fields)
+        # Python refuses to convert a longer number, and other readers don't.
+        x = json.loads(data.decode("utf-8"), object_pairs_hook=fields, parse_int=lambda n: int(n) if len(n) < 4000 else n)
     except (AttributeError, ValueError, RecursionError):  # main's can be missing or malformed
         return out
     if path == ALLOWLIST:
@@ -983,6 +1030,17 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     changed = set(changed)
     after = {p: data for p, data in main.items() if p not in changed}
     after.update((p, head[p]) for p in changed if p in head)
+
+    for p in sorted(changed & after.keys()):
+        parts = p.split("/")
+        if module_of(p) and (parts[2:] == ["metadata.json"] or parts[3:] == ["source.json"]):
+            if len(after[p]) > MAX_JSON:
+                problems.append("%s is too large for this check to read." % code(p))
+                continue
+            again = sorted(key for (_, key), n in repeats(p, after[p]).items() if n > 0)
+            if again:
+                problems.append("It repeats %s in %s. Each key may stand only once in its object, because programs "
+                                "differ in what they make of a second one." % (names(again), code(p)))
 
     had, has = folders(main), folders(after)
     files = {}  # {module: {version: what is different in its folder}}; "" for what is in none
@@ -2683,7 +2741,7 @@ def cooling(db, target, sha, now=None):
     """Has this failed to run often enough, recently enough, to stop paying for another try yet?"""
     r = db.execute("SELECT state, attempts, updated, description FROM checks WHERE target=? AND sha=?",
                    (target, sha)).fetchone()
-    if r is None or r[0] != "error" or r[1] < BURST_TRIES or r[3] == UNREACHABLE:
+    if r is None or r[0] != "error" or r[1] < BURST_TRIES or r[3] in NO_JOB:
         return False
     last = calendar.timegm(time.strptime(r[2], "%Y-%m-%dT%H:%M:%SZ"))
     return (time.time() if now is None else now) - last < BURST_WAIT
@@ -2753,6 +2811,7 @@ class Checker:
         self._me = None
         self.broke = False  # did this program itself fail in a check, or a write to GitHub?
         self._authors = {}  # {pull request: its author's id}, for those that share their author's place in the queue
+        self._bcr = None
 
     def me(self):
         if self._me is None:
@@ -3028,6 +3087,34 @@ class Checker:
             self.db.executemany("INSERT INTO authors VALUES (?,?)", last[1])
             self.db.commit()
 
+    def check_names(self, target, sha, added, prev):
+        """Return an early verdict, or None to go ahead with the validator."""
+        if not added:
+            return None
+        if self._bcr is None:
+            try:
+                self._bcr = bcr_index(self.gh.api("GET", BCR_TREE))
+            except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError) as e:
+                self.log("Bazel Central Registry lookup failed (%s)" % type(e).__name__)
+                self._bcr = {}  # Share the outage as well as a good answer for this poll.
+        if not self._bcr:
+            state, desc, body = "error", BCR_UNAVAILABLE, None
+        else:
+            conflicts = []
+            for name in sorted(added):
+                match = self._bcr.get(folded_name(name))
+                if match is not None:
+                    conflicts.append((name, match))
+            if not conflicts:
+                return None
+            state, desc, body = "failure", BCR_CONFLICT, name_conflict_report(sha, conflicts)
+        if self.dry_run:
+            self.log(body or desc)
+        elif not (state == "error" and prev and prev[1] == desc):
+            record(self.db, target, sha, state, desc, report=True, body=body, create=body is not None)
+            return self.deliver(target, sha)
+        return state
+
     def check(self, target, item, main_sha, offline=False, force=False):
         sha = item if target == "main" else item["head"]["sha"]
         prev = previous(self.db, target, sha)
@@ -3073,6 +3160,11 @@ class Checker:
             trees, odd, conflicts = self.trees(main_sha, sha)
             author = detail.get("user") or {}
             owned = () if is_owner_pr(detail) else self.owned(trees, author, main_sha)  # if GitHub gives no answer, nothing is paid for yet
+            early = self.check_names(target, sha, added_modules(trees[0], trees[1], trees[3]), prev)
+            if early is not None:
+                if not self._bcr:
+                    self.no_turn(pr, last)  # nobody's place in the queue depends on another registry
+                return early
             plan = plan_pr(detail, trees[3], main_sha, main_key, self.mirror.tools_key(sha))
             plan["conflicted_files"] = conflicts
             plan["touched"] = {module_of(p) for p in trees[3]} - {None}
@@ -3306,6 +3398,7 @@ class Checker:
 
     def run(self, only=None, recheck=None):
         results, offline, began = {}, False, time.monotonic()
+        self._bcr = None
         main, todo, deliveries, forced = self.targets(only, recheck)
         self.log("main is %s; %d to check, %d to deliver" % (main[:7], len(todo), len(deliveries)))
         for target, sha, status_only in deliveries:
