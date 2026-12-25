@@ -82,7 +82,7 @@ FETCH_TIMEOUT = "no verdict: fetch_upstream.py exceeded its time limit"
 BCR_UNAVAILABLE = "could not read the complete Bazel Central Registry module list, checking again next poll"
 BCR_CONFLICT = "FAILED: new module name conflicts with the Bazel Central Registry"
 POLICY_UNAVAILABLE = "could not verify current listing permissions, checking again next poll"
-NOT_TRIED = 2  # in place of 1: there was no time left to look at what this pass rests on
+NOT_TRIED = 2  # in place of 1, and one more for each further run: there was no time left to look at what this pass rests on
 POLICY_DENIED = "FAILED: listing permissions or published data changed, see the PR comment"
 NO_JOB = (UNREACHABLE, BCR_UNAVAILABLE, BCR_CONFLICT)
 DATA_REFUSED = "the droplet could not safely extract the data"
@@ -2366,6 +2366,7 @@ class Mirror:
     def __init__(self, path=MIRROR, url="https://github.com/%s.git" % REPO):
         self.path, self.url, self.env = path, url, {}
         self.deadline = None  # when every command has to be done, whatever its own limit
+        self._mains = None    # main's commits, False if git could not list them, or None before anyone asked
 
     def run(self, *args, data=b"", limit=GIT_OUTPUT, timeout=GIT_TIME):
         """(exit status, output, error output) of a git command that keeps to the limits, or GitFailed."""
@@ -2460,6 +2461,7 @@ class Mirror:
         self.renew()
         self.sweep()
         self.git("fetch", "-q", "--no-tags", "origin", "+refs/heads/main:refs/heads/main")
+        self._mains = None
         failed, until = {}, time.monotonic() + FETCH_TOTAL
         for n, sha in prs.items():
             ref = "refs/pull/%d" % n
@@ -2498,13 +2500,13 @@ class Mirror:
         return code == 0
 
     def on_main(self, sha):
-        if not self.has(sha):
-            return False  # all of main is here, but not every pull request can be fetched
-        result = subprocess.run(["git", "-C", self.path, "merge-base", "--is-ancestor", sha, "main"],
-                                timeout=600, stderr=subprocess.PIPE)
-        if result.returncode not in (0, 1):
-            raise RuntimeError("could not determine whether %s is on main" % sha[:7])
-        return result.returncode == 0
+        """Whether main has this commit. Git lists main's own once a run: what a pull request's history holds takes no time."""
+        if self._mains is None:
+            self._mains = False  # one try, whatever comes of it
+            self._mains = set(self.git("rev-list", "main").decode().split())
+        if self._mains is False:
+            raise GitFailed("git could not list main's commits in this run")
+        return sha in self._mains
 
     def tools_key(self, sha):
         parts = []
@@ -2908,7 +2910,7 @@ class Checker:
         if sha not in self._ancestry:
             try:
                 self._ancestry[sha] = self.mirror.on_main(sha)
-            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+            except (RuntimeError, OSError):
                 self.log("%s: cannot confirm main ancestry, deferring status" % sha[:7])
                 self._ancestry[sha] = None
         return self._ancestry[sha]
@@ -3132,8 +3134,9 @@ class Checker:
         def passed(n, sha):
             return (previous(self.db, "pr/%d" % n, sha) or [None])[0] == "success"
         # Those that passed come last: refresh_permissions reads them again, and they are here unless the mirror is new.
-        failed = self.mirror.fetch({p["number"]: p["head"]["sha"] for which in (due, passed) for p in prs
-                                    if which(p["number"], p["head"]["sha"])}, skip, self.had_turn)
+        wanted, again = ({p["number"]: p["head"]["sha"] for p in prs if which(p["number"], p["head"]["sha"])}
+                         for which in (due, passed))
+        failed = self.mirror.fetch({**wanted, **again}, skip, lambda n: self.had_turn(n) if n in wanted else None)
         main = self.mirror.rev("main")
         self._ancestry = {main: True}
         self._members = {}
@@ -3171,11 +3174,11 @@ class Checker:
             # A restricted poll still depends on the eligibility of every
             # author sharing a selected head. Deliver only selected reports.
             selected = set(heads.values())
-            # First those that got no look last time, and last those that broke it: they may do so every time.
-            missed = {(target, sha): {NOT_TRIED: 0, 0: 1}.get(n, 2) for target, sha, n in
+            # First those that got no look, longest first, and last those that broke it: they may do so every time.
+            missed = {(target, sha): -n if n >= NOT_TRIED else n for target, sha, n in
                       self.db.execute("SELECT target, sha, unavailable FROM permissions")}
             until, self._main_data = time.monotonic() + REFRESH_TOTAL, {}
-            for p in sorted(prs, key=lambda p: missed.get(("pr/%d" % p["number"], p["head"]["sha"]), 1)):
+            for p in sorted(prs, key=lambda p: missed.get(("pr/%d" % p["number"], p["head"]["sha"]), 0)):
                 if p["head"]["sha"] in selected:
                     self.refresh_permissions("pr/%d" % p["number"], p, main, time.monotonic() > until)
             self.reconcile(heads)
@@ -3294,7 +3297,7 @@ class Checker:
         prior, names, paths, unavailable = old or (None, None, None, 0)
         if prior == inputs and not unavailable:
             return
-        again = None
+        again, problems = None, []
         self.mirror.deadline = time.monotonic() + REFRESH_TIME
         try:
             if late:
@@ -3339,12 +3342,13 @@ class Checker:
                 for local, upstream in conflicts:
                     problems.append("New module %s conflicts with %s in the Bazel Central Registry."
                                     % (code(local), code(upstream)))
+        except TooMuch as exc:
+            again = "it is now more than this check takes (%s)" % exc  # and the check says so, before it pays for a box
         except Exception as exc:  # noqa: BLE001 - an incomplete policy check is retried without a build
             self.log("%s %s: permissions unavailable (%s)" % (target, sha[:7], printable("%s: %s" % (type(exc).__name__, exc))[:200]))
             with self.db:
-                if not (late and unavailable):
-                    self.db.execute("INSERT OR REPLACE INTO permissions VALUES (?,?,?,?,?,?)",
-                                    (*key, prior, names, paths, NOT_TRIED if late else 1))
+                self.db.execute("INSERT OR REPLACE INTO permissions VALUES (?,?,?,?,?,?)",
+                                (*key, prior, names, paths, max(unavailable + 1, NOT_TRIED) if late else 1))
                 if not unavailable:
                     self.queue_status(key)
             return
@@ -3697,7 +3701,9 @@ class Checker:
             elif target != "main" and (tried or before is not None and before[1] == STARTED):
                 state, desc = self.settled(target, sha, state, desc)
             if state != "error":
-                record(self.db, target, sha, state, desc, report=True)
+                # A comment that is there can still say PASS, from before main moved.
+                record(self.db, target, sha, state, desc, report=True, create=False, body="\n".join([
+                    MARKER, "### Rattle validator on the build droplet: FAILED", "", "Revision `%s`" % sha[:7], "", *bullets([desc]), ""]))
             if state != "error" or not said:
                 self.deliver(target, sha)
             return state

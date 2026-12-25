@@ -2,7 +2,6 @@
 
 import copy
 import os
-import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -115,19 +114,19 @@ class SharedStatus(unittest.TestCase):
         self.gh.responses[policy.ROOT + "/pulls/%d" % number] = reply
 
     def ancestry(self, failure):
-        """Git cannot say whether a commit is on main."""
-        run = subprocess.run
+        """Git cannot say which commits are on main, or can if `failure` is None. Counts how often it is asked."""
+        run = self.repo.mirror.run
 
-        def lookup(cmd, *args, **kwargs):
-            if "merge-base" in cmd and "--is-ancestor" in cmd:
-                self.timeouts.append(kwargs.get("timeout"))
+        def lookup(*args, **more):
+            self.asked.append(args)
+            if args == ("rev-list", "main") and failure is not None:
                 if isinstance(failure, Exception):
                     raise failure
-                return subprocess.CompletedProcess(cmd, failure, b"", b"fatal: object unavailable")
-            return run(cmd, *args, **kwargs)
+                return failure, b"", "fatal: object unavailable"
+            return run(*args, **more)
 
-        self.timeouts = []
-        return mock.patch.object(subprocess, "run", lookup)
+        self.asked = []
+        return mock.patch.object(self.repo.mirror, "run", lookup)
 
     def different_authors(self, *order):
         self.gh.open_prs(*order)
@@ -304,12 +303,39 @@ class SharedStatus(unittest.TestCase):
 
     def test_nothing_is_built_or_sent_while_the_ancestry_is_unknown(self):
         self.gh.open_prs(3)
-        for failure in (128, subprocess.TimeoutExpired("git", 600), OSError("no git here")):
+        for failure in (128, dc.GitFailed("git rev-list: no end after 600 seconds"), OSError("no git here")):
             with self.subTest(failure=failure), self.ancestry(failure):
                 self.assertEqual(self.poll(only="3"), [])
                 self.assertIsNone(dc.previous(self.repo.db, "pr/3", self.head))
-                self.assertTrue(self.timeouts and all(self.timeouts), self.timeouts)
+                self.assertEqual(self.asked.count(("rev-list", "main")), 1)
         self.assertEqual(self.poll(1, only="3"), ["pending", "success"])
+
+    def two_heads(self):
+        """The second pull request has a commit more."""
+        self.owner_opens_the_second()
+        fixtures.git("checkout", "-q", "author", cwd=self.repo.up)
+        sha = self.gh.prs[4]["head"]["sha"] = self.repo.commit("one more", {"README.md": "more\n"})
+        fixtures.git("checkout", "-q", "main", cwd=self.repo.up)
+        fixtures.git("update-ref", "refs/pull/4/head", sha, cwd=self.repo.up)
+        return sha
+
+    def test_main_is_listed_once_a_run_and_no_head_is_walked(self):
+        other = self.two_heads()
+        self.poll(2)
+        with self.ancestry(None):
+            self.idle()
+        self.assertEqual(self.asked.count(("rev-list", "main")), 1)
+        # It costs nothing to ask for a head, however long its history: git only looks up where it stands.
+        named = [a for a in self.asked if any(x in " ".join(a) for x in ("refs/pull/", self.head, other))]
+        self.assertEqual({a[0] for a in named}, {"rev-parse"})
+
+    def test_an_unknown_ancestry_is_asked_for_once_with_several_heads(self):
+        self.two_heads()
+        with self.ancestry(128):
+            self.assertEqual(self.poll(), [])  # and nothing is built for either
+        self.assertEqual(self.asked.count(("rev-list", "main")), 1)
+        self.poll(2)
+        self.idle()
 
     def test_an_upgrade_leaves_a_single_pull_requests_status_alone(self):
         self.gh.open_prs(3)
@@ -401,7 +427,7 @@ class SharedStatus(unittest.TestCase):
         self.owner_opens_the_second()
         self.poll(2)
         for kept, order in (((0, 0), "34"), ((1, 0), "43"), ((0, dc.NOT_TRIED), "43"), ((1, dc.NOT_TRIED), "43"),
-                            ((dc.NOT_TRIED, 1), "34")):
+                            ((dc.NOT_TRIED, 1), "34"), ((dc.NOT_TRIED, dc.NOT_TRIED + 1), "43")):
             with self.repo.db:
                 for n, x in zip("34", kept):
                     self.repo.db.execute("UPDATE permissions SET unavailable=? WHERE target=?", (x, "pr/" + n))

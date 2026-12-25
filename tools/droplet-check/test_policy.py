@@ -587,12 +587,32 @@ class CachedPermissions(unittest.TestCase):
             self.merge.assert_not_called()
             self.assertEqual(kept(), [(dc.NOT_TRIED,)])
             self.assertEqual(self.states(), [])
+            self.assertEqual(kept(), [(dc.NOT_TRIED + 1,)])  # it has waited longer than one that is new to this
         with self.outage():
             self.assertEqual(self.states(), [])
         self.assertEqual(kept(), [(1,)])
         with mock.patch.object(dc, "REFRESH_TOTAL", -1):
             self.assertEqual(self.states(), [])
-        self.assertEqual(kept(), [(1,)])
+        self.assertEqual(kept(), [(dc.NOT_TRIED,)])  # or those that take all the time would stay in front of it for ever
+        self.assertEqual(self.states(), ["success"])
+
+    def test_what_has_become_too_much_fails_and_says_why(self):
+        self.green()
+        self.advance()
+        self.merge.side_effect = dc.TooMuch("a conflict with main that is in no single file; merge main into it, and resolve that")
+        last = self.poll()[-1]
+        self.assertEqual(last["state"], "failure", self.repo.logs)
+        self.assertIn("merge main into it", last["description"])
+        self.assertIn("FAILED: more than this check takes: a conflict with main", self.gh.comment["body"])
+        self.assertNotIn("PASS", self.gh.comment["body"])
+        self.assertEqual(self.poll(), [])
+
+    def test_too_much_on_main_is_nobodys_fault(self):
+        self.green()
+        self.advance()
+        with mock.patch.object(dc, "MAX_DATA", 1):
+            self.assertEqual(self.states(), ["error"])
+        self.assertEqual(dc.previous(self.repo.db, "pr/3", self.head)[0], "success")
         self.assertEqual(self.states(), ["success"])
 
     def test_a_refusal_and_its_report_are_saved_together(self):

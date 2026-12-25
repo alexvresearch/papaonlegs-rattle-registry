@@ -2577,10 +2577,13 @@ class EndToEnd(unittest.TestCase):
                 dc.Mirror.fetch(self.mirror, {})
                 due = [n for n, sha in prs.items() if not skip(n, sha)]
                 fetched.extend(due)
+                for n in due:
+                    missed(n)
                 return {n: dc.GitFailed("gone") for n in due}
             with unittest.mock.patch.object(self.mirror, "fetch", fetch):
                 self.checker(d).run()
             self.assertEqual(fetched, [2, 3] if state == "success" else [2])  # that one's permissions are read again
+            self.assertEqual(self.turns(), [2])  # and that is no turn: nothing was due
             self.assertEqual(dc.previous(self.db, "pr/3", self.head), (state, "as it was", 0))
 
     def test_a_waiting_head_is_not_fetched_until_it_is_due(self):

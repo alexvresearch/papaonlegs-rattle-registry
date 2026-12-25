@@ -282,9 +282,12 @@ listing and request `--recheck` for a new verdict.
 
 An incomplete lookup puts the status in error until a later poll can repeat the
 local checks, and so does a file on main that can't be read. The paid validation
-and its attempt count are preserved. The look at one pass may take two minutes, and
-at all of them a quarter of an hour per run. The rest are in error until the next run,
-which starts with them.
+and its attempt count are preserved. The git commands for one pass may take two minutes
+together, and after a quarter of an hour in one run no look at another pass starts. The
+rest are in error until a later run. Each run starts with those that have waited longest.
+
+If merging it with the newer main is more than this check takes, or conflicts in no
+single file, the pass is dropped, and the check then fails and says why, without a box.
 
 The local comparison does not rerun the scan or the build against the newer main,
 with two exceptions. The pass is dropped, and the pull request is checked again in its
