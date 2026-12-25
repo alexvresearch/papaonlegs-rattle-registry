@@ -4642,6 +4642,12 @@
       "version": "0.1.0",
       "finding": "minified:tests/cases/src/literal.rt",
       "reason": "Three lines of 1097 bytes (206, 212 and 218), each one string: a small made-up set of documents in which the one-letter word x stands 84, 85 and 90 times in three documents, to test that a term's count stops at 255. Read: only that word, field numbers and separators. The file is written by tests/expected.py in the same archive, and running it gives the same bytes. It belongs to the test program, not to the library."
+    },
+    {
+      "module": "rattle_wordpiece",
+      "version": "0.1.0",
+      "finding": "text-mixed-script:tests/cases/src/main.rt",
+      "reason": "Line 87 of the test program only: a made-up vocabulary written as one string whose entries are separated by the escape \\n, so the letter n of the escape stands directly before the entries ε and ω (Greek lines of that vocabulary, to test text in another script). Read: no word mixes scripts; no identifier and no library source is involved."
     }
   ]
 }

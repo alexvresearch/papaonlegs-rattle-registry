@@ -116,3 +116,4 @@ The modules this registry serves. Each has a page at
 | [`rattle_words`](https://github.com/papaonlegs/rattle-words) | 0.1.0 | text into search terms: identifiers and their parts, light English stemming, trigram likeness, token estimate; every term's place in the text proved — plain Rattle, `#![total]` |
 | [`rattle_outline`](https://github.com/papaonlegs/rattle-outline) | 0.1.0 | Markdown as a flat list of blocks with their bytes, lines and headings; proved that the blocks join back into the text — plain Rattle, `#![total]` |
 | [`rattle_search`](https://github.com/papaonlegs/rattle-search) | 0.1.0 | Full-text index in memory, BM25 in whole numbers; proved to return the best k of what matches — plain Rattle, `#![total]` |
+| [`rattle_wordpiece`](https://github.com/papaonlegs/rattle-wordpiece) | 0.1.0 | Text into BERT word pieces (uncased WordPiece), as the reference tokenizer gives them, Unicode 17 — plain Rattle, every function `#[total]` |
