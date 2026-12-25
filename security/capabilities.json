@@ -670,6 +670,10 @@
   "rattle_tensor": {
     "0.1.1": [
       "pure"
+    ],
+    "0.2.1": [
+      "unsafe",
+      "io"
     ]
   },
   "rattle_time": {

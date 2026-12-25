@@ -4756,6 +4756,30 @@
       "version": "0.1.2",
       "finding": "minified:mcp/src/lib.rt",
       "reason": "Line 18 (1,664 bytes) is one raw string constant, REMEMBER: the JSON Schema of the moult_remember tool, with its fifteen property descriptions in English. Read: plain JSON text that the server sends to an MCP client, nothing encoded."
+    },
+    {
+      "module": "rattle_tensor",
+      "version": "0.2.1",
+      "finding": "cap-unsafe",
+      "reason": "The only unsafe in the archive is four unsafe impl lines in crew/src/snapshot.rt (Owns for Snapshot, and Owns, Send and Sync for Now): two empty types that let an invariant name values. They come unchanged from the Rattle compiler's worker pool, and their obligations are checked by the proof build of //crew. No unsafe block, no extern, no FFI. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tensor",
+      "version": "0.2.1",
+      "finding": "cap-io",
+      "reason": "crew/src/workers.rt imports std::io only for io::Result, the result of starting a thread. Nothing in the library reads or writes. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tensor",
+      "version": "0.2.1",
+      "finding": "new-cap-unsafe",
+      "reason": "The threads are new since 0.1.1. The only unsafe in the archive is four unsafe impl lines in crew/src/snapshot.rt (Owns for Snapshot, and Owns, Send and Sync for Now): two empty types that let an invariant name values. They come unchanged from the Rattle compiler's worker pool, and their obligations are checked by the proof build of //crew. No unsafe block, no extern, no FFI. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_tensor",
+      "version": "0.2.1",
+      "finding": "new-cap-io",
+      "reason": "The threads are new since 0.1.1. crew/src/workers.rt imports std::io only for io::Result, the result of starting a thread. Nothing in the library reads or writes. Disclosed in catalog caveats."
     }
   ]
 }
