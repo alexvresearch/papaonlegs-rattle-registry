@@ -10,7 +10,8 @@
         "github:alexvresearch/rattle-dataframe"
     ],
     "versions": [
-        "0.1.1"
+        "0.1.1",
+        "0.3.1"
     ],
     "yanked_versions": {}
 }
