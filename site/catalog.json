@@ -2104,6 +2104,22 @@
         "std"
       ],
       "caveats": "Crate mark is #![total(derives)]. Proved: totality, and that the blocks join back into the text byte for byte with none empty. The kinds, line numbers and heading paths are tested, not proved. Not a CommonMark parser: the README lists where it differs."
+    },
+    "rattle_search": {
+      "description": "A small full-text index held in memory: documents under a u64 id with a few weighted fields, BM25 ranking in whole numbers, required and helping terms, a filter, and explain. It takes terms, and does not split text.",
+      "tags": [
+        "search",
+        "text",
+        "data-structures"
+      ],
+      "proof": "#![total]",
+      "licence": "MIT",
+      "repo": "papaonlegs/rattle-search",
+      "tests": "122 cases, incl. 25,000 made-up changes against a slow model",
+      "deps": [
+        "std"
+      ],
+      "caveats": "Proved: totality, and that search returns the best k, in order, of a list with exactly one hit for each document that matches and that the filter keeps, scored by a written-out function of the index's tables. Tested, not proved: that the tables hold what was added, and that the function is BM25. In memory only; a term's count in a document stops at 255."
     }
   }
 }

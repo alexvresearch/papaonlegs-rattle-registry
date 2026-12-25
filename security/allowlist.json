@@ -4612,6 +4612,12 @@
       "version": "0.0.0-20261222",
       "finding": "tar-name-non-ascii:docs/tutorial/08_综合实战_从max到精确矩形面积与IoU.md",
       "reason": "Chapter 8 of the module's tutorial in Chinese (docs/tutorial/en has it in English), named after its subject. The name is ASCII and CJK ideographs, each one checked: they have no case and no other normal form, so no disk takes one for a plain letter. Markdown that no build file names."
+    },
+    {
+      "module": "rattle_search",
+      "version": "0.1.0",
+      "finding": "minified:tests/cases/src/literal.rt",
+      "reason": "Three lines of 1097 bytes (206, 212 and 218), each one string: a small made-up set of documents in which the one-letter word x stands 84, 85 and 90 times in three documents, to test that a term's count stops at 255. Read: only that word, field numbers and separators. The file is written by tests/expected.py in the same archive, and running it gives the same bytes. It belongs to the test program, not to the library."
     }
   ]
 }
