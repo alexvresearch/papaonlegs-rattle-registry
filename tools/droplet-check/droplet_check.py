@@ -391,6 +391,10 @@ def shared_change(path, head, base, main, owner):
         changed = [k for k in sorted(extra) if k not in obj(old) or _canon(new[k]) != _canon(old[k])]
         if changed:
             raise ValueError("It changes unrecognized keys in %s (%s)." % (code(path), names(changed)))
+    again = repeats(path, head[path]) - repeats(path, base.get(path))
+    if again:
+        raise ValueError("It repeats something in %s that may stand there only once (%s)."
+                         % (code(path), names([name for _, name in sorted(again)])))
     return new, old, replace
 
 
@@ -403,6 +407,27 @@ def checked_bcr_names(allowlist):
     if not all(isinstance(x, str) for x in names):
         raise ValueError("The `bcr_modules` in %s must all be text." % code(ALLOWLIST))
     return names
+
+
+def repeats(path, data):
+    """What stands more than once in this shared file, with the number of further copies: a key of one object, an
+    allowlist entry for the same finding, a name in `bcr_modules`. Whoever reads the file sees one of them."""
+    out = collections.Counter()
+
+    def fields(pairs):
+        for key, n in collections.Counter(k for k, _ in pairs).items():
+            out["key", key] += n - 1
+        return dict(pairs)
+    try:
+        x = json.loads(data.decode("utf-8"), object_pairs_hook=fields)
+    except (AttributeError, ValueError, RecursionError):  # main's can be missing or malformed
+        return out
+    if path == ALLOWLIST:
+        for field, name in (("entries", lambda e: "%s@%s %s" % _allow_key(e) if _allow_key(e) else _canon(e)), ("bcr_modules", _canon)):
+            items = obj(x).get(field)
+            for item, n in collections.Counter(map(name, items if isinstance(items, list) else [])).items():
+                out[field, item] += n - 1
+    return out
 
 
 def whole_file_notes(path, new, old, replace):
@@ -418,7 +443,13 @@ def whole_file_notes(path, new, old, replace):
                 raise ValueError("There are too many or too long `bcr_modules` names in %s." % code(path))
             notes.append("The %sallowlist names %s in `bcr_modules`. A maintainer should confirm each is needed."
                          % ("repaired " if replace else "", shown))
-    if path in (CATALOG, ALLOWLIST) and comment_changed(new, old):
+    if path == CATALOG:
+        a, b = obj(new), obj(old)
+        others = [k for k in sorted(a.keys() | b.keys()) if k != "modules" and
+                  (k not in a or k not in b or _canon(a[k]) != _canon(b[k]))]
+        if others:
+            notes.append("It changes %s in %s." % (names(others), code(path)))
+    if path == ALLOWLIST and comment_changed(new, old):
         notes.append("It changes `_comment` in %s." % code(path))
     if replace:
         notes.append("It replaces a malformed %s." % code(path))
@@ -3097,12 +3128,12 @@ class Checker:
                     if path not in changed:
                         continue
                     try:
-                        new, old, replace = shared_change(path, files, base, main, owner)
-                        if path == ALLOWLIST and not replace and files[path] != merged.get(path):
-                            # The validator reads every name on the head, but only the merge shows
-                            # what the PR adds. Main may have removed inherited names since it branched.
-                            checked_bcr_names(new)
-                            new = proposed_file(path, merged)
+                        # The validator reads the head, but only the merge shows what the PR changes. Main may
+                        # have changed or removed since what the head still has.
+                        read = proposed_file(path, files)
+                        if path == ALLOWLIST:
+                            checked_bcr_names(read)
+                        new, old, replace = shared_change(path, merged, base, main, owner)
                         plan["notes"][:0] = whole_file_notes(path, new, old, replace)
                     except ValueError as e:
                         shared.append(str(e))

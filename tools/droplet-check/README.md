@@ -147,7 +147,9 @@ of main's fixes. So a pull request checked with main's tools is checked as
 The checker first reads each changed shared file as a whole. It refuses a
 missing file, non-finite JSON numbers, unpaired surrogates and malformed
 objects. When a key occurs more than once the last value wins, as in the
-validator. All values still have to pass the number, text and nesting checks.
+validator. All values still have to pass the number, text and nesting checks. But a
+pull request may not add such a copy, of a key, an allowlist entry or a name in
+`bcr_modules`: if somebody removed one of them later, the other would stay.
 Catalogue entries must be objects, and a mirror's pin a text, or one text for
 each version. A change to another top-level key of the catalogue is only noted. The allowlist needs an entries array.
 An unrecognized new or modified allowlist key is a problem. Capabilities
@@ -162,11 +164,13 @@ every module named in the replacement counts. The replacement allowlist
 must list all its `bcr_modules` as text and the report must fit every name.
 
 When the owner's tools differ from main's, the same comparison determines
-which shared files changed. The checker validates those files at the pull
-request's actual head. For an ordinary allowlist edit it reports and limits
+which shared files changed. The checker reads those files at the pull
+request's actual head and as Git merges them, and takes the changes from the
+merge. For an ordinary allowlist edit it reports and limits
 the `bcr_modules` names that the merge adds. Names still on an old branch
 that main has since removed do not count if the merge keeps them removed.
-The report notes changes to `_comment` in the catalogue and allowlist.
+The report notes changes to `_comment` in the allowlist, and to any key of the
+catalogue beside `modules`.
 A per-entry merge leaves those comments on main as they were. A direct
 check or a whole-file repair uses the proposed comments.
 
