@@ -29,6 +29,11 @@ bazel run //tools/publish:publish -- \
     --homepage https://github.com/you/your-module
 ```
 
+**Leave prebuilt programs out of the archive**, also inside compressed files:
+users can't easily check them. You can attach them to the release as separate
+files instead. If your module can't work without one, explain why in the pull
+request, and the registry owner decides.
+
 For a first listing, supply `--homepage`. For later versions omit it or use
 the exact value in `metadata.json`. The publisher refuses a conflicting
 value. If the repository moves, contact the maintainers before updating the
