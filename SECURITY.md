@@ -21,8 +21,8 @@ The scan covers what that guarantee does not reach:
 | 2 | **The capability surface of the code**: `#![dialect(Rust)]` and `.rs` files, `unsafe`, `extern`/`asm fn`/intrinsics, `#[unconfined]` and `#[partial]` items, and which std IO modules are imported (`std::fs`, `net`, `process`, `env`, `os::*`, `io`), including through nested `use std::{...}` groups (a file whose groups would expand past four times its size plus 64 KiB is reported as `use-groups-large` instead) — summarised per version as `pure` / `io` / `fs` / `net` / `process` / `env` / `os` / `unsafe` / `dialect`, and checked against the proof mark and caveats in `site/catalog.json` | `#[unconfined]` is allowed; the question is whether the module *says* it does IO |
 | 3 | **Proof escape hatches**: `axiom` and `Prim.Axiom` in AnTT files; `axioms = [...]`, `unproved = [...]`, `unproved_tests = [...]`, `proved = False`, `proves_on_build = False` and `rattle_logic(...)` in Bazel files; foreign functions (`extern "C"`, `asm fn`), whose contracts become axioms | These are legitimate features; a verdict that rests on them trusts more than it appears to |
 | 4 | **Supply-chain diffs**: each version's capabilities and escape hatches against the preceding version in release and prerelease order. A release also compares with the preceding release, skipping prereleases. Versions that differ only after a `+` rank the same, as in Bazel, and are not compared with each other | A patch release that quietly gains `net` is the classic attack |
-| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link (`tar-link`: a link gives a file a second name, so a `BUILD.bazel` that points to `notes.txt` would be scanned as a text file), above all none resolving outside the prefix (`tar-link-escape`); no file name with a character outside ASCII (`tar-name-non-ascii`: a disk that ignores case, as a Mac's does, takes a few of them for plain letters, so `ſrc/lib.rt` opens as `src/lib.rt`); no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no committed binaries or archives (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm, or those extensions; a build or source file that starts like one is read all the same); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, headers in the supported formats (`tar-odd-header:<what>`, [below](#one-plain-form-of-archive)), and agreement between the registry's two tar readers on the sequence of member names and data offsets | An extractor, a build or a reviewer can be shown something different from what the scan read |
-| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones. A build or source file, C and assembly included, that isn't plain text (it holds a NUL, or a byte that isn't valid UTF-8) is reported as `text-odd-bytes` and read all the same; any other file that isn't text is left alone | The compiler sees different code from the reviewer |
+| 5 | **Tarball hygiene**: one top-level directory equal to `strip_prefix`; no absolute paths or `..`; no symlink or hard link (`tar-link`: a link gives a file a second name, so a `BUILD.bazel` that points to `notes.txt` would be scanned as a text file), above all none resolving outside the prefix (`tar-link-escape`); no file name with a character outside ASCII (`tar-name-non-ascii`: a disk that ignores case, as a Mac's does, takes a few of them for plain letters, so `ſrc/lib.rt` opens as `src/lib.rt`); no device or FIFO entries; no setuid/setgid/sticky bits; no executable bit on a file that does not start with `#!`; no file that is neither text nor a picture or web font (`binary:<path>`, [below](#files-that-arent-text)); no program or archive of a known kind, by its first bytes or its extension (ELF, Mach-O, PE, `ar`, zip/jar/whl, gzip, xz, 7z, wasm; a build or source file that starts like one is read all the same); no file over 1 MiB; no run of 256+ base64 or hex characters; no line over 1000 bytes in a code file; nothing after the archive's end, no header that fails its checksum, headers in the supported formats (`tar-odd-header:<what>`, [below](#one-plain-form-of-archive)), and agreement between the registry's two tar readers on the sequence of member names and data offsets | An extractor, a build or a reviewer can be shown something different from what the scan read |
+| 6 | **Text tricks** in every text file: Trojan Source bidi controls (U+202A–U+202E, U+2066–U+2069), zero-width characters (U+200B–U+200D, U+2060, and U+FEFF anywhere but the start), and words mixing ASCII letters with Cyrillic or Greek ones. A build or source file, C and assembly included, that isn't plain text (it holds a NUL, or a byte that isn't valid UTF-8) is reported as `text-odd-bytes` and read all the same; any other file that isn't text [is reported](#files-that-arent-text) and not searched for these | The compiler sees different code from the reviewer |
 | 7 | **Provenance** compares each archive file by file against `git archive` of the author's `v<version>` tag or the mirror's pinned commit. Both use the repository and optional subdirectory in `metadata.json`'s `homepage`. When `site/catalog.json` names a `repo`, the validator checks that `homepage` links that same GitHub repository or a folder in it. | A release asset is uploaded separately from the tag, so it can differ from the reviewed source |
 
 For a mirror, `mirror_pin` in `site/catalog.json` names the upstream commit,
@@ -195,6 +195,8 @@ This is a heuristic, and a determined author can get past it. In particular:
 * Provenance trusts GitHub to serve the repository a module's `metadata.json`
   names: it shows the artifact is that tag's source, not that the tag's source
   is benign.
+* It doesn't look inside pictures and web fonts, so other data can be stored in
+  one that is well formed at its start and end.
 * Nothing here reviews a module's proofs or specifications. A `#![total]` crate
   with a weak spec is still weak.
 
@@ -213,6 +215,40 @@ own included. It is accepted when it is disclosed, in three places:
 Rust-dialect code is unconfined by default, so a reader should weigh it like
 `#[unconfined]` code. `rattle_crypto` 0.1.0 and 0.2.0, for example, are Rust
 dialect and are marked that way.
+
+## Files that aren't text
+
+Every file that isn't UTF-8 text, or that holds a NUL byte, is reported as
+`binary:<path>`, unless it is a PNG, JPEG, GIF, WebP, WOFF or WOFF2 file. That
+goes by what the file holds: the format's mark at the start, and its end, or the
+length it states, where the file ends. The scan doesn't look inside such a file.
+The name can't help a file: a program called `logo.png` is reported, and so is a
+picture called `logo.so`.
+A build or source file that isn't text is reported as `text-odd-bytes` and read
+all the same.
+
+Test data can be many such files. One allowlist entry can stand for those
+directly in one folder, except for programs and archives of a known kind, which
+always need their own:
+
+```
+binary-set:<digest>:<folder>
+```
+
+The digest is the SHA-256 of the lines that `sha256sum` prints for the files,
+in the byte order of their names. A new, changed, renamed or missing file gives
+another digest. Then the entry fits no longer, and the scan reports each file
+again. Files directly in the archive's top folder, and names with an ASCII
+control character or a backslash, always need their own entry. An archive with two files
+under one name, or with a file outside its top folder, can't have an entry for a
+folder. This writes the finding for every folder that can have one, with the
+files and their digests:
+
+```bash
+python3 -I tools/ci/scan.py . --artifacts /tmp/a --binary-sets-out /tmp/sets.json
+```
+
+Look at what the files are before you accept them, and unpack compressed ones.
 
 ## Acknowledging a finding
 

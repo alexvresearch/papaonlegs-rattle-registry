@@ -21,7 +21,7 @@ use std::vec::Vec;
 use registry_scan::{
     Claim, Scan, allow_key, cap_labels, catalog_claim, contains, diff_findings, failed,
     merged, mirror_provenance, order, parse_allowlist, predecessor, provenance, release,
-    scan_artifact, scan_label, verdict,
+    scan_artifact, scan_label, verdict, with_sets,
 };
 
 /// What the shell was asked to scan.
@@ -205,7 +205,11 @@ pub fn run(
             None => Vec::new(),
         };
         let all = merged(&extra, &extra_stable);
-        findings.push(merged(&cur.findings, &all));
+        let found = merged(&cur.findings, &all);
+        findings.push(match jobs.get(i) {
+            Some(j) => with_sets(&found, &cur.sets, j.module.as_bytes(), j.version.as_bytes(), &allow.keys),
+            None => found,
+        });
         i = i.saturating_add(1);
     }
 
