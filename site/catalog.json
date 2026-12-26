@@ -764,7 +764,7 @@
       "caveats": "Rust dialect: the crate root src/lib.rt declares #![dialect(Rust)], so the whole library is Rust dialect, where a function with no clause about IO is unconfined by default; it imports no std IO. No crate-level proof mark: properties are proved function by function (the container conversions, selected SIMD operations, runs and portable reads), and by the author's account an end-to-end proof of the public API remains open. Research software for x86-64 Linux with AVX2. The archive also carries bench/ (bench/rattle.rt reads a file named on the command line: fs and env IO; bench/baselines has Rust and C comparison programs), tests/ with Rust, C and Java interop programs, and the project site with three OFL-1.1 fonts; none is part of the library target."
     },
     "rattle_pack": {
-      "description": "Six libraries in one module: pack_http (bounded HTTP/1.1 request parsing and response encoding), pack_model (typed filters, changesets, row decoding), pack_repo (bounded PostgreSQL v3 queries and transactions on loopback), pack_check (seeded property checks with shrinking and replay), pack_iotest (scripted streams and fault schedules) and pack_frame (length-prefixed frames), plus the optional pack_postgres adapter. Each has a verified core module.",
+      "description": "Libraries for small HTTP and PostgreSQL services: pack_http (bounded HTTP/1.1 request parsing and response encoding), pack_http_server and pack_http_client, pack_db (typed models, queries, writes, associations, migrations and a PostgreSQL client), pack_log (structured events with redaction), pack_check (seeded property checks with shrinking and replay), pack_iotest (scripted streams and fault schedules) and pack_frame (length-prefixed frames). Seven of the crates have a verified core module.",
       "tags": [
         "http",
         "database",
@@ -772,14 +772,16 @@
       ],
       "licence": "MIT",
       "repo": "jrusso1020/rattle-pack",
-      "tests": "75 #[test] functions",
+      "tests": "526 #[test] functions",
       "deps": [
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "545c350be5562384cc9f0aafa4405402994d2eb9 (tag v0.5.0; upstream main is about 99 commits ahead with code changes still declaring 0.5.0, so this mirror is the tag, not main)",
-      "author_approval": "https://github.com/jrusso1020/rattle-pack/issues/41#issuecomment-7963452553",
-      "caveats": "Rust dialect: every library crate root is a .rs file (crates/*/src/lib.rs, adapters/postgres/src/lib.rs), so the crates are Rust dialect, where a function with no clause about IO is unconfined by default; each has a plain-Rattle verified.rt module with #[total] functions, and no crate declares a crate-level proof mark. pack_repo does network IO: TCP to PostgreSQL on 127.0.0.1 only, non-password authentication only. By the author's account a research preview: use disposable environments and synthetic data; the HTTP subset and the trust-only PostgreSQL client are unsuitable for production. There is no umbrella target: depend on @rattle_pack//crates/http:pack_http, //crates/model:pack_model, //crates/repo:pack_repo, //crates/check:pack_check, //crates/iotest:pack_iotest, //crates/frame:pack_frame or //adapters/postgres:pack_postgres. Upstream marks its releases as pre-releases. The archive also carries Cargo files, scripts and examples/ (a notes service and an issue tracker that listen on TCP)."
+      "mirror_pin": {
+        "0.5.0": "v0.5.0 (545c350be5562384cc9f0aafa4405402994d2eb9)"
+      },
+      "author_approval": "https://github.com/jrusso1020/rattle-pack/issues/41#issuecomment-8079200078",
+      "caveats": "By the author's account an independent research preview: use disposable environments and synthetic data; the HTTP subset and the PostgreSQL client are unsuitable for production. Upstream marks its releases as pre-releases. Rust dialect: every library crate root is a .rs file, so the crates are Rust dialect, where a function with no clause about IO is unconfined by default. Contracts are in the .rt modules of pack_check, pack_frame, pack_http, pack_iotest, pack_log, pack_model and pack_pg_wire. pack_http_server and pack_http_client have none of their own. No crate declares a crate-level proof mark. Network: pack_db connects to PostgreSQL on 127.0.0.1 only, without a password, or through a Unix socket that the caller names; pack_http_server listens on 127.0.0.1 only; pack_http_client connects over plain HTTP to whatever address the caller gives it and refuses HTTPS. Files: only pack_db's migration commands, which create a new migration file in a directory that the caller names and read a schema snapshot. There is no umbrella target. In 0.6.0 depend on @rattle_pack//crates/http:pack_http, //crates/http_server:pack_http_server, //crates/http_client:pack_http_client, //crates/db:pack_db, //crates/log:pack_log, //crates/check:pack_check, //crates/iotest:pack_iotest or //crates/frame:pack_frame. 0.6.0 is the author's own release archive. 0.5.0 is this registry's unmodified copy of the tag v0.5.0; it has pack_model, pack_repo and the optional pack_postgres adapter as separate libraries (//crates/model, //crates/repo, //adapters/postgres) where 0.6.0 has pack_db, and none of the server, client and log libraries. The archives also carry Cargo files, scripts and examples/ (services that listen on TCP)."
     },
     "ml_with_rattle": {
       "description": "A small machine-learning stack: tensors on CPU or a CUDA GPU (cuBLAS through a C shim), autograd, layers, optimisers, checkpoints, data loading (IDX/MNIST) and PNG plots. Rattle proves it free of undefined behaviour, and its float kernels carry error-bound contracts proved in AnTT.",
