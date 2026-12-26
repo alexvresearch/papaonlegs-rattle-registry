@@ -4482,6 +4482,24 @@
       "reason": "The CSV, JSON Lines, Arrow and Parquet codecs read and write through the Read, Seek and Write values that the caller passes in. The same as in 0.1.1. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_dataframe",
+      "version": "0.4.0",
+      "finding": "build-local-path:tests/consumer/MODULE.bazel",
+      "reason": "The test consumer points rattle_dataframe at the checkout under test. Consumers of the public module do not load this override."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.4.0",
+      "finding": "cap-fs",
+      "reason": "src/scan/files.rt opens the paths supplied to a scan for reading only. The six unconfined functions on this path are disclosed in the catalogue."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.4.0",
+      "finding": "cap-io",
+      "reason": "The CSV, JSON Lines, Arrow and Parquet codecs read and write through caller-supplied Read, Seek and Write values, as disclosed in the catalogue."
+    },
+    {
       "module": "rattle_parallel",
       "version": "0.1.0",
       "finding": "cap-dialect",
