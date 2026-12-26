@@ -408,6 +408,30 @@
       "reason": "stdin/stdout only, in upstream's tools/diff_oracle (src/main.rt: use std::io at line 6, #[unconfined] fn main at line 169), a line-oriented oracle binary that upstream's tools/diff_test.py drives against liblz4. It is not part of the library target @rattle_lz4//:rattle_lz4, whose crates (xxh32, block, frame, src) are #![total] with no std IO imports. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_lz4_block",
+      "version": "0.1.2",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "local_path_override for the rattle toolchain (path vendor/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no registry release, so upstream needs it to build its own checkout."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.2",
+      "finding": "cap-dialect",
+      "reason": "Only the two programs decompress/src/main.rt and reuse/src/main.rt; the library, src/lib.rt, is plain Rattle. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.2",
+      "finding": "cap-env",
+      "reason": "The programs decompress/src/main.rt and reuse/src/main.rt read their command line with std::env::args. Not in the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.2",
+      "finding": "cap-fs",
+      "reason": "decompress/src/main.rt reads the block file and writes the output file that its command line names, and reuse/src/main.rt (tests and timing) reads files that its command line names. Not in the library. Disclosed in catalog caveats."
+    },
+    {
       "module": "rattle_sha2",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",

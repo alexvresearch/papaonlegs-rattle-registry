@@ -442,6 +442,13 @@
       "io"
     ]
   },
+  "rattle_lz4_block": {
+    "0.1.2": [
+      "dialect",
+      "fs",
+      "env"
+    ]
+  },
   "rattle_machine_learning": {
     "0.1.0": [
       "dialect",
