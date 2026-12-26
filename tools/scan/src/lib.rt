@@ -25,6 +25,7 @@ use std::string::String;
 use std::vec::Vec;
 
 use coilson::{Json, read};
+use rattle_crypto::sha256;
 use rattle_gzip::{gunzip, is_gzip};
 use rattle_tar::entries;
 use registry_check::{pin_covers, version_less};
@@ -1471,6 +1472,128 @@ pub fn is_binary(rel: &[u8], data: &[u8]) -> bool {
         || ends(l, ".wasm")
 }
 
+/// The number in four bytes, the first one highest.
+fn number(a: u8, b: u8, c: u8, d: u8) -> usize {
+    let two = (a as usize).saturating_mul(256).saturating_add(b as usize);
+    let three = two.saturating_mul(256).saturating_add(c as usize);
+    three.saturating_mul(256).saturating_add(d as usize)
+}
+
+/// A picture or a web font, by what the file holds and never by its name: the
+/// format's mark at the start, and its end, or the length it states, where the
+/// file ends. What is inside isn't looked at.
+pub fn is_picture(data: &[u8]) -> bool {
+    if magic(data, &[137, 80, 78, 71, 13, 10, 26, 10]) {
+        return closes(data, &[0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]);
+    }
+    if magic(data, &[255, 216, 255]) {
+        return closes(data, &[255, 217]);
+    }
+    if magic(data, "GIF87a".as_bytes()) || magic(data, "GIF89a".as_bytes()) {
+        return closes(data, ";".as_bytes());
+    }
+    if magic(data, "RIFF".as_bytes()) && same(sub(data, 8, 12), "WEBP".as_bytes()) {
+        return number(at(data, 7), at(data, 6), at(data, 5), at(data, 4)).saturating_add(8) == data.len();
+    }
+    if (magic(data, "wOFF".as_bytes()) || magic(data, "wOF2".as_bytes())) && data.len() >= 12 {
+        return number(at(data, 8), at(data, 9), at(data, 10), at(data, 11)) == data.len();
+    }
+    false
+}
+
+fn closes(data: &[u8], m: &[u8]) -> bool {
+    data.ends_with(m)
+}
+
+/// A SHA-256 digest as `sha256sum` prints it.
+fn hex_digest(data: &[u8]) -> Vec<u8> {
+    let hex = "0123456789abcdef".as_bytes();
+    let digest = sha256(data);
+    let mut out: Vec<u8> = Vec::new();
+    for &c in digest.iter() {
+        out.push(at(hex, (c / 16) as usize));
+        out.push(at(hex, (c % 16) as usize));
+    }
+    out
+}
+
+/// A file of an unknown kind: its folder, its name and its digest.
+#[derive(Drop)]
+struct Unknown {
+    folder: Vec<u8>,
+    name: Vec<u8>,
+    digest: Vec<u8>,
+}
+
+/// One finding for all files of an unknown kind directly in one folder, and
+/// the findings it can stand for.
+#[derive(Drop)]
+pub struct FileSet {
+    pub id: Vec<u8>,
+    pub members: Vec<Vec<u8>>,
+}
+
+/// Remember a file for `file_sets`, under a key that sorts by folder, then
+/// name. Names that `sha256sum` would escape keep a finding of their own.
+fn remember(files: &mut BTreeMap<Vec<u8>, Unknown>, rel: &[u8], data: &[u8]) {
+    let folder = dirname(rel);
+    let name = basename(rel);
+    let mut plain: bool = folder.len() > 0 && name.len() > 0;
+    for &c in rel.iter() {
+        if c < 32 || c == 92 || c == 127 {
+            plain = false;
+        }
+    }
+    if plain {
+        let digest = hex_digest(data);
+        let mut key = owned(folder);
+        key.push(0);
+        push_all(&mut key, name);
+        key.push(0);
+        push_all(&mut key, digest.as_slice());
+        let _ = files.insert(key, Unknown { folder: owned(folder), name: owned(name), digest: digest });
+    }
+}
+
+fn file_set(folder: &[u8], lines: &[u8], members: Vec<Vec<u8>>) -> FileSet {
+    let mut id = owned("binary-set:".as_bytes());
+    push_all(&mut id, hex_digest(lines).as_slice());
+    id.push(58);
+    push_all(&mut id, folder);
+    FileSet { id: id, members: members }
+}
+
+/// One set for each folder. Its id names the SHA-256 of what `sha256sum`
+/// prints for the files in the order of their names, so it fits no other
+/// files, and none more or fewer.
+fn file_sets(files: &BTreeMap<Vec<u8>, Unknown>) -> Vec<FileSet> {
+    let mut out: Vec<FileSet> = Vec::new();
+    let mut folder: Vec<u8> = Vec::new();
+    let mut lines: Vec<u8> = Vec::new();
+    let mut members: Vec<Vec<u8>> = Vec::new();
+    for (_, f) in files.iter() {
+        if !same(f.folder.as_slice(), folder.as_slice()) {
+            if members.len() > 0 {
+                out.push(file_set(folder.as_slice(), lines.as_slice(), members));
+            }
+            folder = owned(f.folder.as_slice());
+            lines = Vec::new();
+            members = Vec::new();
+        }
+        push_all(&mut lines, f.digest.as_slice());
+        push_all(&mut lines, "  ".as_bytes());
+        push_all(&mut lines, f.name.as_slice());
+        lines.push(10);
+        let mut path = cat(f.folder.as_slice(), "/".as_bytes());
+        push_all(&mut path, f.name.as_slice());
+        add(&mut members, "binary", path.as_slice());
+    }
+    if members.len() > 0 {
+        out.push(file_set(folder.as_slice(), lines.as_slice(), members));
+    }
+    out
+}
+
 /// A name in lower case, as a disk that ignores case compares it. Such a disk
 /// also takes two letters outside ASCII for plain ones: U+017F for `s`, and
 /// U+212A for `k`.
@@ -2185,6 +2308,8 @@ pub struct Scan {
     pub caps: Caps,
     /// The escape-hatch rule names this version uses, sorted.
     pub hatches: Vec<Vec<u8>>,
+    /// For each folder with files of an unknown kind, what could stand for them.
+    pub sets: Vec<FileSet>,
     pub unconfined: usize,
     pub partial: usize,
 }
@@ -2231,7 +2356,8 @@ pub fn scan_tar(
     for p in w.problems.iter() {
         insert(&mut findings, p.as_slice());
     }
-    if clash(&w.members) {
+    let twice = clash(&w.members);
+    if twice {
         odd(&mut findings, "twice");
     }
     if !plain_links(&w.members, prefix) {
@@ -2244,6 +2370,8 @@ pub fn scan_tar(
     let mut unconfined: usize = 0;
     let mut partial: usize = 0;
     let mut roots: Vec<Root> = Vec::new();
+    let mut unknown: BTreeMap<Vec<u8>, Unknown> = BTreeMap::new();
+    let mut outside: bool = false;
     // A regular file `<prefix>/MIRROR.patch`: the overlay a modified mirror
     // carries as a unified diff.
     let mut patch_file: bool = false;
@@ -2268,6 +2396,7 @@ pub fn scan_tar(
             owned(rest_of(name, prefix.len() + 1))
         } else {
             add(&mut findings, "tar-outside-prefix", name);
+            outside = true;
             owned(name)
         };
         let rel = rel_owned.as_slice();
@@ -2321,6 +2450,10 @@ pub fn scan_tar(
         }
         if !is_text(data) {
             if !is_code(rel) && !is_foreign(rel) {
+                if !is_picture(data) {
+                    add(&mut findings, "binary", rs);
+                    remember(&mut unknown, rel, data);
+                }
                 continue;
             }
             // A compiler may read past the odd byte, so the scan does too.
@@ -2405,10 +2538,14 @@ pub fn scan_tar(
         }
         None => {}
     }
+    // Two files can have one name, or one outside the prefix the name of one
+    // inside. One finding could speak for both then, so there are no sets.
+    let sets = if twice || outside { Vec::new() } else { file_sets(&unknown) };
     Scan {
         findings: findings,
         caps: caps,
         hatches: hatches,
+        sets: sets,
         unconfined: unconfined,
         partial: partial,
     }
@@ -2681,6 +2818,7 @@ pub fn failed(id: &str) -> Scan {
         findings: findings,
         caps: no_caps(),
         hatches: Vec::new(),
+        sets: Vec::new(),
         unconfined: 0,
         partial: 0,
     }
@@ -2878,6 +3016,28 @@ pub fn allowed(key: &str, allow: &Vec<String>) -> bool
         }
     }
     found
+}
+
+/// The findings, with one for a whole folder in place of those it stands for
+/// if the allowlist has exactly that one.
+pub fn with_sets(findings: &Vec<Vec<u8>>, sets: &Vec<FileSet>, module: &[u8], version: &[u8], allow: &Vec<String>) -> Vec<Vec<u8>> {
+    let mut kept: Vec<Vec<u8>> = Vec::new();
+    let mut gone: Vec<Vec<u8>> = Vec::new();
+    for s in sets.iter() {
+        if allowed(allow_key(module, version, s.id.as_slice()).as_str(), allow) {
+            insert(&mut kept, s.id.as_slice());
+            for m in s.members.iter() {
+                insert(&mut gone, m.as_slice());
+            }
+        }
+    }
+    for f in findings.iter() {
+        match gone.binary_search(f) {
+            Ok(_) => {}
+            Err(_) => insert(&mut kept, f.as_slice()),
+        }
+    }
+    kept
 }
 
 /// The keys in `keys` that the allowlist does not cover, in order.

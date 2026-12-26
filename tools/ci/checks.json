@@ -314,6 +314,7 @@
     "bazelrc-flag:",
     "bazelrc-registry",
     "binary",
+    "binary-set:",
     "blob",
     "build-actions-run",
     "build-cc-deps",

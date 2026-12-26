@@ -28,10 +28,11 @@ library only, Python 3.8+, no network.
 
     python3 -I tools/ci/scan.py <registry-root> --artifacts <dir>
         [--upstream <dir>] [--capabilities-out FILE] [--check-capabilities FILE]
-        [--allowlist FILE] [--catalog FILE]
+        [--binary-sets-out FILE] [--allowlist FILE] [--catalog FILE]
         [--fixture <module> <version> <prefix> <tar.gz>]...
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -886,6 +887,43 @@ def binary_kind(rel, data):
     return any(low.endswith(e.encode()) for e in BINARY_EXTS)
 
 
+def is_picture(data):
+    """A picture or a web font, by what the file holds and never by its name:
+    the format's mark at the start, and its end, or the length it states,
+    where the file ends. What is inside isn't looked at."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return data.endswith(b"\0\0\0\0IEND\xaeB`\x82")
+    if data[:3] == b"\xff\xd8\xff":
+        return data.endswith(b"\xff\xd9")
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return data.endswith(b";")
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return int.from_bytes(data[4:8], "little") + 8 == len(data)
+    if data[:4] in (b"wOFF", b"wOF2") and len(data) >= 12:
+        return int.from_bytes(data[8:12], "big") == len(data)
+    return False
+
+
+def binary_sets(files):
+    """{finding: the findings it can stand for}, for the files [(path, data)] of
+    an unknown kind: one for each folder, over the files directly in it. It
+    names the SHA-256 of what `sha256sum` prints for them in the order of their
+    names, so it fits no other files, and none more or fewer."""
+    folders = {}
+    for rel, data in files:
+        folder, name = dirname(rel), basename(rel)
+        # Names that sha256sum would escape keep a finding of their own.
+        if folder and name and not any(c < 32 or c in (92, 127) for c in rel):
+            folders.setdefault(folder, set()).add((name, hashlib.sha256(data).hexdigest()))
+    sets = {}
+    for folder, held in folders.items():
+        lines = b"".join(digest.encode() + b"  " + name + b"\n" for name, digest in sorted(held))
+        path = folder.decode("utf-8", "surrogateescape")
+        sets["binary-set:%s:%s" % (hashlib.sha256(lines).hexdigest(), path)] = {
+            ident("binary", path + "/" + name.decode("utf-8", "surrogateescape")): digest for name, digest in held}
+    return sets
+
+
 # What a file is read as goes by its name in lower case: a disk that ignores
 # case, as a Mac's does, opens `build.bazel` where Bazel asks for BUILD.bazel.
 def is_code(rel):
@@ -1231,6 +1269,7 @@ class Version:
         self.findings = set()
         self.caps = set()
         self.hatches = set()
+        self.sets = {}
         self.unconfined = 0
         self.partial = 0
 
@@ -1239,13 +1278,16 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     members, problems = walk(tar)
     pre = prefix.encode()
     v.findings.update(problems)
-    if clash(members):
+    twice = clash(members)
+    if twice:
         v.findings.add("tar-odd-header:twice")
     if not plain_links(members, pre):
         v.findings.add("tar-odd-header:link")
     if not readers_agree(tar, members):
         v.findings.add("tar-reader-disagree")
     lib_roots = []
+    unknown = []
+    outside = False
     patch_file = False  # a regular file <prefix>/MIRROR.patch
     if any(c >= 128 for c in pre):
         v.findings.add(ident("tar-name-non-ascii", prefix + "/"))
@@ -1260,6 +1302,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             continue
         if not under(pre, name):
             v.findings.add(ident("tar-outside-prefix", name.decode("utf-8", "surrogateescape")))
+            outside = True
             rel = name
         else:
             rel = name[len(pre) + 1:]
@@ -1301,6 +1344,9 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                 continue
         if not is_text(data):
             if not is_code(rel) and not is_foreign(rel):
+                if not is_picture(data):
+                    v.findings.add(ident("binary", rs))
+                    unknown.append((rel, data))
                 continue
             # A compiler may read past the odd byte, so the scan does too.
             v.findings.add(ident("text-odd-bytes", rs))
@@ -1356,6 +1402,9 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                     if is_rust(rel):
                         mark = "none"
                     lib_roots.append((rs, mark))
+    # Two files can have one name, or one outside the prefix the name of one
+    # inside. One finding could speak for both then, so there are no sets.
+    v.sets = {} if twice or outside else binary_sets(unknown)
     for c in v.caps:
         v.findings.add("cap-" + c)
     if catalog_entry is not None:
@@ -1439,6 +1488,17 @@ def diff_versions(versions):
                 cur.findings.add("new-cap-" + c)
             for h in cur.hatches - before.hatches:
                 cur.findings.add("new-" + h)
+
+
+def with_sets(v, allow):
+    """The findings, with one for a whole folder in place of those it stands
+    for if the allowlist has exactly that one."""
+    kept, gone = set(), set()
+    for fid, members in v.sets.items():
+        if allow_key(v.module, v.version, fid) in allow:
+            kept.add(fid)
+            gone.update(members)
+    return (v.findings - gone) | kept
 
 
 # ---------------------------------------------------------------------------
@@ -1575,9 +1635,10 @@ def catalog_parses(catalog):
     return isinstance(mods, dict) and all(isinstance(entry, dict) for entry in mods.values())
 
 
-def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
+def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures, sets=None):
     """Scan `jobs` [(module, version, prefix, path)]. Returns (output bytes,
-    number of unallowlisted findings, {module: {version: caps}})."""
+    number of unallowlisted findings, {module: {version: caps}}). Adds to the
+    list `sets` what --binary-sets-out writes."""
     catalog = compat.json_or_none(compat_read(catalog_path) or b"")
     # A catalogue that does not parse would make every module look
     # uncatalogued and silently skip the claim checks, so it is a failure.
@@ -1610,6 +1671,9 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
 
     for vs in by_module.values():
         diff_versions(vs)
+    if sets is not None:
+        sets += [{"module": v.module, "version": v.version, "finding": fid, "files": {f.split(":", 1)[1]: v.sets[fid][f] for f in sorted(v.sets[fid])}}
+                 for v in order for fid in sorted(v.sets) if not any("\ud800" <= c <= "\udfff" for c in fid)]  # the allowlist must be UTF-8
 
     fail = 0
     allowed_n = 0
@@ -1624,7 +1688,7 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures):
         capmap.setdefault(v.module, {})[v.version] = caps
         out.append("scan %s: caps=%s unconfined=%d partial=%d\n" % (
             label, ",".join(caps), v.unconfined, v.partial))
-        for fid in sorted(v.findings, key=lambda f: f.encode("utf-8", "surrogateescape")):
+        for fid in sorted(with_sets(v, allow), key=lambda f: f.encode("utf-8", "surrogateescape")):
             key = allow_key(v.module, v.version, fid)
             all_keys.append(key)
             if key in allow:
@@ -1665,6 +1729,7 @@ def main(argv):
     artifacts = None
     caps_out = None
     caps_check = None
+    sets_out = None
     catalog_path = None
     allowlist_path = None
     upstream = None
@@ -1680,6 +1745,9 @@ def main(argv):
             i += 2
         elif a == "--check-capabilities" and i + 1 < len(argv):
             caps_check = argv[i + 1]
+            i += 2
+        elif a == "--binary-sets-out" and i + 1 < len(argv):
+            sets_out = argv[i + 1]
             i += 2
         elif a == "--catalog" and i + 1 < len(argv):
             catalog_path = argv[i + 1]
@@ -1706,12 +1774,18 @@ def main(argv):
         return 2
     else:
         jobs = jobs_for(root, artifacts)
+    sets = []
     out, fail, capmap = run(jobs, known, catalog_path if catalog_path is not None else root + "/site/catalog.json",
-                            allowlist_path if allowlist_path is not None else root + "/security/allowlist.json", upstream, bool(fixtures))
+                            allowlist_path if allowlist_path is not None else root + "/security/allowlist.json", upstream, bool(fixtures), sets)
 
     if caps_out:
         with open(caps_out, "w") as f:
             json.dump(capmap, f, indent=2, sort_keys=True)
+            f.write("\n")
+    if sets_out:
+        # Python only: what to put in an allowlist entry for a whole folder.
+        with open(sets_out, "w") as f:
+            json.dump(sets, f, indent=2)
             f.write("\n")
     if caps_check:
         try:

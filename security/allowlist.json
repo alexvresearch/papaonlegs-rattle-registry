@@ -331,9 +331,33 @@
     },
     {
       "module": "rattle_toml",
+      "version": "0.1.0",
+      "finding": "binary-set:a96cfbb834b2419ad130693a48c80191a8ce5ebe0d1ef1cdbaebaee06e6ec738:tests/toml-test/invalid/control",
+      "reason": "Test inputs of toml-lang/toml-test that a TOML parser must refuse, of 1 to 35 bytes: each has a NUL byte in it. All 7 have the git blob hash of the same file in toml-test at 96fd088448ec (checked 2026-12-26). Read by upstream's tests only."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.0",
+      "finding": "binary-set:b49c6204fc54079bb7feb1ddce9210f7bdf345e2a0e33da1b8e257e299a5a0aa:tests/toml-test/invalid/encoding",
+      "reason": "Test inputs of toml-lang/toml-test that a TOML parser must refuse, of 4 to 242 bytes: invalid UTF-8, or UTF-16. All 11 have the git blob hash of the same file in toml-test at 96fd088448ec (checked 2026-12-26). Read by upstream's tests only."
+    },
+    {
+      "module": "rattle_toml",
       "version": "0.1.1",
       "finding": "text-zero-width:tests/toml-test/invalid/encoding/bom-not-at-start-03.toml",
       "reason": "toml-test 1.0.0 fixture whose whole point is a U+FEFF that is not at the start; the parser must reject it. Test data, not code. Library source identical to 0.1.0; 0.1.1 only rewrites the test harness in plain Rattle."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "binary-set:a96cfbb834b2419ad130693a48c80191a8ce5ebe0d1ef1cdbaebaee06e6ec738:tests/toml-test/invalid/control",
+      "reason": "Test inputs of toml-lang/toml-test that a TOML parser must refuse, of 1 to 35 bytes: each has a NUL byte in it. All 7 have the git blob hash of the same file in toml-test at 96fd088448ec (checked 2026-12-26). Read by upstream's tests only."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "binary-set:b49c6204fc54079bb7feb1ddce9210f7bdf345e2a0e33da1b8e257e299a5a0aa:tests/toml-test/invalid/encoding",
+      "reason": "Test inputs of toml-lang/toml-test that a TOML parser must refuse, of 4 to 242 bytes: invalid UTF-8, or UTF-16. All 11 have the git blob hash of the same file in toml-test at 96fd088448ec (checked 2026-12-26). Read by upstream's tests only."
     },
     {
       "module": "rattle_process",
@@ -1090,6 +1114,12 @@
       "version": "0.1.0",
       "finding": "text-zero-width:tests/data/JSONTestSuite/test_parsing/n_structure_whitespace_U+2060_word_joiner.json",
       "reason": "JSONTestSuite case [U+2060] (word joiner is not JSON whitespace) that a parser must refuse. Git blob 81156a69 identical to nst/JSONTestSuite test_parsing/ (checked 2026-12-22). Test data only."
+    },
+    {
+      "module": "rattlejson",
+      "version": "0.1.0",
+      "finding": "binary-set:f371d2374b28fc3954ac11c9f2058585bdf11fe7530786353ebd76b87ced8477:tests/data/JSONTestSuite/test_parsing",
+      "reason": "Test inputs of nst/JSONTestSuite with a NUL byte or bytes that aren't valid UTF-8, or in UTF-16. All 29 have the git blob hash of the same file in JSONTestSuite at 1ef36fa01286, the commit that tests/data/README.md names (checked 2026-12-26). Read by upstream's tests only."
     },
     {
       "module": "rattle_fin",
@@ -2340,6 +2370,30 @@
       "reason": "Lines 51-52 and 67-68 (1.5 to 4.1 kB) are single test cases: check(complete_head(...)) and check(prefixes_partial(...)) on a request head with many X-A..X-Z headers or one long X-Long: vvvv... value, written with \\x0D\\x0A escapes. Read: test input only, no hidden content."
     },
     {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "binary:corpus/valid/100.bin",
+      "reason": "HTTP/1 test inputs written by upstream's scripts/gen_corpus.py (corpus/README.md), all read on 2026-12-26: 18 bytes: one request line, then a NUL and a 0xff byte."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "binary-set:30a5e75c6d0dfe6afdab62877cb9280e262e2caf8ef49676ed7e367e0b5227bf:corpus/invalid",
+      "reason": "HTTP/1 test inputs written by upstream's scripts/gen_corpus.py (corpus/README.md), all read on 2026-12-26: 20 request lines of 1 to 19 bytes that the parser must refuse, each with a NUL, 0x80, 0xc8 or 0xff byte in it."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "binary-set:450e2cd4e523df1c69e37d88e50e7b9e4b45b1930f6ea62d3fe1ab62f511b31c:corpus/heads/valid",
+      "reason": "HTTP/1 test inputs written by upstream's scripts/gen_heads.py (corpus/README.md), all read on 2026-12-26: 5 whole request heads of 54 to 72 bytes with the bytes 0x80 and 0xff in a header value, which HTTP allows."
+    },
+    {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "binary-set:cb56a7c5d09e06a0e23a5a789f8603bbd8374e7352898f1a2003653120c51f14:corpus/heads/invalid",
+      "reason": "HTTP/1 test inputs written by upstream's scripts/gen_heads.py (corpus/README.md), all read on 2026-12-26: 5 whole request heads of 26 to 30 bytes that the parser must refuse, each with a NUL, 0x80 or 0xff byte in a header."
+    },
+    {
       "module": "discord_rt",
       "version": "0.1.0",
       "finding": "build-local-path:MODULE.bazel",
@@ -2656,6 +2710,12 @@
       "version": "0.0.0-20261222",
       "finding": "blob:corpus/hostile.json",
       "reason": "JSON array of upstream's 41 hostile test cases (name, what, hex), each hex string the bytes a client sends first: an SSH version line and a KEXINIT packet, well formed or broken (lengths, padding, banners of 255 and 256 bytes, packets of 35,000 bytes, quotes and control bytes). Decoded and read on 2026-12-22: test data only."
+    },
+    {
+      "module": "hermes_kexparse",
+      "version": "0.0.0-20261222",
+      "finding": "binary-set:0e74f863ad816664fb906ed18bfc6b8dede6d1ab3640454c0fbc360163c6b49a:corpus",
+      "reason": "SSH test sessions: clients.rec holds the first bytes that real SSH clients send to a local test server (tools/capture_clients.py), hostile.rec the packets, well formed or broken, that tools/make_hostile.py builds, and the two .pcap files hold sessions as packets that tools/synth_pcap.py writes, with made-up 10.x addresses. Same git blob hashes as upstream; no program in them. Read by upstream's tools only."
     },
     {
       "module": "rattle-bridge",
@@ -3634,6 +3694,12 @@
       "version": "0.0.0-20261220",
       "finding": "cap-fs",
       "reason": "build.rs reads src/huf4.rt and writes OUT_DIR/huf4.rs with std::fs (Cargo only); bench/main.rs reads the files named in its arguments with std::fs::read. The library does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "zstd_decoder",
+      "version": "0.0.0-20261220",
+      "finding": "binary-set:bdea5388926d2c8f71a7de5e8f8b91350e81af2749bb2bcd460ab2da42f696e8:tests/data",
+      "reason": "31 files of Zstandard frames that upstream's tools/make_fixtures.py makes with libzstd from generated text, zeros and noise (9 to 71,123 bytes; tests/data/MANIFEST). All unpacked on 2026-12-26: no program in them. They are the inputs of the decoder's own tests."
     },
     {
       "module": "rattle_sha256",
@@ -5062,6 +5128,18 @@
       "version": "0.1.0",
       "finding": "tar-link:CLAUDE.md",
       "reason": "CLAUDE.md is a symlink to AGENTS.md beside it, plain notes for coding agents. No build file and no Rattle source names either; infra/scripts/run-agent.sh, which no build target runs, tells an agent to read AGENTS.md."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "binary-set:f93f6e4ffab6294dca3392582d7ef29462cce6cf077ff9747c50d766cd04834e:experiments/format-testdata",
+      "reason": "The two sample bitmaps of the Roaring format specification (48,056 and 72,616 bytes), from the specification's testdata folder: git blob hashes checked identical to RoaringBitmap/RoaringFormatSpec at e7b5d62c8c05 and roaring-rs at 34ad1de09e64 on 2026-12-26. Test data for upstream's experiments, not for the library."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "binary-set:f93f6e4ffab6294dca3392582d7ef29462cce6cf077ff9747c50d766cd04834e:experiments/roaring-rs/tests",
+      "reason": "The two sample bitmaps of the Roaring format specification (48,056 and 72,616 bytes), from the copy of roaring-rs that upstream's experiments use: git blob hashes checked identical to RoaringBitmap/RoaringFormatSpec at e7b5d62c8c05 and roaring-rs at 34ad1de09e64 on 2026-12-26. Test data for upstream's experiments, not for the library."
     },
     {
       "module": "stateright_rattle",

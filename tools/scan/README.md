@@ -71,7 +71,8 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
     ASCII and behind links, names that would end a line of the report, a
     dependency behind a string, a symlink and a hard link escaping the prefix, `..` and absolute paths, setuid, a device node, an
     executable non-script, content after the end of the archive, a corrupt
-    header, about a hundred archives with one odd header each, a committed ELF and `.so`, a 1.2 MB file, a base64 blob, a minified
+    header, about a hundred archives with one odd header each, a committed ELF and `.so`, Zstandard, LZ4 and Brotli files, a program named `.png`, pictures
+    that don't end where they should, a folder's files with one new, changed, renamed or missing, a 1.2 MB file, a base64 blob, a minified
     line, a new `net` capability in a patch version, `fs`/`os`/`net`/`env`
     imports hidden in nested `use std::{...}` groups (behind a raw identifier
     or a macro's `$a`, too, and pure ones that must not count), a group whose
@@ -100,6 +101,9 @@ addition these contracts are proved (`specs/Lib.antt` says what they mean):
 
 * **The shell** (`tools/validate/src/scan.rt`) is not total and has no
   contracts beyond memory safety: it reads files, orders jobs, and prints.
+* **`with_sets`**, which puts one finding for a whole folder in place of those
+  it stands for when the allowlist has exactly that one, is tested. The proved
+  verdict covers the findings it returns.
 * **`seg_kind`**, which classifies one path segment as nothing, up or down, is
   tested; the walks over its output are proved.
 

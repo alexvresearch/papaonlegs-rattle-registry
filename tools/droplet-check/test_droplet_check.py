@@ -1615,7 +1615,7 @@ class Attribution(unittest.TestCase):
                         ("tar-link:CLAUDE.md", "review the target and any intermediate links"),
                         ("tar-reader-disagree", "archive or tar trick"),
                         ("tar-odd-header:pax", "archive or tar trick"),
-                        ("binary:x.so", "binary or opaque content"), ("blob:src/x.rt", "binary or opaque content"),
+                        ("binary:x.so", "binary or opaque content"), ("binary-set:00ff:tests/data", "binary or opaque content"), ("blob:src/x.rt", "binary or opaque content"),
                         ("text-bidi:src/lib.rt", "text trick"), ("build-genrule:BUILD.bazel", "build-time execution"),
                         ("bazelrc-registry", "build-time execution"), ("claim-root-mark:src/lib.rt", "claim mismatch"),
                         ("new-cap-net", "capability gained since the preceding version or last full release"),

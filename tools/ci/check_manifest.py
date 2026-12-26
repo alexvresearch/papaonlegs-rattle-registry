@@ -105,7 +105,10 @@ def main(argv):
             problems.append("check %s: fixture %s does not expect its message" % (c["id"], c["fixture"]))
 
     with open(os.path.join(sfx, "cases.json")) as f:
-        expected = [e.split(" ", 1)[-1] for c in json.load(f) for e in c.get("expect", [])]
+        scan_cases = json.load(f)
+    expected = [e.split(" ", 1)[-1] for c in scan_cases for e in c.get("expect", [])]
+    # Only an allowlist entry brings this one about, so it is never unacknowledged.
+    expected += [e.split(" ", 1)[-1] for c in scan_cases for e in c.get("expect_allowed", []) if "binary-set:" in e]
     for c in json.load(open(os.path.join(cfx, "cases.json"))):
         expected += [w.strip().split(" ", 2)[-1] for w in c["expect"]]
     for i in ids:
