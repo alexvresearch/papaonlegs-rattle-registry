@@ -357,6 +357,21 @@
       "mirror_pin": "a1ae4d6bf7ed982849d0b1cdf9467bd8c9e59427 (main; identical to v0.1.0 except LICENSE, which has the full Apache-2.0 text)",
       "caveats": "The library target is @rattle_lz4//:rattle_lz4 (the crates are also usable alone as //xxh32:lz4_xxh32, //block:lz4_block and //frame:lz4_frame). The archive also carries upstream's tools/diff_oracle, a stdin/stdout binary for its differential tests that does IO; it is not part of the library target. The pin is one commit after the v0.1.0 tag, chosen because the tag's LICENSE is abridged; source, MODULE.bazel and version are the same as v0.1.0."
     },
+    "rattle_lz4_block": {
+      "description": "LZ4 block decoder: decode one raw block into a new vector, with or without a size hint, or into an output window that is reused from block to block. AnTT proves that the decoded bytes, or the refusal, are what a model of the block format says.",
+      "tags": [
+        "compression",
+        "lz4"
+      ],
+      "licence": "Apache-2.0; the LZ4 C reference sources in benchmark/ are BSD-2-Clause",
+      "repo": "glebvmx/rattle-rnd",
+      "tests": "the author's Python suites, which compare the v0.1.0 programs, downloaded from the release page, with a model and with the LZ4 C reference (ci/check.sh)",
+      "deps": [
+        "std"
+      ],
+      "author_approval": "https://github.com/glebvmx/rattle-rnd/issues/9#issuecomment-8075174133",
+      "caveats": "Depend on @rattle_lz4_block//:lz4; the crate is called lz4. It is a different library from rattle_lz4, which also compresses, reads frames and writes into a buffer of fixed size. Decoding only, and raw blocks only: no .lz4 files (frames), no checksums, no external dictionary. There is no limit on the output size: a small block can decode to a very large output, and running out of memory can end the program. By the author's account this is research code without a security audit, for bounded, trusted inputs. Plain Rattle without a crate-level mark. Every function has a contract, and those of decode, decode_with_capacity and decode_into name the model in specs/Lz4.antt. The contracts are about calls that return; the library makes no claim about time or memory. After decode_into, only the first n bytes of the window are the result, and after a refusal its contents are unspecified. x86-64 Linux only. The library does no IO. The archive also carries, outside of the library: decompress/ and reuse/, two Rust-dialect programs that read their arguments and files; and benchmark/ and docs/ with C sources that Bazel never builds. The author's ci/check.sh, which no build target uses, downloads and runs the v0.1.0 programs. Its MODULE.bazel keeps upstream's local_path_override for rattle, which Bazel ignores in a dependency."
+    },
     "rattle_sha2": {
       "description": "SHA-256 (one-shot), SHA-384, SHA-512 and HMAC-SHA-384/512 (FIPS 180-4, RFC 2104, FIPS 198-1), ported from HACL*'s verified SHA-2 and HMAC as libcrux ships them, with contracts proved in AnTT against a twin transliterated from HACL*'s F* specification.",
       "tags": [
