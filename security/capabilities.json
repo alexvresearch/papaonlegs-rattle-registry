@@ -527,6 +527,13 @@
       "fs",
       "process",
       "env"
+    ],
+    "0.12.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "process",
+      "env"
     ]
   },
   "rattle_outline": {
