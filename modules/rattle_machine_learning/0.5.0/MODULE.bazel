@@ -1,0 +1,4 @@
+module(name = "rattle_machine_learning", version = "0.5.0")
+
+bazel_dep(name = "rattle")
+bazel_dep(name = "rattle_linear_algebra", version = "0.1.0")
