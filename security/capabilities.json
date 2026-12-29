@@ -667,6 +667,9 @@
       "dialect",
       "fs",
       "env"
+    ],
+    "0.1.7": [
+      "pure"
     ]
   },
   "rattle_machine_learning": {
