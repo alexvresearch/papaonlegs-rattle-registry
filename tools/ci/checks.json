@@ -30,9 +30,9 @@
     },
     {
       "id": "allowlist-entry",
-      "checks": "every allowlist entry has a module, version, finding and a reason with ten letters or digits or more",
+      "checks": "every allowlist entry has a module, version, finding and a reason with ten letters (a to z) or digits or more",
       "fixture": "tools/check/testdata:allowlist-entry",
-      "rattle_message": " entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more"
+      "rattle_message": " entr(y/ies) lack module, version, finding or a reason with ten letters (a to z) or digits or more"
     },
     {
       "id": "allowlist-bcr",
@@ -294,9 +294,9 @@
     },
     {
       "id": "yank-shape",
-      "checks": "yanked_versions in metadata.json, if present, is one object that gives listed versions, each once, a reason with ten letters or digits or more",
+      "checks": "yanked_versions in metadata.json, if present, is one object that gives listed versions, each once, a reason with ten letters (a to z) or digits or more",
       "fixture": "tools/check/testdata:yank-shape",
-      "rattle_message": "yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters or digits or more"
+      "rattle_message": "yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters (a to z) or digits or more"
     },
     {
       "id": "scan-rules",
