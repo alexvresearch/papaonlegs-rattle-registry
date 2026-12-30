@@ -703,8 +703,10 @@
         "std"
       ],
       "mirror": true,
-      "mirror_pin": "5460b51c07b0344aad95cbcb600c478eeec267ce (main HEAD; MODULE.bazel declares 0.1.0, upstream has no tags or releases)",
-      "caveats": "Upstream has no tag or release; this mirror is main at the pinned commit, whose MODULE.bazel declares 0.1.0. The library @rattle_queue//:rattle_queue declares no crate-level mark, and its collection module src/queue.rt is Rust dialect; it does no IO. Its MODULE.bazel names rattle_bytes, rattle_parse and rattle_cli 0.1.0 as dev dependencies with local_path_override; these are not in this registry, and Bazel ignores dev dependencies and overrides of a non-root module, so a consumer never resolves them. The archive also carries simulator/ (Rust dialect, reads its arguments with std::env), scripts/, a web demo (web/, index.html) and examples; none is part of the library."
+      "mirror_pin": {
+        "0.1.0": "5460b51c07b0344aad95cbcb600c478eeec267ce (mirrored from main before the upstream release, with MODULE.bazel declaring 0.1.0)"
+      },
+      "caveats": "Version 0.1.0 is a mirror of the pinned commit. Version 0.1.1 uses the upstream release. The library @rattle_queue//:rattle_queue declares no crate-level mark. Its collection module src/queue.rt uses Rust dialect and performs no IO. Bazel ignores the development dependencies rattle_bytes, rattle_parse and rattle_cli and their local_path_override declarations when the queue is a dependency. The simulator and example agent gate read arguments through std::env. Neither is part of the library."
     },
     "rattlejson": {
       "description": "A strict, lossless JSON library (RFC 8259) in Rattle's Rust dialect: exact diagnostics with line and column, numbers that keep their digits, a streaming pull reader and JSON Lines, resource limits, JSON Pointer, JSON Patch with diff, canonical JSON (RFC 8785) and opt-in repair with a record of every fix.",

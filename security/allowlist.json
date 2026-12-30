@@ -1206,6 +1206,30 @@
       "reason": "One line (11 kB): globalThis.QUEUE_TRACES = {...}, the recorded native queue decisions (command, accepted, tick, jobs with id/phase/attempt/worker/deadline) that the browser demo replays. Read: plain JSON data, no code."
     },
     {
+      "module": "rattle_queue",
+      "version": "0.1.1",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The queue checkout uses sibling paths for the development dependencies rattle_bytes, rattle_parse and rattle_cli. Bazel ignores these overrides in a non-root module."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.1",
+      "finding": "build-local-path:examples/consumer/MODULE.bazel",
+      "reason": "The standalone example uses ../rattle-queue to demonstrate a local checkout. Consumers of the library never evaluate this example module."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "src/queue.rt uses Rust dialect to manage the FIFO and lease index around the checked transitions in src/lib.rt. The simulator, protocol, examples and tests also use Rust dialect."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.1",
+      "finding": "cap-env",
+      "reason": "simulator/src/main.rt and examples/agents/src/main.rt use std::env to read command-line arguments. The queue library does not access the environment."
+    },
+    {
       "module": "rattlejson",
       "version": "0.1.0",
       "finding": "build-local-path:MODULE.bazel",
