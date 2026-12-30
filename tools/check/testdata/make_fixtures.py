@@ -780,8 +780,10 @@ def cases(*, case_sensitive=True, raw_names=True):
         '  FAIL fx_a@1.0.0: MODULE.bazel declares name "fx_b%1B[2K%0D%FF", expected "fx_a"', std
     yield "probe-duplicate-keys", lambda c: c["registry"].__setitem__(
         ENTRY + "source.json", source(c["artifacts"][ART]).replace(b"{", b'{"integrity": "sha256:wrong",', 1)), members, std
+    # Only ASCII letters and digits are counted, by both copies alike: twelve bytes of two accented letters are none.
     yield "probe-reason-bytes", put("security/allowlist.json", json.dumps(
-        {"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "\u00e9" * 6}]}).encode()), None, std
+        {"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "\u00e9" * 12}]}).encode()), \
+        "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more", std
     yield "probe-symlinked-module", lambda c: c["links"].append(("modules/fx_b", "fx_a")), None, std
     # module_decl reads the first `name` inside module(...), so a repo_name
     # before name is misread. It fails closed (the entry is rejected).
