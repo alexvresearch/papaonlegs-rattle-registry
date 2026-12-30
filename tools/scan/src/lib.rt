@@ -155,6 +155,25 @@ pub fn count(hay: &[u8], needle: &[u8]) -> usize {
     n
 }
 
+/// Does `name` stand somewhere as a word of its own without its bracket right
+/// after it?
+fn used_uncalled(sq: &[u8], name: &str) -> bool {
+    let mut found: bool = false;
+    let mut i: usize = 0;
+    while i < sq.len() {
+        if rest_of(sq, i).starts_with(name.as_bytes()) {
+            let prev = if i == 0 { 32 } else { at(sq, i - 1) };
+            let after = i.saturating_add(name.len());
+            let next = if after < sq.len() { at(sq, after) } else { 32 };
+            if !is_ident(prev) && !is_ident(next) && next != 40 {
+                found = true;
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
 /// Does `needle` occur where the byte before it satisfies `prev_ok`? The rule
 /// is `0` for "not an identifier byte", `1` for "a `.`".
 fn occurs_after(hay: &[u8], needle: &[u8], rule: u8) -> bool {
@@ -1571,6 +1590,43 @@ pub struct Tricks {
     pub mixed: bool,
 }
 
+/// Does a character that shows as nothing, or ends a line where an editor shows
+/// none, end with the byte `c` at `pos`? U+00AD, U+034F, U+061C, U+115F,
+/// U+1160, U+17B4, U+17B5, U+180B to U+180F, U+200E, U+200F, U+2028, U+2029,
+/// U+2061 to U+2064, U+206A to U+206F, U+2800, U+3164, U+FE00 to U+FE0F, U+FFA0,
+/// U+FFF9 to U+FFFB, the tags U+E0000 to U+E007F and the selectors U+E0100 to
+/// U+E01EF.
+fn unseen(data: &[u8], pos: usize, p2: u8, p1: u8, c: u8) -> bool {
+    let two = (p1 == 194 && c == 173) || (p1 == 205 && c == 143) || (p1 == 216 && c == 156);
+    let three = (p2 == 225 && ((p1 == 133 && (c == 159 || c == 160)) || (p1 == 158 && (c == 180 || c == 181))
+        || (p1 == 160 && c >= 139 && c <= 143)))
+        || (p2 == 226 && p1 == 128 && (c == 142 || c == 143 || c == 168 || c == 169))
+        || (p2 == 226 && p1 == 129 && ((c >= 161 && c <= 164) || (c >= 170 && c <= 175)))
+        || (p2 == 226 && p1 == 160 && c == 128)
+        || (p2 == 227 && p1 == 133 && c == 164)
+        || (p2 == 239 && p1 == 184 && c >= 128 && c <= 142)
+        || (p2 == 239 && p1 == 190 && c == 160)
+        || (p2 == 239 && p1 == 191 && c >= 185 && c <= 187);
+    let four = pos >= 3 && at(data, pos.saturating_sub(3)) == 243 && p2 == 160 && c >= 128 && c <= 191
+        && (p1 == 128 || p1 == 129 || (p1 >= 132 && p1 <= 134) || (p1 == 135 && c <= 175));
+    two || three || four || (p2 == 239 && p1 == 184 && c == 143 && loose_selector(data, pos))
+}
+
+/// U+FE0F, whose last byte is at `pos`, follows many a picture. After plain
+/// text, another selector or nothing, it has no picture to change.
+fn loose_selector(data: &[u8], pos: usize) -> bool {
+    if pos < 3 || at(data, pos.saturating_sub(3)) < 128 {
+        return true;
+    }
+    let last = at(data, pos.saturating_sub(3));
+    let short = pos >= 5 && at(data, pos.saturating_sub(5)) == 239 && at(data, pos.saturating_sub(4)) == 184
+        && last >= 128 && last <= 143;
+    let long = pos >= 6 && at(data, pos.saturating_sub(6)) == 243 && at(data, pos.saturating_sub(5)) == 160
+        && at(data, pos.saturating_sub(4)) >= 132 && at(data, pos.saturating_sub(4)) <= 135
+        && last >= 128 && last <= 191;
+    short || long
+}
+
 pub fn text_tricks(data: &[u8]) -> Tricks {
     let mut t = Tricks {
         bidi: false,
@@ -1605,16 +1661,7 @@ pub fn text_tricks(data: &[u8]) -> Tricks {
         if p2 == 239 && p1 == 187 && c == 191 && pos >= 3 {
             t.zero_width = true;
         }
-        // U+00AD, U+061C; U+200E, U+200F, U+2028, U+2029; U+115F, U+1160,
-        // U+180E; U+3164, U+FFA0; and the tags U+E0000 to U+E007F.
-        if (p1 == 194 && c == 173) || (p1 == 216 && c == 156)
-            || (p2 == 226 && p1 == 128 && (c == 142 || c == 143 || c == 168 || c == 169))
-            || (p2 == 225 && ((p1 == 133 && (c == 159 || c == 160)) || (p1 == 160 && c == 142)))
-            || (p2 == 227 && p1 == 133 && c == 164)
-            || (p2 == 239 && p1 == 190 && c == 160)
-            || (pos >= 3 && p2 == 160 && (p1 == 128 || p1 == 129) && c >= 128 && c <= 191
-                && at(data, pos.saturating_sub(3)) == 243)
-        {
+        if unseen(data, pos, p2, p1, c) {
             t.invisible = true;
         }
         if is_ident(c) {
@@ -1741,6 +1788,14 @@ pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
     call(&mut out, s, "cc_deps=", 0, "build-cc-deps");
     if reach::overrides_elsewhere(stripped) {
         insert(&mut out, "build-remote-source".as_bytes());
+    }
+    if used_uncalled(s, "git_override") || used_uncalled(s, "archive_override")
+        || used_uncalled(s, "single_version_override") || used_uncalled(s, "multiple_version_override")
+    {
+        insert(&mut out, "build-remote-source".as_bytes());
+    }
+    if used_uncalled(s, "local_path_override") {
+        insert(&mut out, "build-local-path".as_bytes());
     }
     if list_value(s, "axioms=[") {
         insert(&mut out, "hatch-axioms".as_bytes());
@@ -1949,8 +2004,30 @@ fn quiet_flag(name: &[u8]) -> bool {
     same(name, "incompatible_strict_action_env".as_bytes()) || same(name, "test_output".as_bytes())
         || same(name, "test_timeout".as_bytes()) || same(name, "keep_going".as_bytes())
         || same(name, "jobs".as_bytes()) || same(name, "experimental_convenience_symlinks".as_bytes())
-        || same(name, "symlink_prefix".as_bytes()) || same(name, "define".as_bytes())
         || same(name, "enable_bzlmod".as_bytes())
+}
+
+/// Some flags are quiet only with a harmless value. `--define checked=take`
+/// would take proofs without checking them.
+fn quiet_value(name: &[u8], value: &[u8], negated: bool) -> bool {
+    if same(name, "sandbox_default_allow_network".as_bytes()) {
+        negated || same(value, "false".as_bytes())
+    } else if same(name, "define".as_bytes()) {
+        same(value, "checked=off".as_bytes())
+    } else if same(name, "symlink_prefix".as_bytes()) {
+        same(value, "/".as_bytes()) || (value.len() > 0 && at(value, 0) != 47 && !climbs(value))
+    } else {
+        quiet_flag(name)
+    }
+}
+
+/// Has the path a part `..`?
+fn climbs(path: &[u8]) -> bool {
+    let mut found = same(path, "..".as_bytes()) || path.starts_with("../".as_bytes()) || ends(path, "/..");
+    if contains(path, "/../".as_bytes()) {
+        found = true;
+    }
+    found
 }
 
 /// Is the first word of a line one of those commands, perhaps with `:config`?
@@ -1990,8 +2067,7 @@ fn flag_token(out: &mut Vec<Vec<u8>>, tok: &[u8], usual: bool) {
         }
         return;
     }
-    let quiet = usual && (quiet_flag(name)
-        || (same(name, "sandbox_default_allow_network".as_bytes()) && (negated || same(value, "false".as_bytes()))));
+    let quiet = usual && quiet_value(name, value, negated);
     if !quiet {
         insert(out, cat("bazelrc-flag:".as_bytes(), name).as_slice());
     }

@@ -84,12 +84,21 @@ DANGEROUS_FLAGS = [
 # A `.bazelrc` is quiet about these flags, on a line for one of these commands. Every other flag is reported.
 RC_COMMANDS = ["build", "test", "common", "run", "query", "fetch", "mod"]
 RC_FLAGS = ["incompatible_strict_action_env", "test_output", "test_timeout", "keep_going", "jobs",
-            "experimental_convenience_symlinks", "symlink_prefix", "define", "enable_bzlmod"]
-# Characters that show as nothing, or end a line where an editor shows none: U+00AD, U+061C, U+115F, U+1160,
-# U+180E, U+200E, U+200F, U+2028, U+2029, U+3164, U+FFA0, and the tags U+E0000 to U+E007F.
-INVISIBLE = [b"\xc2\xad", b"\xd8\x9c", b"\xe1\x85\x9f", b"\xe1\x85\xa0", b"\xe1\xa0\x8e", b"\xe2\x80\x8e",
-             b"\xe2\x80\x8f", b"\xe2\x80\xa8", b"\xe2\x80\xa9", b"\xe3\x85\xa4", b"\xef\xbe\xa0"]
-TAG_BLOCKS = [b"\xf3\xa0\x80", b"\xf3\xa0\x81"]
+            "experimental_convenience_symlinks", "enable_bzlmod"]
+# Characters that show as nothing, or end a line where an editor shows none: U+00AD, U+034F, U+061C, U+115F, U+1160,
+# U+17B4, U+17B5, U+180B to U+180F, U+200E, U+200F, U+2028, U+2029, U+2061 to U+2064, U+206A to U+206F, U+2800, U+3164,
+# U+FE00 to U+FE0E, U+FFA0, U+FFF9 to U+FFFB, the tags U+E0000 to U+E007F and the selectors U+E0100 to U+E01EF.
+INVISIBLE = re.compile(
+    rb"\xc2\xad|\xcd\x8f|\xd8\x9c|\xe1\x85[\x9f\xa0]|\xe1\x9e[\xb4\xb5]|\xe1\xa0[\x8b-\x8f]|\xe2\x80[\x8e\x8f\xa8\xa9]"
+    rb"|\xe2\x81[\xa1-\xa4\xaa-\xaf]|\xe2\xa0\x80|\xe3\x85\xa4|\xef\xb8[\x80-\x8e]|\xef\xbe\xa0|\xef\xbf[\xb9-\xbb]"
+    rb"|\xf3\xa0[\x80\x81\x84-\x86][\x80-\xbf]|\xf3\xa0\x87[\x80-\xaf]")
+# U+FE0F follows many a picture. After plain text, another selector or nothing, it has no picture to change.
+LOOSE_SELECTOR = re.compile(
+    rb"(?:\A|[\x00-\x7f]|\xef\xb8[\x80-\x8f]|\xf3\xa0[\x84-\x87][\x80-\xbf])\xef\xb8\x8f")
+# Overrides: a name that isn't directly called is used under another one, so it counts by itself.
+OVERRIDES = [("git_override", "build-remote-source"), ("archive_override", "build-remote-source"),
+             ("local_path_override", "build-local-path"), ("single_version_override", "build-remote-source"),
+             ("multiple_version_override", "build-remote-source")]
 
 # Names that count by themselves, however they are used and whatever they are called afterwards.
 BUILD_NAMES = [
@@ -1140,13 +1149,6 @@ def is_source(rel):
     return is_rust(rel) or folded(rel).endswith(b".rt")
 
 
-def found_at(data, needle):
-    i = data.find(needle)
-    while i >= 0:
-        yield i
-        i = data.find(needle, i + 1)
-
-
 def text_tricks(data):
     found = set()
     n = len(data)
@@ -1163,9 +1165,7 @@ def text_tricks(data):
                 found.add("text-zero-width")
         if data[i] == 0xEF and i > 0 and i + 2 < n and data[i + 1] == 0xBB and data[i + 2] == 0xBF:
             found.add("text-zero-width")
-    if any(c in data for c in INVISIBLE) or any(
-            data[i + 3:i + 4] and 0x80 <= data[i + 3] <= 0xBF
-            for block in TAG_BLOCKS for i in found_at(data, block)):
+    if INVISIBLE.search(data) or LOOSE_SELECTOR.search(data):
         found.add("text-invisible")
     # Mixed-script words: ASCII letters together with Cyrillic or Greek letters.
     for w in words(data):
@@ -1949,7 +1949,22 @@ def find_calls(stripped):
         found.add("build-cc-deps")
     if overrides_elsewhere(stripped):
         found.add("build-remote-source")
+    for name, rule in OVERRIDES:
+        if used_uncalled(sq, name.encode()):
+            found.add(rule)
     return found
+
+
+def used_uncalled(sq, name):
+    """Does `name` stand somewhere as a word of its own without its bracket right after it?"""
+    at_ = sq.find(name)
+    while at_ >= 0:
+        before = sq[at_ - 1] if at_ > 0 else 32
+        after = sq[at_ + len(name)] if at_ + len(name) < len(sq) else 32
+        if not is_ident(before) and not is_ident(after) and after != 40:
+            return True
+        at_ = sq.find(name, at_ + 1)
+    return False
 
 
 def overrides_elsewhere(stripped):
@@ -2049,6 +2064,17 @@ def deps_unread(stripped):
     return plain != words(stripped).count(b"bazel_dep")
 
 
+def quiet_flag(name, value, negated):
+    """Some flags are quiet only with a harmless value. `--define checked=take` would take proofs without checking them."""
+    if name == "sandbox_default_allow_network":
+        return negated or value == b"false"
+    if name == "define":
+        return value == b"checked=off"
+    if name == "symlink_prefix":
+        return value == b"/" or value[:1] not in (b"", b"/") and b".." not in value.split(b"/")
+    return name in RC_FLAGS
+
+
 def bazelrc_findings(data):
     found = set()
     for line in bazelrc_lines(data):
@@ -2068,8 +2094,7 @@ def bazelrc_findings(data):
             if s == "registry":
                 if val.decode("utf-8", "replace").rstrip("/") not in TRUSTED_REGISTRIES:
                     found.add("bazelrc-registry")
-            elif not (usual and (s in RC_FLAGS
-                                 or s == "sandbox_default_allow_network" and (negated or val == b"false"))):
+            elif not (usual and quiet_flag(s, val, negated)):
                 found.add("bazelrc-flag:" + s)
     return found
 
