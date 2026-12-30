@@ -291,7 +291,7 @@ Add an entry to [`security/allowlist.json`](security/allowlist.json):
   its percent-escapes undone: the scan prints `proofs/100%.antt` as
   `proofs/100%25.antt`, and the entry needs the first. There are no wildcards: a new version has to be acknowledged
   again, which is the point of the supply-chain diff.
-* The `reason` is required (with ten letters (a to z) or digits or more) and should say what the code
+* The `reason` is required (at least ten letters (a to z) or digits) and should say what the code
   does and why that is expected, so that a reviewer can check it.
   `tools/validate` rejects an allowlist with an entry that lacks one.
 * In a pull request for your own module you can acknowledge its **disclosures**:
