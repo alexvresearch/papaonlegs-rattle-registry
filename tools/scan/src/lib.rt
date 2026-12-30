@@ -1514,6 +1514,40 @@ fn is_bazelrc(rel: &[u8]) -> bool {
     ends(lower(rel).as_slice(), "bazelrc")
 }
 
+/// A file that decides which program runs when somebody types `bazel` in the
+/// unpacked archive.
+fn is_launcher(rel: &[u8], data: &[u8]) -> bool {
+    let low = lower(rel);
+    let path = low.as_slice();
+    let name = basename(path);
+    if same(name, ".bazeliskrc".as_bytes()) {
+        return true;
+    }
+    if same(name, ".bazelversion".as_bytes()) {
+        return !version_line(data);
+    }
+    let dir = dirname(path);
+    same(basename(dir), "tools".as_bytes()) && (same(name, "bazel".as_bytes()) || name.starts_with("bazel.".as_bytes()))
+}
+
+/// One line of digits and dots.
+fn version_line(data: &[u8]) -> bool {
+    let mut end = data.len();
+    if end > 0 && at(data, end - 1) == 10 {
+        end = end - 1;
+        if end > 0 && at(data, end - 1) == 13 {
+            end = end - 1;
+        }
+    }
+    let mut ok = end > 0;
+    for &c in sub(data, 0, end).iter() {
+        if !((c >= 48 && c <= 57) || c == 46) {
+            ok = false;
+        }
+    }
+    ok
+}
+
 fn is_antt(rel: &[u8]) -> bool {
     ends(lower(rel).as_slice(), ".antt")
 }
@@ -1532,6 +1566,8 @@ fn is_source(rel: &[u8]) -> bool {
 pub struct Tricks {
     pub bidi: bool,
     pub zero_width: bool,
+    /// A character that shows as nothing, or ends a line where an editor shows none.
+    pub invisible: bool,
     pub mixed: bool,
 }
 
@@ -1539,6 +1575,7 @@ pub fn text_tricks(data: &[u8]) -> Tricks {
     let mut t = Tricks {
         bidi: false,
         zero_width: false,
+        invisible: false,
         mixed: false,
     };
     let mut p2: u8 = 0;
@@ -1567,6 +1604,18 @@ pub fn text_tricks(data: &[u8]) -> Tricks {
         }
         if p2 == 239 && p1 == 187 && c == 191 && pos >= 3 {
             t.zero_width = true;
+        }
+        // U+00AD, U+061C; U+200E, U+200F, U+2028, U+2029; U+115F, U+1160,
+        // U+180E; U+3164, U+FFA0; and the tags U+E0000 to U+E007F.
+        if (p1 == 194 && c == 173) || (p1 == 216 && c == 156)
+            || (p2 == 226 && p1 == 128 && (c == 142 || c == 143 || c == 168 || c == 169))
+            || (p2 == 225 && ((p1 == 133 && (c == 159 || c == 160)) || (p1 == 160 && c == 142)))
+            || (p2 == 227 && p1 == 133 && c == 164)
+            || (p2 == 239 && p1 == 190 && c == 160)
+            || (pos >= 3 && p2 == 160 && (p1 == 128 || p1 == 129) && c >= 128 && c <= 191
+                && at(data, pos.saturating_sub(3)) == 243)
+        {
+            t.invisible = true;
         }
         if is_ident(c) {
             if !in_word {
@@ -1690,6 +1739,9 @@ pub fn build_calls(stripped: &[u8]) -> Vec<Vec<u8>> {
     call(&mut out, s, "git_repository(", 0, "build-remote-source");
     call(&mut out, s, "rattle_logic(", 0, "hatch-logic");
     call(&mut out, s, "cc_deps=", 0, "build-cc-deps");
+    if reach::overrides_elsewhere(stripped) {
+        insert(&mut out, "build-remote-source".as_bytes());
+    }
     if list_value(s, "axioms=[") {
         insert(&mut out, "hatch-axioms".as_bytes());
     }
@@ -1880,35 +1932,67 @@ fn dangerous_flag(name: &[u8]) -> bool {
 pub fn bazelrc_flags(data: &[u8]) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = Vec::new();
     for words in bazelrc_lines(data).iter() {
+        let usual = match words.get(0) {
+            Some(first) => usual_command(unquoted(first.as_slice()).as_slice()),
+            None => false,
+        };
         for word in words.iter() {
-            flag_token(&mut out, unquoted(word.as_slice()).as_slice());
+            flag_token(&mut out, unquoted(word.as_slice()).as_slice(), usual);
         }
     }
     out
 }
 
-fn flag_token(out: &mut Vec<Vec<u8>>, tok: &[u8]) {
-    if !tok.starts_with("--".as_bytes()) {
+/// A `.bazelrc` is quiet about these flags, on a line for one of the commands
+/// below. Every other flag is reported.
+fn quiet_flag(name: &[u8]) -> bool {
+    same(name, "incompatible_strict_action_env".as_bytes()) || same(name, "test_output".as_bytes())
+        || same(name, "test_timeout".as_bytes()) || same(name, "keep_going".as_bytes())
+        || same(name, "jobs".as_bytes()) || same(name, "experimental_convenience_symlinks".as_bytes())
+        || same(name, "symlink_prefix".as_bytes()) || same(name, "define".as_bytes())
+        || same(name, "enable_bzlmod".as_bytes())
+}
+
+/// Is the first word of a line one of those commands, perhaps with `:config`?
+fn usual_command(word: &[u8]) -> bool {
+    let name = match find_from(word, ":".as_bytes(), 0) {
+        Some(colon) => sub(word, 0, colon),
+        None => word,
+    };
+    same(name, "build".as_bytes()) || same(name, "test".as_bytes()) || same(name, "common".as_bytes())
+        || same(name, "run".as_bytes()) || same(name, "query".as_bytes()) || same(name, "fetch".as_bytes())
+        || same(name, "mod".as_bytes())
+}
+
+fn flag_token(out: &mut Vec<Vec<u8>>, tok: &[u8], usual: bool) {
+    if !tok.starts_with("-".as_bytes()) || same(tok, "-".as_bytes()) || same(tok, "--".as_bytes()) {
         return;
     }
-    let body = rest_of(tok, 2);
-    let (mut name, value) = match find_from(body, "=".as_bytes(), 0) {
-        Some(eq) => (sub(body, 0, eq), rest_of(body, eq.saturating_add(1))),
-        None => (body, sub(body, 0, 0)),
+    let long = tok.starts_with("--".as_bytes());
+    let (mut name, value) = match find_from(tok, "=".as_bytes(), 0) {
+        Some(eq) => (sub(tok, 0, eq), rest_of(tok, eq.saturating_add(1))),
+        None => (tok, sub(tok, 0, 0)),
     };
-    if name.starts_with("no".as_bytes()) && dangerous_flag(rest_of(name, 2)) {
+    let mut negated = false;
+    if long {
         name = rest_of(name, 2);
+        if name.starts_with("no".as_bytes()) {
+            let other = rest_of(name, 2);
+            if dangerous_flag(other) || quiet_flag(other) || same(other, "sandbox_default_allow_network".as_bytes()) {
+                name = other;
+                negated = true;
+            }
+        }
     }
     if same(name, "registry".as_bytes()) {
         if !trusted_registry(value) {
             insert(out, "bazelrc-registry".as_bytes());
         }
-    } else if dangerous_flag(name)
-        || name.starts_with("remote".as_bytes())
-        || name.starts_with("bes_".as_bytes())
-        || name.starts_with("experimental_remote".as_bytes())
-        || name.starts_with("@".as_bytes())
-    {
+        return;
+    }
+    let quiet = usual && (quiet_flag(name)
+        || (same(name, "sandbox_default_allow_network".as_bytes()) && (negated || same(value, "false".as_bytes()))));
+    if !quiet {
         insert(out, cat("bazelrc-flag:".as_bytes(), name).as_slice());
     }
 }
@@ -2936,6 +3020,9 @@ pub fn scan_tar(
         if data.len() > LARGE_FILE {
             add(&mut findings, "file-large", rs);
         }
+        if is_launcher(rel, data) {
+            add(&mut findings, "build-launcher", rs);
+        }
         // Beside `.rs` files, every other file is read as source too. One that
         // holds code is for a reader to judge, and the finding pins its bytes.
         if has_rs && under(prefix, name) && !is_source(rel) && below_source(rel, &folders)
@@ -2977,6 +3064,10 @@ pub fn scan_tar(
         }
         if t.zero_width {
             add(&mut findings, "text-zero-width", rs);
+        }
+        // Only where a person reads it as a program: test data holds such characters on purpose.
+        if t.invisible && (is_code(rel) || is_foreign(rel)) {
+            add(&mut findings, "text-invisible", rs);
         }
         if has_blob(data) {
             add(&mut findings, "blob", rs);

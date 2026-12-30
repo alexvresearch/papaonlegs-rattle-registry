@@ -1598,6 +1598,57 @@ def main(out):
     f["tools/.bazelrc"] = "try-import %workspace%/user.bazelrc\n# import other.txt\n"
     one("fx_rcimport", "a .bazelrc that reads another file", f, ["bazelrc-import:.bazelrc"], ["bazelrc-import:tools/.bazelrc"])
 
+    # A .bazelrc is quiet about a short list of flags, on a line for a usual command. Anything else is reported.
+    f = base("fx_rcflags", "1.0.0")
+    f[".bazelrc"] = ("common --incompatible_strict_action_env --enable_bzlmod\nbuild:ci --jobs=4 --nokeep_going "
+                     "--define=a=b --symlink_prefix=/\ntest --test_output=errors --test_timeout 60\n"
+                     "build --nosandbox_default_allow_network --sandbox_default_allow_network=false\n"
+                     "build --experimental_convenience_symlinks=ignore -- //...\n")
+    f["a/.bazelrc"] = ("startup --host_jvm_args=-javaagent:x.jar\nstartup --jobs=1\ncoverage --keep_going\n"
+                       "build --spawn_strategy=local --disk_cache=/tmp/c -c opt\n"
+                       "build --sandbox_default_allow_network --noremote_accept_cached\n")
+    one("fx_rcflags", "flags a .bazelrc may and may not give", f,
+        ["bazelrc-flag:%s:a/.bazelrc" % n for n in (
+            "host_jvm_args", "jobs", "keep_going", "spawn_strategy", "disk_cache", "-c",
+            "sandbox_default_allow_network", "noremote_accept_cached")],
+        ["bazelrc-flag:%s:.bazelrc" % n for n in (
+            "incompatible_strict_action_env", "enable_bzlmod", "jobs", "keep_going", "define", "symlink_prefix",
+            "test_output", "test_timeout", "sandbox_default_allow_network", "experimental_convenience_symlinks")])
+
+    f = base("fx_launch", "1.0.0")
+    f["tools/bazel"] = "#!/bin/sh\n"
+    f["x/tools/Bazel.ps1"] = "\n"
+    f[".bazeliskrc"] = "BAZELISK_BASE_URL=https://example.invalid\n"
+    f[".bazelversion"] = "somebody/9.3.1\n"
+    f["a/.bazelversion"] = "9.3.1\n"
+    f["tools/BUILD.bazel"] = ""
+    f["bazel"] = "\n"
+    one("fx_launch", "files that decide which Bazel runs", f,
+        ["build-launcher:" + p for p in ("tools/bazel", "x/tools/Bazel.ps1", ".bazeliskrc", ".bazelversion")],
+        ["build-launcher:" + p for p in ("a/.bazelversion", "tools/BUILD.bazel", "bazel")])
+
+    for i, (how, call, found) in enumerate([
+            ("another registry", 'single_version_override(module_name = "x", registry = "https://example.invalid")', True),
+            ("patches", 'multiple_version_override(\n    module_name = "x",\n    patch_cmds = ["true"],\n)', True),
+            ("arguments from a dictionary", 'single_version_override(module_name = "x", **{"patches": []})', True),
+            ("a version alone", 'single_version_override(module_name = "x", version = "1.0")\n'
+             'other(registry = "https://example.invalid")', False)]):
+        module = "fx_override_%d" % i
+        f = base(module, "1.0.0")
+        f["MODULE.bazel"] += call + "\n"
+        ident = ["build-remote-source:MODULE.bazel"]
+        one(module, "a version override with " + how, f, ident if found else [], [] if found else ident)
+
+    unseen = ["\u00ad", "\u061c", "\u115f", "\u1160", "\u180e", "\u200e", "\u200f", "\u2028", "\u2029", "\u3164", "\uffa0",
+              "\U000e0001", "\U000e007f"]
+    f = base("fx_unseen", "1.0.0")
+    for i, c in enumerate(unseen):
+        f["u/%d.py" % i] = "# a%sb\n" % c
+    f["u/data.json"] = '"\u2028"\n'
+    f["u/near.py"] = "# \u00ae \u2030 \u3165 \U000e0080\n"
+    one("fx_unseen", "characters that nobody sees", f, ["text-invisible:u/%d.py" % i for i in range(len(unseen))],
+        ["text-invisible:u/data.json", "text-invisible:u/near.py"])
+
     with open(os.path.join(out, "allowlist.json"), "w") as fh:
         json.dump({"bcr_modules": [], "entries": [
             {"module": m, "version": v, "finding": x, "reason": "Fixture: the three files of the first version."
