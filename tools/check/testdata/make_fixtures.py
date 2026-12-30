@@ -151,9 +151,15 @@ def cases(*, case_sensitive=True, raw_names=True):
     yield "probe-allowlist-empty-path", lambda c: None, "  FAIL allowlist: security/allowlist.json is missing", ["--allowlist", ""]
     yield "allowlist-shape", put("security/allowlist.json", b"[]"), "  FAIL allowlist: security/allowlist.json is not an object with an entries array", std
     yield "allowlist-entry", put("security/allowlist.json", b'{"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "   short   "}]}'), \
-        "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason of ten or more bytes", std
+        "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more", std
+    # Bytes that nobody sees are no reason.
+    for name, unseen in (("form-feed", "\f"), ("vertical-tab", "\u000b"), ("no-break-space", "\u00a0"),
+                         ("zero-width-space", "\u200b")):
+        yield "allowlist-entry-" + name, put("security/allowlist.json", json.dumps({"entries": [
+            {"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": unseen * 11}]}).encode()), \
+            "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more", std
     yield "allowlist-bcr", put("security/allowlist.json", b'{"bcr_modules": ["rules_cc", 7], "entries": []}'), \
-        "  FAIL allowlist: 0 entr(y/ies) lack module, version, finding or a reason of ten or more bytes; bcr_modules is not a list of strings", std
+        "  FAIL allowlist: 0 entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more; bcr_modules is not a list of strings", std
     def no_modules(c):
         for k in [k for k in c["registry"] if k.startswith("modules/")]:
             del c["registry"][k]
@@ -339,6 +345,9 @@ def cases(*, case_sensitive=True, raw_names=True):
         "  unacknowledged fx_a@1.0.0 build-genrule:BUILD.bazel", std
     yield "scan-readers-agree", long_link, "  unacknowledged fx_a@1.0.0 tar-reader-disagree", std
     yield "scan-allowlist", put("security/allowlist.json", b'{"entries": [{"module": "fx_a"}]}'), \
+        "  FAIL allowlist: allowlist entry 0 lacks module, version, finding or a reason", std
+    yield "scan-allowlist-unseen", put("security/allowlist.json", json.dumps({"entries": [
+        {"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "\f" * 11}]}).encode()), \
         "  FAIL allowlist: allowlist entry 0 lacks module, version, finding or a reason", std
     yield "provenance", tag_differs, "  unacknowledged fx_a@1.0.0 provenance-differs:src/lib.rt", std
     yield "provenance-available", lambda c: c["upstream"].clear(), "  unacknowledged fx_a@1.0.0 provenance-unavailable", std

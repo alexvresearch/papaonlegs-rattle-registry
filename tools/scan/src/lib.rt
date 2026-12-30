@@ -3193,7 +3193,7 @@ fn claim_checks(findings: &mut Vec<Vec<u8>>, c: &Claim, roots: &Vec<Root>, unrea
 /// Does the catalogue declare a patch for this mirror? Blank text does not
 /// count: it would render as a modified mirror that names no change.
 pub fn declares_patch(c: &Claim) -> bool {
-    trimmed_len(c.patch.as_slice()) > 0
+    says_something(c.patch.as_slice())
 }
 
 /// A mirror's `mirror_patch` against its archive. A mirror the catalogue calls
@@ -3512,7 +3512,7 @@ pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> String {
 pub struct Allowlist {
     pub keys: Vec<String>,
     pub bcr: Vec<Vec<u8>>,
-    /// Indexes of entries that lack a field or a reason of ten bytes or more.
+    /// Indexes of entries that lack a field or a reason with ten letters or digits.
     pub malformed: Vec<usize>,
     pub parsed: bool,
 }
@@ -3524,26 +3524,26 @@ fn text_member(obj: &Json, name: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn trimmed_len(s: &[u8]) -> usize {
-    let mut first: usize = 0;
-    let mut last: usize = 0;
+/// Is there anything but blanks: space, tab, line feed, vertical tab, form
+/// feed and carriage return?
+fn says_something(s: &[u8]) -> bool {
     let mut seen: bool = false;
-    let mut i: usize = 0;
     for &c in s.iter() {
-        if !ws(c) {
-            if !seen {
-                first = i;
-                seen = true;
-            }
-            last = i.saturating_add(1);
+        if !(c == 32 || (c >= 9 && c <= 13)) {
+            seen = true;
         }
-        i = i.saturating_add(1);
     }
-    if seen && last >= first {
-        last - first
-    } else {
-        0
+    seen
+}
+
+fn letters_and_digits(s: &[u8]) -> usize {
+    let mut n: usize = 0;
+    for &c in s.iter() {
+        if ascii_letter(c) || ascii_digit(c) {
+            n = n.saturating_add(1);
+        }
     }
+    n
 }
 
 /// Parse `security/allowlist.json`. `tools/check` validates the same shape.
@@ -3569,7 +3569,7 @@ pub fn parse_allowlist(bytes: &[u8]) -> Allowlist {
                 let r = text_member(e, "reason");
                 match (m, v, f, r) {
                     (Some(m), Some(v), Some(f), Some(r)) => {
-                        if m.len() > 0 && v.len() > 0 && f.len() > 0 && trimmed_len(r.as_slice()) >= 10 {
+                        if m.len() > 0 && v.len() > 0 && f.len() > 0 && letters_and_digits(r.as_slice()) >= 10 {
                             a.keys.push(allow_key(m.as_slice(), v.as_slice(), f.as_slice()));
                         } else {
                             a.malformed.push(i);

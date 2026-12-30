@@ -30,9 +30,9 @@
     },
     {
       "id": "allowlist-entry",
-      "checks": "every allowlist entry has a module, version, finding and a reason of ten or more bytes",
+      "checks": "every allowlist entry has a module, version, finding and a reason with ten letters or digits or more",
       "fixture": "tools/check/testdata:allowlist-entry",
-      "rattle_message": " entr(y/ies) lack module, version, finding or a reason of ten or more bytes"
+      "rattle_message": " entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more"
     },
     {
       "id": "allowlist-bcr",

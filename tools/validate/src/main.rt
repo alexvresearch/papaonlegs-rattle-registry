@@ -537,7 +537,7 @@ fn main() -> io::Result<ExitCode> {
             } else if shape.bad.len() > 0 || shape.bad_bcr {
                 report.say("  FAIL allowlist: ");
                 report.bytes(decimal(shape.bad.len()).as_slice());
-                report.say(" entr(y/ies) lack module, version, finding or a reason of ten or more bytes");
+                report.say(" entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more");
                 if shape.bad_bcr {
                     report.say("; bcr_modules is not a list of strings");
                 }

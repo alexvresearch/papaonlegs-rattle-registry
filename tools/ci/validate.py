@@ -392,7 +392,7 @@ def _reason_length(obj):
     r = obj.get("reason") if isinstance(obj, dict) else None
     if not isinstance(r, str):
         return 0
-    return len(r.encode().strip(b" \t\n\r"))
+    return len(re.findall("[a-zA-Z0-9]", r))
 
 
 def allowlist_shape(data):
@@ -645,7 +645,7 @@ def main(argv):
         if not parsed:
             report.fail("allowlist", "security/allowlist.json is not an object with an entries array")
         elif bad or bad_bcr:
-            report.say("  FAIL allowlist: %d entr(y/ies) lack module, version, finding or a reason of ten or more bytes" % len(bad))
+            report.say("  FAIL allowlist: %d entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more" % len(bad))
             if bad_bcr:
                 report.say("; bcr_modules is not a list of strings")
             report.say("\n")
