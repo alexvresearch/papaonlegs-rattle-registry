@@ -283,6 +283,48 @@ class Why(unittest.TestCase):
         self.assertTrue(all(line.startswith("| ") for line in out.split("\n")))
 
 
+def completed(label, success=True):
+    return json.dumps({"id": {"targetCompleted": {"label": label}}, "completed": {"success": True} if success else {}})
+
+
+def step(label, code=1, spawn="NON_ZERO_EXIT"):
+    return json.dumps({"id": {"actionCompleted": {"label": label}},
+                       "action": {"exitCode": code, "failureDetail": {"spawn": {"code": spawn}}}})
+
+
+class Unbuilt(unittest.TestCase):
+    ASKED = ["@a//nn:nn", "@a//boros:boros", "@a//above:above"]
+
+    def test_the_one_that_failed_the_one_that_needs_it_and_the_good_one_beside(self):
+        events = ["half a li", completed("@@a+//boros:boros"), step("@@a+//nn:nn"),
+                  completed("@@a+//nn:nn", False), completed("@@a+//above:above", False)]
+        left = proofs.unbuilt(events, "a", self.ASKED)
+        self.assertEqual(left, {"built": 1, "failed": ["//nn:nn"], "stopped": [], "blocked": ["//above:above"]})
+        self.assertEqual(proofs.judge(1, "ERROR", left), ("failed", proofs.FAILED))
+
+    def test_a_dependency_is_named_with_its_module_and_rattles_library_is_not(self):
+        left = proofs.unbuilt([step("@@b+//x:x"), step("@@rattle+//library/std:std")], "a", self.ASKED)
+        self.assertEqual(left["failed"], ["b//x:x"])
+        left = proofs.unbuilt([step("@@rattle+//library/std:std")], "a", self.ASKED)
+        self.assertEqual(proofs.judge(1, "ERROR", left)[0], "no-result")
+
+    def test_a_time_limit_or_a_killed_step_is_no_failure(self):
+        for event in (step("@@a+//nn:nn", 137), step("@@a+//nn:nn", 1, "TIMEOUT"),
+                      step("@@a+//nn:nn", 1, "OUT_OF_MEMORY")):
+            left = proofs.unbuilt([event], "a", self.ASKED)
+            self.assertEqual((left["failed"], left["stopped"]), ([], ["//nn:nn"]))
+            self.assertEqual(proofs.judge(1, "ERROR", left)[0], "no-result")
+        self.assertEqual(proofs.judge(None, "no end after 80 minutes", {}),
+                         ("no-result", "no result: no end after 80 minutes. This says nothing about the version."))
+
+    def test_only_a_build_step_of_its_own_makes_a_failure(self):
+        for code, left in ((37, {"failed": ["//nn:nn"]}), (33, {}), (1, {}), (7, {})):
+            self.assertEqual(proofs.judge(code, "ERROR: x", left)[0], "no-result", code)
+
+    def test_a_third_partys_name_prints_as_plain_characters(self):
+        self.assertEqual(proofs.shown("@@a+//p:x::y\n$z", "a"), "//p:x::y??z")
+
+
 class Merge(unittest.TestCase):
     def row(self, folder, module, result, **more):
         put(folder, module + ".json", {"module": module, "version": "1", "result": result, "integrity": "i",
@@ -295,15 +337,33 @@ class Merge(unittest.TestCase):
             self.row(folder, "good", "proved")
             self.row(folder, "bad", "failed")
             self.row(folder, "runs", "proved", look=["build-genrule"])
-            self.assertEqual(proofs.merge(into, folder), (["good@1"], ["bad@1", "runs@1"]))
+            self.assertEqual(proofs.merge(into, folder)[:2], (["good@1"], ["bad@1", "runs@1"]))
             entries = json.loads(read(into))["results"]
             self.assertEqual(sorted(entries), ["good"])
             self.assertNotIn("log", entries["good"]["1"])
             proofs.merge(into, folder, looked=["bad@1", "runs@1"])
             entries = json.loads(read(into))["results"]
             self.assertEqual(entries["bad"]["1"]["result"], "not-with-this-compiler")
+            self.assertEqual(entries["bad"]["1"]["note"], proofs.FAILED)
             self.assertEqual(entries["runs"]["1"]["result"], "proved")
             self.assertEqual(entries["runs"]["1"]["look"], ["build-genrule"])
+
+    def test_the_names_are_said_and_a_row_without_a_result_is_never_entered(self):
+        with tempfile.TemporaryDirectory() as top:
+            folder, into = os.path.join(top, "rows"), os.path.join(top, "proofs.json")
+            os.makedirs(folder)
+            self.row(folder, "bad", "failed", note=proofs.FAILED, targets=3, built_targets=1,
+                     failed_targets=["//nn:nn"], blocked_targets=["//above:above"])
+            self.row(folder, "slow", "no-result", note="no result: no end after 80 minutes.", targets=3)
+            kept, held, told = proofs.merge(into, folder, looked=["bad@1", "slow@1"])
+            self.assertEqual((kept, held), (["bad@1"], []))
+            self.assertEqual(told, [
+                "bad@1: " + proofs.FAILED + " 1 of 3 targets built. Failed to build: //nn:nn. "
+                "Not built because something they need didn't build: //above:above.",
+                "slow@1: no result: no end after 80 minutes."])
+            entries = json.loads(read(into))["results"]
+            self.assertEqual(sorted(entries), ["bad"])
+            self.assertEqual(entries["bad"]["1"]["failed_targets"], ["//nn:nn"])
 
 
 if __name__ == "__main__":
