@@ -124,3 +124,32 @@ versions keep their archives and pins, and the listing keeps its approval.
 `"mirror": true` means at least one version is a mirror. The **mirrored**
 badge in the page header follows the last version listed in `metadata.json`.
 When the page has both kinds of version, the version table marks each mirror.
+
+## Proof results anybody can check
+
+[`site/proofs.json`](site/proofs.json) holds what came of building listed
+versions with their proofs on. The [`proofs`](.github/workflows/proofs.yml)
+workflow builds them on GitHub's machines, one version to a machine, and each
+result links its run. It writes nothing here: results come in by pull request,
+and a failed build, or a version that runs code while it is loaded or built,
+is read by a person first. The file's `about` says what each word means. In
+short:
+
+* **proved** means that the contracts hold, not that they say enough. An
+  entry's `assumptions` (axioms, unproved parts, the Rust dialect, `unsafe`)
+  are taken on trust.
+* **failed**, in a run, means that at least one target of the version didn't
+  build with this registry's pinned compiler. The listed library itself may be
+  fine. In the file it reads `not-with-this-compiler`.
+* A time limit or a lost machine is no result, and says nothing about the
+  version.
+
+To run one yourself, use a machine that you can throw away, since it builds
+other people's code. You need Bazel, and beside the checkout
+[anthropics/rattle](https://github.com/anthropics/rattle) at the entry's
+`compiler`, with its compiler built:
+
+```sh
+git clone https://github.com/papaonlegs/rattle-registry && cd rattle-registry
+python3 tools/proofs/proofs.py run NAME@VERSION --root . --toolchain ../rattle/rattle --work /tmp/proof --out row.json
+```
