@@ -1064,6 +1064,14 @@ def named_owner(repo, login):
     return isinstance(repo, str) and bool(login) and repo.split("/")[0].lower() == login.lower()
 
 
+def data_but_for_capitals(path):
+    """Does `path` differ only in capitals from where the registry keeps data?"""
+    places = {x.lower(): x for x in (*DATA_PATHS, ALLOWLIST, CAPABILITIES)}
+    parts = path.split("/")
+    starts = ("/".join(parts[:n]) for n in (1, 2))
+    return any(places.get(start.lower(), start) != start for start in starts)
+
+
 def published(main, head, base, changed, author, owner=False, owned=None, once=()):
     """What a pull request does to the modules that main has: (problems, notes, the versions it removes).
 
@@ -1167,6 +1175,12 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     if beside:
         problem_or_note("It changes %s." % names(beside), " In a module's folder, only `metadata.json` has its place beside "
                         "the versions; anything else is for a maintainer of this registry to change.")
+
+    alike = sorted(p for p in changed if data_but_for_capitals(p))
+    if alike:
+        problem_or_note("It changes %s. That differs only in capitals from where this registry keeps its data, and on "
+                        "a disk that does not tell upper from lower case, such as a Mac's, the two are the same." %
+                        names(alike), " Give it another name.")
 
     repointed = set(different(*repos))
     # Like merge_data, count a change of mode too, even though it changes no bytes in a published version.

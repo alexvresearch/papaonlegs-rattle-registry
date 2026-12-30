@@ -761,6 +761,18 @@ class Published(unittest.TestCase):
             self.assertEqual(dc.published(*trees, self.KEEPER), ([repo], [], []))
             self.assertEqual(dc.published(self.main, self.main, self.main, [path], self.KEEPER), ([], [], []))
 
+    def test_a_path_that_is_data_but_for_its_capitals(self):
+        for path in ("Modules/dep/1.0.0/source.json", "Security/allowlist.json", "security/Allowlist.json",
+                     "site/Catalog.json", "Site/catalog.json", "BAZEL_REGISTRY.json"):
+            trees = self.main, self.main, self.main, [path]
+            (problem,), notes, removed = dc.published(*trees, self.STRANGER)
+            self.assertIn("differs only in capitals", problem, path)
+            problems, (note,), removed = dc.published(*trees, self.OWNER, True)
+            self.assertEqual((problems, removed), ([], []), path)
+            self.assertNotIn("Give it another name", note)
+        for path in ("MODULES.md", "site/app.js", "Site/app.js", "tools/Modules/x", "modules.txt", dc.CATALOG):
+            self.assertFalse(dc.data_but_for_capitals(path), path)
+
     def test_who_may_add_a_version(self):
         change = dict(self.meta(versions=["1.0.0", "1.1.0", "1.2.0"]), **{"modules/dep/1.2.0/source.json": j(self.SOURCE)})
         fine = [self.KEEPER, {"login": "Renamed", "id": 7}, {"login": "oldHAND", "id": 99}, {"login": "oWNER", "id": 98}, self.OWNER]
