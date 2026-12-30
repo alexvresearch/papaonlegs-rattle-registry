@@ -147,7 +147,9 @@ short:
 To run one yourself, use a machine that you can throw away, since it builds
 other people's code. You need Bazel, and beside the checkout
 [anthropics/rattle](https://github.com/anthropics/rattle) at the entry's
-`compiler`, with its compiler built:
+`compiler`, with its compiler built. Building the compiler takes hours, and the
+run itself is not quick: with nothing from a cache, `rattle_words` 0.2.0 took
+about 50 minutes on 4 processors and 8 GB.
 
 ```sh
 git clone https://github.com/papaonlegs/rattle-registry && cd rattle-registry
