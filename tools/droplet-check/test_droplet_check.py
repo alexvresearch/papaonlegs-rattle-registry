@@ -670,6 +670,29 @@ class MergeData(unittest.TestCase):
         self.assertEqual(files["modules/coilson/metadata.json"], main["modules/coilson/metadata.json"])
 
 
+class Pages(unittest.TestCase):
+    """More open pull requests than one page holds, while they open and close."""
+
+    def test_one_that_a_page_boundary_skipped_is_found_by_reading_again(self):
+        def pulls(*numbers):
+            return [{"number": n} for n in numbers]
+        first = list(range(200, 100, -1))
+        # Between the two pages of the first read one closed, so that number 100 moved up and was missed.
+        answers = [pulls(*first), pulls(*range(99, 0, -1)), pulls(*first[1:], 100), pulls(*range(99, 0, -1))]
+        answers += [pulls(*first[1:], 100), pulls(*range(99, 0, -1))]
+        gh = dc.GitHub.__new__(dc.GitHub)
+        gh.api = lambda method, path, body=None: answers.pop(0)
+        found = [p["number"] for p in gh.pages("repos/o/r/pulls?state=open")]
+        self.assertEqual(sorted(found), list(range(1, 201)))
+        self.assertEqual((len(found), answers), (200, []))
+
+    def test_one_page_or_another_list_is_read_once(self):
+        for path, got in (("repos/o/r/pulls?state=open", [{"number": 1}]), ("repos/o/r/issues/1/comments", [{}] * 3)):
+            gh, answers = dc.GitHub.__new__(dc.GitHub), [got]
+            gh.api = lambda method, path, body=None: answers.pop(0)
+            self.assertEqual(gh.pages(path), got)
+
+
 class Published(unittest.TestCase):
     """What a pull request does to the modules that main has."""
 

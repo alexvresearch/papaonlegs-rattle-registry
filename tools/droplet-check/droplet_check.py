@@ -2339,6 +2339,21 @@ class GitHub:
         return json.loads(p.stdout) if p.stdout.strip() else None
 
     def pages(self, path):
+        """Every item of a list. One pull request that closes while the pages are read moves the later ones up, past
+        where the next page starts, so a list of them that needs more than one page is read until nothing new comes."""
+        first = self.read_pages(path)
+        if "/pulls?" not in path or len(first) < 100:
+            return first
+        found = {p["number"]: p for p in first}
+        for _ in range(3):
+            before = len(found)
+            for p in self.read_pages(path):
+                found.setdefault(p["number"], p)
+            if len(found) == before:
+                break
+        return list(found.values())
+
+    def read_pages(self, path):
         out, page = [], 1
         sep = "&" if "?" in path else "?"
         while True:
