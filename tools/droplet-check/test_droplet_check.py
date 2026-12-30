@@ -763,11 +763,12 @@ class Published(unittest.TestCase):
 
     def test_who_may_add_a_version(self):
         change = dict(self.meta(versions=["1.0.0", "1.1.0", "1.2.0"]), **{"modules/dep/1.2.0/source.json": j(self.SOURCE)})
-        fine = [self.KEEPER, {"login": "Renamed", "id": 7}, {"login": "oldHAND", "id": 99}, {"login": "oWNER", "id": 98}, self.OWNER]
+        fine = [self.KEEPER, {"login": "Renamed", "id": 7}, {"login": "oWNER", "id": 98}, self.OWNER]
         for author in fine:
             self.assertEqual(self.judge(change, author), ([], [], []), author)
-        # By id, if main has one for that login: somebody else can have it by now.
+        # By id, and never by a login alone: somebody else can have it by now.
         for author in (self.STRANGER, {"login": "keeper", "id": 8}, {"login": "Keeper"}, {"login": "own", "id": 97},
+                       {"login": "oldHAND", "id": 99},
                        {"login": "", "id": None}, {}, {"login": None}):
             (problem,), notes, removed = self.judge(change, author)
             self.assertIn("It changes `dep`, which main has already, and `%s` is not among its `maintainers`"

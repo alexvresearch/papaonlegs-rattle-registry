@@ -250,7 +250,7 @@ is checked with its own tools:
   problem too, unless the owner does it. Then the status begins with "removes" and
   the version, and the comment with a note about it.
 * A module that main has can only be changed by the owner, by who main names in its
-  `maintainers` (by `github_user_id`; by login only if there is none), and by the
+  `maintainers` (by `github_user_id`: a login alone names nobody, since it can change hands), and by the
   owner of its `repo` in main's catalogue, if GitHub says that the repository is still there under that name,
   is theirs, and is older than its place in that catalogue. They may add versions once each.
   Another change of `metadata.json`, or of that `repo`, is a problem for them, and a

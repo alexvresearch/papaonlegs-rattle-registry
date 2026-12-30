@@ -1129,11 +1129,12 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
         people = [x for x in people if isinstance(x, dict)] if isinstance(people, list) else []
         if any(x.get("github_user_id") is not None and x["github_user_id"] == author.get("id") for x in people):
             return True
-        same = [x for x in people if isinstance(x.get("github"), str) and x["github"].lower() == login]
-        if any(x.get("github_user_id") is not None for x in same):
+        # A login alone makes nobody a maintainer: whoever gives one up leaves it for anybody.
+        if any(x.get("github_user_id") is not None and isinstance(x.get("github"), str) and x["github"].lower() == login
+               for x in people):
             return False  # somebody else has this login now
         repo = repos[0].get(m)
-        return bool(login) and (bool(same) or named_owner(repo, login) and (owned is None or repo in owned))
+        return bool(login) and named_owner(repo, login) and (owned is None or repo in owned)
 
     def problem_or_note(what, to_others, to_owner=""):
         (notes if owner else problems).append(what + (to_owner if owner else to_others))
