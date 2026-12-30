@@ -6,7 +6,7 @@
 #   sh install.sh rattle_crypto@0.3.0  # ...at a version you pick
 #   sh install.sh --dry-run ...        # print what would change, change nothing
 #
-# This does two small, reversible things: it appends two `common --registry`
+# This does two small, reversible things: it adds two `common --registry`
 # lines to .bazelrc, and optionally a `bazel_dep` line per module you name. It
 # never rewrites a line it did not write, and it is safe to run twice.
 #
@@ -25,6 +25,34 @@ MODULES=""
 say()  { printf '%s\n' "$*"; }
 warn() { printf '%s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+# A file that ends in the middle of a line gets the newline first.
+end_line() {
+  if [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]; then printf '\n' >> "$1"; fi
+}
+
+# Where the first `common` line of .bazelrc that names the registry $1 stands, as
+# line * 1000 + word, or nothing. A comment names nothing.
+registry_at() {
+  [ -f .bazelrc ] || return 0
+  awk -v url="${1%/}" '
+    { sub(/\r$/, "") }
+    $1 == "common" {
+      for (i = 2; i <= NF; i++) {
+        if (substr($i, 1, 1) == "#") break
+        v = ""
+        if (index($i, "--registry=") == 1) v = substr($i, 12)
+        else if ($i == "--registry" && i < NF) v = $(i + 1)
+        gsub(/^["\047]|["\047]$/, "", v)
+        sub(/\/+$/, "", v)
+        if (v == url) { print NR * 1000 + i; exit }
+      }
+    }' .bazelrc
+}
+
+# Everything runs from here, and it is called on the last line: a download that
+# was cut short does nothing.
+main() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -45,31 +73,51 @@ done
 #
 # Order is lookup order, so this registry goes first and the central registry
 # stays for rules_cc and friends. Bazel asks them in this order for each version
-# by itself. An existing line for either is left alone.
+# by itself. An existing line for either is left alone; where the central one is
+# there already, ours goes just above it.
 
-touch .bazelrc
+ours=$(registry_at "$REGISTRY")
+central=$(registry_at "$CENTRAL")
+if [ -n "$ours" ] && [ -n "$central" ] && [ "$central" -lt "$ours" ]; then
+  die ".bazelrc names $CENTRAL (line $((central / 1000))) before $REGISTRY (line $((ours / 1000))),
+so the central registry wins for any name both have. Put the line for $REGISTRY first,
+then run this again. Nothing was changed."
+fi
 added_rc=0
 
-add_rc_line() {
-  line="$1"
-  if grep -qF -- "$line" .bazelrc 2>/dev/null; then
-    say "  already present  $line"
-  elif [ "$DRY_RUN" -eq 1 ]; then
-    say "  would add        $line"
-    added_rc=1
-  else
-    printf '%s\n' "$line" >> .bazelrc
-    say "  added            $line"
-    added_rc=1
-  fi
-}
-
 say ".bazelrc"
-if ! grep -q -- "--registry" .bazelrc 2>/dev/null; then
-  [ "$DRY_RUN" -eq 1 ] || printf '\n# Rattle Registry --- %s\n' "$REGISTRY" >> .bazelrc
+line="common --registry=$REGISTRY"
+if [ -n "$ours" ]; then
+  say "  already present  $line"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "  would add        $line"
+  added_rc=1
+elif [ -n "$central" ]; then
+  new=$(mktemp)
+  awk -v at="$((central / 1000))" -v head="# Rattle Registry --- $REGISTRY" -v line="$line" \
+    'NR == at { print head; print line } { print }' .bazelrc > "$new"
+  cat "$new" > .bazelrc
+  rm -f "$new"
+  say "  added            $line (above the central registry)"
+  added_rc=1
+else
+  end_line .bazelrc
+  printf '\n# Rattle Registry --- %s\n%s\n' "$REGISTRY" "$line" >> .bazelrc
+  say "  added            $line"
+  added_rc=1
 fi
-add_rc_line "common --registry=$REGISTRY"
-add_rc_line "common --registry=$CENTRAL"
+line="common --registry=$CENTRAL"
+if [ -n "$central" ]; then
+  say "  already present  $line"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "  would add        $line"
+  added_rc=1
+else
+  end_line .bazelrc
+  printf '%s\n' "$line" >> .bazelrc
+  say "  added            $line"
+  added_rc=1
+fi
 
 # --- the rattle override --------------------------------------------------
 #
@@ -102,7 +150,7 @@ if [ -n "$MODULES" ]; then
     version="${spec#*@}"
     [ "$version" = "$spec" ] && version=""
 
-    if grep -q "bazel_dep(name = \"$name\"" MODULE.bazel 2>/dev/null; then
+    if grep -q "^[[:space:]]*bazel_dep(name = \"$name\"" MODULE.bazel 2>/dev/null; then
       say "  already present  $name"
       continue
     fi
@@ -152,6 +200,7 @@ If a MODULE.bazel.lock from before the yank has it, Bazel still takes it; this s
     if [ "$DRY_RUN" -eq 1 ]; then
       say "  would add        $line"
     else
+      end_line MODULE.bazel
       printf '%s\n' "$line" >> MODULE.bazel
       say "  added            $line"
     fi
@@ -169,3 +218,6 @@ say "For reference, the whole of it is these two lines in .bazelrc:"
 say ""
 say "    common --registry=$REGISTRY"
 say "    common --registry=$CENTRAL"
+}
+
+main "$@"
