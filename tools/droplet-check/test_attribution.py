@@ -202,7 +202,7 @@ class Attribution(unittest.TestCase):
                              ("registry", "bazel_registry.json is missing"),
                              ("catalog", "site/catalog.json is missing, not valid JSON, or has no modules object"),
                              ("allowlist", "security/allowlist.json is missing"),
-                             ("allowlist", "1 entr(y/ies) lack module, version, finding or a reason of ten or more bytes"),
+                             ("allowlist", "1 entr(y/ies) lack module, version, finding or a reason with ten letters (a to z) or digits or more"),
                              ("internal", "per-finding and overall verdicts disagree")):
             with self.subTest(module=name, detail=detail):
                 module = self.report(problem="  FAIL %s: missing metadata.json\n" % name)
@@ -394,8 +394,8 @@ class Attribution(unittest.TestCase):
     def malformed(*places, bcr=False):
         lines = "".join("  FAIL allowlist: allowlist entry %d lacks module, version, finding or a reason\n" % p
                         for p in places + (2**64 - 1,) * bcr)
-        text = "  ok   registry: fine\n  FAIL allowlist: %d entr(y/ies) lack module, version, finding or a reason of ten " \
-            "or more bytes%s\nmalicious-code scan\n%sFAILED - %d unallowlisted finding(s)\nFAILED — 2 problem(s)\n" \
+        text = "  ok   registry: fine\n  FAIL allowlist: %d entr(y/ies) lack module, version, finding or a reason with ten " \
+            "letters (a to z) or digits or more%s\nmalicious-code scan\n%sFAILED - %d unallowlisted finding(s)\nFAILED — 2 problem(s)\n" \
             % (len(places), "; bcr_modules is not a list of strings" if bcr else "", lines, len(places) + bcr)
         return dict(output=text, exit=1, fetch_upstream=dict(output="", exit=0))
 

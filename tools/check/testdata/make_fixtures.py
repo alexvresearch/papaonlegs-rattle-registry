@@ -151,15 +151,15 @@ def cases(*, case_sensitive=True, raw_names=True):
     yield "probe-allowlist-empty-path", lambda c: None, "  FAIL allowlist: security/allowlist.json is missing", ["--allowlist", ""]
     yield "allowlist-shape", put("security/allowlist.json", b"[]"), "  FAIL allowlist: security/allowlist.json is not an object with an entries array", std
     yield "allowlist-entry", put("security/allowlist.json", b'{"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "   short   "}]}'), \
-        "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more", std
+        "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters (a to z) or digits or more", std
     # Bytes that nobody sees are no reason.
     for name, unseen in (("form-feed", "\f"), ("vertical-tab", "\u000b"), ("no-break-space", "\u00a0"),
                          ("zero-width-space", "\u200b")):
         yield "allowlist-entry-" + name, put("security/allowlist.json", json.dumps({"entries": [
             {"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": unseen * 11}]}).encode()), \
-            "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more", std
+            "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters (a to z) or digits or more", std
     yield "allowlist-bcr", put("security/allowlist.json", b'{"bcr_modules": ["rules_cc", 7], "entries": []}'), \
-        "  FAIL allowlist: 0 entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more; bcr_modules is not a list of strings", std
+        "  FAIL allowlist: 0 entr(y/ies) lack module, version, finding or a reason with ten letters (a to z) or digits or more; bcr_modules is not a list of strings", std
     def no_modules(c):
         for k in [k for k in c["registry"] if k.startswith("modules/")]:
             del c["registry"][k]
@@ -432,7 +432,7 @@ def cases(*, case_sensitive=True, raw_names=True):
     def yanked(value):
         return yanks('"yanked_versions": ' + value)
 
-    odd = "  FAIL fx_a: yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters or digits or more"
+    odd = "  FAIL fx_a: yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters (a to z) or digits or more"
     good = '{"%s": "Has a fault; use a later one."}' % V
     yield "yank-shape", yanked('{"%s": null}' % V), odd, std
     for i, bad in enumerate([
@@ -783,7 +783,7 @@ def cases(*, case_sensitive=True, raw_names=True):
     # Only ASCII letters and digits are counted, by both copies alike: twelve bytes of two accented letters are none.
     yield "probe-reason-bytes", put("security/allowlist.json", json.dumps(
         {"entries": [{"module": "fx_a", "version": "1.0.0", "finding": "cap-net", "reason": "\u00e9" * 12}]}).encode()), \
-        "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more", std
+        "  FAIL allowlist: 1 entr(y/ies) lack module, version, finding or a reason with ten letters (a to z) or digits or more", std
     yield "probe-symlinked-module", lambda c: c["links"].append(("modules/fx_b", "fx_a")), None, std
     # module_decl reads the first `name` inside module(...), so a repo_name
     # before name is misread. It fails closed (the entry is rejected).

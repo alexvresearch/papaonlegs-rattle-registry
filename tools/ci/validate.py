@@ -645,7 +645,7 @@ def main(argv):
         if not parsed:
             report.fail("allowlist", "security/allowlist.json is not an object with an entries array")
         elif bad or bad_bcr:
-            report.say("  FAIL allowlist: %d entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more" % len(bad))
+            report.say("  FAIL allowlist: %d entr(y/ies) lack module, version, finding or a reason with ten letters (a to z) or digits or more" % len(bad))
             if bad_bcr:
                 report.say("; bcr_modules is not a list of strings")
             report.say("\n")
@@ -719,7 +719,7 @@ def main(argv):
         if not homepage_agrees(metadata, repo):
             report.fail(shown(module), "homepage in metadata.json must be the https link to the repository that site/catalog.json names, github.com/<repo>, or to a folder in it, github.com/<repo>/tree/<ref>/<folder>. Use literal path segments without spaces, percent escapes, query or fragment")
         if versions is not None and not yanks_are_plain(metadata, versions):
-            report.fail(shown(module), "yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters or digits or more")
+            report.fail(shown(module), "yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters (a to z) or digits or more")
         for v in on_disk:
             check_version(report, root, module, v, versions, covered, repo, artifacts)
 

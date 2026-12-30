@@ -3512,7 +3512,7 @@ pub fn allow_key(module: &[u8], version: &[u8], finding: &[u8]) -> String {
 pub struct Allowlist {
     pub keys: Vec<String>,
     pub bcr: Vec<Vec<u8>>,
-    /// Indexes of entries that lack a field or a reason with ten letters or digits.
+    /// Indexes of entries that lack a field or a reason with ten letters (a to z) or digits.
     pub malformed: Vec<usize>,
     pub parsed: bool,
 }

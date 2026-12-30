@@ -537,7 +537,7 @@ fn main() -> io::Result<ExitCode> {
             } else if shape.bad.len() > 0 || shape.bad_bcr {
                 report.say("  FAIL allowlist: ");
                 report.bytes(decimal(shape.bad.len()).as_slice());
-                report.say(" entr(y/ies) lack module, version, finding or a reason with ten letters or digits or more");
+                report.say(" entr(y/ies) lack module, version, finding or a reason with ten letters (a to z) or digits or more");
                 if shape.bad_bcr {
                     report.say("; bcr_modules is not a list of strings");
                 }
@@ -721,7 +721,7 @@ fn main() -> io::Result<ExitCode> {
                 if !registry_check::yanks_are_plain(metadata.as_slice(), list) {
                     report.fail(
                         registry_scan::as_text(module.as_bytes()).as_str(),
-                        "yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters or digits or more",
+                        "yanked_versions in metadata.json must be one object that gives listed versions, each once, a reason with ten letters (a to z) or digits or more",
                     );
                 }
             }
