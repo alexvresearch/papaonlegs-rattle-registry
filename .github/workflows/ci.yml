@@ -264,3 +264,5 @@ jobs:
         run: python3 -m unittest discover -s tools/droplet-check -v
       - name: Proof runner unit tests
         run: python3 -m unittest discover -s tools/proofs -v
+      - name: rattle-guard runner unit tests
+        run: python3 -m unittest discover -s tools/guard -v
