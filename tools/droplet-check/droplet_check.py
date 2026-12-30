@@ -1067,10 +1067,10 @@ def named_owner(repo, login):
 
 def data_but_for_capitals(path):
     """Does `path` differ only in capitals from where the registry keeps data?"""
-    places = {x.lower(): x for x in (*DATA_PATHS, ALLOWLIST, CAPABILITIES)}
+    places = {x.casefold(): x for x in (*DATA_PATHS, ALLOWLIST, CAPABILITIES)}
     parts = path.split("/")
     starts = ("/".join(parts[:n]) for n in (1, 2))
-    return any(places.get(start.lower(), start) != start for start in starts)
+    return any(places.get(start.casefold(), start) != start for start in starts)
 
 
 def published(main, head, base, changed, author, owner=False, owned=None, once=()):
@@ -2679,7 +2679,8 @@ def q(s):
 def read_result(stdout, returncode, stderr):
     for line in stdout.decode("utf-8", "replace").splitlines():
         if line.startswith("DROPLET-CHECK-RESULT "):
-            return json.loads(line[len("DROPLET-CHECK-RESULT "):])
+            result = json.loads(line[len("DROPLET-CHECK-RESULT "):])
+            return result if isinstance(result, dict) else {"error": "the answer was not an object"}
     # What burst or ssh said is about this machine, so it is for the log and not for everybody.
     return {"error": "no result (exit %d)" % returncode, "said": stderr.decode(errors="replace")[-300:].strip()}
 

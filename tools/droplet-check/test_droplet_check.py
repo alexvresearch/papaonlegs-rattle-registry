@@ -786,7 +786,7 @@ class Published(unittest.TestCase):
 
     def test_a_path_that_is_data_but_for_its_capitals(self):
         for path in ("Modules/dep/1.0.0/source.json", "Security/allowlist.json", "security/Allowlist.json",
-                     "site/Catalog.json", "Site/catalog.json", "BAZEL_REGISTRY.json"):
+                     "site/Catalog.json", "Site/catalog.json", "BAZEL_REGISTRY.json", "\u017fite/catalog.json"):
             trees = self.main, self.main, self.main, [path]
             (problem,), notes, removed = dc.published(*trees, self.STRANGER)
             self.assertIn("differs only in capitals", problem, path)
@@ -3925,6 +3925,11 @@ exec bash -c "${@: -1}"
         plan = {"sha": "a" * 40, "tools_key": "k", "tools_label": "main", "workspace": "w", "output_base": "o",
                 "differential": False}
         self.assertNotEqual(dc.bundle(plan, b"t", b"d"), dc.bundle(plan, b"t", b"d"))
+
+    def test_an_answer_that_is_no_object_is_an_error(self):
+        for answer in (b"[]", b"1", b'"ok"', b"null"):
+            script = b"print('DROPLET-CHECK-RESULT ' + " + repr(answer.decode()).encode() + b")\n"
+            self.assertEqual(self.box().run(script, b"bundle"), {"error": "the answer was not an object"})
 
     def test_a_job_that_dies_is_an_error_not_a_verdict(self):
         r = self.box().run(b"import sys; sys.exit('boom')\n", b"bundle")
