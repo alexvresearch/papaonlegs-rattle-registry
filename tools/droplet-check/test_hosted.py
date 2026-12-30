@@ -64,6 +64,17 @@ class Environment(unittest.TestCase):
                                        "DROPLET_CHECK_OUTPUT_BASES", "DROPLET_CHECK_TOOLCHAIN", "PATH"])
 
 
+class Workflow(unittest.TestCase):
+    def test_no_check_stops_for_a_validator_that_is_not_built_yet(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "workflows", "hosted-check.yml")
+        with open(path, encoding="utf-8") as f:
+            runs = [line.strip() for line in f if "run: python3 tools/droplet-check/hosted.py" in line]
+        checks = [line for line in runs if "--key" not in line]
+        self.assertEqual(len(checks), 2)  # after `validate`, and by hand
+        for line in checks:
+            self.assertIn("--build-missing", line)
+
+
 class MainsTools(unittest.TestCase):
     def pr(self, owner):
         repo = dc.REPO if owner else "someone/fork"
