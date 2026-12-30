@@ -1,0 +1,1470 @@
+//! A BUILD or MODULE file read into its parts and written out again with names
+//! and comprehensions filled in, the calls it makes, and whether a `.bzl` file
+//! defines or uses a rule. tools/ci/scan.py has the same rules.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::vec::Vec;
+
+use crate::{at, is_ident, owned, push_all, same};
+
+const NAME: u8 = 0;
+const TEXT: u8 = 1;
+const NUMBER: u8 = 2;
+const MARK: u8 = 3;
+const END: u8 = 4;
+
+/// The tokens a file may come to once its names are filled in.
+const LIMIT: usize = 100000;
+
+#[derive(Drop)]
+pub struct Tok {
+    kind: u8,
+    /// A name, a number or a mark as written; what stands between a text's quotes.
+    text: Vec<u8>,
+}
+
+#[derive(Drop)]
+struct Frame {
+    closer: u8,
+    /// Where the bracket stands in the statement.
+    start: usize,
+    /// The bracket is a whole statement.
+    statement: bool,
+}
+
+#[derive(Drop)]
+struct Loaded {
+    from: Vec<u8>,
+    name: Vec<u8>,
+}
+
+/// A BUILD or MODULE file in the plain form.
+#[derive(Drop)]
+pub struct Plain {
+    pub text: Vec<u8>,
+    /// The callee of each call.
+    calls: Vec<Vec<u8>>,
+    /// A loaded name: the file it is from, its name there.
+    loaded: BTreeMap<Vec<u8>, Loaded>,
+    /// What `use_extension` or `use_repo_rule` is bound to.
+    extensions: BTreeSet<Vec<u8>>,
+    /// The names that `load` binds.
+    bound: Vec<Vec<u8>>,
+    /// A module is given the name `rattle`.
+    renames: bool,
+}
+
+/// What a file has bound so far that isn't a value of its own.
+#[derive(Drop)]
+struct Seen {
+    loaded: BTreeMap<Vec<u8>, Loaded>,
+    bound: Vec<Vec<u8>>,
+    extensions: BTreeSet<Vec<u8>>,
+}
+
+#[derive(Drop)]
+struct Parser {
+    /// A name bound here: its value.
+    names: BTreeMap<Vec<u8>, Vec<Tok>>,
+    /// The statements.
+    lines: Vec<Vec<Tok>>,
+    /// The statement so far.
+    out: Vec<Tok>,
+    frames: Vec<Frame>,
+    assigned: Vec<u8>,
+    assigning: bool,
+    /// A value stands last.
+    have: bool,
+    made: usize,
+}
+
+fn tok(kind: u8, text: Vec<u8>) -> Tok {
+    Tok { kind: kind, text: text }
+}
+
+fn copy(t: &Tok) -> Tok {
+    tok(t.kind, owned(t.text.as_slice()))
+}
+
+fn copy_all(from: &[Tok], to: &mut Vec<Tok>) {
+    for t in from.iter() {
+        to.push(copy(t));
+    }
+}
+
+fn mark(c: u8) -> Tok {
+    let mut text: Vec<u8> = Vec::new();
+    text.push(c);
+    tok(MARK, text)
+}
+
+fn is(t: &Tok, c: u8) -> bool {
+    t.kind == MARK && at(t.text.as_slice(), 0) == c
+}
+
+fn mark_at(toks: &[Tok], k: usize, c: u8) -> bool {
+    match toks.get(k) {
+        Some(t) => is(t, c),
+        None => false,
+    }
+}
+
+fn kind_at(toks: &[Tok], k: usize) -> u8 {
+    match toks.get(k) {
+        Some(t) => t.kind,
+        None => END,
+    }
+}
+
+fn is_name(t: &Tok, word: &str) -> bool {
+    t.kind == NAME && same(t.text.as_slice(), word.as_bytes())
+}
+
+fn name_at(toks: &[Tok], k: usize, word: &str) -> bool {
+    match toks.get(k) {
+        Some(t) => is_name(t, word),
+        None => false,
+    }
+}
+
+fn opens(t: &Tok) -> bool {
+    is(t, 40) || is(t, 91) || is(t, 123)
+}
+
+fn closes(t: &Tok) -> bool {
+    is(t, 41) || is(t, 93) || is(t, 125)
+}
+
+fn one_of(word: &[u8], words: &[u8]) -> bool {
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    let mut found = false;
+    for &c in words.iter() {
+        if c == 32 {
+            if same(word, crate::sub(words, start, i)) {
+                found = true;
+            }
+            start = i.saturating_add(1);
+        }
+        i = i.saturating_add(1);
+    }
+    found || same(word, crate::rest_of(words, start))
+}
+
+fn constant(word: &[u8]) -> bool {
+    one_of(word, "True False None".as_bytes())
+}
+
+fn reserved(word: &[u8]) -> bool {
+    one_of(word, "and break continue def elif else for if in lambda not or pass return".as_bytes())
+}
+
+fn prefix_of_text(word: &[u8]) -> bool {
+    one_of(word, "r b rb br".as_bytes())
+}
+
+/// The tokens of a BUILD file, a statement ended by `END`. With `loose`, for a
+/// `.bzl` file, any other sign is a mark too and brackets aren't counted. False
+/// where the file can't be cut into them.
+fn tokens(data: &[u8], loose: bool, out: &mut Vec<Tok>) -> bool {
+    let mut ok = true;
+    let mut depth: usize = 0;
+    let mut i: usize = 0;
+    let mut skip: usize = 0;
+    let mut comment = false;
+    let mut word: Vec<u8> = Vec::new();
+    let mut content: Vec<u8> = Vec::new();
+    let mut quote: u8 = 0;
+    let mut triple = false;
+    let mut raw = false;
+    let mut prefixed = false;
+    for &c in data.iter() {
+        let next = at(data, i.saturating_add(1));
+        let third = at(data, i.saturating_add(2));
+        i = i.saturating_add(1);
+        let last = i >= data.len();
+        if skip > 0 {
+            skip = skip.saturating_sub(1);
+        } else if quote != 0 {
+            if c == 92 {
+                if raw || last || next == 10 || next == 13 {
+                    ok = false;
+                } else {
+                    content.push(c);
+                    content.push(next);
+                    skip = 1;
+                }
+            } else if c == quote && (!triple || (next == quote && third == quote)) {
+                if triple {
+                    skip = 2;
+                }
+                out.push(tok(TEXT, owned(content.as_slice())));
+                content = Vec::new();
+                quote = 0;
+            } else if c == 10 && !triple {
+                ok = false;
+            } else {
+                content.push(c);
+            }
+        } else if comment {
+            if c == 10 {
+                comment = false;
+                if depth == 0 {
+                    out.push(tok(END, Vec::new()));
+                }
+            }
+        } else if is_ident(c) {
+            word.push(c);
+            if last || !is_ident(next) {
+                if prefix_of_text(word.as_slice()) && (next == 34 || next == 39) {
+                    prefixed = true;
+                    raw = at(word.as_slice(), 0) == 114 || at(word.as_slice(), 1) == 114;
+                } else {
+                    let first = at(word.as_slice(), 0);
+                    let kind = if first >= 48 && first <= 57 { NUMBER } else { NAME };
+                    out.push(tok(kind, owned(word.as_slice())));
+                }
+                word = Vec::new();
+            }
+        } else if c == 34 || c == 39 {
+            if !prefixed {
+                raw = false;
+            }
+            prefixed = false;
+            quote = c;
+            triple = next == c && third == c;
+            if triple {
+                skip = 2;
+            }
+        } else if c == 9 || c == 12 || c == 13 || c == 32 {
+        } else if c == 10 || (c == 59 && depth == 0) {
+            if depth == 0 {
+                out.push(tok(END, Vec::new()));
+            }
+        } else if c == 35 {
+            comment = true;
+        } else if c == 92 && next == 10 {
+            skip = 1;
+        } else if c == 92 && next == 13 && third == 10 {
+            skip = 2;
+        } else if c == 60 && next == 60 {
+            let mut text: Vec<u8> = Vec::new();
+            text.push(60);
+            text.push(60);
+            out.push(tok(MARK, text));
+            skip = 1;
+        } else if c == 40 || c == 91 || c == 123 {
+            depth = depth.saturating_add(1);
+            out.push(mark(c));
+        } else if c == 41 || c == 93 || c == 125 {
+            if depth == 0 && !loose {
+                ok = false;
+            }
+            depth = depth.saturating_sub(1);
+            out.push(mark(c));
+        } else if c == 44 || c == 61 || c == 43 || c == 58 || c == 46 || c == 45 || loose {
+            out.push(mark(c));
+        } else {
+            ok = false;
+        }
+    }
+    if quote != 0 || (depth > 0 && !loose) {
+        ok = false;
+    }
+    out.push(tok(END, Vec::new()));
+    ok
+}
+
+/// `"a" + "b"` is one text, `[a] + [b]` one list.
+fn fold_plus(tokens: &[Tok], out: &mut Vec<Tok>) {
+    let mut skip = false;
+    for i in 0..tokens.len() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        match tokens.get(i) {
+            Some(token) => {
+                let mut done = false;
+                if is(token, 43) && out.len() > 0 {
+                    match tokens.get(i.saturating_add(1)) {
+                        Some(after) => {
+                            let end = out.len().saturating_sub(1);
+                            if kind_at(out.as_slice(), end) == TEXT && after.kind == TEXT {
+                                match out.pop() {
+                                    Some(mut joined) => {
+                                        push_all(&mut joined.text, after.text.as_slice());
+                                        out.push(joined);
+                                    }
+                                    None => {}
+                                }
+                                done = true;
+                            } else if mark_at(out.as_slice(), end, 93) && is(after, 91) {
+                                match out.pop() {
+                                    Some(_) => {}
+                                    None => {}
+                                }
+                                if out.len() > 0 && mark_at(out.as_slice(), out.len().saturating_sub(1), 44) {
+                                    match out.pop() {
+                                        Some(_) => {}
+                                        None => {}
+                                    }
+                                }
+                                if out.len() > 0 && !mark_at(out.as_slice(), out.len().saturating_sub(1), 91) {
+                                    out.push(mark(44));
+                                }
+                                done = true;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                if done {
+                    skip = true;
+                } else {
+                    out.push(copy(token));
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+/// Is the name at `k` a value to be filled in, not a keyword, a callee or an
+/// attribute?
+fn refers(toks: &[Tok], k: usize) -> bool {
+    let after = k.saturating_add(1);
+    !(mark_at(toks, after, 61) || mark_at(toks, after, 40) || mark_at(toks, after, 46))
+        && !(k > 0 && mark_at(toks, k.saturating_sub(1), 46))
+}
+
+/// `tokens` with every name's value in its place, into `out`. False where a
+/// name has none here, or the whole gets too long.
+fn filled(tokens: &[Tok], names: &BTreeMap<Vec<u8>, Vec<Tok>>, seen: &Seen, out: &mut Vec<Tok>) -> bool {
+    let mut result: Vec<Tok> = Vec::new();
+    let mut ok = true;
+    for k in 0..tokens.len() {
+        match tokens.get(k) {
+            Some(token) => {
+                let mut replaced = false;
+                let mut opaque = false;
+                match seen.loaded.get(&token.text) {
+                    Some(found) => opaque = rattle_constant(found),
+                    None => {}
+                }
+                if token.kind == NAME && !constant(token.text.as_slice()) && refers(tokens, k)
+                    && !seen.extensions.contains(&token.text) && !opaque {
+                    replaced = true;
+                    match names.get(&token.text) {
+                        Some(value) => {
+                            if result.len().saturating_add(value.len()) > LIMIT {
+                                ok = false;
+                            } else {
+                                copy_all(value.as_slice(), &mut result);
+                            }
+                        }
+                        None => ok = false,
+                    }
+                }
+                if !replaced {
+                    result.push(copy(token));
+                }
+            }
+            None => {}
+        }
+    }
+    if ok {
+        fold_plus(result.as_slice(), out);
+    }
+    ok
+}
+
+/// A text as the plain form writes it: in double quotes, with no blank.
+fn written(content: &[u8], out: &mut Vec<u8>) {
+    out.push(34);
+    let mut skip = false;
+    for i in 0..content.len() {
+        if skip {
+            skip = false;
+            continue;
+        }
+        let c = at(content, i);
+        let next = at(content, i.saturating_add(1));
+        let blank = next == 9 || next == 10 || next == 12 || next == 13 || next == 32;
+        if c == 92 && i.saturating_add(1) < content.len() && !blank {
+            out.push(c);
+            out.push(next);
+            skip = true;
+        } else if c == 34 {
+            push_all(out, "\\\"".as_bytes());
+        } else if c == 92 {
+            push_all(out, "\\x5c".as_bytes());
+        } else if c == 9 {
+            push_all(out, "\\x09".as_bytes());
+        } else if c == 10 {
+            push_all(out, "\\x0a".as_bytes());
+        } else if c == 12 {
+            push_all(out, "\\x0c".as_bytes());
+        } else if c == 13 {
+            push_all(out, "\\x0d".as_bytes());
+        } else if c == 32 {
+            push_all(out, "\\x20".as_bytes());
+        } else {
+            out.push(c);
+        }
+    }
+    out.push(34);
+}
+
+/// The statement, with the `name` of a `bazel_dep` before what else it says.
+fn name_first(line: Vec<Tok>) -> Vec<Tok> {
+    let mut found: usize = 0;
+    let mut until: usize = 0;
+    if name_at(line.as_slice(), 0, "bazel_dep") && mark_at(line.as_slice(), 1, 40) {
+        let mut depth: usize = 0;
+        let mut inner: usize = 0;
+        for i in 0..line.len() {
+            match line.get(i) {
+                Some(t) => {
+                    if found > 0 && until == 0 && i >= found.saturating_add(2) {
+                        if opens(t) {
+                            inner = inner.saturating_add(1);
+                        } else if closes(t) {
+                            if inner == 0 {
+                                until = i;
+                            } else {
+                                inner = inner.saturating_sub(1);
+                            }
+                        } else if is(t, 44) && inner == 0 {
+                            until = i;
+                        }
+                    }
+                    if opens(t) {
+                        depth = depth.saturating_add(1);
+                    } else if closes(t) {
+                        depth = depth.saturating_sub(1);
+                    } else if found == 0 && depth == 1 && is_name(t, "name") && mark_at(line.as_slice(), i.saturating_add(1), 61) {
+                        found = i;
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    if found <= 2 {
+        return line;
+    }
+    if until == 0 {
+        until = line.len();
+    }
+    let rest = if mark_at(line.as_slice(), until, 44) { until.saturating_add(1) } else { until };
+    let mut out: Vec<Tok> = Vec::new();
+    for i in 0..2 {
+        match line.get(i) {
+            Some(t) => out.push(copy(t)),
+            None => {}
+        }
+    }
+    for i in found..until {
+        match line.get(i) {
+            Some(t) => out.push(copy(t)),
+            None => {}
+        }
+    }
+    out.push(mark(44));
+    for i in 2..found {
+        match line.get(i) {
+            Some(t) => out.push(copy(t)),
+            None => {}
+        }
+    }
+    for i in rest..line.len() {
+        match line.get(i) {
+            Some(t) => out.push(copy(t)),
+            None => {}
+        }
+    }
+    out
+}
+
+/// The closer of the innermost open bracket, or 0.
+fn closer(p: &Parser) -> u8 {
+    match p.frames.get(p.frames.len().saturating_sub(1)) {
+        Some(frame) => frame.closer,
+        None => 0,
+    }
+}
+
+fn open(p: &mut Parser, closer: u8, statement: bool) {
+    let start = p.out.len().saturating_sub(1);
+    p.frames.push(Frame { closer: closer, start: start, statement: statement });
+    p.have = false;
+}
+
+fn close(p: &mut Parser) {
+    match p.frames.pop() {
+        Some(_) => {}
+        None => {}
+    }
+}
+
+fn last_is(p: &Parser, c: u8) -> bool {
+    p.out.len() > 0 && mark_at(p.out.as_slice(), p.out.len().saturating_sub(1), c)
+}
+
+fn push_at(p: &mut Parser, toks: &[Tok], i: usize) {
+    match toks.get(i) {
+        Some(t) => p.out.push(copy(t)),
+        None => {}
+    }
+}
+
+/// The end of a statement.
+fn end_statement(p: &mut Parser, seen: &mut Seen) -> bool {
+    let mut ok = true;
+    if p.out.len() > 0 || p.assigning {
+        if !p.have || p.frames.len() > 0 {
+            return false;
+        }
+        let mut value: Vec<Tok> = Vec::new();
+        ok = filled(p.out.as_slice(), &p.names, seen, &mut value);
+        p.made = p.made.saturating_add(value.len());
+        if p.made > LIMIT {
+            ok = false;
+        }
+        if ok && p.assigning {
+            let mut line: Vec<Tok> = Vec::new();
+            line.push(tok(NAME, owned(p.assigned.as_slice())));
+            line.push(mark(61));
+            copy_all(value.as_slice(), &mut line);
+            p.lines.push(line);
+            let _ = p.names.insert(owned(p.assigned.as_slice()), value);
+        } else if ok {
+            ok = loads(value.as_slice(), seen, &p.names)
+                && !(seen.loaded.contains_key(&owned("True".as_bytes())) || seen.loaded.contains_key(&owned("False".as_bytes()))
+                    || seen.loaded.contains_key(&owned("None".as_bytes())));
+            p.lines.push(name_first(value));
+        }
+    }
+    p.out = Vec::new();
+    p.assigned = Vec::new();
+    p.assigning = false;
+    p.have = false;
+    ok
+}
+
+fn value_token(t: &Tok) -> bool {
+    t.kind == TEXT || t.kind == NUMBER || (t.kind == NAME && constant(t.text.as_slice()))
+}
+
+/// The pairs of the written `{key: value, …}.items()` whose `{` is at `k`, into
+/// `items`. Where it closes, or 0.
+fn written_pairs(toks: &[Tok], k: usize, items: &mut Vec<Vec<Tok>>) -> usize {
+    let mut at_ = k.saturating_add(1);
+    for _ in 0..toks.len() {
+        if mark_at(toks, at_, 125) {
+            break;
+        }
+        let colon = at_.saturating_add(1);
+        let second = at_.saturating_add(2);
+        if !mark_at(toks, colon, 58) {
+            return 0;
+        }
+        let mut item: Vec<Tok> = Vec::new();
+        match toks.get(at_) {
+            Some(t) => {
+                if value_token(t) {
+                    item.push(copy(t));
+                }
+            }
+            None => {}
+        }
+        match toks.get(second) {
+            Some(t) => {
+                if value_token(t) {
+                    item.push(copy(t));
+                }
+            }
+            None => {}
+        }
+        if item.len() != 2 {
+            return 0;
+        }
+        items.push(item);
+        at_ = at_.saturating_add(3);
+        if mark_at(toks, at_, 44) {
+            at_ = at_.saturating_add(1);
+        } else if !mark_at(toks, at_, 125) {
+            return 0;
+        }
+    }
+    let dot = at_.saturating_add(1);
+    let word = at_.saturating_add(2);
+    let opening = at_.saturating_add(3);
+    let closing = at_.saturating_add(4);
+    if mark_at(toks, at_, 125) && mark_at(toks, dot, 46) && name_at(toks, word, "items") && mark_at(toks, opening, 40)
+        && mark_at(toks, closing, 41) {
+        closing
+    } else {
+        0
+    }
+}
+
+/// The folder's own name, `package_name().split("/")[-1]`, at `i`: a value that
+/// can't be told. Its tokens, or 0.
+fn folder_name(toks: &[Tok], i: usize) -> usize {
+    let at1 = i.saturating_add(1);
+    let at2 = i.saturating_add(2);
+    let at3 = i.saturating_add(3);
+    let at4 = i.saturating_add(4);
+    let at5 = i.saturating_add(5);
+    let at6 = i.saturating_add(6);
+    let at7 = i.saturating_add(7);
+    let at8 = i.saturating_add(8);
+    let at9 = i.saturating_add(9);
+    let at10 = i.saturating_add(10);
+    let at11 = i.saturating_add(11);
+    let mut slash = false;
+    match toks.get(at6) {
+        Some(t) => slash = t.kind == TEXT && same(t.text.as_slice(), "/".as_bytes()),
+        None => {}
+    }
+    let mut one = false;
+    match toks.get(at10) {
+        Some(t) => one = t.kind == NUMBER && same(t.text.as_slice(), "1".as_bytes()),
+        None => {}
+    }
+    if name_at(toks, i, "package_name") && mark_at(toks, at1, 40) && mark_at(toks, at2, 41) && mark_at(toks, at3, 46)
+        && name_at(toks, at4, "split") && mark_at(toks, at5, 40) && slash && mark_at(toks, at7, 41)
+        && mark_at(toks, at8, 91) && mark_at(toks, at9, 45) && one && mark_at(toks, at11, 93) {
+        12
+    } else {
+        0
+    }
+}
+
+/// The items of the written list whose `[` is at `k`, each of `width` values,
+/// into `items`. Where the list closes, or 0.
+fn written_list(toks: &[Tok], k: usize, width: usize, items: &mut Vec<Vec<Tok>>) -> usize {
+    if mark_at(toks, k, 123) && width == 2 {
+        return written_pairs(toks, k, items);
+    }
+    if !mark_at(toks, k, 91) {
+        return 0;
+    }
+    let mut at_ = k.saturating_add(1);
+    for _ in 0..toks.len() {
+        if mark_at(toks, at_, 93) {
+            break;
+        }
+        let mut item: Vec<Tok> = Vec::new();
+        if width == 1 {
+            if kind_at(toks, at_) != TEXT {
+                return 0;
+            }
+            match toks.get(at_) {
+                Some(t) => item.push(copy(t)),
+                None => {}
+            }
+            at_ = at_.saturating_add(1);
+        } else {
+            if !mark_at(toks, at_, 40) {
+                return 0;
+            }
+            at_ = at_.saturating_add(1);
+            for n in 0..width {
+                match toks.get(at_) {
+                    Some(t) => {
+                        if !(t.kind == TEXT || t.kind == NUMBER || (t.kind == NAME && constant(t.text.as_slice()))) {
+                            return 0;
+                        }
+                        item.push(copy(t));
+                    }
+                    None => return 0,
+                }
+                at_ = at_.saturating_add(1);
+                if mark_at(toks, at_, 44) {
+                    at_ = at_.saturating_add(1);
+                } else if n.saturating_add(1) < width {
+                    return 0;
+                }
+            }
+            if !mark_at(toks, at_, 41) {
+                return 0;
+            }
+            at_ = at_.saturating_add(1);
+        }
+        items.push(item);
+        if mark_at(toks, at_, 44) {
+            at_ = at_.saturating_add(1);
+        } else if !mark_at(toks, at_, 93) {
+            return 0;
+        }
+    }
+    if mark_at(toks, at_, 93) { at_ } else { 0 }
+}
+
+/// The comprehension whose `for` stands at `i`. The tokens read, or 0.
+fn comprehension(p: &mut Parser, toks: &[Tok], i: usize, seen: &Seen) -> usize {
+    let mut start: usize = 0;
+    let mut statement = false;
+    match p.frames.get(p.frames.len().saturating_sub(1)) {
+        Some(frame) => {
+            start = frame.start;
+            statement = frame.statement;
+        }
+        None => return 0,
+    }
+    let mut variables: Vec<Tok> = Vec::new();
+    let mut j = i.saturating_add(1);
+    if kind_at(toks, j) != NAME {
+        return 0;
+    }
+    match toks.get(j) {
+        Some(t) => variables.push(copy(t)),
+        None => {}
+    }
+    j = j.saturating_add(1);
+    for _ in 0..toks.len() {
+        let after = j.saturating_add(1);
+        if !(mark_at(toks, j, 44) && kind_at(toks, after) == NAME) {
+            break;
+        }
+        match toks.get(after) {
+            Some(t) => variables.push(copy(t)),
+            None => {}
+        }
+        j = j.saturating_add(2);
+    }
+    if !name_at(toks, j, "in") {
+        return 0;
+    }
+    let mut named: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for v in variables.iter() {
+        if constant(v.text.as_slice()) || !named.insert(owned(v.text.as_slice())) {
+            return 0;
+        }
+    }
+    let mut element: Vec<Tok> = Vec::new();
+    let mut depth: usize = 0;
+    let mut single = true;
+    for n in start.saturating_add(1)..p.out.len() {
+        match p.out.get(n) {
+            Some(t) => {
+                if opens(t) {
+                    depth = depth.saturating_add(1);
+                } else if closes(t) {
+                    depth = depth.saturating_sub(1);
+                } else if is(t, 44) && depth == 0 {
+                    single = false;
+                }
+                element.push(copy(t));
+            }
+            None => {}
+        }
+    }
+    if !single {
+        return 0;
+    }
+    let mut items: Vec<Vec<Tok>> = Vec::new();
+    let mut k = j.saturating_add(1);
+    if mark_at(toks, k, 91) || mark_at(toks, k, 123) {
+        k = written_list(toks, k, variables.len(), &mut items);
+        if k == 0 {
+            return 0;
+        }
+    } else if kind_at(toks, k) == NAME {
+        let mut listed = false;
+        match toks.get(k) {
+            Some(t) => match p.names.get(&t.text) {
+                Some(value) => {
+                    let end = written_list(value.as_slice(), 0, variables.len(), &mut items);
+                    listed = end > 0 && end.saturating_add(1) == value.len();
+                }
+                None => {}
+            },
+            None => {}
+        }
+        if !listed {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    if !mark_at(toks, k.saturating_add(1), 93) {
+        return 0;
+    }
+    p.out.truncate(start);
+    close(p);
+    let mut copies: Vec<Vec<Tok>> = Vec::new();
+    for item in items.iter() {
+        p.made = p.made.saturating_add(element.len());
+        if p.made > LIMIT {
+            return 0;
+        }
+        let mut made: Vec<Tok> = Vec::new();
+        for n in 0..element.len() {
+            match element.get(n) {
+                Some(t) => {
+                    let mut put = false;
+                    if t.kind == NAME && refers(element.as_slice(), n) {
+                        for v in 0..variables.len() {
+                            match variables.get(v) {
+                                Some(variable) => {
+                                    if !put && same(t.text.as_slice(), variable.text.as_slice()) {
+                                        match item.get(v) {
+                                            Some(value) => {
+                                                made.push(copy(value));
+                                                put = true;
+                                            }
+                                            None => {}
+                                        }
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                    }
+                    if !put {
+                        made.push(copy(t));
+                    }
+                }
+                None => {}
+            }
+        }
+        copies.push(made);
+    }
+    let after = k.saturating_add(2);
+    if statement {
+        // Each call of a statement's comprehension stands for itself.
+        if kind_at(toks, after) != END {
+            return 0;
+        }
+        for one in copies.iter() {
+            let mut value: Vec<Tok> = Vec::new();
+            if !filled(one.as_slice(), &p.names, seen, &mut value) {
+                return 0;
+            }
+            p.lines.push(name_first(value));
+        }
+        p.out = Vec::new();
+        p.have = false;
+    } else {
+        p.out.push(mark(91));
+        let mut first = true;
+        for one in copies.iter() {
+            if !first {
+                p.out.push(mark(44));
+            }
+            first = false;
+            copy_all(one.as_slice(), &mut p.out);
+        }
+        p.out.push(mark(93));
+    }
+    after.saturating_sub(i)
+}
+
+/// The token at `i`, where a value may start. The tokens read, or 0.
+fn value_at(p: &mut Parser, toks: &[Tok], i: usize, calls: &mut Vec<Vec<u8>>, seen: &mut Seen) -> usize {
+    let mut read: usize = 1;
+    match toks.get(i) {
+        Some(token) => {
+            let after = i.saturating_add(1);
+            if token.kind == TEXT || token.kind == NUMBER {
+                p.out.push(copy(token));
+                p.have = true;
+            } else if token.kind == NAME {
+                if reserved(token.text.as_slice()) {
+                    return 0;
+                }
+                let folder = folder_name(toks, i);
+                if folder > 0 {
+                    for n in i..i.saturating_add(folder) {
+                        push_at(p, toks, n);
+                    }
+                    p.have = true;
+                    read = folder;
+                } else if mark_at(toks, after, 61) && closer(p) == 41 && (last_is(p, 40) || last_is(p, 44)) {
+                    p.out.push(copy(token));
+                    push_at(p, toks, after);
+                    read = 2;
+                } else if mark_at(toks, after, 40) {
+                    let mut element = false;
+                    match p.frames.get(p.frames.len().saturating_sub(1)) {
+                        Some(frame) => element = frame.statement && p.out.len() == 1,
+                        None => {}
+                    }
+                    let extension = is_name(token, "use_extension");
+                    let bound = p.assigning && p.out.len() == 0 && (extension || is_name(token, "use_repo_rule"));
+                    if !(is_name(token, "glob") || bound || element) {
+                        return 0;
+                    }
+                    if bound {
+                        let _ = seen.extensions.insert(owned(p.assigned.as_slice()));
+                    }
+                    if element || bound {
+                        calls.push(owned(token.text.as_slice()));
+                    }
+                    p.out.push(copy(token));
+                    push_at(p, toks, after);
+                    open(p, 41, false);
+                    read = 2;
+                } else if mark_at(toks, after, 46) {
+                    return 0;
+                } else {
+                    p.out.push(copy(token));
+                    p.have = true;
+                }
+            } else if opens(token) {
+                let c = at(token.text.as_slice(), 0);
+                p.out.push(copy(token));
+                let end: u8 = if c == 40 { 41 } else if c == 91 { 93 } else { 125 };
+                open(p, end, false);
+            } else if closes(token) {
+                if !is(token, closer(p)) || !(last_is(p, 40) || last_is(p, 91) || last_is(p, 123) || last_is(p, 44)) {
+                    return 0;
+                }
+                close(p);
+                p.out.push(copy(token));
+                p.have = true;
+            } else {
+                return 0;
+            }
+        }
+        None => return 0,
+    }
+    read
+}
+
+/// The token at `i`, after a value. The tokens read, or 0.
+fn after_value(p: &mut Parser, toks: &[Tok], i: usize, seen: &Seen) -> usize {
+    let mut read: usize = 1;
+    match toks.get(i) {
+        Some(token) => {
+            let next = i.saturating_add(1);
+            let end = p.out.len().saturating_sub(1);
+            if is(token, 60) && kind_at(p.out.as_slice(), end) == NUMBER && kind_at(toks, next) == NUMBER {
+                // A shift between two numbers.
+                read = 2;
+            } else if is(token, 43) || (is(token, 44) && p.frames.len() > 0) || (is(token, 58) && closer(p) == 125) {
+                p.out.push(copy(token));
+                p.have = false;
+            } else if closes(token) && is(token, closer(p)) {
+                close(p);
+                p.out.push(copy(token));
+            } else if is_name(token, "for") && closer(p) == 93 {
+                read = comprehension(p, toks, i, seen);
+            } else {
+                return 0;
+            }
+        }
+        None => return 0,
+    }
+    read
+}
+
+/// The token at `i`, inside a file. The tokens read, or 0 where the file isn't
+/// the plain form.
+fn step(p: &mut Parser, toks: &[Tok], i: usize, calls: &mut Vec<Vec<u8>>, seen: &mut Seen) -> usize {
+    if kind_at(toks, i) == END {
+        return if end_statement(p, seen) { 1 } else { 0 };
+    }
+    if p.out.len() == 0 && p.frames.len() == 0 {
+        // What a statement starts with.
+        match toks.get(i) {
+            Some(token) => {
+                let after = i.saturating_add(1);
+                if !p.assigning && token.kind == NAME && !reserved(token.text.as_slice()) {
+                    if mark_at(toks, after, 61) {
+                        if constant(token.text.as_slice()) || seen.loaded.contains_key(&token.text)
+                            || seen.extensions.contains(&token.text) {
+                            return 0;
+                        }
+                        p.assigned = owned(token.text.as_slice());
+                        p.assigning = true;
+                        p.have = false;
+                        return 2;
+                    }
+                    if mark_at(toks, after, 40) {
+                        calls.push(owned(token.text.as_slice()));
+                        p.out.push(copy(token));
+                        push_at(p, toks, after);
+                        open(p, 41, false);
+                        return 2;
+                    }
+                    let attribute = i.saturating_add(2);
+                    let bracket = i.saturating_add(3);
+                    if mark_at(toks, after, 46) && kind_at(toks, attribute) == NAME && mark_at(toks, bracket, 40) {
+                        let mut callee = owned(token.text.as_slice());
+                        callee.push(46);
+                        match toks.get(attribute) {
+                            Some(t) => push_all(&mut callee, t.text.as_slice()),
+                            None => {}
+                        }
+                        calls.push(callee);
+                        p.out.push(copy(token));
+                        push_at(p, toks, after);
+                        push_at(p, toks, attribute);
+                        push_at(p, toks, bracket);
+                        open(p, 41, false);
+                        return 4;
+                    }
+                    return 0;
+                }
+                if !p.assigning && is(token, 91) {
+                    p.out.push(copy(token));
+                    open(p, 93, true);
+                    return 1;
+                }
+                if !p.assigning && token.kind != TEXT {
+                    return 0;
+                }
+            }
+            None => return 0,
+        }
+    }
+    if p.have {
+        after_value(p, toks, i, seen)
+    } else {
+        value_at(p, toks, i, calls, seen)
+    }
+}
+
+fn escaped(text: &[u8]) -> bool {
+    let mut found = false;
+    for &c in text.iter() {
+        if c == 92 {
+            found = true;
+        }
+    }
+    found
+}
+
+/// Binds `local` to `name` of the file `from`. False where it already has a value.
+fn bind(seen: &mut Seen, names: &BTreeMap<Vec<u8>, Vec<Tok>>, local: &[u8], from: &[u8], name: &[u8]) -> bool {
+    let key = owned(local);
+    if names.contains_key(&key) {
+        return false;
+    }
+    // The very same load again changes nothing.
+    match seen.loaded.get(&key) {
+        Some(found) => {
+            return same(found.from.as_slice(), from) && same(found.name.as_slice(), name);
+        }
+        None => {}
+    }
+    seen.bound.push(owned(local));
+    let _ = seen.loaded.insert(key, Loaded { from: owned(from), name: owned(name) });
+    true
+}
+
+/// `load("file", "a", b = "c")`: what each name stands for. False where one of
+/// its texts has an escape, or it binds a name that already has a value.
+fn loads(line: &[Tok], seen: &mut Seen, names: &BTreeMap<Vec<u8>, Vec<Tok>>) -> bool {
+    if !(name_at(line, 0, "load") && mark_at(line, 1, 40) && kind_at(line, 2) == TEXT) {
+        return true;
+    }
+    let mut ok = true;
+    let mut from: Vec<u8> = Vec::new();
+    match line.get(2) {
+        Some(t) => push_all(&mut from, t.text.as_slice()),
+        None => {}
+    }
+    for n in 2..line.len() {
+        match line.get(n) {
+            Some(t) => {
+                if t.kind == TEXT && escaped(t.text.as_slice()) {
+                    ok = false;
+                }
+                let before = n.saturating_sub(1);
+                if n > 2 && t.kind == TEXT && mark_at(line, before, 44) {
+                    if !bind(seen, names, t.text.as_slice(), from.as_slice(), t.text.as_slice()) {
+                        ok = false;
+                    }
+                } else if n > 2 && t.kind == TEXT && mark_at(line, before, 61) && kind_at(line, n.saturating_sub(2)) == NAME {
+                    match line.get(n.saturating_sub(2)) {
+                        Some(local) => {
+                            if !bind(seen, names, local.text.as_slice(), from.as_slice(), t.text.as_slice()) {
+                                ok = false;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    ok
+}
+
+/// Is what a name stands for a constant of Rattle's? Its rules are written in
+/// lower case.
+fn rattle_constant(found: &Loaded) -> bool {
+    let mut capital = false;
+    let mut small = false;
+    for &c in found.name.iter() {
+        if c >= 65 && c <= 90 {
+            capital = true;
+        }
+        if c >= 97 && c <= 122 {
+            small = true;
+        }
+    }
+    capital && !small && found.from.as_slice().starts_with("@rattle//".as_bytes())
+}
+
+/// Does a `bazel_dep` or `module` give the name `rattle` to another module?
+fn takes_rattle(line: &[Tok]) -> bool {
+    if !((name_at(line, 0, "bazel_dep") || name_at(line, 0, "module")) && mark_at(line, 1, 40)) {
+        return false;
+    }
+    let mut depth: usize = 0;
+    let mut start: usize = 2;
+    let mut position: usize = 0;
+    let mut own = false;
+    let mut taken = false;
+    let mut found = false;
+    for i in 0..line.len() {
+        match line.get(i) {
+            Some(t) => {
+                let mut ended = false;
+                if opens(t) {
+                    depth = depth.saturating_add(1);
+                } else if closes(t) {
+                    ended = depth == 1;
+                    depth = depth.saturating_sub(1);
+                } else if is(t, 44) && depth == 1 {
+                    ended = true;
+                }
+                if ended {
+                    if i > start {
+                        let second = start.saturating_add(1);
+                        let third = start.saturating_add(2);
+                        if second < i && mark_at(line, second, 61) && third < i {
+                            match line.get(third) {
+                                Some(value) => {
+                                    if name_at(line, start, "name") && value.kind == TEXT
+                                        && same(value.text.as_slice(), "rattle".as_bytes()) {
+                                        own = true;
+                                    }
+                                    if name_at(line, start, "repo_name") && value.kind == TEXT {
+                                        if escaped(value.text.as_slice()) {
+                                            found = true;
+                                        }
+                                        if same(value.text.as_slice(), "rattle".as_bytes()) {
+                                            taken = true;
+                                        }
+                                    }
+                                }
+                                None => {}
+                            }
+                        } else if position > 0 {
+                            match line.get(start) {
+                                Some(value) => {
+                                    if value.kind == TEXT && (same(value.text.as_slice(), "rattle".as_bytes())
+                                        || escaped(value.text.as_slice())) {
+                                        found = true;
+                                    }
+                                }
+                                None => {}
+                            }
+                        }
+                        position = position.saturating_add(1);
+                    }
+                    start = i.saturating_add(1);
+                }
+            }
+            None => {}
+        }
+    }
+    found || (taken && !own)
+}
+
+/// The statements as text. A name loaded under another name is written as what
+/// it is.
+fn render(lines: &Vec<Vec<Tok>>, loaded: &BTreeMap<Vec<u8>, Loaded>, out: &mut Vec<u8>) {
+    for line in lines.iter() {
+        let mut previous: u8 = END;
+        for n in 0..line.len() {
+            match line.get(n) {
+                Some(t) => {
+                    let word = t.kind == NAME || t.kind == NUMBER;
+                    if word && (previous == NAME || previous == NUMBER) {
+                        out.push(32);
+                    }
+                    if t.kind == TEXT {
+                        written(t.text.as_slice(), out);
+                    } else {
+                        let mut renamed = false;
+                        if t.kind == NAME && mark_at(line.as_slice(), n.saturating_add(1), 40)
+                            && (n == 0 || !mark_at(line.as_slice(), n.saturating_sub(1), 46)) {
+                            match loaded.get(&t.text) {
+                                Some(origin) => {
+                                    push_all(out, origin.name.as_slice());
+                                    renamed = true;
+                                }
+                                None => {}
+                            }
+                        }
+                        if !renamed {
+                            push_all(out, t.text.as_slice());
+                        }
+                    }
+                    previous = t.kind;
+                }
+                None => {}
+            }
+        }
+        out.push(10);
+    }
+}
+
+/// `data` in the plain form: calls and assignments of values written out,
+/// joined by `+`, or listed by a comprehension over a written list. None where
+/// it isn't.
+pub fn read(data: &[u8]) -> Option<Plain> {
+    let mut toks: Vec<Tok> = Vec::new();
+    if !tokens(data, false, &mut toks) {
+        return None;
+    }
+    let mut p = Parser {
+        names: BTreeMap::new(),
+        lines: Vec::new(),
+        out: Vec::new(),
+        frames: Vec::new(),
+        assigned: Vec::new(),
+        assigning: false,
+        have: false,
+        made: 0,
+    };
+    let mut calls: Vec<Vec<u8>> = Vec::new();
+    let mut seen = Seen { loaded: BTreeMap::new(), bound: Vec::new(), extensions: BTreeSet::new() };
+    let mut skip: usize = 0;
+    for i in 0..toks.len() {
+        if skip > 0 {
+            skip = skip.saturating_sub(1);
+            continue;
+        }
+        let read = step(&mut p, toks.as_slice(), i, &mut calls, &mut seen);
+        if read == 0 {
+            return None;
+        }
+        skip = read.saturating_sub(1);
+    }
+    let mut text: Vec<u8> = Vec::new();
+    render(&p.lines, &seen.loaded, &mut text);
+    let mut renames = false;
+    for line in p.lines.iter() {
+        if takes_rattle(line.as_slice()) {
+            renames = true;
+        }
+    }
+    let Seen { loaded, bound, extensions } = seen;
+    Some(Plain { text: text, calls: calls, loaded: loaded, extensions: extensions, bound: bound, renames: renames })
+}
+
+/// A name that has a rule of its own (BUILD_NAMES and BUILD_CALLS in scan.py).
+fn known(word: &[u8]) -> bool {
+    one_of(word, "genrule repository_rule module_extension use_extension use_repo_rule register_toolchains register_execution_platforms sh_binary sh_test sh_library run_shell actions.run execute download download_and_extract local_path_override local_repository new_local_repository git_override archive_override http_archive http_file git_repository rattle_logic".as_bytes())
+}
+
+/// A call a BUILD or MODULE file may make without a finding of its own.
+fn plain_call(word: &[u8]) -> bool {
+    one_of(word, "load module bazel_dep package package_name exports_files glob filegroup alias test_suite licenses use_repo".as_bytes())
+}
+
+fn rattle_rules(from: &[u8]) -> bool {
+    one_of(from, "@rattle//bazel:rules.bzl @rattle//bazel:proofs.bzl".as_bytes())
+}
+
+/// The findings for the calls of a plain file, as ids without the file.
+pub fn call_findings(plain: &Plain) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    if plain.renames {
+        out.push(owned("build-alias".as_bytes()));
+    }
+    // A harmless name that another file gives isn't the harmless one.
+    for name in plain.bound.iter() {
+        match plain.loaded.get(name) {
+            Some(found) => {
+                if plain_call(name.as_slice()) && !rattle_rules(found.from.as_slice()) {
+                    let mut id = owned("build-call:".as_bytes());
+                    push_all(&mut id, name.as_slice());
+                    out.push(id);
+                }
+            }
+            None => {}
+        }
+    }
+    for callee in plain.calls.iter() {
+        let word = callee.as_slice();
+        let mut head: Vec<u8> = Vec::new();
+        let mut attribute: Vec<u8> = Vec::new();
+        let mut dot = false;
+        for &c in word.iter() {
+            if !dot && c == 46 {
+                dot = true;
+            } else if dot {
+                attribute.push(c);
+            } else {
+                head.push(c);
+            }
+        }
+        if dot {
+            if !plain.extensions.contains(&head) && !known(attribute.as_slice()) {
+                let mut id = owned("build-call:".as_bytes());
+                push_all(&mut id, word);
+                out.push(id);
+            }
+            continue;
+        }
+        let mut origin = owned(word);
+        let mut ours = false;
+        match plain.loaded.get(callee) {
+            Some(found) => {
+                origin = owned(found.name.as_slice());
+                ours = rattle_rules(found.from.as_slice());
+            }
+            None => {}
+        }
+        if !same(origin.as_slice(), word) {
+            out.push(owned("build-alias".as_bytes()));
+        }
+        if ours || plain_call(origin.as_slice()) || known(origin.as_slice()) {
+            continue;
+        }
+        let mut id = owned("build-call:".as_bytes());
+        push_all(&mut id, origin.as_slice());
+        out.push(id);
+    }
+    out
+}
+
+/// What `native` gives that declares nothing.
+fn native_quiet(word: &[u8]) -> bool {
+    one_of(word, "glob package_name package_relative_label repo_name repository_name module_name module_version existing_rule existing_rules".as_bytes())
+}
+
+/// Does a `.bzl` file define a rule, or use one: `rule`, what `native` gives, or
+/// a name it loads from another file?
+pub fn makes_rules(data: &[u8]) -> bool {
+    let mut toks: Vec<Tok> = Vec::new();
+    if !tokens(data, true, &mut toks) {
+        return true;
+    }
+    let mut loaded: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // How deep in the brackets of a `load`.
+    let mut loading: usize = 0;
+    let mut found = false;
+    for i in 0..toks.len() {
+        match toks.get(i) {
+            Some(t) => {
+                let after = i.saturating_add(1);
+                let before = i.saturating_sub(1);
+                let dotted = i > 0 && mark_at(toks.as_slice(), before, 46);
+                if loading > 0 {
+                    if is(t, 40) {
+                        loading = loading.saturating_add(1);
+                    } else if is(t, 41) {
+                        loading = loading.saturating_sub(1);
+                        if loading == 1 {
+                            loading = 0;
+                        }
+                    } else if t.kind == TEXT && escaped(t.text.as_slice()) {
+                        found = true;
+                    } else if t.kind == TEXT && i > 0 && mark_at(toks.as_slice(), before, 44)
+                        && !mark_at(toks.as_slice(), after, 61) {
+                        let _ = loaded.insert(owned(t.text.as_slice()));
+                    } else if t.kind == NAME && mark_at(toks.as_slice(), after, 61) {
+                        let _ = loaded.insert(owned(t.text.as_slice()));
+                    }
+                    continue;
+                }
+                if t.kind != NAME || dotted {
+                    continue;
+                }
+                if is_name(t, "load") && mark_at(toks.as_slice(), after, 40) {
+                    loading = 1; // its `(` comes next
+                    continue;
+                }
+                if mark_at(toks.as_slice(), after, 61) && i > 0
+                    && (mark_at(toks.as_slice(), before, 40) || mark_at(toks.as_slice(), before, 44)) {
+                    continue; // a keyword
+                }
+                if is_name(t, "rule") || is_name(t, "repository_rule") || loaded.contains(&t.text) {
+                    found = true;
+                }
+                if is_name(t, "native") {
+                    let mut quiet = false;
+                    match toks.get(i.saturating_add(2)) {
+                        Some(attribute) => quiet = native_quiet(attribute.text.as_slice()),
+                        None => {}
+                    }
+                    if !mark_at(toks.as_slice(), after, 46) || !quiet {
+                        found = true;
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    found || loaded.contains(&owned("True".as_bytes())) || loaded.contains(&owned("False".as_bytes()))
+        || loaded.contains(&owned("None".as_bytes())) || binds_constant(toks.as_slice())
+}
+
+/// Is `True`, `False` or `None` given a value: left of a `=`, a parameter, or a
+/// variable of `for` or `lambda`?
+fn binds_constant(toks: &[Tok]) -> bool {
+    let mut depth: usize = 0;
+    let mut definition = false;
+    let mut variables = false;
+    // A constant stands left in this line.
+    let mut left = false;
+    let mut first = true;
+    let mut found = false;
+    for i in 0..toks.len() {
+        match toks.get(i) {
+            Some(t) => {
+                if t.kind == END {
+                    depth = 0;
+                    definition = false;
+                    variables = false;
+                    left = false;
+                    first = true;
+                    continue;
+                }
+                let before = i.saturating_sub(1);
+                let after = i.saturating_add(1);
+                if first {
+                    definition = is_name(t, "def");
+                    first = false;
+                }
+                if opens(t) {
+                    depth = depth.saturating_add(1);
+                } else if closes(t) {
+                    depth = depth.saturating_sub(1);
+                } else if is_name(t, "for") || is_name(t, "lambda") {
+                    variables = true;
+                } else if is_name(t, "in") || is(t, 58) {
+                    variables = false;
+                } else if is(t, 61) && depth == 0 && left {
+                    if !mark_at(toks, after, 61)
+                        && !(i > 0 && (mark_at(toks, before, 61) || mark_at(toks, before, 33)
+                            || mark_at(toks, before, 60) || mark_at(toks, before, 62))) {
+                        found = true;
+                    }
+                } else if t.kind == NAME && constant(t.text.as_slice()) {
+                    if variables || (definition && depth > 0 && !(i > 0 && mark_at(toks, before, 61))) {
+                        found = true;
+                    }
+                    if depth == 0 || (i > 0 && (mark_at(toks, before, 40) || mark_at(toks, before, 91) || mark_at(toks, before, 44))) {
+                        left = true;
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    found
+}

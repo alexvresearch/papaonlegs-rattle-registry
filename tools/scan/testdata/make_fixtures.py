@@ -451,8 +451,10 @@ def main(out):
     net = "use std::net::TcpStream;\n"
     fs = "use std::fs;\n"
 
+    loads = 'load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")\n'
+
     def library(name, root, *deps, kind="rattle_library", extra=""):
-        return '%s(\n    name = "%s",\n    root = "%s",\n    deps = [%s],\n%s)\n' % (
+        return loads + '%s(\n    name = "%s",\n    root = "%s",\n    deps = [%s],\n%s)\n' % (
             kind, name, root, ", ".join('"%s"' % d for d in deps), extra)
 
     def reach(name, files, expect=(), absent=()):
@@ -461,6 +463,144 @@ def main(out):
         cases.append({"name": "folders: " + name[len("fx_reach_"):],
                       "fixtures": [write(name, "1.0.0", tar_bytes(name + "-1.0.0", f))],
                       "expect": list(expect), "absent": list(absent), "ci": True})
+
+    # BUILD and MODULE files are read into their parts: names and comprehensions are filled in, and what isn't
+    # written out is reported.
+    def reads(name, files, expect=(), absent=(), clean=False):
+        f = base(name, "1.0.0")
+        f.update(files)
+        case = {"name": "build files: " + name[len("fx_read_"):],
+                "fixtures": [write(name, "1.0.0", tar_bytes(name + "-1.0.0", f))],
+                "expect": list(expect), "absent": list(absent), "ci": True}
+        if clean:
+            case["pass"] = True
+        cases.append(case)
+
+    rules = 'load("@rattle//bazel:rules.bzl", "rattle_library")\n'
+    lib = lambda attrs, before="": rules + before + 'rattle_library(\n    name = "lib",\n    deps = ["@rattle//library/std"],\n' + attrs + ')\n'
+    module = lambda name, dep: module_bazel(name, "1.0.0") + dep
+    reads("fx_read_single_quotes", {"MODULE.bazel": module("fx_read_single_quotes",
+          "bazel_dep(name = 'rules_foreign_cc', version = '0.10.1')\n")}, expect=["build-dep-external:rules_foreign_cc"])
+    reads("fx_read_version_first", {"MODULE.bazel": module("fx_read_version_first",
+          'bazel_dep(version = "0.10.1", name = "rules_foreign_cc")\n')}, expect=["build-dep-external:rules_foreign_cc"])
+    reads("fx_read_axioms", {"BUILD.bazel": lib("    axioms = AXIOMS,\n", 'AXIOMS = ["Lib.trust_me"]\n')},
+          expect=["hatch-axioms:BUILD.bazel"])
+    reads("fx_read_sum", {"BUILD.bazel": lib('    unproved = [] + ["Lib.hard"],\n')}, expect=["hatch-unproved:BUILD.bazel"])
+    reads("fx_read_proved", {"BUILD.bazel": lib("    proved = OFF,\n", "OFF = False\n")},
+          expect=["hatch-proved-false:BUILD.bazel"])
+    for case, attrs in [("not", "    proved = not True,\n"), ("keywords", '    **{"root": "src/lib.rt"}\n'),
+                        ("called", "    deps = [make()],\n"), ("percent", '    root = "%s.rt" % "src/lib",\n'),
+                        ("filtered", '    tags = [t for t in ["a"] if t],\n'), ("unbound", "    proved = SOMEWHERE,\n")]:
+        reads("fx_read_" + case, {"BUILD.bazel": lib(attrs)}, expect=["build-not-plain:BUILD.bazel"])
+    for case, text in [("grouped", '[(alias(name = n, actual = "a")) for n in ["r.rt"]]\n'),
+                       ("tupled", '(alias(name = "r.rt", actual = "a"),)\n'),
+                       ("bound_call", 'X = glob(["a"])\nY = alias(name = "r", actual = "a")\n')]:
+        reads("fx_read_" + case, {"BUILD.bazel": CLEAN_BUILD + text}, expect=["build-not-plain:BUILD.bazel"])
+    reads("fx_read_alias", {"BUILD.bazel": 'load("@rattle//bazel:rules.bzl", lib = "rattle_library")\n'
+                                           'lib(\n    name = "probe",\n    root = "tests/net.rt",\n)\n', "tests/net.rt": net},
+          expect=["build-alias:BUILD.bazel", "cap-net"])
+    reads("fx_read_call", {"BUILD.bazel": CLEAN_BUILD + 'load(":defs.bzl", "make")\nmake(name = "x")\n'},
+          expect=["build-call:make:BUILD.bazel"])
+    reads("fx_read_other_file", {"BUILD.bazel": 'load(":defs.bzl", "rattle_library")\nrattle_library(\n    name = "lib",\n)\n'},
+          expect=["build-call:rattle_library:BUILD.bazel"])
+    reads("fx_read_pairs", {"BUILD.bazel": rules + 'PAIRS = [("a", True), ("b", False)]\n'
+          '[\n    rattle_library(\n        name = name,\n        proved = proved,\n    )\n    for name, proved in PAIRS\n]\n'},
+          expect=["hatch-proved-false:BUILD.bazel"], absent=["build-not-plain:BUILD.bazel"])
+    reads("fx_read_loaded_value", {"BUILD.bazel": 'load("@rattle//tests:defs.bzl", "PANICKED")\n' + CLEAN_BUILD
+          + 'filegroup(name = "x", tags = PANICKED, srcs = [], size = 2 << 20)\n'},
+          absent=["build-not-plain:BUILD.bazel"], clean=True)
+    reads("fx_read_own_value", {"BUILD.bazel": 'load(":defs.bzl", "ROOT")\n' + CLEAN_BUILD + 'filegroup(name = "x", srcs = ROOT)\n'},
+          expect=["build-not-plain:BUILD.bazel"])
+    # `True`, `False` and `None` are bound by nothing.
+    for case, text in [("bound_constant", "True = False\n"), ("loaded_constant", 'load(":c.bzl", "True")\n'),
+                       ("renamed_constant", 'load(":c.bzl", True = "OFF")\n'),
+                       ("looped_constant", 'filegroup(name = "x", srcs = [True for True in ["a"]])\n'),
+                       ("escaped_load", 'load("@other//:d.bzl", "fi\\x6cegroup")\n')]:
+        reads("fx_read_" + case, {"BUILD.bazel": CLEAN_BUILD + text}, expect=["build-not-plain:BUILD.bazel"])
+    for case, text in [("bzl_constant", "True = False\n"), ("bzl_loaded_constant", 'load(":c.bzl", "None")\n'),
+                       ("bzl_escaped_load", 'load("@rattle//bazel:rules.bzl", "rattle\\x5flibrary")\nm = rattle_library\n')]:
+        reads("fx_read_" + case, {"defs.bzl": text}, expect=["build-bzl:defs.bzl"])
+    # A harmless name that another file gives isn't the harmless one.
+    reads("fx_read_given", {"BUILD.bazel": CLEAN_BUILD + 'load("@other//:d.bzl", "filegroup")\nfilegroup(name = "x")\n'},
+          expect=["build-call:filegroup:BUILD.bazel"])
+    reads("fx_read_given_value", {"BUILD.bazel": CLEAN_BUILD + 'load("@other//:d.bzl", "glob")\n'
+                                                 'filegroup(name = "x", srcs = glob(["a"]))\n'},
+          expect=["build-call:glob:BUILD.bazel"])
+    for case, text in [("repo_name", 'bazel_dep(name = "rattle_gzip", version = "0.1.0", repo_name = "rattle")\n'),
+                       ("repo_name_module", "")]:
+        files = {"MODULE.bazel": module("fx_read_" + case, text)}
+        if not text:
+            files["more.MODULE.bazel"] = 'module(name = "other", repo_name = "rattle")\n'
+        reads("fx_read_" + case, files, expect=["build-alias:" + ("MODULE.bazel" if text else "more.MODULE.bazel")])
+    reads("fx_read_listed_dep", {"MODULE.bazel": module("fx_read_listed_dep",
+          '[bazel_dep(version = "1", name = n) for n in ["rules_foreign_cc"]]\n')},
+          expect=["build-dep-external:rules_foreign_cc"])
+    reads("fx_read_items", {"BUILD.bazel": rules + '[\n    rattle_library(\n        name = name,\n        proved = o,\n    )\n'
+          '    for name, o in {"a": True, "b": False}.items()\n]\n'},
+          expect=["hatch-proved-false:BUILD.bazel"], absent=["build-not-plain:BUILD.bazel"])
+    reads("fx_read_folder", {"BUILD.bazel": CLEAN_BUILD + 'filegroup(name = package_name().split("/")[-1], srcs = [])\n'},
+          clean=True)
+    reads("fx_read_minus", {"BUILD.bazel": CLEAN_BUILD + 'X = 2 - 1\n'}, expect=["build-not-plain:BUILD.bazel"])
+    reads("fx_read_rule_value", {"BUILD.bazel": 'load("@rattle//bazel:rules.bzl", RULE = "rattle_library")\n' + CLEAN_BUILD
+                                                + 'filegroup = RULE\n'}, expect=["build-not-plain:BUILD.bazel"])
+    reads("fx_read_rule_name", {"BUILD.bazel": CLEAN_BUILD + 'filegroup = rattle_library\n'},
+          expect=["build-not-plain:BUILD.bazel"])
+    reads("fx_read_placed_dep", {"MODULE.bazel": module("fx_read_placed_dep",
+          'bazel_dep("rattle_gzip", "0.1.0", 0, "ratt\\x6ce")\n')}, expect=["build-alias:MODULE.bazel"])
+    for case, text in [("bzl_unpacked", "True, _x = False, 1\n"), ("bzl_listed", "[_x, False] = [1, True]\n"),
+                       ("bzl_parameter", "def m(True):\n    return True\n"),
+                       ("bzl_loop", "def m():\n    for _x, None in []:\n        pass\n")]:
+        reads("fx_read_" + case, {"defs.bzl": text}, expect=["build-bzl:defs.bzl"])
+    reads("fx_read_bzl_compare", {"defs.bzl": "def m(a, b = True):\n    if a == True and b != None:\n"
+                                              "        return False\n    x = [True, None]\n    return x\n"},
+          absent=["build-bzl:defs.bzl"], clean=True)
+    reads("fx_read_twice", {"BUILD.bazel": CLEAN_BUILD + 'filegroup(name = "x", srcs = [r for r, r in [("a", "b")]])\n'},
+          expect=["build-not-plain:BUILD.bazel"])
+    taken = 'load("@rattle//tests:defs.bzl", X = "PANICKED")\n'
+    reads("fx_read_loaded_again", {"BUILD.bazel": taken + CLEAN_BUILD + 'X = "tests/net.rt"\n'},
+          expect=["build-not-plain:BUILD.bazel"])
+    reads("fx_read_assigned_then_loaded", {"BUILD.bazel": 'X = "tests/net.rt"\n' + taken + CLEAN_BUILD},
+          expect=["build-not-plain:BUILD.bazel"])
+    reads("fx_read_extension_again", {"MODULE.bazel": module("fx_read_extension_again",
+          'x = use_extension("//:e.bzl", "e")\nx = "a"\n')}, expect=["build-not-plain:MODULE.bazel"])
+    reads("fx_read_loaded_other", {"BUILD.bazel": taken + 'load("@other//:d.bzl", X = "y")\n' + CLEAN_BUILD},
+          expect=["build-not-plain:BUILD.bazel"])
+    for case, value in [("constant", "X"), ("summed", "[] + X")]:
+        text = 'load("@rattle//tests:defs.bzl", X = "PANICKED")\n' + rules
+        reads("fx_read_axioms_" + case, {"BUILD.bazel": text + 'rattle_library(name = "a", axioms = ' + value + ')\n'},
+              expect=["hatch-axioms:BUILD.bazel"])
+        reads("fx_read_unproved_" + case, {"BUILD.bazel": text + 'rattle_library(name = "a", unproved = ' + value + ')\n'},
+              expect=["hatch-unproved:BUILD.bazel"])
+    reads("fx_read_no_axioms", {"BUILD.bazel": CLEAN_BUILD + 'NONE = []\nfilegroup(name = "x", axioms = NONE + [], unproved = [])\n'},
+          absent=["hatch-axioms:BUILD.bazel", "hatch-unproved:BUILD.bazel"], clean=True)
+    # A `.bzl` file that defines a rule, or uses one.
+    for case, text in [("bzl_bound", 'load("@rattle//bazel:rules.bzl", "rattle_library")\nmake = rattle_library\n'),
+                       ("bzl_native", "stage = native.genrule\n"),
+                       ("bzl_rule", "def _i(ctx):\n    pass\n\nr = rule(implementation = _i)\n"),
+                       ("bzl_macro", 'load("@rattle//bazel:rules.bzl", run = "rattle_test")\n\ndef one(n):\n    run(name = n)\n'),
+                       ("bzl_getattr", 'def made(n):\n    getattr(native, "gen" + "rule")(name = n)\n'),
+                       ("bzl_unread", 'x = "never closed\n')]:
+        reads("fx_read_" + case, {"defs.bzl": text}, expect=["build-bzl:defs.bzl"])
+    reads("fx_read_bzl_values", {"defs.bzl": '"""Values."""\n\nDEPS = ["a"]\n\ndef names(rule_of = "x"):\n'
+                                             '    return [n + "_" + native.package_name() for n in DEPS if n != rule_of]\n'},
+          absent=["build-bzl:defs.bzl"], clean=True)
+    # A root with a blank in it isn't the file without one.
+    reads("fx_read_blank", {"BUILD.bazel": lib('    root = "r .rt",\n'), "r.rt": "", "r .rt": net}, expect=["cap-net"])
+    # What is written out in full says nothing.
+    reads("fx_read_plain", {"BUILD.bazel": (
+        'load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")\n\n'
+        '"""What the package builds."""\n\n'
+        "DEPS = ['@rattle//library/std']  # in every target\n"
+        'APPS = [\n    "one",\n    "two",\n]\n\n'
+        'package(default_visibility = ["//visibility:public"])\n'
+        'exports_files(glob(["*.md"], exclude = ["x.md"]) + ["LICENSE"])\n'
+        'rattle_library(\n    name = "lib",\n    deps = DEPS,\n)\n'
+        'rattle_test(\n    name = "lib_test",\n    crate = ":lib",\n    proved = True,\n)\n'
+        '[\n    rattle_binary(\n        name = app,\n        root = "examples/" + app + ".rt",\n'
+        '        deps = [":lib"] + DEPS,\n    )\n    for app in APPS\n]\n'
+        'filegroup(name = "all", srcs = [":" + a for a in APPS])\n'),
+        "examples/one.rt": "fn main() {}\n", "examples/two.rt": "fn main() {}\n", "LICENSE": "x\n"},
+        absent=["build-not-plain:BUILD.bazel", "build-alias:BUILD.bazel", "cap-net"], clean=True)
 
     reach("fx_reach_label", {"BUILD.bazel": CLEAN_BUILD + library("more", "src/more.rt", "//tests/helper"),
                              "tests/helper/lib.rt": net, "tests/other.rt": fs},
@@ -500,15 +640,114 @@ def main(out):
     reach("fx_reach_nothing", {
         "src/lib.rt": CLEAN_LIB + "#[cfg(test)]\nmod tests;\n#[cfg(test)]\n#[allow(dead_code)]\npub mod examples;\n",
         "src/tests/mod.rt": net, "src/examples.rt": "", "src/examples/mod.rt": fs,
-        "BUILD.bazel": (CLEAN_BUILD + library("side", "tests/side.rt", ":lib")
+        "BUILD.bazel": (CLEAN_BUILD + library("side", "tests/side.rt", ":lib", extra="    testonly = True,\n")
                         + library("t", "tests/side.rt", "//tests/helper", "@fx_reach_nothing//tests:helper", kind="rattle_test")
                         + library("other", "src/other.rt", "@rattle//tests/helper:x")
                         + library("more", "src/more.rt", "//crates/client:client",
                                   extra='    visibility = ["//examples:__subpackages__"],\n')),
-        "tests/side.rt": net, "tests/helper/lib.rt": fs, "crates/client/src/lib.rt": "",
+        "tests/side.rt": net, "tests/helper/lib.rt": fs, "crates/client/src/lib.rt": "", "src/other.rt": "", "src/more.rt": "",
         "crates/client/examples/serve.rt": net, "examples/shown.rt": fs},
           absent=["cap-net", "cap-fs"])
     cases[-1]["pass"] = True
+
+    # A library that isn't for tests alone counts wherever it stands, named or not.
+    only_tests = "    testonly = True,\n"
+    reach("fx_reach_public", {"tests/helper/BUILD.bazel": library("helper", "lib.rt"),
+                              "tests/helper/lib.rt": net, "tests/helper/other.rt": fs},
+          expect=["cap-net"], absent=["cap-fs"])
+    reach("fx_reach_default", {"testdata/x/BUILD.bazel": 'rattle_library(name = "x")\n', "testdata/x/src/lib.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_made", {"BUILD.bazel": CLEAN_BUILD + '[rattle_library(name = n, root = "tests/%s.rt" % n) for n in ["a"]]\n',
+                            "tests/a.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_bound", {"examples/BUILD.bazel": 'rattle_library(\n    name = "c",\n    root = R,\n)\n',
+                             "examples/c.rt": net, "tests/c.rt": fs},
+          expect=["cap-net", "cap-fs"])
+    reach("fx_reach_bare", {"BUILD.bazel": (CLEAN_BUILD + library("more", "src/more.rt", "helper")
+                                            + library("helper", "tests/h.rt", extra=only_tests)),
+                            "tests/h.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_quoted", {"tests/helper/BUILD.bazel": library("helper", "lib.rt", extra="    tags = ['testonly=True,', 'root=\\\"x.rt\\\",'],\n").replace(
+                                  '    root = "lib.rt",\n', "").replace("\n)\n", '\n    root = "lib.rt",\n)\n'),
+                              "tests/helper/lib.rt": net},
+          expect=["cap-net"])
+    # A root that is no plain file of the archive counts the whole module.
+    one = lambda root: loads + 'rattle_library(name = "m", root = "%s")\n' % root
+    reach("fx_reach_escaped", {"BUILD.bazel": one("\\x74ests/net.rt"), "tests/net.rt": net}, expect=["cap-net"])
+    reach("fx_reach_renamed", {"BUILD.bazel": 'alias(name = "r", actual = "tests/net.rt")\n' + one("r"), "tests/net.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_shadowed", {"sub/BUILD.bazel": 'alias(name = "r.rt", actual = "//:tests/net.rt")\n' + one("r.rt"),
+                                "sub/r.rt": "", "tests/net.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_macro", {"defs.bzl": 'def made(name):\n    rattle_library(name = name, root = "net.rt")\n',
+                             "defs/net.rt": "", "net.rt": "", "tests/x/BUILD.bazel": 'load("//:defs.bzl", "made")\nmade("x")\n',
+                             "tests/x/net.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_folder_macro", {"tests/x/defs.bzl": 'def made():\n    rattle_library(name = "x", root = "net.rt")\n',
+                                    "tests/x/BUILD.bazel": 'load(":defs.bzl", "made")\nmade()\n', "tests/x/net.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_no_root", {"sub/BUILD.bazel": 'rattle_library(name = "m")\n', "tests/net.rt": net}, expect=["cap-net"])
+    reach("fx_reach_triple", {"tests/BUILD.bazel": 'x = """a"b"""\ny = ["(", "z"]\n' + library("h", "lib.rt"),
+                              "tests/lib.rt": net},
+          expect=["cap-net"])
+    # A target that stands where the root file would, however its name is written.
+    behind = lambda alias: {"BUILD.bazel": alias + one("r.rt"), "r.rt": "", "tests/net.rt": net}
+    reach("fx_reach_behind_single", behind("alias(name='r.rt', actual='tests/net.rt')\n"), expect=["cap-net"])
+    reach("fx_reach_behind_tag", behind('alias(tags = ["name="], name = "r.rt", actual = "tests/net.rt")\n'),
+          expect=["cap-net"])
+    reach("fx_reach_behind_made", behind('[alias(name = n, actual = "tests/%s.rt" % "net") for n in ["r.rt"]]\n'),
+          expect=["cap-net"])
+    reach("fx_reach_behind_left_out", {"tests/h/BUILD.bazel": 'alias(name = "r.rt", actual = "net.rt")\n' + one("r.rt"),
+                                       "tests/h/r.rt": "", "tests/h/net.rt": net},
+          expect=["cap-net"])
+    reach("fx_reach_behind_far", {"a/BUILD.bazel": one("//b:r.rt"), "b/r.rt": "", "tests/net.rt": net,
+                                  "b/BUILD.bazel": 'N = ["r.rt"]\n[alias(name = n, actual = "//:tests/%s.rt" % "net") for n in N]\n'},
+          expect=["cap-net"])
+    reach("fx_reach_behind_joined", behind('[alias(name = n + ".rt", actual = "tests/%s.rt" % "net") for n in ["r"]]\n'),
+          expect=["cap-net"])
+    reach("fx_reach_behind_filtered", behind('[alias(name = n, actual = "tests/net.rt") for n in ["x"] for n in ["r.rt"]]\n'),
+          expect=["cap-net"])
+    # Names from a written list are read: programs made that way shadow nothing.
+    programs = loads + ('[\n    rattle_binary(\n        name = name,\n        root = "examples/" + name + ".rt",\n    )\n'
+                '    for name in [\n        "receipt",\n        "welcome",\n    ]\n]\n')
+    reach("fx_reach_listed", {"BUILD.bazel": one("r.rt") + programs, "r.rt": "", "tests/net.rt": net},
+          absent=["cap-net"])
+    cases[-1]["pass"] = True
+    reach("fx_reach_for_tests", {"tests/helper/BUILD.bazel": library("helper", "lib.rt", extra=only_tests),
+                                 "tests/helper/lib.rt": net,
+                                 "BUILD.bazel": CLEAN_BUILD + library("more", "tests/m.rt", extra=only_tests),
+                                 "tests/m.rt": fs},
+          absent=["cap-net", "cap-fs"])
+    cases[-1]["pass"] = True
+
+    # 2g3. The crate mark is looked for in the root of every library that isn't for tests alone, outside every bracket.
+    def marked(name, files, expect=()):
+        f = base(name, "1.0.0")
+        f.update(files)
+        catalog["modules"][name] = {"proof": "#![total]", "caveats": ""}
+        cases.append({"name": "mark: " + name[len("fx_mark_"):],
+                      "fixtures": [write(name, "1.0.0", tar_bytes(name + "-1.0.0", f))], "expect": list(expect), "ci": True})
+        if not expect:
+            cases[-1]["pass"] = True
+
+    total, spin = "#![total]\n", "pub fn spin() -> u8 { loop {} }\n"
+    at_m = 'rattle_library(name = "m", root = "src/m.rt")\n'
+    marked("fx_mark_in_macro", {"src/lib.rt": "macro_rules! never {\n    () => {\n        #![total]\n    };\n}\n" + spin},
+           ["claim-root-mark:src/lib.rt"])
+    marked("fx_mark_in_module", {"src/lib.rt": "mod inner {\n    #![total]\n}\n" + spin}, ["claim-root-mark:src/lib.rt"])
+    marked("fx_mark_elsewhere", {"BUILD.bazel": at_m, "src/m.rt": spin, "src/lib.rt": total},
+           ["claim-root-mark:src/m.rt"])
+    marked("fx_mark_tests_folder", {"tests/BUILD.bazel": 'rattle_library(name = "t", root = "t.rt")\n', "tests/t.rt": spin,
+                                    "src/lib.rt": total}, ["claim-root-mark:tests/t.rt"])
+    marked("fx_mark_unwritten", {"BUILD.bazel": 'rattle_library(name = "m", root = R)\n', "src/lib.rt": total},
+           ["claim-root-unread://:m"])
+    marked("fx_mark_missing", {"BUILD.bazel": at_m, "src/lib.rt": total}, ["claim-root-unread://:m"])
+    loaded = 'load("@rattle//bazel:rules.bzl", "rattle_library")\n'
+    marked("fx_mark_at_root", {"BUILD.bazel": loaded + at_m + 'rattle_library(name = "t", root = "t.rt", testonly = True)\n',
+                               "src/m.rt": "pub fn one() -> u8 { 1 }\n" + total, "t.rt": spin})
+    marked("fx_mark_by_label", {"sub/BUILD.bazel": loaded + 'rattle_library(name = "a", root = ":a.rt")\n'
+                                                   'rattle_library(name = "b", root = "//sub:a.rt")\n',
+                                "sub/a.rt": total, "src/lib.rt": total})
 
     # 2h. Names that would look like another line of the report, or reorder or
     #     hide part of their own line. A literal % must be escaped too.

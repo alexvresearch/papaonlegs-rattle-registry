@@ -40,6 +40,15 @@ struct Target {
     root: Vec<u8>,
 }
 
+/// A library that isn't for tests alone: its label, the package of its root,
+/// and the files the root may be. No files: its root can't be told.
+#[derive(Drop)]
+pub struct Library {
+    pub label: Vec<u8>,
+    package: Vec<u8>,
+    pub paths: Vec<Vec<u8>>,
+}
+
 /// What has been taken so far, and the files that wait to be.
 #[derive(Drop)]
 pub struct Reach {
@@ -47,6 +56,15 @@ pub struct Reach {
     folders: Vec<Vec<u8>>,
     held: Vec<Held>,
     targets: Vec<Target>,
+    /// Each library that isn't for tests alone: the files its root may be.
+    libraries: Vec<Library>,
+    /// The files of the archive.
+    present: BTreeSet<Vec<u8>>,
+    /// The targets, as paths.
+    declared: BTreeSet<Vec<u8>>,
+    /// Packages with a target whose name isn't one plain text: it may stand
+    /// where any file of the package would.
+    loose: BTreeSet<Vec<u8>>,
     named: BTreeSet<Vec<u8>>,
     /// The names this module gives its own repository.
     own: BTreeSet<Vec<u8>>,
@@ -72,6 +90,10 @@ pub fn new(module: &[u8]) -> Reach {
         folders: Vec::new(),
         held: Vec::new(),
         targets: Vec::new(),
+        libraries: Vec::new(),
+        present: BTreeSet::new(),
+        declared: BTreeSet::new(),
+        loose: BTreeSet::new(),
         named: named,
         own: own,
         outer: Vec::new(),
@@ -249,6 +271,210 @@ fn call_value(call: &[u8], key: &str) -> Vec<u8> {
     out
 }
 
+/// Where `needle` starts a word among a squeezed call's own arguments, its
+/// strings and inner brackets skipped.
+fn keyword(call: &[u8], needle: &str) -> Option<usize> {
+    let mut found: Option<usize> = None;
+    let mut quote: u8 = 0;
+    let mut skip = false;
+    let mut depth: usize = 0;
+    let mut i: usize = 0;
+    for &c in call.iter() {
+        if skip {
+            skip = false;
+        } else if quote != 0 {
+            if c == 92 {
+                skip = true;
+            } else if c == quote {
+                quote = 0;
+            }
+        } else if c == 34 || c == 39 {
+            quote = c;
+        } else if c == 40 || c == 91 || c == 123 {
+            depth = depth.saturating_add(1);
+        } else if (c == 41 || c == 93 || c == 125) && depth > 0 {
+            depth = depth.saturating_sub(1);
+        } else if depth == 1 && found.is_none() && rest_of(call, i).starts_with(needle.as_bytes())
+            && (i == 0 || !crate::is_ident(at(call, i.saturating_sub(1))))
+        {
+            found = Some(i);
+        }
+        i = i.saturating_add(1);
+    }
+    found
+}
+
+/// Does the call say `testonly=True`, and nothing more to it?
+fn test_only(call: &[u8]) -> bool {
+    match keyword(call, "testonly=True") {
+        Some(found) => {
+            let after = at(call, found.saturating_add("testonly=True".as_bytes().len()));
+            after == 44 || after == 41
+        }
+        None => false,
+    }
+}
+
+fn record(reach: &mut Reach, here: &[u8], inside: &[u8], package: Vec<u8>, paths: Vec<Vec<u8>>) {
+    let mut label = owned("//".as_bytes());
+    let own = joined(here, &[]);
+    push_all(&mut label, own.as_slice());
+    label.push(58);
+    match plain_value(inside, "name=\"") {
+        Some(name) => push_all(&mut label, name.as_slice()),
+        None => {}
+    }
+    reach.libraries.push(Library { label: label, package: package, paths: paths });
+}
+
+/// What a library builds: its `root`, or `src/lib` without one.
+fn library(reach: &mut Reach, here: &[u8], inside: &[u8]) {
+    let mut package = joined(here, &[]);
+    let mut paths: Vec<Vec<u8>> = Vec::new();
+    if keyword(inside, "root=").is_none() {
+        paths.push(joined(here, "src/lib.rt".as_bytes()));
+        paths.push(joined(here, "src/lib.rs".as_bytes()));
+    } else {
+        match plain_value(inside, "root=\"") {
+            Some(value) => {
+                let root = value.as_slice();
+                if find_from(root, "\\".as_bytes(), 0).is_none() && !root.starts_with("@".as_bytes()) {
+                    if root.starts_with("//".as_bytes()) {
+                        if let Some(colon) = find_from(root, ":".as_bytes(), 2) {
+                            package = joined(sub(root, 2, colon), &[]);
+                            paths.push(joined(sub(root, 2, colon), rest_of(root, colon.saturating_add(1))));
+                        }
+                    } else if root.starts_with(":".as_bytes()) {
+                        paths.push(joined(here, rest_of(root, 1)));
+                    } else {
+                        paths.push(joined(here, root));
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    record(reach, here, inside, package, paths);
+}
+
+/// Does the root of `library` say which code it is: a file of the archive,
+/// with no target of that name, or one that can't be told, standing where it
+/// would?
+pub fn told(reach: &Reach, library: &Library) -> bool {
+    let mut found = false;
+    let mut shadowed = reach.loose.contains(&library.package);
+    for path in library.paths.iter() {
+        if reach.present.contains(path) {
+            found = true;
+        }
+        if reach.declared.contains(path) {
+            shadowed = true;
+        }
+    }
+    found && !shadowed
+}
+
+pub fn libraries(reach: &Reach) -> &Vec<Library> {
+    &reach.libraries
+}
+
+/// A file of the archive.
+pub fn present(reach: &mut Reach, path: &[u8]) {
+    reach.present.insert(owned(path));
+}
+
+fn blank(c: u8) -> bool {
+    c == 9 || c == 10 || c == 12 || c == 13 || c == 32
+}
+
+fn hex_blank(out: &mut Vec<u8>, c: u8) {
+    let written = if c == 9 {
+        "\\x09"
+    } else if c == 10 {
+        "\\x0a"
+    } else if c == 12 {
+        "\\x0c"
+    } else if c == 13 {
+        "\\x0d"
+    } else {
+        "\\x20"
+    };
+    push_all(out, written.as_bytes());
+}
+
+/// `code` with every text written in double quotes, its inner ones escaped, a
+/// triple-quoted text too.
+fn plain_quotes(code: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut quote: u8 = 0;
+    let mut triple = false;
+    let mut escaped = false;
+    let mut skip: usize = 0;
+    let mut i: usize = 0;
+    for &c in code.iter() {
+        let next = at(code, i.saturating_add(1));
+        let third = at(code, i.saturating_add(2));
+        i = i.saturating_add(1);
+        if skip > 0 {
+            skip = skip.saturating_sub(1);
+        } else if quote == 0 {
+            if c == 34 || c == 39 {
+                quote = c;
+                triple = next == c && third == c;
+                if triple {
+                    skip = 2;
+                }
+                out.push(34);
+            } else {
+                out.push(c);
+            }
+        } else if escaped {
+            escaped = false;
+            out.push(c);
+        } else if c == 92 && blank(next) {
+            push_all(&mut out, "\\x5c".as_bytes());
+        } else if c == 92 {
+            escaped = true;
+            out.push(c);
+        } else if c == quote && (!triple || (next == quote && third == quote)) {
+            quote = 0;
+            if triple {
+                skip = 2;
+            }
+            out.push(34);
+        } else {
+            if blank(c) {
+                hex_blank(&mut out, c);
+            } else {
+                if c == 34 {
+                    out.push(92);
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// The value after `needle`, a key and its quote, if it is one string and
+/// nothing else.
+fn plain_value(call: &[u8], needle: &str) -> Option<Vec<u8>> {
+    let mut out: Option<Vec<u8>> = None;
+    match keyword(call, needle) {
+        Some(found) => {
+            let from = found.saturating_add(needle.as_bytes().len());
+            if let Some(end) = find_from(call, "\"".as_bytes(), from) {
+                let after = at(call, end.saturating_add(1));
+                if after == 44 || after == 41 {
+                    out = Some(owned(sub(call, from, end)));
+                }
+            }
+        }
+        None => {}
+    }
+    out
+}
+
 /// What a label in the BUILD file of the folder `here` names.
 fn label(reach: &mut Reach, here: &[u8], text: &[u8]) {
     // Who may see a target, not what it takes.
@@ -322,11 +548,51 @@ const UNOPENED: usize = 0xffff_ffff;
 
 /// One top-level call of a BUILD file, with what stands before it. `opened` is
 /// where the call's own bracket is, if it has one.
-fn one_call(reach: &mut Reach, rel: &[u8], call: &[u8], opened: usize) {
+fn one_call(
+    reach: &mut Reach,
+    rel: &[u8],
+    call: &[u8],
+    opened: usize,
+    whole: bool,
+    names: &mut BTreeSet<Vec<u8>>,
+    strings: &mut Vec<Vec<u8>>,
+) {
     let head: &[u8] = if opened < UNOPENED { sub(call, 0, opened.saturating_add(1)) } else { &[] };
     let inside = rest_of(call, opened);
     let here = dirname(rel);
     let mut read: &[u8] = call;
+    let base = basename(rel);
+    let in_build = same(base, "BUILD".as_bytes()) || same(base, "BUILD.bazel".as_bytes());
+    let mut own: Vec<u8> = Vec::new();
+    let mut told = false;
+    match plain_value(inside, "name=\"") {
+        Some(name) => {
+            if find_from(name.as_slice(), "\\".as_bytes(), 0).is_none() {
+                told = true;
+            }
+            own = name;
+        }
+        None => {}
+    }
+    if in_build && keyword(inside, "name=").is_some() {
+        if !told {
+            reach.loose.insert(joined(here, &[]));
+        } else if own.len() > 0 {
+            reach.declared.insert(joined(here, own.as_slice()));
+        }
+    }
+    // Every library that isn't for tests alone is shipped, wherever it stands.
+    if ends(head, "rattle_library(") && !test_only(inside) {
+        if in_build {
+            library(reach, here, inside);
+        } else {
+            // A macro's paths are read where it is called.
+            record(reach, here, inside, joined(here, &[]), Vec::new());
+        }
+    } else if !whole {
+        return;
+    }
+    names.insert(owned(own.as_slice()));
     if ends(head, "test(") {
         // What stands before the call, a list say.
         read = sub(call, 0, opened);
@@ -346,10 +612,13 @@ fn one_call(reach: &mut Reach, rel: &[u8], call: &[u8], opened: usize) {
     let mut quote: u8 = 0;
     let mut skip = false;
     let mut text: Vec<u8> = Vec::new();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
     for &c in read.iter() {
         if quote == 0 {
             if c == 34 || c == 39 {
                 quote = c;
+                start = i;
                 text = Vec::new();
             }
         } else if skip {
@@ -361,16 +630,32 @@ fn one_call(reach: &mut Reach, rel: &[u8], call: &[u8], opened: usize) {
         } else if c == quote {
             quote = 0;
             label(reach, here, text.as_slice());
+            // Its own name says nothing about what a target takes.
+            let naming = start >= 5 && same(sub(read, start.saturating_sub(5), start), "name=".as_bytes())
+                && c == 34 && same(text.as_slice(), own.as_slice());
+            if !naming {
+                strings.push(owned(text.as_slice()));
+            }
         } else {
             text.push(c);
         }
+        i = i.saturating_add(1);
     }
 }
 
-/// The labels and library roots of a shipped BUILD or `.bzl` file, its `#`
-/// comments already gone.
-pub fn build_file(reach: &mut Reach, rel: &[u8], code: &[u8]) {
-    let squeezed = squeeze(code);
+/// The labels and library roots of a BUILD or `.bzl` file, its `#` comments
+/// already gone. Without `whole`, one of a left-out folder: only its libraries
+/// that aren't for tests alone.
+pub fn build_file(reach: &mut Reach, rel: &[u8], code: &[u8], whole: bool, is_plain: bool) {
+    // What isn't plain may declare any target.
+    let base = basename(rel);
+    if !is_plain && (same(base, "BUILD".as_bytes()) || same(base, "BUILD.bazel".as_bytes())) {
+        reach.loose.insert(joined(dirname(rel), &[]));
+    }
+    let plain = plain_quotes(code);
+    let squeezed = squeeze(plain.as_slice());
+    let mut names: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut strings: Vec<Vec<u8>> = Vec::new();
     let mut opened: usize = UNOPENED;
     let mut quote: u8 = 0;
     let mut skip = false;
@@ -396,13 +681,22 @@ pub fn build_file(reach: &mut Reach, rel: &[u8], code: &[u8]) {
         } else if c == 41 && depth > 0 {
             depth = depth.saturating_sub(1);
             if depth == 0 {
-                one_call(reach, rel, call.as_slice(), opened);
+                one_call(reach, rel, call.as_slice(), opened, whole, &mut names, &mut strings);
                 call = Vec::new();
                 opened = UNOPENED;
             }
         }
     }
-    one_call(reach, rel, call.as_slice(), opened);
+    one_call(reach, rel, call.as_slice(), opened, whole, &mut names, &mut strings);
+    // A target of this file named without its `:`.
+    let here = dirname(rel);
+    for text in strings.iter() {
+        if text.len() > 0 && names.contains(text) {
+            let mut named = owned(":".as_bytes());
+            push_all(&mut named, text.as_slice());
+            label(reach, here, named.as_slice());
+        }
+    }
 }
 
 /// Lists of held files by a key, each file in as many as it has keys.
@@ -514,8 +808,24 @@ pub fn extra(reach: &mut Reach) -> Extra {
             take_listed(&mut q, &by_path, &mut files_done, t.root.as_slice());
         }
     }
+    let mut everything = false;
+    for library in reach.libraries.iter() {
+        if !told(reach, library) {
+            everything = true;
+        }
+        for path in library.paths.iter() {
+            if reach.present.contains(path) {
+                take_listed(&mut q, &by_path, &mut files_done, path.as_slice());
+            }
+        }
+    }
     for d in reach.folders.iter() {
         take_listed(&mut q, &by_folder, &mut folders_done, d.as_slice());
+    }
+    if everything {
+        for k in 0..reach.held.len() {
+            take(&mut q, k);
+        }
     }
     let mut out = Extra { caps: no_caps(), unconfined: 0, partial: 0 };
     for k in 0..reach.held.len() {

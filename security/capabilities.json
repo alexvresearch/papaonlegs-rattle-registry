@@ -324,7 +324,7 @@
   },
   "rattle_bytes": {
     "0.1.0": [
-      "pure"
+      "dialect"
     ]
   },
   "rattle_candles": {
@@ -434,6 +434,7 @@
   "rattle_framework_axum": {
     "0.3.0": [
       "dialect",
+      "fs",
       "net",
       "process",
       "env",

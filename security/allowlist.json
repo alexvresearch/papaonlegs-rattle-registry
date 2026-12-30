@@ -511,6 +511,18 @@
     },
     {
       "module": "rattle_lz4_block",
+      "version": "0.1.2",
+      "finding": "build-bzl:ci/check.bzl",
+      "reason": "Read: one rule, check_library, which returns the proof outputs of a rattle_library as its files. It runs no command and downloads nothing."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.2",
+      "finding": "build-call:check_library:ci/BUILD.bazel",
+      "reason": "check_library of ci/check.bzl on //:lz4: asks for the library's proof outputs and builds no program."
+    },
+    {
+      "module": "rattle_lz4_block",
       "version": "0.1.3",
       "finding": "build-local-path:MODULE.bazel",
       "reason": "local_path_override for the rattle toolchain (path vendor/rattle). Bazel ignores overrides in non-root modules, so it has no effect on a consumer; Rattle publishes no registry release, so upstream needs it to build its own checkout."
@@ -532,6 +544,18 @@
       "version": "0.1.3",
       "finding": "cap-fs",
       "reason": "decompress/src/main.rt reads the block file and writes the output file that its command line names, and reuse/src/main.rt (tests and timing) reads files that its command line names. Not in the library. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.3",
+      "finding": "build-bzl:ci/check.bzl",
+      "reason": "Read: one rule, check_library, which returns the proof outputs of a rattle_library as its files. It runs no command and downloads nothing."
+    },
+    {
+      "module": "rattle_lz4_block",
+      "version": "0.1.3",
+      "finding": "build-call:check_library:ci/BUILD.bazel",
+      "reason": "check_library of ci/check.bzl on //:lz4: asks for the library's proof outputs and builds no program."
     },
     {
       "module": "rattle_sha2",
@@ -1812,6 +1836,60 @@
       "reason": "Mathematical notation, not homoglyphs: Greek letters joined to ASCII in names and comments (pπ, pσ, Σ_a, Σ_c, Σ_e, Σ_i, Σ_j, Σ_k, ...), i.e. sums (Σ), error bounds (ε), permutations (π, σ) and the like. Read on 2026-12-22: the only non-ASCII letters in mixed words across the archive are Γ Δ Σ α β δ ε η θ π ρ σ φ, none of which is mistakable for a Latin letter in context, and no Cyrillic."
     },
     {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-bzl:examples/examples.bzl",
+      "reason": "Read: one macro, rt_example, which calls rattle_binary twice (dev and O3, both proved = True, axioms rt_tensor). It defines no rule of its own."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:cc_import:cuda/BUILD.bazel",
+      "reason": "Read: cc_import of librtcuda.a, which the genrule in the same file builds with nvcc from cuda/rtcuda.cu (see build-genrule)."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:cc_library:cuda/BUILD.bazel",
+      "reason": "Read: rtcuda wraps the cc_import of this file and adds link options for the system's CUDA libraries in /usr/local/cuda. It has no sources of its own."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:rt_example:examples/autograd_demo/BUILD.bazel",
+      "reason": "rt_example of examples/examples.bzl (read, see build-bzl): an example program built twice as rattle_binary, both proved = True."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:rt_example:examples/bench/BUILD.bazel",
+      "reason": "rt_example of examples/examples.bzl (read, see build-bzl): an example program built twice as rattle_binary, both proved = True."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:rt_example:examples/mnist_ae/BUILD.bazel",
+      "reason": "rt_example of examples/examples.bzl (read, see build-bzl): an example program built twice as rattle_binary, both proved = True."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:rt_example:examples/mnist_mlp/BUILD.bazel",
+      "reason": "rt_example of examples/examples.bzl (read, see build-bzl): an example program built twice as rattle_binary, both proved = True."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:rt_example:examples/sbm_gnn/BUILD.bazel",
+      "reason": "rt_example of examples/examples.bzl (read, see build-bzl): an example program built twice as rattle_binary, both proved = True."
+    },
+    {
+      "module": "ml_with_rattle",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:rt_example:examples/tiny_shakespeare/BUILD.bazel",
+      "reason": "rt_example of examples/examples.bzl (read, see build-bzl): an example program built twice as rattle_binary, both proved = True."
+    },
+    {
       "module": "sidewinder",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",
@@ -2059,6 +2137,12 @@
     },
     {
       "module": "vow",
+      "version": "0.1.1",
+      "finding": "build-not-plain:template/BUILD.bazel",
+      "reason": "Read: the one rattle_binary of the project template, named after its folder, with `if ... else` on its tags, which the scan does not fill in. No proof switch, axioms or foreign code."
+    },
+    {
+      "module": "vow",
       "version": "0.2.0",
       "finding": "cap-dialect",
       "reason": "Every .rt file is byte-identical to 0.1.1 (checked file by file; 0.2.0 changes only MODULE.bazel's version and the Python, docs and workflows). vow/src/text.rt is #![dialect(Rust)]: the stdin/stdout text host (serve, answer, unread) that turns lines into commands and effects into lines. The host.rt of template/ and of the nine examples/*/ programs are the same kind of Rust-dialect host for one process each. The core in vow/src/lib.rt (Process, run, recover) is plain Rattle. Disclosed in catalog caveats."
@@ -2068,6 +2152,12 @@
       "version": "0.2.0",
       "finding": "cap-io",
       "reason": "Unchanged from 0.1.1 (vow/src/text.rt is byte-identical). std::io only, in vow/src/text.rt: serve reads histories line by line from standard input, writes effects to standard output and a 'line N can't be read' message to standard error. No fs, net, process or env in any .rt file. The pure core (vow/src/lib.rt) does no IO. Disclosed in catalog caveats."
+    },
+    {
+      "module": "vow",
+      "version": "0.2.0",
+      "finding": "build-not-plain:template/BUILD.bazel",
+      "reason": "Read: the one rattle_binary of the project template, named after its folder, with `if ... else` on its tags, which the scan does not fill in. No proof switch, axioms or foreign code."
     },
     {
       "module": "rattle_bloom",
@@ -2514,6 +2604,12 @@
       "reason": "HTTP/1 test inputs written by upstream's scripts/gen_heads.py (corpus/README.md), all read on 2026-12-26: 5 whole request heads of 26 to 30 bytes that the parser must refuse, each with a NUL, 0x80 or 0xff byte in a header."
     },
     {
+      "module": "ironwire",
+      "version": "0.0.0-20261222",
+      "finding": "build-call:cc_binary:ffi/BUILD.bazel",
+      "reason": "Read: a rules_cc cc_binary named image, tags manual, linkshared, that links the exports of this folder (:exports) into a shared object. It has no sources of its own."
+    },
+    {
       "module": "discord_rt",
       "version": "0.1.0",
       "finding": "build-local-path:MODULE.bazel",
@@ -2562,6 +2658,12 @@
       "reason": "cc_deps = [\":rest_curl\"] on //:discord and //:discord_test: a rules_cc cc_library compiling ffi/rest_curl.c (-std=c11 -Wall -Wextra) and linking the system libcurl with linkopts -lcurl. Read: 607 lines of C that call only libcurl (curl_easy_*, curl_slist_*) and libc malloc/calloc/realloc/free/memcpy/memcmp/memset/strlen; no system, exec, getenv, file or socket calls of its own. It is compiled when a program links the crate, not when the library is built. It needs libcurl 7.85+ development headers on the build machine. Disclosed in catalog caveats."
     },
     {
+      "module": "discord_rt",
+      "version": "0.1.0",
+      "finding": "build-call:cc_library:BUILD.bazel",
+      "reason": "Read: rest_curl compiles ffi/rest_curl.c and links -lcurl, the C code named under build-cc-deps for this file."
+    },
+    {
       "module": "rattle_toposort",
       "version": "0.0.0-20261220",
       "finding": "provenance-differs:MODULE.bazel",
@@ -2602,6 +2704,12 @@
       "version": "0.1.0",
       "finding": "build-local-path:examples/consumer/MODULE.bazel",
       "reason": "local_path_override(rattle_bytes, ../rattle-bytes) in the example consumer's own MODULE.bazel, used only when examples/consumer is built as a root module from a sibling checkout. Not read when rattle_bytes is a dependency."
+    },
+    {
+      "module": "rattle_bytes",
+      "version": "0.1.0",
+      "finding": "cap-dialect",
+      "reason": "tests/src/lib.rt, the root of the check library //tests:reader_checks (not marked testonly), declares #![dialect(Rust)]. The library //:rattle_bytes does not."
     },
     {
       "module": "rattle_cli",
@@ -2884,6 +2992,12 @@
       "version": "0.0.0-20261221",
       "finding": "hatch-logic:BUILD.bazel",
       "reason": "rattle_logic(name = bridge_logic) registers //crypto_axiom as the Crypto folder so that the library may name its two axioms; at the pinned commit no proof uses them. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle-bridge",
+      "version": "0.0.0-20261221",
+      "finding": "build-call:antt_library:crypto_axiom/BUILD.bazel",
+      "reason": "antt_library from Rattle's own @rattle//bazel:antt.bzl: checks the AnTT proof files of this folder. It builds no program and takes no foreign code. The axioms it names are acknowledged under hatch-axioms."
     },
     {
       "module": "provenjwt",
@@ -3286,6 +3400,18 @@
       "version": "0.1.0",
       "finding": "hatch-proved-false:experiments/bench/BUILD.bazel",
       "reason": "proved = proved over a list whose one entry is (\"bench\", False): the //experiments/bench measuring program is built without proofs. Nothing in the library uses it."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-call:cc_library:experiments/foreign/BUILD.bazel",
+      "reason": "Read: aead_c compiles experiments/foreign/aead.c and links -lcrypto, for an experiment that nothing in the library uses."
+    },
+    {
+      "module": "rattle_tls",
+      "version": "0.1.0",
+      "finding": "build-call:rust_library:tls/BUILD.bazel",
+      "reason": "Read: engine compiles tls/engine/engine.rs against rustls, rustls-native-certs and rustls-webpki, the TLS engine of the library. See hatch-ffi:tls/src/engine.rt."
     },
     {
       "module": "rattle_service",
@@ -4075,6 +4201,12 @@
     },
     {
       "module": "rattle_network",
+      "version": "0.0.0-20261222",
+      "finding": "build-call:cc_binary:compare/rattle/BUILD.bazel",
+      "reason": "Read: a rules_cc cc_binary named image, tags manual, linkshared, that links the exports of this folder (:exports) into a shared object. It has no sources of its own."
+    },
+    {
+      "module": "rattle_network",
       "version": "0.2.0",
       "finding": "build-cc-deps:compare/rattle/BUILD.bazel",
       "reason": "cc_deps = [] on the unproved //compare/rattle:rattle crate, which rattle_exports and a cc_binary (tags manual) turn into a shared object for the smoltcp comparison. Empty: no C code is linked. Not part of a library crate."
@@ -4360,6 +4492,24 @@
       "version": "0.2.0",
       "finding": "new-hatch-axioms",
       "reason": "New in 0.2.0 with the AF_XDP driver: one axiom, the contract of xdp_open (drivers/xdp/open.c), because Rattle's model has no memory shared with the kernel. drivers/xdp/rings/specs/Kernel.antt says what it assumes, in nine statements. A program that doesn't use //drivers/xdp needs no axiom of this module. Disclosed in catalog caveats."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "build-call:cc_binary:compare/rattle/BUILD.bazel",
+      "reason": "Read: a rules_cc cc_binary named image, tags manual, linkshared, that links the exports of this folder (:exports) into a shared object. It has no sources of its own."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "build-call:cc_binary:ffi/library/BUILD.bazel",
+      "reason": "Read: a rules_cc cc_binary named image, tags manual, linkshared, that links the exports of this folder (:exports) into a shared object. It has no sources of its own."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.2.0",
+      "finding": "build-call:cc_library:drivers/xdp/BUILD.bazel",
+      "reason": "Read: open compiles drivers/xdp/open.c, the C code named under build-cc-deps for this file."
     },
     {
       "module": "rattle_network",
@@ -4656,6 +4806,24 @@
       "reason": "proved = False on //compare/rattle:rattle only, the comparison shim exporting the stack to C; the library crates are built with proofs on."
     },
     {
+      "module": "rattle_network",
+      "version": "0.3.0",
+      "finding": "build-call:cc_binary:compare/rattle/BUILD.bazel",
+      "reason": "Read: a rules_cc cc_binary named image, tags manual, linkshared, that links the exports of this folder (:exports) into a shared object. It has no sources of its own."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.3.0",
+      "finding": "build-call:cc_binary:ffi/library/BUILD.bazel",
+      "reason": "Read: a rules_cc cc_binary named image, tags manual, linkshared, that links the exports of this folder (:exports) into a shared object. It has no sources of its own."
+    },
+    {
+      "module": "rattle_network",
+      "version": "0.3.0",
+      "finding": "build-call:cc_library:drivers/xdp/BUILD.bazel",
+      "reason": "Read: open compiles drivers/xdp/open.c, the C code named under build-cc-deps for this file."
+    },
+    {
       "module": "boros",
       "version": "0.0.0-20261221",
       "finding": "provenance-differs:MODULE.bazel",
@@ -4944,6 +5112,18 @@
       "reason": "bazel_dep(name = \"keratine\") in benchmarks/keratine/MODULE.bazel only, the separate benchmark module above, resolved there by its git_override. fang's root MODULE.bazel depends on rattle alone, so a consumer never resolves keratine; checked with a clean consumer build of @fang//:fang."
     },
     {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-call:program_test:tests/BUILD.bazel",
+      "reason": "program_test from Rattle's own @rattle//tests:defs.bzl: builds fang's test and example programs as rattle_binary and runs them as tests."
+    },
+    {
+      "module": "fang",
+      "version": "0.1.0",
+      "finding": "build-call:program_test:tests/consumer/BUILD.bazel",
+      "reason": "program_test from Rattle's own @rattle//tests:defs.bzl: builds fang's test and example programs as rattle_binary and runs them as tests."
+    },
+    {
       "module": "rattlesnake",
       "version": "0.3.0",
       "finding": "cap-dialect",
@@ -5130,6 +5310,42 @@
       "reason": "Lines 1025 and 1027: the word rеsult with a Cyrillic U+0435 is in a comment and a test description of red-team exploit 23, which checks that upstream's verifier rejects homoglyphs; the code itself writes the character as the escape \\u0435 (line 1030). Python test tooling, not built or run by Bazel."
     },
     {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-call:antt_library:bricks/sockets/BUILD.bazel",
+      "reason": "antt_library from Rattle's own @rattle//bazel:antt.bzl: checks the AnTT proof files of this folder. It builds no program and takes no foreign code."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-call:antt_library:jit_proofs/BUILD.bazel",
+      "reason": "antt_library from Rattle's own @rattle//bazel:antt.bzl: checks the AnTT proof files of this folder. It builds no program and takes no foreign code."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-call:antt_library:lemmas/BUILD.bazel",
+      "reason": "antt_library from Rattle's own @rattle//bazel:antt.bzl: checks the AnTT proof files of this folder. It builds no program and takes no foreign code."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-call:antt_library:spec/BUILD.bazel",
+      "reason": "antt_library from Rattle's own @rattle//bazel:antt.bzl: checks the AnTT proof files of this folder. It builds no program and takes no foreign code."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-call:cc_binary:crates/verified_wasm_ffi/BUILD.bazel",
+      "reason": "Read: shared_image, tags manual, links :exports and :wx_runner (wx_runner.c, see the cc_library entry) into a shared object."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "build-call:cc_library:crates/verified_wasm_ffi/BUILD.bazel",
+      "reason": "Read: wx_runner compiles wx_runner.c with -O3 -march=x86-64-v3, the C code named under build-cc-deps for this file."
+    },
+    {
       "module": "bytcraftvm",
       "version": "0.1.0",
       "finding": "cap-io",
@@ -5310,6 +5526,66 @@
       "reason": "The two sample bitmaps of the Roaring format specification (48,056 and 72,616 bytes), from the copy of roaring-rs that upstream's experiments use: git blob hashes checked identical to RoaringBitmap/RoaringFormatSpec at e7b5d62c8c05 and roaring-rs at 34ad1de09e64 on 2026-12-26. Test data for upstream's experiments, not for the library."
     },
     {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-bzl:experiments/bench/deps.bzl",
+      "reason": "Read: the two repository rules of the benchmark, which download CRoaring's two source files and a data set archive, each by sha256, and write a BUILD file that only exports them. See build-download for this file."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-bzl:experiments/bench/levels.bzl",
+      "reason": "Read: two transitions that build the benchmark programs for x86-64-v3 and a rule that symlinks the built program. It runs no command and downloads nothing."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-call:cc_binary:experiments/mixed/BUILD.bazel",
+      "reason": "Read: C tools for upstream's benchmark reports (the profile programs against CRoaring, compare_steps and tabulate_mixed, which read result files and print tables). None is a dependency of the library."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-call:croaring_amalgamation:MODULE.bazel",
+      "reason": "The repository rule of experiments/bench/deps.bzl (read), dev_dependency: downloads CRoaring 5.7.1's roaring.c and roaring.h by sha256 for the benchmark."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-call:go_binary:experiments/bench/go/BUILD.bazel",
+      "reason": "Read, tagged manual: builds upstream's Go benchmark program for comparison. Not part of the library."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-call:go_v3_binary:experiments/bench/go/BUILD.bazel",
+      "reason": "A rule of experiments/bench/levels.bzl (read, see build-bzl) on a benchmark program tagged manual: the same program built for x86-64-v3."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-call:real_datasets:MODULE.bazel",
+      "reason": "The repository rule of experiments/bench/deps.bzl (read), dev_dependency: downloads the real-roaring-datasets archive of one commit by sha256."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-call:rust_binary:experiments/bench/rust/BUILD.bazel",
+      "reason": "Read, tagged manual: builds upstream's Rust benchmark program for comparison. Not part of the library."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-call:rust_v3_binary:experiments/bench/rust/BUILD.bazel",
+      "reason": "A rule of experiments/bench/levels.bzl (read, see build-bzl) on a benchmark program tagged manual: the same program built for x86-64-v3."
+    },
+    {
+      "module": "roarproof",
+      "version": "0.1.0",
+      "finding": "build-not-plain:experiments/bench/BUILD.bazel",
+      "reason": "Read: the two lists of CRoaring builds for the benchmark use two `for` clauses over CROARING_BUILDS and LEVELS, which the scan does not fill in. The file loads only cc_binary, cc_library and sh_binary, so it has no Rattle target."
+    },
+    {
       "module": "stateright_rattle",
       "version": "0.0.0-20261222",
       "finding": "tar-link:CLAUDE.md",
@@ -5425,6 +5701,24 @@
     },
     {
       "module": "moult",
+      "version": "0.1.2",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.2",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.2",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
       "version": "0.1.3",
       "finding": "cap-env",
       "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
@@ -5446,6 +5740,24 @@
       "version": "0.1.3",
       "finding": "minified:mcp/src/lib.rt",
       "reason": "Line 18 (1,713 bytes) is one raw string constant, REMEMBER: the JSON Schema of the moult_remember tool, with its fifteen property descriptions in English. Read: plain JSON text that the server sends to an MCP client, nothing encoded. New since 0.1.2: a longer description of `covers`."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.3",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.3",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.1.3",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
     },
     {
       "module": "moult",
@@ -5473,6 +5785,24 @@
     },
     {
       "module": "moult",
+      "version": "0.3.0",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.3.0",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.3.0",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
       "version": "0.3.1",
       "finding": "cap-env",
       "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
@@ -5494,6 +5824,24 @@
       "version": "0.3.1",
       "finding": "minified:mcp/src/lib.rt",
       "reason": "Line 19 (2,037 bytes) is one raw string constant, REMEMBER: the JSON Schema of the moult_remember tool, with its property descriptions in English. Read: plain JSON text that the server sends to an MCP client, nothing encoded. New since 0.1.3: `said` (from when a copied text is) and `more` (further notes in the same call)."
+    },
+    {
+      "module": "moult",
+      "version": "0.3.1",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.3.1",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.3.1",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
     },
     {
       "module": "moult",
@@ -5527,6 +5875,24 @@
     },
     {
       "module": "moult",
+      "version": "0.4.0",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.0",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.0",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
       "version": "0.4.1",
       "finding": "cap-env",
       "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. New since 0.3.1: what the SSH key starts reads SSH_ORIGINAL_COMMAND, which OpenSSH sets, and answers only the forms it knows; CLAUDE_CODE_SESSION_ID says which conversation it is. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
@@ -5548,6 +5914,24 @@
       "version": "0.4.1",
       "finding": "cap-net",
       "reason": "New in 0.4.0, and only when the user starts or sets it up. `moult serve` (cli/src/serve.rt) listens through exo_http_rt on 127.0.0.1:7717, or on one address of a tailnet that the user names; any other address needs `--listen-outside` and a code typed at the terminal, and it never listens on all addresses. It doesn't start without a credential, and a request passes only with a valid one, from where that one may come, and after the check of Host and Origin. cli/src/far.rt is the client: the hooks of an agent whose store is on another machine send one request to the address in the agent's settings, five seconds in all. No TLS: disclosed in caveats. Without either, Moult opens no connection; it reports nothing to anybody."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.1",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.1",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.1",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
     },
     {
       "module": "moult",
@@ -5575,6 +5959,24 @@
     },
     {
       "module": "moult",
+      "version": "0.4.2",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.2",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.2",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
       "version": "0.4.5",
       "finding": "cap-env",
       "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. New since 0.3.1: what the SSH key starts reads SSH_ORIGINAL_COMMAND, which OpenSSH sets, and answers only the forms it knows; CLAUDE_CODE_SESSION_ID says which conversation it is. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
@@ -5599,6 +6001,24 @@
     },
     {
       "module": "moult",
+      "version": "0.4.5",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.5",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.5",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
       "version": "0.4.6",
       "finding": "cap-env",
       "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. New since 0.3.1: what the SSH key starts reads SSH_ORIGINAL_COMMAND, which OpenSSH sets, and answers only the forms it knows; CLAUDE_CODE_SESSION_ID says which conversation it is. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
@@ -5623,6 +6043,24 @@
     },
     {
       "module": "moult",
+      "version": "0.4.6",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.6",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.6",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
       "version": "0.4.7",
       "finding": "cap-env",
       "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. New since 0.3.1: what the SSH key starts reads SSH_ORIGINAL_COMMAND, which OpenSSH sets, and answers only the forms it knows; CLAUDE_CODE_SESSION_ID says which conversation it is. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
@@ -5644,6 +6082,24 @@
       "version": "0.4.7",
       "finding": "cap-net",
       "reason": "New in 0.4.0, and only when the user starts or sets it up. `moult serve` (cli/src/serve.rt) listens through exo_http_rt on 127.0.0.1:7717, or on one address of a tailnet that the user names; any other address needs `--listen-outside` and a code typed at the terminal, and it never listens on all addresses. It doesn't start without a credential, and a request passes only with a valid one, from where that one may come, and after the check of Host and Origin. cli/src/far.rt is the client: the hooks of an agent whose store is on another machine send one request to the address in the agent's settings, five seconds in all. No TLS: disclosed in caveats. Without either, Moult opens no connection; it reports nothing to anybody."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.7",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.7",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.7",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
     },
     {
       "module": "moult",
@@ -5668,6 +6124,24 @@
       "version": "0.4.8",
       "finding": "cap-net",
       "reason": "New in 0.4.0, and only when the user starts or sets it up. `moult serve` (cli/src/serve.rt) listens through exo_http_rt on 127.0.0.1:7717, or on one address of a tailnet that the user names; any other address needs `--listen-outside` and a code typed at the terminal, and it never listens on all addresses. It doesn't start without a credential, and a request passes only with a valid one, from where that one may come, and after the check of Host and Origin. cli/src/far.rt is the client: the hooks of an agent whose store is on another machine send one request to the address in the agent's settings, five seconds in all. No TLS: disclosed in caveats. Without either, Moult opens no connection; it reports nothing to anybody."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.8",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.8",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.4.8",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
     },
     {
       "module": "moult",
@@ -5695,6 +6169,24 @@
     },
     {
       "module": "moult",
+      "version": "0.5.0",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.5.0",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.5.0",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
       "version": "0.6.0",
       "finding": "cap-env",
       "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. New since 0.3.1: what the SSH key starts reads SSH_ORIGINAL_COMMAND, which OpenSSH sets, and answers only the forms it knows; CLAUDE_CODE_SESSION_ID says which conversation it is. New in 0.4.8: `moult serve --end-after-purge` looks whether INVOCATION_ID is there, which systemd sets for a service, and warns if it is not. New in 0.6.0: `moult setup --check` looks whether CLAUDE_CONFIG_DIR is set, and then says nothing about the server entry in Claude Code's own file. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
@@ -5716,6 +6208,24 @@
       "version": "0.6.0",
       "finding": "cap-net",
       "reason": "New in 0.4.0, and only when the user starts or sets it up. `moult serve` (cli/src/serve.rt) listens through exo_http_rt on 127.0.0.1:7717, or on one address of a tailnet that the user names; any other address needs `--listen-outside` and a code typed at the terminal, and it never listens on all addresses. It doesn't start without a credential, and a request passes only with a valid one, from where that one may come, and after the check of Host and Origin. cli/src/far.rt is the client: the hooks of an agent whose store is on another machine send one request to the address in the agent's settings, five seconds in all. No TLS: disclosed in caveats. Without either, Moult opens no connection; it reports nothing to anybody."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.0",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.0",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.0",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
     },
     {
       "module": "rattle_framework_base",
@@ -6208,6 +6718,12 @@
       "version": "0.3.0",
       "finding": "hatch-unproved:core/BUILD.bazel",
       "reason": "unproved_tests names the tests modules of form.rt, origin.rt, path.rt, query.rt and request_id.rt in core, which are #[cfg(test)] modules; no code outside them is left unproved."
+    },
+    {
+      "module": "rattle_framework_axum",
+      "version": "0.3.0",
+      "finding": "cap-fs",
+      "reason": "tests/out_of_files.rt, the root of the test library //:out_of_files (not marked testonly), opens /dev/null until the process may open no more files. The library //:axum opens none."
     },
     {
       "module": "rattle_framework_api",
