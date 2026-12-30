@@ -444,6 +444,7 @@ pub fn stats_note(f: &Facts) -> Vec<u8> {
     put(&mut out, ". A download is Bazel fetching a version&rsquo;s <code>source.json</code> from this registry, counted up to ".as_bytes());
     put(&mut out, escape(day_label(f.as_of_day).as_slice()).as_slice());
     put(&mut out, ".".as_bytes());
+    put(&mut out, " <a href=\"/downloads/\">Day by day</a>.".as_bytes());
     if f.excluded > 0 {
         put(&mut out, " ".as_bytes());
         put(&mut out, decimal(f.excluded).as_slice());

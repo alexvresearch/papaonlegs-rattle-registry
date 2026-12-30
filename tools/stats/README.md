@@ -2,6 +2,9 @@
 
 The site orders modules by downloads and shows, per module, the 30-day and
 all-time counts, a 30-day sparkline, per-version counts and the top country.
+`/downloads/` lists them day by day, in all and for each library, and
+`/downloads.json` holds the same numbers; `check_render.py` compares both with
+the database.
 This directory produces the numbers. The site generator (`tools/site`, Rattle)
 reads them with `rattle_sqlite` from a SQLite database that is **not** in git.
 

@@ -4,7 +4,8 @@ The site and the registry are the same thing: `tools/site` writes the HTML
 *and* copies `bazel_registry.json` and the whole `modules/` tree into the output,
 so one origin serves `--registry=https://rattle.onle.gs` and a page for a human
 at the same address. It also writes the front page twice more, in the other two
-orders, at `/sort/updated/` and `/sort/name/`.
+orders, at `/sort/updated/` and `/sort/name/`, and the daily download numbers at
+`/downloads/` and `/downloads.json`.
 
 ## Build
 

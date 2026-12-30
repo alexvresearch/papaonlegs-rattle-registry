@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Downloads — Rattle Registry</title>
+<meta name="description" content="Daily download numbers of the libraries in the Rattle Registry, each and in all.">
+<link rel="stylesheet" href="/styles.css">
+<script>
+  // Applied before first paint, so there is no flash of the wrong background.
+  // Deferred script runs after paint, which is why this one is inline.
+  (function () {
+    document.documentElement.className = "no-js";
+    try {
+      var t = localStorage.getItem("theme");
+      if (t) document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+<main>
+
+  <a class="back" href="/">&larr; All modules</a>
+
+  <div class="identity">
+    <div class="identity-left">
+      <h1>Downloads</h1> <span class="unofficial-badge">Unofficial</span>
+    </div>
+    <div class="identity-right">
+      <button class="theme-toggle" type="button">Dark</button>
+    </div>
+  </div>
+  <p class="tagline">Plain daily numbers, for each library and in all.</p>
+
+  <!--NOTE-->
+
+  <!--BY_DAY-->
+
+  <!--BY_LIBRARY-->
+
+  <p class="note"><!--GENERATED--></p>
+
+  <footer>
+    <p>
+      Unofficial: not affiliated with Anthropic or the Rattle project.
+      <a href="/">All modules</a> &middot;
+      <a href="https://github.com/papaonlegs/rattle-registry">Source and issues</a> &middot;
+      Built by <a href="https://papa.onle.gs/">Farouk Umar</a>
+    </p>
+  </footer>
+
+</main>
+<script src="/app.js" defer></script>
+</body>
+</html>

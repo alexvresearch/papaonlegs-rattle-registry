@@ -1,0 +1,270 @@
+//! Daily download numbers: the page at `/downloads/` and the same as JSON.
+//!
+//! Only what `stats::Facts` already holds: a day, a library and a count. Days
+//! are whole UTC days, newest first, from the first day the log covers to the
+//! day it was last read; a day without a download is there with a 0.
+
+use std::vec::Vec;
+
+use crate::stats::{Facts, SORT_DOWNLOADS, SORT_NAME, day_label, order, since_sentence};
+use crate::{Mod, decimal, escape, put, same};
+
+/// A hundred years: more than the log will hold, and a bound for the loop.
+const MOST_DAYS: i64 = 36525;
+
+/// One library's downloads on one day; `at` is its place in the module list.
+#[derive(Drop)]
+pub struct Tally {
+    pub at: usize,
+    pub n: usize,
+}
+
+#[derive(Drop)]
+pub struct DayRow {
+    pub day: i64,
+    /// All downloads of the day.
+    pub total: usize,
+    /// The libraries downloaded that day, by name.
+    pub by: Vec<Tally>,
+}
+
+/// Every day the log covers, newest first. Empty without a database.
+pub fn days(f: &Facts, mods: &Vec<Mod>) -> Vec<DayRow> {
+    let mut out: Vec<DayRow> = Vec::new();
+    let span = f.as_of_day.saturating_sub(f.since_day);
+    if !f.known || span < 0 {
+        return out;
+    }
+    let count: usize = if span < MOST_DAYS { (span as usize).saturating_add(1) } else { MOST_DAYS as usize };
+    let names = order(mods, SORT_NAME);
+    let mut day = f.as_of_day;
+    for _ in 0..count {
+        let mut mine: Vec<usize> = Vec::new();
+        for (i, h) in f.hits.iter().enumerate() {
+            if h.day == day {
+                mine.push(i);
+            }
+        }
+        let mut by: Vec<Tally> = Vec::new();
+        for at in names.iter() {
+            match mods.get(*at) {
+                Some(m) => {
+                    let mut n: usize = 0;
+                    for k in mine.iter() {
+                        match f.hits.get(*k) {
+                            Some(h) => {
+                                if same(h.module.as_slice(), m.name.as_slice()) {
+                                    n = n.saturating_add(1);
+                                }
+                            }
+                            None => {}
+                        }
+                    }
+                    if n > 0 {
+                        by.push(Tally { at: *at, n: n });
+                    }
+                }
+                None => {}
+            }
+        }
+        out.push(DayRow { day: day, total: mine.len(), by: by });
+        day = day.saturating_sub(1);
+    }
+    out
+}
+
+/// What the numbers are, said above the tables.
+pub fn note(f: &Facts) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "<p class=\"intro\">".as_bytes());
+    if !f.known {
+        put(&mut out, "No download data yet.</p>".as_bytes());
+        return out;
+    }
+    put(&mut out, since_sentence(f.since_day).as_slice());
+    put(&mut out, ". A download is one successful fetch of a version&rsquo;s <code>source.json</code> from this registry, whatever program asked for it, so it is not a count of people or of builds. Days are in UTC and counted up to ".as_bytes());
+    put(&mut out, escape(day_label(f.as_of_day).as_slice()).as_slice());
+    put(&mut out, ", so that day may not be over. The same numbers are there <a href=\"/downloads.json\">as JSON</a>.</p>".as_bytes());
+    out
+}
+
+fn link(out: &mut Vec<u8>, name: &[u8]) {
+    put(out, "<a href=\"/m/".as_bytes());
+    put(out, escape(name).as_slice());
+    put(out, "/\">".as_bytes());
+    put(out, escape(name).as_slice());
+    put(out, "</a>".as_bytes());
+}
+
+fn number_cell(out: &mut Vec<u8>, n: usize) {
+    put(out, "<td class=\"num\">".as_bytes());
+    put(out, decimal(n).as_slice());
+    put(out, "</td>".as_bytes());
+}
+
+/// The table of days: in all, and each library downloaded that day.
+pub fn by_day(f: &Facts, mods: &Vec<Mod>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if !f.known {
+        return out;
+    }
+    put(&mut out, "<h2 id=\"days\">Day by day</h2>\n  <table>\n    <thead><tr><th>Day</th><th class=\"num\">In all</th><th>Libraries</th></tr></thead>\n    <tbody>\n".as_bytes());
+    for row in days(f, mods).iter() {
+        put(&mut out, "<tr class=\"day\"><td>".as_bytes());
+        put(&mut out, iso(row.day).as_slice());
+        put(&mut out, "</td>".as_bytes());
+        number_cell(&mut out, row.total);
+        put(&mut out, "<td>".as_bytes());
+        if row.by.len() == 0 {
+            put(&mut out, "&ndash;".as_bytes());
+        }
+        for (i, t) in row.by.iter().enumerate() {
+            match mods.get(t.at) {
+                Some(m) => {
+                    if i > 0 {
+                        put(&mut out, ", ".as_bytes());
+                    }
+                    link(&mut out, m.name.as_slice());
+                    put(&mut out, " ".as_bytes());
+                    put(&mut out, decimal(t.n).as_slice());
+                }
+                None => {}
+            }
+        }
+        put(&mut out, "</td></tr>\n".as_bytes());
+    }
+    put(&mut out, "    </tbody>\n  </table>".as_bytes());
+    out
+}
+
+/// Every library, the most downloaded first.
+pub fn by_library(f: &Facts, mods: &Vec<Mod>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if !f.known {
+        return out;
+    }
+    put(&mut out, "<h2 id=\"libraries\">By library</h2>\n  <table>\n    <thead><tr><th>Library</th><th class=\"num\">Last 30 days</th><th class=\"num\">In all</th></tr></thead>\n    <tbody>\n".as_bytes());
+    for at in order(mods, SORT_DOWNLOADS).iter() {
+        match mods.get(*at) {
+            Some(m) => {
+                put(&mut out, "<tr class=\"library\"><td>".as_bytes());
+                link(&mut out, m.name.as_slice());
+                put(&mut out, "</td>".as_bytes());
+                number_cell(&mut out, m.stats.recent);
+                number_cell(&mut out, m.stats.total);
+                put(&mut out, "</tr>\n".as_bytes());
+            }
+            None => {}
+        }
+    }
+    put(&mut out, "    </tbody>\n  </table>".as_bytes());
+    out
+}
+
+fn padded(out: &mut Vec<u8>, n: usize, width: usize) {
+    let digits = decimal(n);
+    for _ in digits.len()..width {
+        out.push(b'0');
+    }
+    put(out, digits.as_slice());
+}
+
+/// `2026-12-22` for a day number, or empty outside rattle_time's range.
+pub fn iso(day: i64) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let secs = match day.checked_mul(86400) {
+        Some(s) => s,
+        None => return out,
+    };
+    match rattle_time::from_epoch(secs) {
+        Some(dt) => {
+            padded(&mut out, dt.year as usize, 4);
+            out.push(b'-');
+            padded(&mut out, dt.month as usize, 2);
+            out.push(b'-');
+            padded(&mut out, dt.day as usize, 2);
+        }
+        None => {}
+    }
+    out
+}
+
+/// A JSON string. Names are directory names; control characters are dropped.
+fn text(out: &mut Vec<u8>, s: &[u8]) {
+    out.push(b'"');
+    for c in s.iter() {
+        if *c == b'"' || *c == b'\\' {
+            out.push(b'\\');
+        }
+        if *c >= 32 {
+            out.push(*c);
+        }
+    }
+    out.push(b'"');
+}
+
+fn member(out: &mut Vec<u8>, key: &[u8], n: usize) {
+    text(out, key);
+    out.push(b':');
+    put(out, decimal(n).as_slice());
+}
+
+/// The page's numbers as one JSON object.
+pub fn json(f: &Facts, mods: &Vec<Mod>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put(&mut out, "{\"counted\":".as_bytes());
+    text(&mut out, "Successful fetches of a version's source.json, by whatever program, without the registry's own CI, builds and tests. Not a count of people or of builds.".as_bytes());
+    if !f.known {
+        put(&mut out, ",\"since\":null,\"until\":null,\"days\":[],\"libraries\":{}}\n".as_bytes());
+        return out;
+    }
+    put(&mut out, ",\"since\":".as_bytes());
+    text(&mut out, iso(f.since_day).as_slice());
+    put(&mut out, ",\"until\":".as_bytes());
+    text(&mut out, iso(f.as_of_day).as_slice());
+    put(&mut out, ",\n\"days\":[".as_bytes());
+    for (i, row) in days(f, mods).iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        put(&mut out, "\n{\"date\":".as_bytes());
+        text(&mut out, iso(row.day).as_slice());
+        out.push(b',');
+        member(&mut out, "downloads".as_bytes(), row.total);
+        put(&mut out, ",\"libraries\":{".as_bytes());
+        for (k, t) in row.by.iter().enumerate() {
+            match mods.get(t.at) {
+                Some(m) => {
+                    if k > 0 {
+                        out.push(b',');
+                    }
+                    member(&mut out, m.name.as_slice(), t.n);
+                }
+                None => {}
+            }
+        }
+        put(&mut out, "}}".as_bytes());
+    }
+    put(&mut out, "],\n\"libraries\":{".as_bytes());
+    let mut first = true;
+    for at in order(mods, SORT_NAME).iter() {
+        match mods.get(*at) {
+            Some(m) => {
+                if !first {
+                    out.push(b',');
+                }
+                first = false;
+                out.push(b'\n');
+                text(&mut out, m.name.as_slice());
+                put(&mut out, ":{".as_bytes());
+                member(&mut out, "last_30_days".as_bytes(), m.stats.recent);
+                out.push(b',');
+                member(&mut out, "all_time".as_bytes(), m.stats.total);
+                out.push(b'}');
+            }
+            None => {}
+        }
+    }
+    put(&mut out, "}}\n".as_bytes());
+    out
+}

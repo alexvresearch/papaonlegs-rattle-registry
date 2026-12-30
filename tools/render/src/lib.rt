@@ -15,6 +15,7 @@
 
 use std::vec::Vec;
 
+pub mod daily;
 pub mod db;
 pub mod proofs;
 pub mod stats;

@@ -44,6 +44,17 @@ class Pages(Base):
                                  "excluding the registry&rsquo;s own CI, builds and tests")
         self.fx_a(row("0.2.0", 1) + row("0.1.0", 2, mark=MARK))
         self.write("m/fx_b/index.html", row("1.0.0", 0))
+        self.daily(3)
+
+    def daily(self, total, per_library=3):
+        libraries = {"fx_a": {"last_30_days": 3, "all_time": 3}, "fx_b": {"last_30_days": 0, "all_time": 0}}
+        days = [{"date": "2026-12-22", "downloads": total, "libraries": {"fx_a": per_library}}]
+        self.write("downloads.json", json.dumps({"since": "2026-12-22", "until": "2026-12-22", "days": days,
+                                                 "libraries": libraries}))
+        self.write("downloads/index.html",
+                   f'<tr class="day"><td>2026-12-22</td><td class="num">{total}</td>\n'
+                   + "".join(f'<tr class="library"><td><a href="/m/{n}/">{n}</a></td><td class="num">{w["last_30_days"]}</td>'
+                             f'<td class="num">{w["all_time"]}</td>\n' for n, w in libraries.items()))
 
     def catalog(self, modules):
         (self.root / "site").mkdir(exist_ok=True)
@@ -73,7 +84,21 @@ class Pages(Base):
         self.assertIn(line, out)
 
 
+
 class CheckRender(Pages):
+    def test_a_wrong_day(self):
+        self.daily(4)
+        self.disagrees("FAIL downloads.json: 2026-12-22 is (4, {'fx_a': 3}), (3, {'fx_a': 3}) in SQL")
+
+    def test_a_wrong_library_on_a_day(self):
+        self.daily(3, per_library=2)
+        self.disagrees("FAIL downloads.json: 2026-12-22 is (3, {'fx_a': 2})")
+
+    def test_a_page_that_differs_from_the_json(self):
+        p = self.public / "downloads/index.html"
+        p.write_text(p.read_text().replace('<td class="num">3</td>\n', '<td class="num">7</td>\n', 1))
+        self.disagrees("FAIL downloads page: the days of downloads.json")
+
     def test_mixed_version_types(self):
         (self.root / "modules/fx_a/metadata.json").write_text(json.dumps({"versions": ["0.1.0", None]}))
         self.disagrees("FAIL fx_a: metadata.json needs a versions array of strings")

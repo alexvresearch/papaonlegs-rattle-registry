@@ -283,7 +283,8 @@ def classify_path(path: str) -> tuple[str, str | None, str | None]:
     m = PAGE_PATH.match(path)
     if m:
         return "page", m.group(1), None
-    if path in ("/", "/index.html", "/add/", "/sort/updated/", "/sort/name/") or path.endswith("/index.html"):
+    if path in ("/", "/index.html", "/add/", "/downloads/", "/downloads.json",
+                "/sort/updated/", "/sort/name/") or path.endswith("/index.html"):
         return "page", None, None
     if path.endswith((".css", ".js", ".ico", ".png", ".svg")):
         return "asset", None, None

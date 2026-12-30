@@ -18,6 +18,7 @@
 use std::string::String;
 use std::vec::Vec;
 
+use site_render::daily;
 use site_render::db::{day_of, load};
 use site_render::stats::{
     Day, Facts, Hit, SORT_DOWNLOADS, SORT_NAME, SORT_UPDATED, Stats, bar_height, day_label,
@@ -647,6 +648,16 @@ fn db_cases(r: &mut Run, dir: &str) {
                 None => r.check(false, "coilson present"),
             }
             r.check(has(stats_note(&f).as_slice(), " 2 fetches of our own are left out."), "the note counts what was left out");
+            r.check(has(stats_note(&f).as_slice(), "<a href=\"/downloads/\">"), "the note leads to the daily numbers");
+            let rows = daily::days(&f, &mods);
+            r.eq(rows.len(), 3, "a row for each day of the log, 22 to 24 Dec");
+            let mut all: usize = 0;
+            for row in rows.iter() {
+                all = all.saturating_add(row.total);
+            }
+            r.eq(all, f.hits.len(), "the days add up to all downloads");
+            r.check(has(daily::json(&f, &mods).as_slice(), "\"until\":\"2026-12-24\""), "the JSON says how far it counts");
+            r.check(has(daily::by_day(&f, &mods).as_slice(), "<td>2026-12-22</td><td class=\"num\">0</td><td>&ndash;</td>"), "a day without downloads is there with a 0");
             let page = index_rows_by(&mods, SORT_UPDATED);
             r.eq(count(page.as_slice(), "<li class=\"module\""), 5, "updated order: every module exactly once");
         }
