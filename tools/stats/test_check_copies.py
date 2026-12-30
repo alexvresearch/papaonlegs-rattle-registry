@@ -41,6 +41,19 @@ class Copies(unittest.TestCase):
         os.unlink(os.path.join(self.public, "modules/m/1.0/MODULE.bazel"))
         self.assertEqual(self.wrong(), ["install.sh", "modules/m/1.0/MODULE.bazel", "modules/m/2.0/source.json"])
 
+    def test_plain_names_only(self):
+        self.assertEqual(check_copies.not_plain(self.public), [])
+        put(os.path.join(self.public, "a b"), "x")
+        os.symlink(os.path.join(self.public, "index.html"), os.path.join(self.public, "other"))
+        self.assertEqual(check_copies.not_plain(self.public), ["a b", "other"])
+
+    def test_plain_names_only_also_for_the_folder_of_modules(self):
+        moved = self.public + "-modules"
+        os.rename(os.path.join(self.public, "modules"), moved)
+        os.symlink(moved, os.path.join(self.public, "modules"))
+        self.assertEqual(check_copies.not_plain(self.public), ["modules"])
+        self.assertEqual(check_copies.main(["", self.source, self.public]), 1)
+
     def test_a_link_is_not_a_copy(self):
         path = os.path.join(self.public, "app.js")
         os.unlink(path)

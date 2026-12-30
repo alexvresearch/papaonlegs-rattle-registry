@@ -23,7 +23,7 @@ esac
 
 @unittest.skipUnless(shutil.which("jq"), "needs jq")
 class Deploy(unittest.TestCase):
-    def deploy(self, finalized='{"status":"FINALIZED"}', released='{"name":"sites/x/releases/2"}'):
+    def deploy(self, finalized='{"status":"FINALIZED"}', released='{"name":"sites/x/releases/2"}', add=None):
         with tempfile.TemporaryDirectory() as top:
             for name, body in (("curl", CURL % (released, finalized)), ("gcloud", "#!/bin/sh\necho TOKEN\n")):
                 path = os.path.join(top, name)
@@ -34,11 +34,16 @@ class Deploy(unittest.TestCase):
             os.mkdir(public)
             with open(os.path.join(public, "index.html"), "w") as f:
                 f.write("x\n")
+            if add:
+                add(public)
             done = subprocess.run(["sh", "tools/deploy.sh", public, "x"], cwd=ROOT, capture_output=True, text=True,
                                   env=dict(os.environ, PATH=top + os.pathsep + os.environ["PATH"]), timeout=60)
             for name in ("asked", "read"):
-                with open(os.path.join(top, name)) as f:
-                    setattr(self, name, f.read())
+                path = os.path.join(top, name)
+                setattr(self, name, "")
+                if os.path.exists(path):
+                    with open(path) as f:
+                        setattr(self, name, f.read())
             return done
 
     def test_a_release_that_went_through(self):
@@ -46,6 +51,17 @@ class Deploy(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("release sites/x/releases/2", done.stdout)
         self.assertIn("Live at", done.stdout)
+
+    def test_plain_names_only(self):
+        def modules_elsewhere(public):
+            os.mkdir(public + "-modules")
+            os.symlink(public + "-modules", os.path.join(public, "modules"))
+        for add in (lambda public: open(os.path.join(public, "a b"), "w").close(),
+                    lambda public: os.symlink("index.html", os.path.join(public, "other")), modules_elsewhere):
+            done = self.deploy(add=add)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("only real files and folders", done.stderr)
+            self.assertEqual(self.asked, "")
 
     def test_the_token_is_on_no_command_line(self):
         self.deploy()

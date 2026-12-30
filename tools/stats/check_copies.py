@@ -5,10 +5,14 @@
 
 SOURCE is the commit's files, as they were sent to be rendered; PUBLIC is what came back. The pages are made on another
 machine, so the files that are only copied there are compared here: bazel_registry.json, install.sh, the page's script
-and style sheet, and everything under modules/. A file that differs, is missing or has no source stops the deploy.
+and style sheet, and everything under modules/. A file that differs, is missing or has no source stops the deploy, and
+so does anything in PUBLIC but real files and folders with plain names.
 """
 import os
+import re
 import sys
+
+PLAIN = re.compile(r"[A-Za-z0-9._+-]+")
 
 COPIED = {"bazel_registry.json": "bazel_registry.json", "install.sh": "site/install.sh", "app.js": "site/app.js",
           "styles.css": "site/styles.css"}
@@ -28,6 +32,19 @@ def under(root, top):
         links = [d for d in folders if os.path.islink(os.path.join(here, d))]
         for name in files + links:
             yield os.path.relpath(os.path.join(here, name), root)
+
+
+def not_plain(public):
+    """Whatever is no real file or folder, or has another kind of name."""
+    if os.path.islink(public):
+        return ["."]
+    bad = []
+    for here, folders, files in os.walk(public):
+        for name in folders + files:
+            path = os.path.join(here, name)
+            if not PLAIN.fullmatch(name) or os.path.islink(path) or not (os.path.isdir(path) or os.path.isfile(path)):
+                bad.append(os.path.relpath(path, public))
+    return sorted(bad)
 
 
 def wrong(source, public):
@@ -51,10 +68,12 @@ def main(argv):
     if len(argv) != 3:
         print(__doc__)
         return 2
-    bad = wrong(argv[1], argv[2])
+    odd, bad = not_plain(argv[2]), wrong(argv[1], argv[2])
+    for path in odd[:20]:
+        print("error: %r in the rendered site: plain names only, of real files and folders" % path, file=sys.stderr)
     for path in bad[:20]:
         print("error: %r in the rendered site is not the commit's file" % path, file=sys.stderr)
-    return 1 if bad else 0
+    return 1 if odd or bad else 0
 
 
 if __name__ == "__main__":

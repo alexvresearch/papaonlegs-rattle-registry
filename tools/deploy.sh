@@ -22,6 +22,13 @@ command -v gzip >/dev/null 2>&1 || { echo "error: gzip is required" >&2; exit 1;
 [ -d "$PUBLIC" ] || { echo "error: no such directory: $PUBLIC" >&2; exit 1; }
 [ -f "$PUBLIC/index.html" ] || { echo "error: $PUBLIC has no index.html --- run the generator first" >&2; exit 1; }
 
+# Plain names only, of real files and folders: the lists below are lines of text, and `find` doesn't follow links.
+if [ -L "$PUBLIC" ] || [ -n "$(LC_ALL=C find "$PUBLIC" -mindepth 1 \
+    \( -name '*[!A-Za-z0-9._+-]*' -o ! \( -type f -o -type d \) \) -print | head -c 1)" ]; then
+  echo "error: $PUBLIC must hold only real files and folders, with names of A-Z a-z 0-9 . _ + -" >&2
+  exit 1
+fi
+
 TOKEN="$(gcloud auth print-access-token)"
 SITE="$PROJECT"
 WORK="$(mktemp -d)"
