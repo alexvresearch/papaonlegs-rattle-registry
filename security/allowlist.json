@@ -6994,6 +6994,24 @@
       "version": "0.1.1",
       "finding": "minified:src/data.rt",
       "reason": "src/data.rt has 215 lines over 1,000 bytes, each one byte string in static FILES that holds the TZif data of a time zone; there is no code on them. Compared on a throwaway box with IANA release 2026f (rearguard form, zic -b fat) run through the author's tools/embed.py: all 597 zones have the same offsets, abbreviations, daylight flags, change times and rule, and 596 are byte for byte the same."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "build-launcher:tools/bazel.sh",
+      "reason": "Read: tools/bazel.sh is not a file that Bazel or Bazelisk runs by itself; a person starts it by name. It runs the bazel of an installed RattleRack SDK with that SDK's own folders as registry and distdir, and downloads nothing itself."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.0",
+      "finding": "text-invisible:tests/differential.py",
+      "reason": "Read: the character is a U+2028 inside a quoted string on line 60, one of the characters that this test picks at random for the TOML texts it writes. It is test data, not part of the code around it."
+    },
+    {
+      "module": "rattle_toml",
+      "version": "0.1.1",
+      "finding": "text-invisible:tests/differential.py",
+      "reason": "Read: the character is a U+2028 inside a quoted string on line 60, one of the characters that this test picks at random for the TOML texts it writes. It is test data, not part of the code around it."
     }
   ]
 }
