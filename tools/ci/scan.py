@@ -3445,6 +3445,9 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures, sets=None
             else:
                 fail += 1
                 out.append("  unacknowledged " + key + "\n")
+                # Eleven blanks: the line belongs to the one above, also in the comment of the check.
+                if fid.startswith("dep-rattle-version:"):
+                    out.append("           leave out `version` in the bazel_dep on rattle; your consumer's override decides which Rattle is used\n")
     # The whole-registry verdict over every key, as scan.rt computes it.
     if all(k in allow for k in all_keys) != (fail == 0):
         out.append("  FAIL internal: per-finding and overall verdicts disagree\n")

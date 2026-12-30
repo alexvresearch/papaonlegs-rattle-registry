@@ -1249,7 +1249,8 @@ def main(out):
     cases.append({"name": "a version of rattle", "fixtures": [write("fx_rattle", "1.0.0", tar_bytes("fx_rattle-1.0.0", f))],
                   "expect": ["dep-rattle-version:%s.MODULE.bazel" % stem for stem in named],
                   "absent": ["dep-rattle-version:%s.MODULE.bazel" % stem for stem in unnamed]
-                  + ["dep-rattle-version:examples/MODULE.bazel"], "ci": True})
+                  + ["dep-rattle-version:examples/MODULE.bazel"],
+                  "lines": ["           leave out `version` in the bazel_dep on rattle; your consumer's override decides which Rattle is used"], "ci": True})
 
     f = base("fx_loose", "1.0.0")
     deps = {"last": 'bazel_dep(version = "1.0", name = "x")\n', "single": "bazel_dep(name = 'x')\n",
