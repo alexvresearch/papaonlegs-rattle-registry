@@ -158,18 +158,19 @@ pub fn count(hay: &[u8], needle: &[u8]) -> usize {
 /// Does `name` stand somewhere as a word of its own without its bracket right
 /// after it?
 fn used_uncalled(sq: &[u8], name: &str) -> bool {
+    let first: u8 = at(name.as_bytes(), 0);
     let mut found: bool = false;
     let mut i: usize = 0;
-    while i < sq.len() {
-        if rest_of(sq, i).starts_with(name.as_bytes()) {
-            let prev = if i == 0 { 32 } else { at(sq, i - 1) };
+    for &c in sq.iter() {
+        if c == first && rest_of(sq, i).starts_with(name.as_bytes()) {
+            let prev = if i == 0 { 32 } else { at(sq, i.saturating_sub(1)) };
             let after = i.saturating_add(name.len());
             let next = if after < sq.len() { at(sq, after) } else { 32 };
             if !is_ident(prev) && !is_ident(next) && next != 40 {
                 found = true;
             }
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
     found
 }
