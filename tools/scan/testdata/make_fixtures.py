@@ -1349,7 +1349,8 @@ def main(out):
 
     # 8f. Mirrors that say what they are pass: a declared patch whose
     #     provenance differences are acknowledged, and an unmodified mirror
-    #     identical to its pin. A blank mirror_patch entry counts as none.
+    #     identical to its pin. A blank mirror_patch entry, of any
+    #     blank bytes, counts as none.
     pinned = base("fx_mirror_patched", "1.0.0")
     shipped = dict(pinned)
     shipped["src/lib.rt"] = CLEAN_LIB.replace("harmless library", "harmless library, repacked")
@@ -1361,7 +1362,7 @@ def main(out):
             fh.write("upstream\n")
     catalog["modules"]["fx_mirror_patched"] = {"mirror": True, "mirror_pin": "3" * 40,
                                                "mirror_patch": {"1.0.0": "The doc comment in src/lib.rt is reworded."}}
-    catalog["modules"]["fx_mirror_same"] = {"mirror": True, "mirror_pin": "4" * 40, "mirror_patch": {"1.0.0": " "}}
+    catalog["modules"]["fx_mirror_same"] = {"mirror": True, "mirror_pin": "4" * 40, "mirror_patch": {"1.0.0": " \t\n\u000b\f\r"}}
     cases.append({"name": "mirrors that say what they are pass", "upstream": True, "pass": True,
                   "fixtures": [write("fx_mirror_patched", "1.0.0", tar_bytes("fx_mirror_patched-1.0.0", shipped)),
                                write("fx_mirror_same", "1.0.0", tar_bytes("fx_mirror_same-1.0.0", base("fx_mirror_same", "1.0.0")))],
