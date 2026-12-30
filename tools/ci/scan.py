@@ -36,6 +36,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1229,7 +1230,689 @@ def occurs_after(sq, needle, rule):
     return False
 
 
+# ---------------------------------------------------------------------------
+# A BUILD or MODULE file read into its parts
+# ---------------------------------------------------------------------------
+
+B_NAME, B_TEXT, B_NUMBER, B_MARK, B_END = range(5)
+# The tokens a file may come to once its names are filled in.
+B_LIMIT = 100000
+CONSTANTS = (b"True", b"False", b"None")
+RESERVED = (b"and", b"break", b"continue", b"def", b"elif", b"else", b"for", b"if", b"in", b"lambda",
+            b"not", b"or", b"pass", b"return")
+
+
+def build_tokens(data, loose=False):
+    """A BUILD file as (kind, text), or None. A text keeps what stands between
+    its quotes as it is written; a statement ends with B_END. With `loose`, for
+    a `.bzl` file, any other sign is a mark too and brackets aren't counted."""
+    out = []
+    i, depth, n = 0, 0, len(data)
+    while i < n:
+        c = data[i]
+        if c in (9, 12, 13, 32):
+            i += 1
+        elif c == 10 or (c == 59 and not depth):
+            if not depth:
+                out.append((B_END, b""))
+            i += 1
+        elif c == 35:
+            j = data.find(b"\n", i)
+            i = n if j < 0 else j
+        elif c == 92 and data[i + 1:i + 2] == b"\n":
+            i += 2
+        elif c == 92 and data[i + 1:i + 3] == b"\r\n":
+            i += 3
+        elif c in (34, 39) or is_ident(c):
+            raw = False
+            if is_ident(c):
+                j = i
+                while j < n and is_ident(data[j]):
+                    j += 1
+                word = data[i:j]
+                if word not in (b"r", b"b", b"rb", b"br") or data[j:j + 1] not in (b'"', b"'"):
+                    out.append((B_NUMBER if 48 <= c <= 57 else B_NAME, word))
+                    i = j
+                    continue
+                raw, i, c = b"r" in word, j, data[j]
+            triple = data[i:i + 3] == bytes((c,)) * 3
+            j = i + (3 if triple else 1)
+            content = bytearray()
+            while True:
+                if j >= n:
+                    return None
+                d = data[j]
+                if d == 92:
+                    if raw or j + 1 >= n or data[j + 1] in (10, 13):
+                        return None
+                    content += data[j:j + 2]
+                    j += 2
+                    continue
+                if d == c and (not triple or data[j:j + 3] == bytes((c,)) * 3):
+                    break
+                if d == 10 and not triple:
+                    return None
+                content.append(d)
+                j += 1
+            out.append((B_TEXT, bytes(content)))
+            i = j + (3 if triple else 1)
+        elif data[i:i + 2] == b"<<":
+            out.append((B_MARK, b"<<"))
+            i += 2
+        elif c in b"([{":
+            depth += 1
+            out.append((B_MARK, data[i:i + 1]))
+            i += 1
+        elif c in b")]}":
+            if not depth and not loose:
+                return None
+            depth -= 1
+            out.append((B_MARK, data[i:i + 1]))
+            i += 1
+        elif c in b",=+:.-" or loose:
+            out.append((B_MARK, data[i:i + 1]))
+            i += 1
+        else:
+            return None
+    if depth and not loose:
+        return None
+    out.append((B_END, b""))
+    return out
+
+
+def mark(c):
+    return (B_MARK, c)
+
+
+def fold_plus(tokens):
+    """`"a" + "b"` is one text, `[a] + [b]` one list."""
+    out = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token == mark(b"+") and out and i + 1 < len(tokens):
+            after = tokens[i + 1]
+            if out[-1][0] == B_TEXT and after[0] == B_TEXT:
+                out[-1] = (B_TEXT, out[-1][1] + after[1])
+                i += 2
+                continue
+            if out[-1] == mark(b"]") and after == mark(b"["):
+                out.pop()
+                if out and out[-1] == mark(b","):
+                    out.pop()
+                if out and out[-1] != mark(b"["):
+                    out.append(mark(b","))
+                i += 2
+                continue
+        out.append(token)
+        i += 1
+    return out
+
+
+def written(content):
+    """A text as the plain form writes it: in double quotes, with no blank."""
+    out = bytearray(b'"')
+    i = 0
+    while i < len(content):
+        c = content[i]
+        if c == 92 and i + 1 < len(content) and content[i + 1] not in WHITE:
+            out += content[i:i + 2]
+            i += 2
+            continue
+        if c == 34:
+            out += b'\\"'
+        elif c == 92:
+            out += b"\\x5c"
+        elif c in WHITE:
+            out += b"\\x%02x" % c
+        else:
+            out.append(c)
+        i += 1
+    out.append(34)
+    return bytes(out)
+
+
+def name_first(tokens):
+    """The statement, with the `name` of a `bazel_dep` before what else it says."""
+    if tokens[:2] != [(B_NAME, b"bazel_dep"), mark(b"(")]:
+        return tokens
+    depth = 0
+    for i, token in enumerate(tokens):
+        if token[0] == B_MARK and token[1] in b"([{":
+            depth += 1
+        elif token[0] == B_MARK and token[1] in b")]}":
+            depth -= 1
+        elif depth == 1 and token == (B_NAME, b"name") and tokens[i + 1:i + 2] == [mark(b"=")]:
+            j, inner = i + 2, 0
+            while j < len(tokens):
+                t = tokens[j]
+                if t[0] == B_MARK and t[1] in b"([{":
+                    inner += 1
+                elif t[0] == B_MARK and t[1] in b")]}":
+                    if not inner:
+                        break
+                    inner -= 1
+                elif t == mark(b",") and not inner:
+                    break
+                j += 1
+            if i == 2:
+                return tokens
+            rest = tokens[2:i] + tokens[j + 1 if tokens[j] == mark(b",") else j:]
+            return tokens[:2] + tokens[i:j] + [mark(b",")] + rest
+    return tokens
+
+
+def written_pairs(tokens, k):
+    """The pairs of the written `{key: value, …}.items()` whose `{` is at `k`,
+    and where it closes; or None."""
+    def at(j):
+        return tokens[j] if j < len(tokens) else (B_END, b"")
+
+    def value(t):
+        return t[0] in (B_TEXT, B_NUMBER) or t[0] == B_NAME and t[1] in CONSTANTS
+
+    k += 1
+    items = []
+    while at(k) != mark(b"}"):
+        if not (value(at(k)) and at(k + 1) == mark(b":") and value(at(k + 2))):
+            return None
+        items.append([at(k), at(k + 2)])
+        k += 3
+        if at(k) == mark(b","):
+            k += 1
+        elif at(k) != mark(b"}"):
+            return None
+    if [at(k + 1), at(k + 2), at(k + 3), at(k + 4)] != [mark(b"."), (B_NAME, b"items"), mark(b"("), mark(b")")]:
+        return None
+    return items, k + 4
+
+
+# The folder's own name: a value that can't be told.
+FOLDER_NAME = [(B_NAME, b"package_name"), (B_MARK, b"("), (B_MARK, b")"), (B_MARK, b"."), (B_NAME, b"split"),
+               (B_MARK, b"("), (B_TEXT, b"/"), (B_MARK, b")"), (B_MARK, b"["), (B_MARK, b"-"), (B_NUMBER, b"1"),
+               (B_MARK, b"]")]
+
+
+def rattle_constant(found):
+    """Is what a name stands for a constant of Rattle's? Its rules are written
+    in lower case."""
+    return bool(found) and found[0].startswith(b"@rattle//") and found[1].isupper()
+
+
+def takes_rattle(line):
+    """Does a `bazel_dep` or `module` give the name `rattle` to another module?"""
+    if line[:2] not in ([(B_NAME, b"bazel_dep"), mark(b"(")], [(B_NAME, b"module"), mark(b"(")]):
+        return False
+    segments, depth, start = [], 0, 2
+    for i, t in enumerate(line):
+        ended = False
+        if t[0] == B_MARK and t[1] in (b"(", b"[", b"{"):
+            depth += 1
+        elif t[0] == B_MARK and t[1] in (b")", b"]", b"}"):
+            ended = depth == 1
+            depth -= 1
+        elif t == mark(b",") and depth == 1:
+            ended = True
+        if ended:
+            if i > start:
+                segments.append(line[start:i])
+            start = i + 1
+    own = taken = False
+    for position, segment in enumerate(segments):
+        if segment[1:2] == [mark(b"=")] and segment[2:3]:
+            key, value = segment[0], segment[2]
+            if key == (B_NAME, b"name") and value == (B_TEXT, b"rattle"):
+                own = True
+            if key == (B_NAME, b"repo_name") and value[0] == B_TEXT:
+                if b"\\" in value[1]:
+                    return True
+                taken = taken or value[1] == b"rattle"
+        elif position and segment[0][0] == B_TEXT and (segment[0][1] == b"rattle" or b"\\" in segment[0][1]):
+            return True
+    return taken and not own
+
+
+def written_list(tokens, k, width):
+    """The items of the written list whose `[` is at `k`, each a tuple of
+    `width` values, and where it closes; or None."""
+    def at(j):
+        return tokens[j] if j < len(tokens) else (B_END, b"")
+
+    if at(k) == mark(b"{") and width == 2:
+        return written_pairs(tokens, k)
+    if at(k) != mark(b"["):
+        return None
+    k += 1
+    items = []
+    while at(k) != mark(b"]"):
+        if width == 1:
+            if at(k)[0] != B_TEXT:
+                return None
+            items.append([at(k)])
+            k += 1
+        else:
+            if at(k) != mark(b"("):
+                return None
+            k += 1
+            item = []
+            for n in range(width):
+                t = at(k)
+                if not (t[0] in (B_TEXT, B_NUMBER) or t[0] == B_NAME and t[1] in CONSTANTS):
+                    return None
+                item.append(t)
+                k += 1
+                if at(k) == mark(b","):
+                    k += 1
+                elif n + 1 < width:
+                    return None
+            if at(k) != mark(b")"):
+                return None
+            k += 1
+            items.append(item)
+        if at(k) == mark(b","):
+            k += 1
+        elif at(k) != mark(b"]"):
+            return None
+    return items, k
+
+
+def loads(line, loaded, names):
+    """`load("file", "a", b = "c")`: what each name stands for. False where it
+    binds a name that already has a value."""
+    if line[:2] != [(B_NAME, b"load"), mark(b"(")] or not line[2:3] or line[2][0] != B_TEXT:
+        return True
+    label = line[2][1]
+    for n in range(3, len(line)):
+        if line[n][0] == B_TEXT and line[n - 1] == mark(b","):
+            local = line[n][1]
+        elif line[n][0] == B_TEXT and line[n - 1] == mark(b"=") and line[n - 2][0] == B_NAME:
+            local = line[n - 2][1]
+        else:
+            continue
+        # The very same load again changes nothing.
+        if local in names or loaded.get(local, (label, line[n][1])) != (label, line[n][1]):
+            return False
+        loaded[local] = (label, line[n][1])
+    return True
+
+
+class Plain:
+    """A BUILD or MODULE file in the plain form: calls and assignments of
+    values written out, joined by `+`, or listed by a comprehension over a
+    written list. Names and comprehension variables are filled in."""
+
+    def __init__(self):
+        self.text = b""
+        self.calls = []  # the callee of each call
+        self.loaded = {}  # a loaded name: the file it is from, its name there
+        self.extensions = set()  # what `use_extension` or `use_repo_rule` is bound to
+        self.renames = False  # a module is given the name `rattle`
+
+
+def read_plain(data):
+    """`data` as a `Plain`, or None where it isn't the plain form."""
+    toks = build_tokens(data)
+    if toks is None:
+        return None
+    plain = Plain()
+    names = {}  # a name bound here: its value
+    lines = []  # the statements as tokens
+    out = []  # the statement so far
+    frames = []  # each open bracket: its closer, where it stands in `out`, is it a statement
+    assigned = None
+    have = False  # a value stands last
+    made = 0
+
+    def at(k):
+        return toks[k] if k < len(toks) else (B_END, b"")
+
+    def filled(tokens):
+        """`tokens` with every name's value in its place, or None."""
+        result = []
+        for k, token in enumerate(tokens):
+            kind, text = token
+            if kind == B_NAME and text not in CONSTANTS:
+                after = tokens[k + 1] if k + 1 < len(tokens) else None
+                before = tokens[k - 1] if k else None
+                if after not in (mark(b"="), mark(b"("), mark(b".")) and before != mark(b".") \
+                        and text not in plain.extensions \
+                        and not rattle_constant(plain.loaded.get(text)):
+                    value = names.get(text)
+                    if value is None or len(result) + len(value) > B_LIMIT:
+                        return None
+                    result += value
+                    continue
+            result.append(token)
+        return fold_plus(result)
+
+    i = 0
+    while i < len(toks):
+        kind, text = token = toks[i]
+        if kind == B_END:
+            if out or assigned is not None:
+                if not have or frames:
+                    return None
+                value = filled(out)
+                if value is None:
+                    return None
+                made += len(value)
+                if made > B_LIMIT:
+                    return None
+                if assigned is not None:
+                    names[assigned] = value
+                    lines.append([(B_NAME, assigned), mark(b"=")] + value)
+                else:
+                    lines.append(name_first(value))
+                    if not loads(value, plain.loaded, names):
+                        return None
+                    if value[:1] == [(B_NAME, b"load")] and any(k == B_TEXT and b"\\" in t for k, t in value):
+                        return None
+                    if any(word in plain.loaded for word in CONSTANTS):
+                        return None
+            out, assigned, have = [], None, False
+            i += 1
+            continue
+        if not out and not frames:
+            # What a statement starts with.
+            if assigned is None and kind == B_NAME and text not in RESERVED:
+                if at(i + 1) == mark(b"="):
+                    if text in CONSTANTS or text in plain.loaded or text in plain.extensions:
+                        return None
+                    assigned = text
+                    have = False
+                    i += 2
+                    continue
+                if at(i + 1) == mark(b"("):
+                    plain.calls.append(text)
+                    out = [token, mark(b"(")]
+                    frames.append((b")", 1, False))
+                    have = False
+                    i += 2
+                    continue
+                if at(i + 1) == mark(b".") and at(i + 2)[0] == B_NAME and at(i + 3) == mark(b"("):
+                    plain.calls.append(text + b"." + at(i + 2)[1])
+                    out = [token, mark(b"."), at(i + 2), mark(b"(")]
+                    frames.append((b")", 3, False))
+                    have = False
+                    i += 4
+                    continue
+                return None
+            if assigned is None and token == mark(b"["):
+                out = [token]
+                frames.append((b"]", 0, True))
+                have = False
+                i += 1
+                continue
+            if assigned is None and kind != B_TEXT:
+                return None
+        if not have:
+            if kind in (B_TEXT, B_NUMBER):
+                out.append(token)
+                have = True
+            elif kind == B_NAME:
+                if text in RESERVED:
+                    return None
+                after = at(i + 1)
+                if toks[i:i + len(FOLDER_NAME)] == FOLDER_NAME:
+                    out += FOLDER_NAME
+                    have = True
+                    i += len(FOLDER_NAME)
+                    continue
+                if after == mark(b"=") and frames and frames[-1][0] == b")" and out[-1] in (mark(b"("), mark(b",")):
+                    out += [token, after]
+                    i += 2
+                    continue
+                if after == mark(b"("):
+                    element = bool(frames) and frames[-1][2] and len(out) == 1
+                    bound = assigned is not None and not out and text in (b"use_extension", b"use_repo_rule")
+                    if not (text == b"glob" or bound or element):
+                        return None
+                    if bound:
+                        plain.extensions.add(assigned)
+                    if element or bound:
+                        plain.calls.append(text)
+                    out += [token, after]
+                    frames.append((b")", len(out) - 1, False))
+                    i += 2
+                    continue
+                if after == mark(b"."):
+                    return None
+                out.append(token)
+                have = True
+            elif kind == B_MARK and text in b"([{":
+                out.append(token)
+                frames.append(({b"(": b")", b"[": b"]", b"{": b"}"}[text], len(out) - 1, False))
+            elif kind == B_MARK and text in b")]}":
+                if not frames or frames[-1][0] != text or out[-1] not in (mark(b"("), mark(b"["), mark(b"{"), mark(b",")):
+                    return None
+                frames.pop()
+                out.append(token)
+                have = True
+            else:
+                return None
+            i += 1
+            continue
+        # A value stands last.
+        if token == mark(b"<<") and out[-1][0] == B_NUMBER and at(i + 1)[0] == B_NUMBER:
+            i += 2
+            continue
+        if token == mark(b"+"):
+            out.append(token)
+            have = False
+        elif token == mark(b",") and frames:
+            out.append(token)
+            have = False
+        elif token == mark(b":") and frames and frames[-1][0] == b"}":
+            out.append(token)
+            have = False
+        elif kind == B_MARK and text in b")]}" and frames and frames[-1][0] == text:
+            frames.pop()
+            out.append(token)
+        elif token == (B_NAME, b"for") and frames and frames[-1][0] == b"]":
+            _, start, statement = frames[-1]
+            variables, j = [at(i + 1)], i + 2
+            while at(j) == mark(b",") and at(j + 1)[0] == B_NAME:
+                variables.append(at(j + 1))
+                j += 2
+            if variables[0][0] != B_NAME or at(j) != (B_NAME, b"in") or any(v[1] in CONSTANTS for v in variables) \
+                    or len(set(variables)) < len(variables):
+                return None
+            element = out[start + 1:]
+            depth = 0
+            for t in element:
+                if t[0] == B_MARK and t[1] in b"([{":
+                    depth += 1
+                elif t[0] == B_MARK and t[1] in b")]}":
+                    depth -= 1
+                elif t == mark(b",") and not depth:
+                    return None  # more than one element before `for`
+            k = j + 1
+            if at(k) in (mark(b"["), mark(b"{")):
+                listed = written_list(toks, k, len(variables))
+                if listed is None:
+                    return None
+                items, k = listed
+            elif at(k)[0] == B_NAME:
+                value = names.get(at(k)[1], [])
+                listed = written_list(value, 0, len(variables))
+                if listed is None or listed[1] != len(value) - 1:
+                    return None
+                items = listed[0]
+            else:
+                return None
+            if at(k + 1) != mark(b"]"):
+                return None
+            del out[start:]
+            frames.pop()
+            copies = []
+            for item in items:
+                made += len(element)
+                if made > B_LIMIT:
+                    return None
+                copy = []
+                for n, t in enumerate(element):
+                    after = element[n + 1] if n + 1 < len(element) else None
+                    before = element[n - 1] if n else None
+                    refers = t in variables and after not in (mark(b"="), mark(b"("), mark(b".")) and before != mark(b".")
+                    copy.append(item[variables.index(t)] if refers else t)
+                copies.append(copy)
+            if statement:
+                # Each call of a statement's comprehension stands for itself.
+                if at(k + 2)[0] != B_END:
+                    return None
+                for copy in copies:
+                    value = filled(copy)
+                    if value is None:
+                        return None
+                    lines.append(name_first(value))
+                out, have = [], False
+            else:
+                out.append(mark(b"["))
+                for n, copy in enumerate(copies):
+                    if n:
+                        out.append(mark(b","))
+                    out += copy
+                out.append(mark(b"]"))
+            i = k + 2
+            continue
+        else:
+            return None
+        i += 1
+
+    text = []
+    for line in lines:
+        previous = None
+        for n, (kind, value) in enumerate(line):
+            # A name loaded under another name is written as what it is.
+            if kind == B_NAME and line[n + 1:n + 2] == [mark(b"(")] and (not n or line[n - 1] != mark(b".")):
+                value = plain.loaded.get(value, (b"", value))[1]
+            if previous in (B_NAME, B_NUMBER) and kind in (B_NAME, B_NUMBER):
+                text.append(b" ")
+            text.append(written(value) if kind == B_TEXT else value)
+            previous = kind
+        plain.renames = plain.renames or takes_rattle(line)
+        text.append(b"\n")
+    plain.text = b"".join(text)
+    return plain
+
+
 METHODS = ("execute", "download", "download_and_extract", "run_shell")
+
+
+# Calls a BUILD or MODULE file may make without a finding of their own.
+PLAIN_CALLS = (b"load", b"module", b"bazel_dep", b"package", b"package_name", b"exports_files", b"glob", b"filegroup",
+               b"alias", b"test_suite", b"licenses", b"use_repo")
+RATTLE_RULES = (b"@rattle//bazel:rules.bzl", b"@rattle//bazel:proofs.bzl")
+
+
+def is_build_file(rel):
+    b = folded(basename(rel))
+    return b in (b"build", b"build.bazel") or b.endswith(b"module.bazel")
+
+
+# What `native` gives that declares nothing.
+NATIVE_QUIET = (b"glob", b"package_name", b"package_relative_label", b"repo_name", b"repository_name",
+                b"module_name", b"module_version", b"existing_rule", b"existing_rules")
+
+
+def makes_rules(data):
+    """Does a `.bzl` file define a rule, or use one: `rule`, what `native`
+    gives, or a name it loads from another file?"""
+    toks = build_tokens(data, True)
+    if toks is None:
+        return True
+    loaded = set()
+    loading = 0  # how deep in the brackets of a `load`
+    for i, (kind, text) in enumerate(toks):
+        before = toks[i - 1] if i else (B_END, b"")
+        after = toks[i + 1] if i + 1 < len(toks) else (B_END, b"")
+        if loading:
+            if (kind, text) == mark(b"("):
+                loading += 1
+            elif (kind, text) == mark(b")"):
+                loading -= 1
+                if loading == 1:
+                    loading = 0
+            elif kind == B_TEXT and b"\\" in text:
+                return True
+            elif kind == B_TEXT and before == mark(b",") and after != mark(b"="):
+                loaded.add(text)
+            elif kind == B_NAME and after == mark(b"="):
+                loaded.add(text)
+            continue
+        if kind != B_NAME or before == mark(b"."):
+            continue
+        if text == b"load" and after == mark(b"("):
+            loading = 1  # its `(` comes next
+            continue
+        if after == mark(b"=") and before in (mark(b"("), mark(b",")):
+            continue  # a keyword
+        if text in (b"rule", b"repository_rule") or text in loaded:
+            return True
+        if text == b"native":
+            attribute = toks[i + 2] if i + 2 < len(toks) else (B_END, b"")
+            if after != mark(b".") or attribute[1] not in NATIVE_QUIET:
+                return True
+    return any(word in loaded for word in CONSTANTS) or binds_constant(toks)
+
+
+def binds_constant(toks):
+    """Is `True`, `False` or `None` given a value: left of a `=`, a parameter,
+    or a variable of `for` or `lambda`?"""
+    depth = 0
+    definition = variables = False
+    left = False  # a constant stands left in this line
+    first = True
+    for i, (kind, text) in enumerate(toks):
+        if kind == B_END:
+            depth, definition, variables, left, first = 0, False, False, False, True
+            continue
+        before = toks[i - 1] if i else (B_END, b"")
+        after = toks[i + 1] if i + 1 < len(toks) else (B_END, b"")
+        if first:
+            definition = (kind, text) == (B_NAME, b"def")
+            first = False
+        if kind == B_MARK and text in b"([{":
+            depth += 1
+        elif kind == B_MARK and text in b")]}":
+            depth -= 1
+        elif (kind, text) in ((B_NAME, b"for"), (B_NAME, b"lambda")):
+            variables = True
+        elif (kind, text) in ((B_NAME, b"in"), mark(b":")):
+            variables = False
+        elif (kind, text) == mark(b"=") and not depth and left:
+            if after != mark(b"=") and before not in (mark(b"="), mark(b"!"), mark(b"<"), mark(b">")):
+                return True
+        elif kind == B_NAME and text in CONSTANTS:
+            if variables or definition and depth and before != mark(b"="):
+                return True
+            left = left or not depth or before in (mark(b"("), mark(b"["), mark(b","))
+    return False
+
+
+def call_findings(plain):
+    """(rule, the name it is about) for the calls of a plain file."""
+    found = set()
+    known = {name.encode() for name, _ in BUILD_NAMES + BUILD_CALLS}
+    if plain.renames:
+        found.add(("build-alias", b""))
+    # A harmless name that another file gives isn't the harmless one.
+    for name, (label, _) in plain.loaded.items():
+        if name in PLAIN_CALLS and label not in RATTLE_RULES:
+            found.add(("build-call", name))
+    for callee in plain.calls:
+        head, dot, attribute = callee.partition(b".")
+        if dot:
+            if head not in plain.extensions and attribute not in known:
+                found.add(("build-call", callee))
+            continue
+        label, name = plain.loaded.get(callee, (None, callee))
+        if name != callee:
+            found.add(("build-alias", b""))
+        if label in RATTLE_RULES or name in PLAIN_CALLS or name in known:
+            continue
+        found.add(("build-call", name))
+    return found
 
 
 def find_calls(stripped):
@@ -1262,6 +1945,18 @@ def list_value(sq, key):
             if at_byte(sq, at + len(needle)) != 93:
                 return True
         at = sq.find(needle, at + 1)
+    return False
+
+
+def given(sq, key):
+    """In the filled-in text: is the attribute `key` given anything but `[]`?"""
+    for before in (b"(", b","):
+        needle = before + key + b"="
+        at = sq.find(needle)
+        while at >= 0:
+            if sq[at + len(needle):at + len(needle) + 3] not in (b"[],", b"[])"):
+                return True
+            at = sq.find(needle, at + 1)
     return False
 
 
@@ -1544,6 +2239,87 @@ def quoted_strings(sq):
     return out
 
 
+def plain_quotes(code):
+    """`code` with every text written in double quotes, its inner ones
+    escaped, a triple-quoted text too."""
+    out = bytearray()
+    quote, triple, i = 0, False, 0
+    while i < len(code):
+        c = code[i]
+        if not quote:
+            if c in (34, 39):
+                quote, triple = c, code[i:i + 3] == bytes((c,)) * 3
+                out.append(34)
+                i += 3 if triple else 1
+                continue
+            out.append(c)
+        elif c == 92 and code[i + 1:i + 2] and code[i + 1] in WHITE:
+            out += b"\\x5c"
+        elif c == 92:
+            out += code[i:i + 2]
+            i += 2
+            continue
+        elif triple and code[i:i + 3] == bytes((quote,)) * 3:
+            out.append(34)
+            quote = 0
+            i += 3
+            continue
+        elif not triple and c == quote:
+            out.append(34)
+            quote = 0
+        elif c == 34:
+            out += b'\\"'
+        elif c in WHITE:
+            out += b"\\x%02x" % c
+        else:
+            out.append(c)
+        i += 1
+    return bytes(out)
+
+
+def keyword(call, needle):
+    """Where `needle` starts a word among a squeezed call's own arguments, its
+    strings and inner brackets skipped, or -1."""
+    quote = depth = i = 0
+    while i < len(call):
+        c = call[i]
+        if quote:
+            if c == 92:
+                i += 1
+            elif c == quote:
+                quote = 0
+        elif c in (34, 39):
+            quote = c
+        elif c in b"([{":
+            depth += 1
+        elif c in b")]}" and depth:
+            depth -= 1
+        elif depth == 1 and call.startswith(needle, i) and not is_ident(call[i - 1] if i else 32):
+            return i
+        i += 1
+    return -1
+
+
+def plain_value(call, needle):
+    """The value after `needle`, a key and its quote, if it is one string and
+    nothing else."""
+    at = keyword(call, needle)
+    if at < 0:
+        return None
+    start = at + len(needle)
+    end = call.find(b'"', start)
+    if end < 0 or call[end + 1:end + 2] not in (b",", b")"):
+        return None
+    return call[start:end]
+
+
+def test_only(call):
+    """Does the call say `testonly=True`, and nothing more to it?"""
+    needle = b"testonly=True"
+    at = keyword(call, needle)
+    return at >= 0 and call[at + len(needle):at + len(needle) + 1] in (b",", b")")
+
+
 def call_value(call, key):
     """The string after `key="` in a squeezed call, or nothing."""
     needle = key + b'="'
@@ -1743,13 +2519,26 @@ def capabilities(rel, data):
     return caps, hatches, code.count(b"#[unconfined]"), code.count(b"#[partial]"), groups_large
 
 
-def crate_root_mark(code):
-    if b"#![total]" in code:
-        return "total"
-    if b"#![total(derives)]" in code:
-        return "derives"
-    if b"#![never_panics]" in code:
-        return "never_panics"
+def crate_root_mark(toks):
+    """The mark that a crate's root file sets for the whole crate: `#![..]`
+    outside every bracket, so not in a macro's body or an inline module."""
+    marks = [None if string else text for string, text in toks]
+    found, depth = set(), 0
+    for i, mark in enumerate(marks):
+        if mark in (b"(", b"[", b"{"):
+            depth += 1
+        elif mark in (b")", b"]", b"}"):
+            depth -= 1 if depth else 0
+        elif not depth and marks[i:i + 3] == [b"#", b"!", b"["]:
+            if marks[i + 3:i + 5] == [b"total", b"]"]:
+                found.add("total")
+            elif marks[i + 3:i + 8] == [b"total", b"(", b"derives", b")", b"]"]:
+                found.add("derives")
+            elif marks[i + 3:i + 5] == [b"never_panics", b"]"]:
+                found.add("never_panics")
+    for mark in ("total", "derives", "never_panics"):
+        if mark in found:
+            return mark
     return "none"
 
 
@@ -1903,15 +2692,47 @@ class Reach:
         self.folders = []
         self.held = []  # (path, (files, folders), capabilities, unconfined, partial)
         self.targets = []  # (library target, its root)
+        # (label, the root's package, the files it may be) of each library that
+        # isn't for tests alone. No files: its root can't be told.
+        self.libraries = []
+        self.present = set()  # the files of the archive
+        self.declared = set()  # the targets, as paths
+        # Packages with a target whose name isn't one plain text: it may stand
+        # where any file of the package would.
+        self.loose = set()
         self.named = {module.encode()}  # targets that a label names
         self.own = {module.encode()}  # names this module gives its own repository
         self.outer = []  # (repository, label after `//`), until `own` is complete
 
-    def build(self, rel, stripped):
+    def build(self, rel, stripped, whole, is_plain):
+        """Read a BUILD or `.bzl` file. Without `whole`, one of a left-out
+        folder: only its libraries that aren't for tests alone."""
         here = dirname(rel)
-        for call, opened in build_calls(squeeze(stripped)):
+        in_build = basename(rel) in (b"BUILD", b"BUILD.bazel")
+        names, strings = set(), []
+        # What isn't plain may declare any target.
+        if in_build and not is_plain:
+            self.loose.add(joined(here, b""))
+        for call, opened in build_calls(squeeze(plain_quotes(stripped))):
             head = call[:opened + 1]
             text = call
+            inside = call[opened:]
+            library = head.endswith(b"rattle_library(") and not test_only(inside)
+            own = plain_value(inside, b'name="')
+            if in_build and keyword(inside, b"name=") >= 0:
+                if own is None or b"\\" in own:
+                    self.loose.add(joined(here, b""))
+                elif own:
+                    self.declared.add(joined(here, own))
+            own = own or b""
+            if library and in_build:
+                self.library(here, inside)
+            elif library:
+                # A macro's paths are read where it is called.
+                self.record(here, inside, joined(here, b""), [])
+            elif not whole:
+                continue
+            names.add(own)
             if head.endswith(b"test("):
                 text = call[:opened]  # what stands before the call, a list say
             elif head.endswith(b"library("):
@@ -1923,6 +2744,40 @@ class Reach:
                     self.named.add(name)
             for string in quoted_strings(text):
                 self.label(here, string)
+            strings += quoted_strings(text.replace(b'name="' + own + b'"', b"name="))
+        # A target of this file named without its `:`.
+        for string in strings:
+            if string in names and string:
+                self.label(here, b":" + string)
+
+    def library(self, here, inside):
+        """What a library builds: its `root`, or `src/lib` without one."""
+        root = plain_value(inside, b'root="')
+        package, paths = joined(here, b""), []
+        if keyword(inside, b"root=") < 0:
+            paths = [joined(here, b"src/lib.rt"), joined(here, b"src/lib.rs")]
+        elif root is None or b"\\" in root or root.startswith(b"@"):
+            pass
+        elif root.startswith(b"//"):
+            other, colon, name = root[2:].partition(b":")
+            package = joined(other, b"")
+            if colon:
+                paths = [joined(other, name)]
+        else:
+            paths = [joined(here, root[1:] if root.startswith(b":") else root)]
+        self.record(here, inside, package, paths)
+
+    def record(self, here, inside, package, paths):
+        name = plain_value(inside, b'name="') or b""
+        self.libraries.append((b"//" + joined(here, b"") + b":" + name, package, paths))
+
+    def roots(self):
+        """Of each library: its label, the files of the archive that are its
+        root, and whether that says which code it is."""
+        for label, package, paths in self.libraries:
+            found = [p for p in paths if p in self.present]
+            # A target of that name stands where a file would.
+            yield label, found, bool(found) and package not in self.loose and not any(p in self.declared for p in paths)
 
     def label(self, here, text):
         if text.endswith((b"__pkg__", b"__subpackages__")):
@@ -1980,8 +2835,16 @@ class Reach:
         for name, root in self.targets:
             if name in self.named:
                 take_listed(by_path, root)
+        everything = False
+        for _, found, told in self.roots():
+            everything = everything or not told
+            for root in found:
+                take_listed(by_path, root)
         for d in self.folders:
             take_listed(by_folder, d)
+        if everything:
+            for i in range(len(self.held)):
+                take(i)
         for i in order:  # grows as it is read
             files, folders = self.held[i][1]
             for f in files:
@@ -2003,6 +2866,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     if not readers_agree(tar, members):
         v.findings.add("tar-reader-disagree")
     lib_roots = []
+    marked = {}  # each source file: its name in the report, its crate mark
     reach = Reach(v.module)
     unknown = []
     outside = False
@@ -2051,6 +2915,7 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             continue
         if under(pre, name) and rel == b"MIRROR.patch":
             patch_file = True
+        reach.present.add(rel)
         data = m["data"]
         if m["mode"] & 0o111 and not data.startswith(b"#!"):
             v.findings.add(ident("tar-exec-nonscript", rs))
@@ -2086,28 +2951,40 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             v.findings.add(ident("minified", rs))
         if is_starlark(rel):
             st = strip_hash_comments(data)
-            sq = squeeze_code(st)
-            for rule in find_calls(st):
-                v.findings.add(ident(rule, rs))
-                if rule.startswith("hatch-"):
-                    v.hatches.add(rule)
-            if shipped(rel):
-                reach.build(rel, st)
-            for dep in bazel_deps(sq):
-                d = dep.decode("utf-8", "surrogateescape")
-                if d != "rattle" and d not in known_modules and d not in bcr:
-                    v.findings.add(ident("build-dep-external", d))
-            if folded(rel).endswith(b"module.bazel") and deps_unread(st):
-                v.findings.add(ident("build-dep-unread", rs))
-            if list_value(sq, b"axioms"):
-                v.findings.add(ident("hatch-axioms", rs))
-                v.hatches.add("hatch-axioms")
-            if list_value(sq, b"unproved") or list_value(sq, b"unproved_tests"):
-                v.findings.add(ident("hatch-unproved", rs))
-                v.hatches.add("hatch-unproved")
-            if not_true(sq, b"proved") or not_true(sq, b"proves_on_build"):
-                v.findings.add(ident("hatch-proved-false", rs))
-                v.hatches.add("hatch-proved-false")
+            plain = read_plain(data) if is_build_file(rel) else None
+            if is_build_file(rel) and plain is None:
+                v.findings.add(ident("build-not-plain", rs))
+            if not is_build_file(rel) and makes_rules(data):
+                v.findings.add(ident("build-bzl", rs))
+            if plain is not None:
+                for rule, name in call_findings(plain):
+                    name = name.decode("utf-8", "surrogateescape")
+                    v.findings.add(ident(rule + ":" + name if name else rule, rs))
+            reach.build(rel, st if plain is None else plain.text, shipped(rel), plain is not None)
+            # The rules read the file as it is written, and the plain form too.
+            for view in (st,) if plain is None else (st, plain.text):
+                sq = squeeze_code(view)
+                for rule in find_calls(view):
+                    v.findings.add(ident(rule, rs))
+                    if rule.startswith("hatch-"):
+                        v.hatches.add(rule)
+                for dep in bazel_deps(sq):
+                    d = dep.decode("utf-8", "surrogateescape")
+                    if d != "rattle" and d not in known_modules and d not in bcr:
+                        v.findings.add(ident("build-dep-external", d))
+                if folded(rel).endswith(b"module.bazel") and deps_unread(view):
+                    v.findings.add(ident("build-dep-unread", rs))
+                filled_in = plain is not None and view is plain.text
+                if list_value(sq, b"axioms") or filled_in and given(sq, b"axioms"):
+                    v.findings.add(ident("hatch-axioms", rs))
+                    v.hatches.add("hatch-axioms")
+                if list_value(sq, b"unproved") or list_value(sq, b"unproved_tests") \
+                        or filled_in and (given(sq, b"unproved") or given(sq, b"unproved_tests")):
+                    v.findings.add(ident("hatch-unproved", rs))
+                    v.hatches.add("hatch-unproved")
+                if not_true(sq, b"proved") or not_true(sq, b"proves_on_build"):
+                    v.findings.add(ident("hatch-proved-false", rs))
+                    v.hatches.add("hatch-proved-false")
         if is_bazelrc(rel):
             for f in bazelrc_findings(data):
                 v.findings.add(ident(f, rs))
@@ -2133,6 +3010,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                 if includes_other(toks):
                     v.findings.add(ident("include-macro", rs))
             taken = source_reaches(rel, tokens(data))
+            mark = "none" if is_rust(rel) else crate_root_mark(tokens(data))
+            marked[rel] = (rs, mark)
             if not shipped(rel):
                 reach.held.append((rel, taken, caps, unc, par))
             else:
@@ -2143,9 +3022,6 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                 v.partial += par
                 b = folded(basename(rel))
                 if (b == b"lib.rt" or b == b"lib.rs") and folded(basename(dirname(rel))) == b"src":
-                    mark = crate_root_mark(squeeze(strip_rust(data)))
-                    if is_rust(rel):
-                        mark = "none"
                     lib_roots.append((rs, mark))
     for _, _, caps, unc, par in reach.reached():
         v.caps.update(caps)
@@ -2157,7 +3033,12 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
     for c in v.caps:
         v.findings.add("cap-" + c)
     if catalog_entry is not None:
-        claim_checks(v, catalog_entry, lib_roots)
+        unread = []
+        for label, found, told in reach.roots():
+            if not told:
+                unread.append(label.decode("utf-8", "surrogateescape"))
+            lib_roots += [marked[p] for p in found if p in marked and marked[p] not in lib_roots]
+        claim_checks(v, catalog_entry, lib_roots, unread)
         mirror_checks(v, catalog_entry, patch_file)
 
 
@@ -2172,7 +3053,7 @@ def says_io(caveats):
     return False
 
 
-def claim_checks(v, entry, lib_roots):
+def claim_checks(v, entry, lib_roots, unread):
     proof = entry.get("proof", "")
     caveats = entry.get("caveats", "")
     total = "#![total]" in proof
@@ -2187,6 +3068,9 @@ def claim_checks(v, entry, lib_roots):
             ok = True
         if not ok:
             v.findings.add(ident("claim-root-mark", rs))
+    if "not total" not in caveats:
+        for label in unread:
+            v.findings.add(ident("claim-root-unread", label))
     if v.caps & IO_CAPS and not says_io(caveats.encode()):
         v.findings.add("claim-io-undisclosed")
     if "unsafe" in v.caps and "unsafe" not in caveats:

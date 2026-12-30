@@ -190,9 +190,19 @@ This is a heuristic, and a determined author can get past it. In particular:
   `test/`, `testdata/`, `examples/` and `benches/` are scanned for every other
   rule, and count towards a version's capabilities where shipped code takes from
   them: by a `mod` or a path attribute outside `#[cfg(test)]`, by a label in a
-  `BUILD` file, or as the root of a library that is named (a binary's relative
-  `root` does not count). This is read from the text, so a label that Starlark
-  puts together is not followed.
+  `BUILD` file, or as the root of a library (a binary's relative `root` does not
+  count). A `rattle_library` that isn't `testonly = True` counts wherever it
+  stands. A label is read as written, and in a `BUILD` file also with its values
+  filled in; one that Starlark puts together in another way is not followed.
+* `BUILD` and `MODULE.bazel` files are expected in a plain form: calls and
+  assignments of values written out, joined by `+`, or listed by a comprehension
+  over a written list. The scan fills in the names and reads the result; a file
+  in another form is `build-not-plain:<file>`. A call that is neither one of
+  Rattle's rules nor one the scan knows as harmless or reports already is
+  `build-call:<name>:<file>`, as is a harmless name loaded from another file than
+  Rattle's. A name loaded under another name is `build-alias:<file>`, as is a
+  module given the repository name `rattle`, and a `.bzl` file that defines a
+  rule or uses one is `build-bzl:<file>`.
 * `.bazelrc` in a dependency has no effect on a consumer's build, and Bazel
   ignores overrides in a non-root module; both are still reported, because
   someone will build the module on its own.
@@ -293,8 +303,10 @@ Add an entry to [`security/allowlist.json`](security/allowlist.json):
   `#![never_panics]` also needs the caveats to say so: the word `IO` for
   `io`/`fs`/`net`/`process`/`env`/`os`, `unsafe` and `dialect` for those, and
   `total(derives)` or `not total` for a library crate root that lacks the
-  claimed mark. Fix the caveats rather than allowlisting a `claim-*` finding
-  when the catalogue is simply out of date.
+  claimed mark. The mark is read from the root of every `rattle_library` that
+  isn't `testonly`, outside every bracket; `claim-root-unread` means the scan
+  couldn't tell which file that is. Fix the caveats rather than allowlisting a
+  `claim-*` finding when the catalogue is simply out of date.
 * After changing artifacts or rules, regenerate the site's capability data:
   `python3 -I tools/ci/scan.py . --artifacts <dir> --capabilities-out security/capabilities.json`.
 

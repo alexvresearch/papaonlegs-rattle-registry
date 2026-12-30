@@ -28,6 +28,7 @@ mod lex;
 pub use lex::{reads_as_compiler, strip_rust, tokens};
 use lex::{Token, is_mark, is_name, is_string, string_at};
 mod reach;
+mod build;
 
 use coilson::{Json, read};
 use rattle_crypto::sha256;
@@ -1490,6 +1491,13 @@ fn is_foreign(rel: &[u8]) -> bool {
         || ends(l, ".s") || ends(l, ".asm")
 }
 
+/// A BUILD or MODULE file: what is read into its parts.
+fn is_build_file(rel: &[u8]) -> bool {
+    let low = lower(basename(rel));
+    let b = low.as_slice();
+    same(b, "build".as_bytes()) || same(b, "build.bazel".as_bytes()) || ends(b, "module.bazel")
+}
+
 /// Bazel loads tools/build_rules/prelude_bazel into every BUILD file, and
 /// MODULE.bazel can include files that end in .MODULE.bazel.
 pub fn is_starlark(rel: &[u8]) -> bool {
@@ -1804,6 +1812,23 @@ fn list_value(s: &[u8], key: &str) -> bool {
             }
         }
         i += 1;
+    }
+    found
+}
+
+/// In the filled-in text: is the attribute `key` (with its `=`) given anything
+/// but `[]`?
+fn given(s: &[u8], key: &str) -> bool {
+    let k = key.as_bytes();
+    let mut found: bool = false;
+    for i in 1..s.len() {
+        if rest_of(s, i).starts_with(k) {
+            let prev = at(s, i.saturating_sub(1));
+            let value = rest_of(s, i.saturating_add(k.len()));
+            if (prev == 40 || prev == 44) && !(value.starts_with("[],".as_bytes()) || value.starts_with("[])".as_bytes())) {
+                found = true;
+            }
+        }
     }
     found
 }
@@ -2443,18 +2468,7 @@ pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
             || contains(c, "std::os::unix::io".as_bytes()),
         io: hidden || contains(c, "#[unconfined]".as_bytes()) || contains(c, "std::io".as_bytes()),
     };
-    let sq = squeeze(st);
-    let mark = if rs {
-        MARK_NONE
-    } else if contains(sq.as_slice(), "#![total]".as_bytes()) {
-        MARK_TOTAL
-    } else if contains(sq.as_slice(), "#![total(derives)]".as_bytes()) {
-        MARK_DERIVES
-    } else if contains(sq.as_slice(), "#![never_panics]".as_bytes()) {
-        MARK_NEVER_PANICS
-    } else {
-        MARK_NONE
-    };
+    let mark = if rs { MARK_NONE } else { crate_mark(&tokens(data)) };
     SourceFacts {
         caps: caps,
         unconfined: count(c, "#[unconfined]".as_bytes()),
@@ -2462,6 +2476,49 @@ pub fn source_facts(rel: &[u8], data: &[u8]) -> SourceFacts {
         ffi: ffi,
         mark: mark,
         groups_large: expanded.over,
+    }
+}
+
+/// The mark that a crate's root file sets for the whole crate: `#![..]` outside
+/// every bracket, so not in a macro's body or an inline module.
+fn crate_mark(toks: &Vec<Token>) -> u8 {
+    let mut total = false;
+    let mut derives = false;
+    let mut never = false;
+    let mut depth: usize = 0;
+    let mut k: usize = 0;
+    for _token in toks.iter() {
+        let i = k;
+        k = i.saturating_add(1);
+        let body = i.saturating_add(3);
+        let end = i.saturating_add(4);
+        if is_mark(toks, i, "(") || is_mark(toks, i, "[") || is_mark(toks, i, "{") {
+            depth = depth.saturating_add(1);
+        } else if is_mark(toks, i, ")") || is_mark(toks, i, "]") || is_mark(toks, i, "}") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 && is_mark(toks, i, "#") && is_mark(toks, i.saturating_add(1), "!")
+            && is_mark(toks, i.saturating_add(2), "[")
+        {
+            if is_mark(toks, body, "total") && is_mark(toks, end, "]") {
+                total = true;
+            } else if is_mark(toks, body, "total") && is_mark(toks, end, "(")
+                && is_mark(toks, i.saturating_add(5), "derives") && is_mark(toks, i.saturating_add(6), ")")
+                && is_mark(toks, i.saturating_add(7), "]")
+            {
+                derives = true;
+            } else if is_mark(toks, body, "never_panics") && is_mark(toks, end, "]") {
+                never = true;
+            }
+        }
+    }
+    if total {
+        MARK_TOTAL
+    } else if derives {
+        MARK_DERIVES
+    } else if never {
+        MARK_NEVER_PANICS
+    } else {
+        MARK_NONE
     }
 }
 
@@ -2803,6 +2860,8 @@ pub fn scan_tar(
     let mut unconfined: usize = 0;
     let mut partial: usize = 0;
     let mut roots: Vec<Root> = Vec::new();
+    // Each source file: its name in the report, its crate mark.
+    let mut marked: BTreeMap<Vec<u8>, Root> = BTreeMap::new();
     let mut unknown: BTreeMap<Vec<u8>, Unknown> = BTreeMap::new();
     let mut taken = reach::new(module);
     let mut outside: bool = false;
@@ -2866,6 +2925,7 @@ pub fn scan_tar(
         if kind != 0 && kind != 48 && kind != 55 {
             continue;
         }
+        reach::present(&mut taken, rel);
         if under(prefix, name) && same(rel, "MIRROR.patch".as_bytes()) {
             patch_file = true;
         }
@@ -2926,22 +2986,60 @@ pub fn scan_tar(
         }
         if is_starlark(rel) {
             let st = strip_hash(data);
-            if shipped(rel) {
-                reach::build_file(&mut taken, rel, st.as_slice());
-            }
-            for rule in build_calls(st.as_slice()).iter() {
-                add_id(&mut findings, rule.as_slice(), rs);
-                if rule.starts_with("hatch-".as_bytes()) {
-                    insert(&mut hatches, rule.as_slice());
+            // The rules read the file as it is written, and the plain form too.
+            let mut views: Vec<Vec<u8>> = Vec::new();
+            let mut is_plain = false;
+            if is_build_file(rel) {
+                match build::read(data) {
+                    Some(plain) => {
+                        is_plain = true;
+                        for id in build::call_findings(&plain).iter() {
+                            add_id(&mut findings, id.as_slice(), rs);
+                        }
+                        views.push(owned(plain.text.as_slice()));
+                    }
+                    None => add(&mut findings, "build-not-plain", rs),
                 }
+            } else if build::makes_rules(data) {
+                add(&mut findings, "build-bzl", rs);
             }
-            if ends(lower(rel).as_slice(), "module.bazel") && deps_unread(st.as_slice()) {
-                add(&mut findings, "build-dep-unread", rs);
+            match views.get(0) {
+                Some(text) => reach::build_file(&mut taken, rel, text.as_slice(), shipped(rel), is_plain),
+                None => reach::build_file(&mut taken, rel, st.as_slice(), shipped(rel), is_plain),
             }
-            for dep in bazel_deps(st.as_slice()).iter() {
-                let d = dep.as_slice();
-                if !same(d, "rattle".as_bytes()) && !member(known, d) && !member(bcr, d) {
-                    add(&mut findings, "build-dep-external", d);
+            views.push(st);
+            for v in 0..views.len() {
+                let mut code: &[u8] = &[];
+                match views.get(v) {
+                    Some(view) => code = view.as_slice(),
+                    None => {}
+                }
+                for rule in build_calls(code).iter() {
+                    add_id(&mut findings, rule.as_slice(), rs);
+                    if rule.starts_with("hatch-".as_bytes()) {
+                        insert(&mut hatches, rule.as_slice());
+                    }
+                }
+                // In the filled-in text, the first view, these count unless `[]`.
+                if is_plain && v == 0 {
+                    let sq = squeeze_code(code);
+                    if given(sq.as_slice(), "axioms=") {
+                        add_id(&mut findings, "hatch-axioms".as_bytes(), rs);
+                        insert(&mut hatches, "hatch-axioms".as_bytes());
+                    }
+                    if given(sq.as_slice(), "unproved=") || given(sq.as_slice(), "unproved_tests=") {
+                        add_id(&mut findings, "hatch-unproved".as_bytes(), rs);
+                        insert(&mut hatches, "hatch-unproved".as_bytes());
+                    }
+                }
+                if ends(lower(rel).as_slice(), "module.bazel") && deps_unread(code) {
+                    add(&mut findings, "build-dep-unread", rs);
+                }
+                for dep in bazel_deps(code).iter() {
+                    let d = dep.as_slice();
+                    if !same(d, "rattle".as_bytes()) && !member(known, d) && !member(bcr, d) {
+                        add(&mut findings, "build-dep-external", d);
+                    }
                 }
             }
         }
@@ -2977,6 +3075,7 @@ pub fn scan_tar(
                     add(&mut findings, "include-macro", rs);
                 }
             }
+            marked.insert(owned(rel), Root { path: owned(rs), mark: f.mark });
             let names = reach::source_taken(rel, &toks);
             if !shipped(rel) {
                 reach::hold(&mut taken, rel, names, f.caps, f.unconfined, f.partial);
@@ -3006,9 +3105,21 @@ pub fn scan_tar(
     for label in cap_labels(caps).iter() {
         add_id(&mut findings, cat("cap-".as_bytes(), label.as_slice()).as_slice(), &[]);
     }
+    let mut unread: Vec<Vec<u8>> = Vec::new();
+    for library in reach::libraries(&taken).iter() {
+        for path in library.paths.iter() {
+            match marked.get(path) {
+                Some(root) => roots.push(Root { path: owned(root.path.as_slice()), mark: root.mark }),
+                None => {}
+            }
+        }
+        if !reach::told(&taken, library) {
+            unread.push(owned(library.label.as_slice()));
+        }
+    }
     match claim {
         Some(c) => {
-            claim_checks(&mut findings, c, &roots, caps);
+            claim_checks(&mut findings, c, &roots, &unread, caps);
             mirror_checks(&mut findings, c, patch_file);
         }
         None => {}
@@ -3042,7 +3153,7 @@ fn says_io(caveats: &[u8]) -> bool {
     found
 }
 
-fn claim_checks(findings: &mut Vec<Vec<u8>>, c: &Claim, roots: &Vec<Root>, caps: Caps) {
+fn claim_checks(findings: &mut Vec<Vec<u8>>, c: &Claim, roots: &Vec<Root>, unread: &Vec<Vec<u8>>, caps: Caps) {
     let proof = c.proof.as_slice();
     let caveats = c.caveats.as_slice();
     let total = contains(proof, "#![total]".as_bytes());
@@ -3060,6 +3171,11 @@ fn claim_checks(findings: &mut Vec<Vec<u8>>, c: &Claim, roots: &Vec<Root>, caps:
         }
         if !ok {
             add(findings, "claim-root-mark", r.path.as_slice());
+        }
+    }
+    if !contains(caveats, "not total".as_bytes()) {
+        for label in unread.iter() {
+            add(findings, "claim-root-unread", label.as_slice());
         }
     }
     let io = caps.fs || caps.net || caps.process || caps.env || caps.os || caps.io;
