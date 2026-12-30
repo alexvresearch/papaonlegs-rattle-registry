@@ -2,7 +2,7 @@
  "looked": [
   {
    "library": "moult",
-   "version": "0.6.0",
+   "version": "0.6.3",
    "rule_id": "RG065",
    "file": "core/src/secret.rt",
    "note": "False alarm: the function recognises placeholder words in a text. No secret is compared."
