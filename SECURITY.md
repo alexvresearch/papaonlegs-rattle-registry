@@ -209,6 +209,8 @@ This is a heuristic, and a determined author can get past it. In particular:
 * A `bazel_dep` is judged by name only: this registry's modules, `rattle`
   itself (which is in no registry), and the BCR modules listed in
   `security/allowlist.json` (CI checks that each exists in the BCR).
+  Rattle has no version to name: a `bazel_dep` on it in the module file that
+  names one is `dep-rattle-version:<file>`.
 * Provenance trusts GitHub to serve the repository a module's `metadata.json`
   names: it shows the artifact is that tag's source, not that the tag's source
   is benign.
