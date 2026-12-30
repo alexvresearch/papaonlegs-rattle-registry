@@ -8,6 +8,8 @@
 name: proofs
 
 on:
+  schedule:
+    - cron: "23 2 * * 6"
   workflow_dispatch:
     inputs:
       only:
