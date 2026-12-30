@@ -2629,6 +2629,49 @@ class EndToEnd(unittest.TestCase):
                 self.checker(d).had_turn(n)
         self.assertEqual([n for n, in self.db.execute("SELECT pr FROM turns ORDER BY at, pr")], [3, 2])
 
+    def test_a_head_without_a_verdict_twice_goes_last(self):
+        pr = lambda n: {"number": n, "user": None, "created_at": "202%d-01-01T00:00:00Z" % n,  # noqa: E731
+                        "head": {"sha": "%040d" % n, "repo": None}}
+        prs = [pr(1), pr(2), pr(3)]
+        checker = self.checker(FakeDroplet(None))
+
+        def order():
+            return [p["number"] for p in checker.queue(prs, lambda n, sha: True)]
+
+        def ended(desc, state="error"):
+            dc.record(self.db, "pr/1", prs[0]["head"]["sha"], state, desc)
+        nothing = dc.no_verdict({"m"})
+        ended(nothing)
+        self.assertEqual(order(), [1, 2, 3])  # once can be chance
+        for desc in (dc.STARTED, dc.UNREACHABLE, dc.BCR_UNAVAILABLE):
+            ended(desc)  # none of these ends a check, so the two below are in a row
+        ended(dc.FETCH_TIMEOUT)
+        self.assertEqual(order(), [2, 3, 1])
+        self.assertEqual(dc.previous(self.db, "pr/1", prs[0]["head"]["sha"])[0], "error")
+        self.assertFalse(dc.done(self.db, "pr/1", prs[0]["head"]["sha"]))  # still due, and no pass
+        # A new head starts afresh, at once and when it has been checked.
+        prs[0]["head"]["sha"] = "f" * 40
+        self.assertEqual(order(), [1, 2, 3])
+        ended(nothing)
+        self.assertEqual(order(), [1, 2, 3])
+        ended(nothing)
+        self.assertEqual(order(), [2, 3, 1])
+        # So does a check that ends another way.
+        ended("droplet run failed: its machine failed")
+        ended(nothing)
+        self.assertEqual(order(), [1, 2, 3])
+
+    def test_no_verdict_twice_waits_for_the_others_and_recheck_forgets_it(self):
+        self.second()
+        d = FakeDroplet({"builds": {"tools": {"ok": True}}, "fetch_upstream": {"timeout": True}})
+        for _ in range(dc.LAST_AFTER):
+            self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "error"})
+        self.db.execute("INSERT OR REPLACE INTO turns VALUES (2, '2099')")  # by turns alone, #3 would be first
+        self.db.commit()
+        self.assertEqual(list(self.checker(d).run()), ["pr/2", "pr/3"])
+        self.assertEqual(self.checker(d).run(recheck="3"), {"pr/3": "error"})
+        self.assertEqual(self.db.execute("SELECT n FROM unclear WHERE target='pr/3'").fetchall(), [(1,)])
+
     def test_one_author_has_one_place(self):
         """However many pull requests they have, and however often they push."""
         pr = lambda n, author, year: {"number": n, "user": {"login": "a%s" % author, "id": author} if author else None,  # noqa: E731

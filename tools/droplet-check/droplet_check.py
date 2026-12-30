@@ -76,9 +76,11 @@ BURST_WAIT = 6 * 3600   # this many wait this long. --recheck clears it.
 MAX_TRIES = 6            # and after this many without a result a pull request has failed: trying is everybody's time
 MOST_ERRORS = 20         # and after this many it has, though no other check had a result either
 GAVE_UP = "no result in %d tries: push again, or ask a maintainer for another. "
+LAST_AFTER = 2            # after this many checks of one head in a row without a verdict, it goes last in the queue
+NO_VERDICT = "no verdict:"  # how the description of such a check starts
 UNREACHABLE = "build machine unreachable"
 STARTED = "started, and no result yet"  # what stays on record if this program or its machine dies during a check
-FETCH_TIMEOUT = "no verdict: fetch_upstream.py exceeded its time limit"
+FETCH_TIMEOUT = NO_VERDICT + " fetch_upstream.py exceeded its time limit"
 BCR_UNAVAILABLE = "could not read the complete Bazel Central Registry module list, checking again next poll"
 BCR_CONFLICT = "FAILED: new module name conflicts with the Bazel Central Registry"
 POLICY_UNAVAILABLE = "could not verify current listing permissions, checking again next poll"
@@ -1767,7 +1769,7 @@ def whole(run, result):
 def no_verdict(modules):
     """The description of an error that comes only from what the box could not fetch for these modules."""
     more = " and %d more" % (len(modules) - 3) if len(modules) > 3 else ""
-    return "no verdict: something could not be fetched on the box for %s%s; checked again" % (
+    return NO_VERDICT + " something could not be fetched on the box for %s%s; checked again" % (
         ", ".join(sorted(modules)[:3]), more)
 
 
@@ -2791,6 +2793,8 @@ def open_db(path=DB_PATH):
     # `answers`, the number of the last result of each target.
     db.execute("CREATE TABLE IF NOT EXISTS misses (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL, seen INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS answers (target TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+    # Checks of a pull request's head in a row that ended without a verdict (Checker.queue).
+    db.execute("CREATE TABLE IF NOT EXISTS unclear (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL)")
     # All errors of a pull request that main isn't the reason for.
     db.execute("CREATE TABLE IF NOT EXISTS errors (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS deferred_main (sha TEXT PRIMARY KEY)")
@@ -2868,6 +2872,11 @@ def record(db, target, sha, state, desc, tried=False, refund=False, *, report=Fa
     with db:
         db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
                    (target, sha, state, desc, attempts, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+        if target != "main" and desc != STARTED and desc not in NO_JOB:  # neither of those is the end of a check
+            n = db.execute("SELECT n FROM unclear WHERE target=? AND sha=?", (target, sha)).fetchone()
+            db.execute("DELETE FROM unclear WHERE target=?", (target,))
+            if desc.startswith(NO_VERDICT):
+                db.execute("INSERT INTO unclear VALUES (?,?,?)", (target, sha, (n or [0])[0] + 1))
         db.execute("DELETE FROM permissions WHERE target=? AND sha=?", (target, sha))
         if permissions is not None:
             inputs, additions, changed = permissions
@@ -3224,6 +3233,7 @@ class Checker:
                     self.db.execute("DELETE FROM checks WHERE " + where, args)
                     self.db.execute("DELETE FROM misses WHERE " + where, args)
                     self.db.execute("DELETE FROM errors WHERE " + where, args)
+                    self.db.execute("DELETE FROM unclear WHERE " + where, args)
                     self.db.execute("DELETE FROM permissions WHERE " + where, args)
                     # A newer commit that passed cuts off the usual backfill, also if this try comes to nothing.
                     self.db.executemany("INSERT OR IGNORE INTO deferred_main VALUES (?)", [(s,) for _, s in out])
@@ -3294,13 +3304,18 @@ class Checker:
     def queue(self, prs, due):
         """In which order they are looked at. Whoever had their last turn the longest ago goes first, whatever they
         pushed since. One without a turn yet queues from when it was opened. So neither those who take long nor new ones
-        can keep the others waiting, and neither can somebody with many: theirs share one place, except the owner's."""
+        can keep the others waiting, and neither can somebody with many: theirs share one place, except the owner's.
+        A head that came to no verdict LAST_AFTER times in a row goes behind all others, until it is pushed to or a
+        check of it ends another way."""
         turns, authors = (dict(self.db.execute("SELECT * FROM " + t)) for t in ("turns", "authors"))
         self._authors = {p["number"]: p["user"]["id"] for p in prs if (p.get("user") or {}).get("id") and not is_owner_pr(p)}
 
+        last = set(self.db.execute("SELECT target, sha FROM unclear WHERE n>=?", (LAST_AFTER,)))
+
         def place(p):
             own = turns.get(p["number"]) or p.get("created_at") or ""
-            return max(own, authors.get(self._authors.get(p["number"])) or ""), own, p["number"]
+            return (("pr/%d" % p["number"], p["head"]["sha"]) in last,
+                    max(own, authors.get(self._authors.get(p["number"])) or ""), own, p["number"])
         left, out = [p for p in prs if due(p["number"], p["head"]["sha"])], []
         while left:
             out.append(min(left, key=place))
@@ -3646,7 +3661,7 @@ class Checker:
         if state == "pending" and main_row and main_row[0] == "success":
             # Main passed by itself, and isn't checked again: there is nothing to wait for.
             # What it needs may have gone since: whoever reads this has to know where to look.
-            state, desc = "error", "no verdict: main passed by itself, but failed in this run (%s); checked again" % (
+            state, desc = "error", NO_VERDICT + " main passed by itself, but failed in this run (%s); checked again" % (
                 names(plan.get("main_failing") or ["see the log"], 3))
             for line in plan.get("main_lines") or ():
                 self.log("main: %s" % printable(line))
