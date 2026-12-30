@@ -3910,12 +3910,21 @@ exec bash -c "${@: -1}"
         script = (b"#!/usr/bin/env python3\nimport hashlib, json, os, sys\n"
                   b"assert hashlib.sha256(open(sys.argv[2], 'rb').read()).hexdigest() == sys.argv[3]\n"
                   b"print('DROPLET-CHECK-RESULT ' + json.dumps({'base': os.environ['DROPLET_CHECK_BASE'],"
-                  b" 'toolchain': os.environ['DROPLET_CHECK_TOOLCHAIN']}))\n")
+                  b" 'toolchain': os.environ['DROPLET_CHECK_TOOLCHAIN'], 'bundle': sys.argv[3]}))\n")
         r = self.box().run(script, b"bundle")
-        self.assertEqual(r, {"base": self.t + "/registry-check", "toolchain": self.t + "/work/rattle/rattle"})
+        self.assertEqual(r, {"base": self.t + "/registry-check", "toolchain": self.t + "/work/rattle/rattle",
+                             "bundle": hashlib.sha256(b"bundle").hexdigest()})
         with open(os.path.join(self.t, "calls")) as f:
             self.assertIn("run --fresh ", f.read())  # its own box, every time
         self.assertFalse(os.path.exists(self.job))
+
+    def test_an_answer_to_another_job_is_an_error_not_a_verdict(self):
+        for extra in (b"", b", 'bundle': '0' * 64"):
+            script = b"print('DROPLET-CHECK-RESULT ' + __import__('json').dumps({'runs': []" + extra + b"}))\n"
+            self.assertEqual(self.box().run(script, b"bundle"), {"error": "the answer was not to this job"})
+        plan = {"sha": "a" * 40, "tools_key": "k", "tools_label": "main", "workspace": "w", "output_base": "o",
+                "differential": False}
+        self.assertNotEqual(dc.bundle(plan, b"t", b"d"), dc.bundle(plan, b"t", b"d"))
 
     def test_a_job_that_dies_is_an_error_not_a_verdict(self):
         r = self.box().run(b"import sys; sys.exit('boom')\n", b"bundle")
@@ -4207,6 +4216,7 @@ class Remote(unittest.TestCase):
                 fetch_upstream=lambda tree, d, out, notes, *limit: {"exit": 1, "output": "FAIL %s@1.2.3.4: from 100.64.0.1" % which(d)},
                 validate=lambda b, d, art, up: {"exit": 1, "output": "%s/modules/m/1.2.3.4 is %s" % (d, which(d))}):
             r = remote.run(path, hashlib.sha256(data).hexdigest())
+        self.assertEqual(r["bundle"], hashlib.sha256(data).hexdigest())
         self.assertEqual([x["output"] for x in r["runs"]], ["modules/m/1.2.3.4 is new"])
         self.assertEqual((r["unfetched"], r["unfetched_versions"], r["unanswered"], r["fetch_upstream"], r["notes"]),
                          (["new"], ["new@1"], ["new@2"], {"exit": 1, "output": "FAIL new@1.2.3.4: from <address>"}, ["new note"]))

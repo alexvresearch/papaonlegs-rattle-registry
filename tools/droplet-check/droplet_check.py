@@ -50,6 +50,7 @@ import math
 import os
 import re
 import resource
+import secrets
 import select
 import shutil
 import signal
@@ -2683,6 +2684,14 @@ def read_result(stdout, returncode, stderr):
     return {"error": "no result (exit %d)" % returncode, "said": stderr.decode(errors="replace")[-300:].strip()}
 
 
+def answer_to(sha, result):
+    """The box's answer, if it is one to the bundle with this hash. A bundle holds a random value, so no other job
+    has the same."""
+    if result.get("error") or result.get("bundle") == sha:
+        return result
+    return {"error": "the answer was not to this job"}
+
+
 def no_box(stdout, stderr):
     """Did this `burst run` end without a box, because there was none or no money for one? Then nothing was paid for.
     burst says when it starts one, and the job says that it runs."""
@@ -2734,7 +2743,7 @@ class Burst:
             shutil.rmtree(self.job, ignore_errors=True)
         if p.returncode != 0 and no_box(p.stdout, p.stderr):
             return None
-        return read_result(p.stdout, p.returncode, p.stderr)
+        return answer_to(hashlib.sha256(bundle).hexdigest(), read_result(p.stdout, p.returncode, p.stderr))
 
 
 class Droplet:
@@ -2773,7 +2782,7 @@ class Droplet:
                "flock -w 3000 {b}/lock timeout 3000 python3 -I {sp} run {bp} {bs}").format(
             b=REMOTE_BASE, ss=hashlib.sha256(script).hexdigest(), sp=q(sp), bp=q(bp), bs=bsha)
         p = self.ssh(cmd, timeout=BOX_TIME)
-        return read_result(p.stdout, p.returncode, p.stderr)
+        return answer_to(bsha, read_result(p.stdout, p.returncode, p.stderr))
 
 
 def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None, baseline=None):
@@ -2785,7 +2794,7 @@ def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None, baseline=None):
     job = {"id": "%s-%s" % (plan.get("target", "x").replace("/", "-"), plan["sha"][:12]),
            "tools_key": plan["tools_key"], "tools_label": plan["tools_label"],
            "workspace": plan["workspace"], "output_base": plan["output_base"],
-           "differential": plan["differential"], "main_key": main_key,
+           "differential": plan["differential"], "main_key": main_key, "nonce": secrets.token_hex(16),
            "sha256": {k: hashlib.sha256(v).hexdigest() for k, v in parts.items()}}
     parts["job.json"] = json.dumps(job, sort_keys=True).encode()
     buf = io.BytesIO()
