@@ -108,6 +108,16 @@ class Install(unittest.TestCase):
             self.assertEqual((status, module, self.rc()), (1, MODULE, text), errors)
             self.assertIn("Nothing was changed.", errors)
 
+    def test_a_line_that_goes_on_in_the_next(self):
+        self.publish(["0.1.0"], {})
+        ours, central = self.both()
+        start = "build -k\ncommon \\\r\n    " + central[len("common "):] + "\n"
+        self.rc(start)
+        status, _, errors, _ = self.install("made")
+        self.assertEqual(status, 0, errors)
+        self.assertEqual(self.rc(), "build -k\n# Rattle Registry --- file://%s\n%s\n%s" % (
+            self.registry, ours, start[len("build -k\n"):]))
+
     def test_a_comment_names_no_registry(self):
         self.publish(["0.1.0"], {})
         ours, central = self.both()
@@ -134,7 +144,8 @@ class Install(unittest.TestCase):
     def test_a_download_cut_short_does_nothing(self):
         with open(SCRIPT, encoding="utf-8") as f:
             text = f.read()
-        for end in range(200, len(text) - 1, 97):
+        # Here and there, and at every place in the last lines.
+        for end in [*range(200, len(text) - 40, 97), *range(len(text) - 40, len(text) - 1)]:
             part = os.path.join(self.project, "part.sh")
             with open(part, "w", encoding="utf-8") as f:
                 f.write(text[:end])

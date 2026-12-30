@@ -32,12 +32,13 @@ end_line() {
 }
 
 # Where the first `common` line of .bazelrc that names the registry $1 stands, as
-# line * 1000 + word, or nothing. A comment names nothing.
+# line * 1000 + word, or nothing. A comment names nothing. A line that ends in a
+# backslash goes on in the next, and counts from where it starts.
 registry_at() {
   [ -f .bazelrc ] || return 0
   awk -v url="${1%/}" '
-    { sub(/\r$/, "") }
-    $1 == "common" {
+    function look(   i, v) {
+      if ($1 != "common") return
       for (i = 2; i <= NF; i++) {
         if (substr($i, 1, 1) == "#") break
         v = ""
@@ -45,9 +46,13 @@ registry_at() {
         else if ($i == "--registry" && i < NF) v = $(i + 1)
         gsub(/^["\047]|["\047]$/, "", v)
         sub(/\/+$/, "", v)
-        if (v == url) { print NR * 1000 + i; exit }
+        if (v == url) { print start * 1000 + i; found = 1; exit }
       }
-    }' .bazelrc
+    }
+    { sub(/\r$/, ""); if (more == "") start = NR }
+    /\\$/ { sub(/\\$/, ""); more = more $0; next }
+    { $0 = more $0; more = ""; look() }
+    END { if (!found && more != "") { $0 = more; look() } }' .bazelrc
 }
 
 # Everything runs from here, and it is called on the last line: a download that
@@ -220,4 +225,4 @@ say "    common --registry=$REGISTRY"
 say "    common --registry=$CENTRAL"
 }
 
-main "$@"
+{ main "$@"; }
