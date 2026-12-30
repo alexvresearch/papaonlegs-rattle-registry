@@ -357,6 +357,7 @@
     "cap-os",
     "cap-process",
     "cap-unsafe",
+    "dep-rattle-version",
     "claim-dialect-undisclosed",
     "claim-io-undisclosed",
     "claim-mirror-differs-undeclared",
