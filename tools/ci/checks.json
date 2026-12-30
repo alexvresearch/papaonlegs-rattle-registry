@@ -450,6 +450,8 @@
     }
   ],
   "not_checks": [
+    "dep-rattle-version:",
+    "           leave out `version` in the bazel_dep on rattle; your consumer's override decides which Rattle is used\n",
     "rattle",
     "rattle_registry_tools",
     "std",
