@@ -22,12 +22,20 @@ command -v gzip >/dev/null 2>&1 || { echo "error: gzip is required" >&2; exit 1;
 [ -d "$PUBLIC" ] || { echo "error: no such directory: $PUBLIC" >&2; exit 1; }
 [ -f "$PUBLIC/index.html" ] || { echo "error: $PUBLIC has no index.html --- run the generator first" >&2; exit 1; }
 
+# Plain names only, of real files and folders: the lists below are lines of text, and `find` doesn't follow links.
+if [ -L "$PUBLIC" ] || [ -n "$(LC_ALL=C find "$PUBLIC" -mindepth 1 \
+    \( -name '*[!A-Za-z0-9._+-]*' -o ! \( -type f -o -type d \) \) -print | head -c 1)" ]; then
+  echo "error: $PUBLIC must hold only real files and folders, with names of A-Z a-z 0-9 . _ + -" >&2
+  exit 1
+fi
+
 TOKEN="$(gcloud auth print-access-token)"
 SITE="$PROJECT"
-auth() { curl -sS -H "Authorization: Bearer $TOKEN" -H "X-Goog-User-Project: $PROJECT" "$@"; }
-
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+# curl reads the token from a file in this folder of our own: on a command line, anybody on the machine could read it.
+printf 'Authorization: Bearer %s\n' "$TOKEN" > "$WORK/auth"
+auth() { curl -sS -H @"$WORK/auth" -H "X-Goog-User-Project: $PROJECT" "$@"; }
 
 # --- 1. a version, with the headers Bazel needs ---------------------------
 #
@@ -119,7 +127,7 @@ while read -r hash; do
   [ -n "$hash" ] || continue
   n=$((n + 1))
   code="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$UPLOAD_URL/$hash" \
-    -H "Authorization: Bearer $TOKEN" \
+    -H @"$WORK/auth" \
     -H "Content-Type: application/octet-stream" \
     --data-binary @"$WORK/blob-$hash")"
   [ "$code" = "200" ] || { echo "error: upload of $hash returned HTTP $code" >&2; exit 1; }
