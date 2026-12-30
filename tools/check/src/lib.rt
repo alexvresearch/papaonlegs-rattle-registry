@@ -1167,26 +1167,11 @@ fn nonempty_text(obj: &Json, name: &str) -> bool {
     }
 }
 
-/// Bytes between the first and last non-blank byte.
+/// The ASCII letters and digits of the reason: blanks, and bytes that nobody
+/// sees, don't count.
 fn reason_length(obj: &Json) -> usize {
     match obj.get("reason") {
-        Some(Json::String(t)) => {
-            let mut first: usize = 0;
-            let mut last: usize = 0;
-            let mut seen: bool = false;
-            let mut i: usize = 0;
-            for &c in t.as_str().as_bytes().iter() {
-                if c != b' ' && c != b'\t' && c != b'\n' && c != b'\r' {
-                    if !seen {
-                        first = i;
-                        seen = true;
-                    }
-                    last = i.saturating_add(1);
-                }
-                i = i.saturating_add(1);
-            }
-            if last >= first { last - first } else { 0 }
-        }
+        Some(Json::String(t)) => letters_and_digits(t.as_str().as_bytes()),
         _ => 0,
     }
 }

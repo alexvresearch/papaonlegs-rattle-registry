@@ -597,7 +597,7 @@ pub fn facts(m: &Mod) -> Vec<u8> {
 pub fn is_patched(v: &Version) -> bool {
     let mut seen: bool = false;
     for &c in v.patch.iter() {
-        if c != b' ' && c != b'\t' && c != b'\n' && c != b'\r' {
+        if !(c == b' ' || (c >= 9 && c <= 13)) {
             seen = true;
         }
     }

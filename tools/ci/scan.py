@@ -3081,7 +3081,7 @@ def claim_checks(v, entry, lib_roots, unread):
 
 def declares_patch(entry):
     """A non-blank `mirror_patch` (lib.rt `declares_patch`)."""
-    return len(entry.get("mirror_patch", "").encode().strip(b" \t\n\r")) > 0
+    return len(entry.get("mirror_patch", "").encode().strip()) > 0
 
 
 def mirror_checks(v, entry, patch_file):
@@ -3217,7 +3217,7 @@ def parse_allowlist(data):
     for i, e in enumerate(items):
         vals = [e.get(k) if isinstance(e, dict) else None for k in ("module", "version", "finding", "reason")]
         if all(isinstance(x, str) for x in vals) and all(vals[:3]) \
-                and len(vals[3].encode().strip(b" \t\n\r")) >= 10:
+                and len(re.findall("[a-zA-Z0-9]", vals[3])) >= 10:
             keys.append(allow_key(*vals[:3]))
         else:
             malformed.append(i)
