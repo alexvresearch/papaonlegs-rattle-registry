@@ -2,18 +2,21 @@
  "looked": [
   {
    "library": "moult",
+   "version": "0.6.0",
    "rule_id": "RG065",
    "file": "core/src/secret.rt",
    "note": "False alarm: the function recognises placeholder words in a text. No secret is compared."
   },
   {
    "library": "rattle_process",
+   "version": "0.2.0",
    "rule_id": "RG004",
    "file": "src/ffi.rt",
    "note": "Looked at: starting a program means calling the C library, and this is that boundary."
   },
   {
    "library": "rattle_process",
+   "version": "0.2.0",
    "rule_id": "RG036",
    "file": "src/ffi.rt",
    "note": "Looked at: the module is private, and every text the library passes to these three is ended with a NUL by the library itself. The contracts do not say so."

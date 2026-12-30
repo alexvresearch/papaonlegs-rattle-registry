@@ -7,7 +7,9 @@ rattle-guard (github.com/Krshs90/rattle-guard) reads Rattle source and says wher
 to. It is code that we didn't write: the workflow takes one release of it by its checksum, gives the job no right to
 write anything, and `--as` runs the tool without a network as a user with no rights. It reads; nothing of the library
 is built or run. What it reports is a hint, not a fault. The file keeps the tool's counts and its own words, with its
-version, and none of its scores. Notes of our own, on findings that somebody has read, are in `notes.json`.
+version, and none of its scores. Notes of our own, on findings that somebody has read, are in `notes.json`, each for
+one version. The artifact can be read by anybody as soon as the run ends, so a finding of a high grade goes into it only
+if it has such a note; of the others the file holds the number alone.
 """
 import argparse
 import base64
@@ -31,11 +33,14 @@ OWN = "papaonlegs/"
 VERSION = "0.16.0"
 TOOL_TIME = 100
 SEVERITIES = ("critical", "high", "medium", "low", "info")
+# What may be shown before anybody has read it. Every other grade waits for a note, one we don't know too.
+UNREAD_SHOWN = ("medium", "low", "info")
 COUNTS = ("rt_files", "fn_count", "pub_fn_count", "ensures_count", "total_count", "unsafe_count", "extern_count",
           "axiom_count", "unproved_targets")
 FINDING = ("rule_id", "severity", "confidence", "title", "file", "line", "count", "message")
 MEANING = ("What rattle-guard counts and says about the source, in its own words. A finding is a hint, not a fault: "
-           "the tool reads text, and builds and proves nothing. It is no mark for quality. Write to "
+           "the tool reads text, and builds and proves nothing. It is no mark for quality. A critical or high finding is "
+           "shown once somebody has read it; until then only its number, under `not_read_yet`. Write to "
            "https://github.com/papaonlegs/rattle-registry/issues if something here is wrong.")
 
 
@@ -79,21 +84,26 @@ def scan(tool, folder, prefix_command=()):
     return report
 
 
-def kept(report, name, looked):
+def kept(report, name, version, looked):
     """What of a report goes into the file."""
-    findings = []
+    findings, unread = [], {}
     for item in report["findings"]:
         finding = {k: item[k] for k in FINDING if k in item}
         for note in looked:
-            if (note["library"], note["rule_id"], note["file"]) == (name, item.get("rule_id"), item.get("file")):
+            if (note["library"], note["version"], note["rule_id"], note["file"]) == (
+                    name, version, item.get("rule_id"), item.get("file")):
                 finding["our_note"] = note["note"]
+        if "our_note" not in finding and item.get("severity") not in UNREAD_SHOWN:
+            severity = str(item.get("severity"))
+            unread[severity] = unread.get(severity, 0) + 1
+            continue
         findings.append(finding)
     rank = {s: i for i, s in enumerate(SEVERITIES)}
     findings.sort(key=lambda f: (rank.get(f.get("severity"), len(rank)), str(f.get("file")), f.get("line") or 0,
                                  str(f.get("rule_id"))))
     return {"summary": {k: report["summary"].get(k, 0) for k in SEVERITIES},
             "counts": {k: report["metrics"][k] for k in COUNTS if k in report["metrics"]},
-            "not_parsed": report.get("not_parsed", []), "findings": findings}
+            "not_parsed": report.get("not_parsed", []), "findings": findings, "not_read_yet": unread}
 
 
 def run(root, tool, prefix_command=(), get=fetch):
@@ -104,7 +114,7 @@ def run(root, tool, prefix_command=(), get=fetch):
         with tempfile.TemporaryDirectory(prefix="guard-") as work:
             os.chmod(work, 0o755)
             folder = unpack(get(source["url"]), source["integrity"], source.get("strip_prefix", ""), work)
-            entry = kept(scan(tool, folder, prefix_command), name, notes.get("looked", []))
+            entry = kept(scan(tool, folder, prefix_command), name, version, notes.get("looked", []))
         libraries[name] = dict(entry, version=version, integrity=source["integrity"])
     if not libraries:
         raise RuntimeError("no library of our own is listed")

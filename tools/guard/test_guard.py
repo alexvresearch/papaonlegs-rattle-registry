@@ -70,18 +70,35 @@ class Run(unittest.TestCase):
         self.assertEqual(entry["version"], "0.10.0")
         self.assertEqual(entry["summary"], {"critical": 1, "high": 0, "medium": 1, "low": 0, "info": 0})
         self.assertEqual(entry["counts"], {"fn_count": 3})
-        self.assertEqual([f["rule_id"] for f in entry["findings"]], ["RG1", "RG2"])
-        self.assertEqual(entry["findings"][1]["message"], "hello")
+        # The critical one has no note: its number is there, and nothing that it says.
+        self.assertEqual([f["rule_id"] for f in entry["findings"]], ["RG2"])
+        self.assertEqual(entry["not_read_yet"], {"critical": 1})
+        self.assertEqual(entry["findings"][0]["message"], "hello")
+        self.assertNotIn("RG1", json.dumps(result))
         text = json.dumps(result)
         for word in ("trust_score", "grade", "snippet", "coverage_pct"):
             self.assertNotIn(word, text)
 
-    def test_a_note_of_ours_stands_beside_its_finding(self):
-        report = {"summary": {}, "metrics": {}, "findings": [{"rule_id": "RG1", "file": "a.rt", "line": 1},
-                                                             {"rule_id": "RG1", "file": "b.rt", "line": 1}]}
-        looked = [{"library": "mine", "rule_id": "RG1", "file": "b.rt", "note": "n"}]
-        found = guard.kept(report, "mine", looked)["findings"]
+    def test_a_note_of_ours_stands_beside_its_finding_in_its_version_alone(self):
+        report = {"summary": {}, "metrics": {}, "findings": [
+            {"rule_id": "RG1", "severity": "low", "file": "a.rt", "line": 1},
+            {"rule_id": "RG1", "severity": "low", "file": "b.rt", "line": 1}]}
+        looked = [{"library": "mine", "version": "1.0.0", "rule_id": "RG1", "file": "b.rt", "note": "n"}]
+        found = guard.kept(report, "mine", "1.0.0", looked)["findings"]
         self.assertEqual([f.get("our_note") for f in found], [None, "n"])
+        found = guard.kept(report, "mine", "1.0.1", looked)["findings"]
+        self.assertEqual([f.get("our_note") for f in found], [None, None])
+
+    def test_a_high_finding_is_shown_only_once_it_has_been_read(self):
+        report = {"summary": {}, "metrics": {}, "findings": [
+            {"rule_id": "RG1", "severity": s, "file": f, "line": 1, "message": f}
+            for s, f in (("critical", "a.rt"), ("high", "b.rt"), ("grave", "c.rt"), ("high", "d.rt"))]}
+        looked = [{"library": "mine", "version": "1.0.0", "rule_id": "RG1", "file": "d.rt", "note": "n"}]
+        entry = guard.kept(report, "mine", "1.0.0", looked)
+        self.assertEqual([f["file"] for f in entry["findings"]], ["d.rt"])
+        self.assertEqual(entry["not_read_yet"], {"critical": 1, "high": 1, "grave": 1})
+        entry = guard.kept(report, "mine", "1.0.1", looked)
+        self.assertEqual((entry["findings"], entry["not_read_yet"]["high"]), ([], 2))
 
     def test_stops_at_other_bytes_and_at_another_version_of_the_tool(self):
         data = archive(b"hello")
