@@ -1,5 +1,5 @@
 {
- "commit": "4305a6b153ff2158d27e6306fcc5ca4fbcbee251",
+ "commit": "9b0338c09115ad8cd4b75bd860e7d7cd6f36c3cd",
  "date": "2026-12-31",
  "libraries": {
   "moult": {
@@ -1888,7 +1888,6 @@
      "file": "src/ffi.rt",
      "line": 63,
      "message": "12 foreign functions here say too little about what Rattle has to assume: `posix_spawn_file_actions_init`, `posix_spawn_file_actions_destroy`, `posix_spawn_file_actions_adddup2`, `posix_spawn_file_actions_addclosefrom_np`, `posix_spawnattr_init` and 7 more.",
-     "our_note": "Looked at: the module is private, and every text the library passes to these three is ended with a NUL by the library itself. The contracts do not say so.",
      "rule_id": "RG036",
      "severity": "low",
      "title": "Foreign Function That Says Too Little"
@@ -2393,7 +2392,7 @@
    "was": "didn't say that a refused document leaves the index as it was"
   }
  ],
- "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/52899846358",
+ "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/52927165233",
  "tool": {
   "name": "rattle-guard",
   "version": "0.16.0"
