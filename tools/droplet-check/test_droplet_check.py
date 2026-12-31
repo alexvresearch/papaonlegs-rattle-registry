@@ -670,6 +670,29 @@ class MergeData(unittest.TestCase):
         self.assertEqual(files["modules/coilson/metadata.json"], main["modules/coilson/metadata.json"])
 
 
+class Pages(unittest.TestCase):
+    """More open pull requests than one page holds, while they open and close."""
+
+    def test_one_that_a_page_boundary_skipped_is_found_by_reading_again(self):
+        def pulls(*numbers):
+            return [{"number": n} for n in numbers]
+        first = list(range(200, 100, -1))
+        # Between the two pages of the first read one closed, so that number 100 moved up and was missed.
+        answers = [pulls(*first), pulls(*range(99, 0, -1)), pulls(*first[1:], 100), pulls(*range(99, 0, -1))]
+        answers += [pulls(*first[1:], 100), pulls(*range(99, 0, -1))]
+        gh = dc.GitHub.__new__(dc.GitHub)
+        gh.api = lambda method, path, body=None: answers.pop(0)
+        found = [p["number"] for p in gh.pages("repos/o/r/pulls?state=open")]
+        self.assertEqual(sorted(found), list(range(1, 201)))
+        self.assertEqual((len(found), answers), (200, []))
+
+    def test_one_page_or_another_list_is_read_once(self):
+        for path, got in (("repos/o/r/pulls?state=open", [{"number": 1}]), ("repos/o/r/issues/1/comments", [{}] * 3)):
+            gh, answers = dc.GitHub.__new__(dc.GitHub), [got]
+            gh.api = lambda method, path, body=None: answers.pop(0)
+            self.assertEqual(gh.pages(path), got)
+
+
 class Published(unittest.TestCase):
     """What a pull request does to the modules that main has."""
 
@@ -760,6 +783,18 @@ class Published(unittest.TestCase):
             self.assertEqual((notes, removed), ([], []))
             self.assertEqual(dc.published(*trees, self.KEEPER), ([repo], [], []))
             self.assertEqual(dc.published(self.main, self.main, self.main, [path], self.KEEPER), ([], [], []))
+
+    def test_a_path_that_is_data_but_for_its_capitals(self):
+        for path in ("Modules/dep/1.0.0/source.json", "Security/allowlist.json", "security/Allowlist.json",
+                     "site/Catalog.json", "Site/catalog.json", "BAZEL_REGISTRY.json", "\u017fite/catalog.json"):
+            trees = self.main, self.main, self.main, [path]
+            (problem,), notes, removed = dc.published(*trees, self.STRANGER)
+            self.assertIn("differs only in capitals", problem, path)
+            problems, (note,), removed = dc.published(*trees, self.OWNER, True)
+            self.assertEqual((problems, removed), ([], []), path)
+            self.assertNotIn("Give it another name", note)
+        for path in ("MODULES.md", "site/app.js", "Site/app.js", "tools/Modules/x", "modules.txt", dc.CATALOG):
+            self.assertFalse(dc.data_but_for_capitals(path), path)
 
     def test_who_may_add_a_version(self):
         change = dict(self.meta(versions=["1.0.0", "1.1.0", "1.2.0"]), **{"modules/dep/1.2.0/source.json": j(self.SOURCE)})
@@ -3876,12 +3911,26 @@ exec bash -c "${@: -1}"
         script = (b"#!/usr/bin/env python3\nimport hashlib, json, os, sys\n"
                   b"assert hashlib.sha256(open(sys.argv[2], 'rb').read()).hexdigest() == sys.argv[3]\n"
                   b"print('DROPLET-CHECK-RESULT ' + json.dumps({'base': os.environ['DROPLET_CHECK_BASE'],"
-                  b" 'toolchain': os.environ['DROPLET_CHECK_TOOLCHAIN']}))\n")
+                  b" 'toolchain': os.environ['DROPLET_CHECK_TOOLCHAIN'], 'bundle': sys.argv[3]}))\n")
         r = self.box().run(script, b"bundle")
-        self.assertEqual(r, {"base": self.t + "/registry-check", "toolchain": self.t + "/work/rattle/rattle"})
+        self.assertEqual(r, {"base": self.t + "/registry-check", "toolchain": self.t + "/work/rattle/rattle",
+                             "bundle": hashlib.sha256(b"bundle").hexdigest()})
         with open(os.path.join(self.t, "calls")) as f:
             self.assertIn("run --fresh ", f.read())  # its own box, every time
         self.assertFalse(os.path.exists(self.job))
+
+    def test_an_answer_to_another_job_is_an_error_not_a_verdict(self):
+        for extra in (b"", b", 'bundle': '0' * 64"):
+            script = b"print('DROPLET-CHECK-RESULT ' + __import__('json').dumps({'runs': []" + extra + b"}))\n"
+            self.assertEqual(self.box().run(script, b"bundle"), {"error": "the answer was not to this job"})
+        plan = {"sha": "a" * 40, "tools_key": "k", "tools_label": "main", "workspace": "w", "output_base": "o",
+                "differential": False}
+        self.assertNotEqual(dc.bundle(plan, b"t", b"d"), dc.bundle(plan, b"t", b"d"))
+
+    def test_an_answer_that_is_no_object_is_an_error(self):
+        for answer in (b"[]", b"1", b'"ok"', b"null"):
+            script = b"print('DROPLET-CHECK-RESULT ' + " + repr(answer.decode()).encode() + b")\n"
+            self.assertEqual(self.box().run(script, b"bundle"), {"error": "the answer was not an object"})
 
     def test_a_job_that_dies_is_an_error_not_a_verdict(self):
         r = self.box().run(b"import sys; sys.exit('boom')\n", b"bundle")
@@ -4179,6 +4228,7 @@ class Remote(unittest.TestCase):
                 fetch_upstream=lambda tree, d, out, notes, *limit: {"exit": 1, "output": "FAIL %s@1.2.3.4: from 100.64.0.1" % which(d)},
                 validate=lambda b, d, art, up: {"exit": 1, "output": "%s/modules/m/1.2.3.4 is %s" % (d, which(d))}):
             r = remote.run(path, hashlib.sha256(data).hexdigest())
+        self.assertEqual(r["bundle"], hashlib.sha256(data).hexdigest())
         self.assertEqual([x["output"] for x in r["runs"]], ["modules/m/1.2.3.4 is new"])
         self.assertEqual((r["unfetched"], r["unfetched_versions"], r["unanswered"], r["fetch_upstream"], r["notes"]),
                          (["new"], ["new@1"], ["new@2"], {"exit": 1, "output": "FAIL new@1.2.3.4: from <address>"}, ["new note"]))

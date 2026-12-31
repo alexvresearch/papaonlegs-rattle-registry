@@ -50,6 +50,7 @@ import math
 import os
 import re
 import resource
+import secrets
 import select
 import shutil
 import signal
@@ -1064,6 +1065,14 @@ def named_owner(repo, login):
     return isinstance(repo, str) and bool(login) and repo.split("/")[0].lower() == login.lower()
 
 
+def data_but_for_capitals(path):
+    """Does `path` differ only in capitals from where the registry keeps data?"""
+    places = {x.casefold(): x for x in (*DATA_PATHS, ALLOWLIST, CAPABILITIES)}
+    parts = path.split("/")
+    starts = ("/".join(parts[:n]) for n in (1, 2))
+    return any(places.get(start.casefold(), start) != start for start in starts)
+
+
 def published(main, head, base, changed, author, owner=False, owned=None, once=()):
     """What a pull request does to the modules that main has: (problems, notes, the versions it removes).
 
@@ -1168,6 +1177,12 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     if beside:
         problem_or_note("It changes %s." % names(beside), " In a module's folder, only `metadata.json` has its place beside "
                         "the versions; anything else is for a maintainer of this registry to change.")
+
+    alike = sorted(p for p in changed if data_but_for_capitals(p))
+    if alike:
+        problem_or_note("It changes %s. That differs only in capitals from where this registry keeps its data, and on "
+                        "a disk that does not tell upper from lower case, such as a Mac's, the two are the same." %
+                        names(alike), " Give it another name.")
 
     repointed = set(different(*repos))
     # Like merge_data, count a change of mode too, even though it changes no bytes in a published version.
@@ -2326,6 +2341,21 @@ class GitHub:
         return json.loads(p.stdout) if p.stdout.strip() else None
 
     def pages(self, path):
+        """Every item of a list. One pull request that closes while the pages are read moves the later ones up, past
+        where the next page starts, so a list of them that needs more than one page is read until nothing new comes."""
+        first = self.read_pages(path)
+        if "/pulls?" not in path or len(first) < 100:
+            return first
+        found = {p["number"]: p for p in first}
+        for _ in range(3):
+            before = len(found)
+            for p in self.read_pages(path):
+                found.setdefault(p["number"], p)
+            if len(found) == before:
+                break
+        return list(found.values())
+
+    def read_pages(self, path):
         out, page = [], 1
         sep = "&" if "?" in path else "?"
         while True:
@@ -2650,9 +2680,18 @@ def q(s):
 def read_result(stdout, returncode, stderr):
     for line in stdout.decode("utf-8", "replace").splitlines():
         if line.startswith("DROPLET-CHECK-RESULT "):
-            return json.loads(line[len("DROPLET-CHECK-RESULT "):])
+            result = json.loads(line[len("DROPLET-CHECK-RESULT "):])
+            return result if isinstance(result, dict) else {"error": "the answer was not an object"}
     # What burst or ssh said is about this machine, so it is for the log and not for everybody.
     return {"error": "no result (exit %d)" % returncode, "said": stderr.decode(errors="replace")[-300:].strip()}
+
+
+def answer_to(sha, result):
+    """The box's answer, if it is one to the bundle with this hash. A bundle holds a random value, so no other job
+    has the same."""
+    if result.get("error") or result.get("bundle") == sha:
+        return result
+    return {"error": "the answer was not to this job"}
 
 
 def no_box(stdout, stderr):
@@ -2706,7 +2745,7 @@ class Burst:
             shutil.rmtree(self.job, ignore_errors=True)
         if p.returncode != 0 and no_box(p.stdout, p.stderr):
             return None
-        return read_result(p.stdout, p.returncode, p.stderr)
+        return answer_to(hashlib.sha256(bundle).hexdigest(), read_result(p.stdout, p.returncode, p.stderr))
 
 
 class Droplet:
@@ -2745,7 +2784,7 @@ class Droplet:
                "flock -w 3000 {b}/lock timeout 3000 python3 -I {sp} run {bp} {bs}").format(
             b=REMOTE_BASE, ss=hashlib.sha256(script).hexdigest(), sp=q(sp), bp=q(bp), bs=bsha)
         p = self.ssh(cmd, timeout=BOX_TIME)
-        return read_result(p.stdout, p.returncode, p.stderr)
+        return answer_to(bsha, read_result(p.stdout, p.returncode, p.stderr))
 
 
 def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None, baseline=None):
@@ -2757,7 +2796,7 @@ def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None, baseline=None):
     job = {"id": "%s-%s" % (plan.get("target", "x").replace("/", "-"), plan["sha"][:12]),
            "tools_key": plan["tools_key"], "tools_label": plan["tools_label"],
            "workspace": plan["workspace"], "output_base": plan["output_base"],
-           "differential": plan["differential"], "main_key": main_key,
+           "differential": plan["differential"], "main_key": main_key, "nonce": secrets.token_hex(16),
            "sha256": {k: hashlib.sha256(v).hexdigest() for k, v in parts.items()}}
     parts["job.json"] = json.dumps(job, sort_keys=True).encode()
     buf = io.BytesIO()
