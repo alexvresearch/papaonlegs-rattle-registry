@@ -24,6 +24,7 @@ use site_render::stats::{
     no_facts, order, row_downloads, sort_nav, sparkline, stats_block, stats_for,
     stats_note, version_downloads,
 };
+use site_render::proofs::{Found, Taken, note, row};
 use site_render::{
     Mod, Version, badges, dep_snippet, facts, index_rows, index_rows_by, mirror_note, release_notes_url,
     version_rows,
@@ -95,7 +96,7 @@ fn earlier(hay: &[u8], a: &str, b: &str) -> bool {
 }
 
 fn version(v: &str) -> Version {
-    Version { version: bytes(v), url: bytes("https://example.invalid/a.tar.gz"), integrity: bytes("sha256-x"), strip_prefix: bytes("a"), caps: Vec::new(), pin: Vec::new(), patch: Vec::new(), yank: Vec::new() }
+    Version { version: bytes(v), url: bytes("https://example.invalid/a.tar.gz"), integrity: bytes("sha256-x"), strip_prefix: bytes("a"), caps: Vec::new(), pin: Vec::new(), patch: Vec::new(), yank: Vec::new(), run: Vec::new() }
 }
 
 fn versions(list: &[&str]) -> Vec<Version> {
@@ -364,7 +365,7 @@ fn mirror_version(module: &str, v: &str, url: &str, patch: &str) -> Version {
     let mut prefix = bytes(module);
     prefix.push(b'-');
     prefix.extend_from_slice(v.as_bytes());
-    Version { version: bytes(v), url: bytes(url), integrity: bytes("sha256-x"), strip_prefix: prefix, caps: Vec::new(), pin: Vec::new(), patch: bytes(patch), yank: Vec::new() }
+    Version { version: bytes(v), url: bytes(url), integrity: bytes("sha256-x"), strip_prefix: prefix, caps: Vec::new(), pin: Vec::new(), patch: bytes(patch), yank: Vec::new(), run: Vec::new() }
 }
 
 /// A mirror at `pin` with the given versions, oldest first.
@@ -733,6 +734,86 @@ fn db_cases(r: &mut Run, dir: &str) {
     }
 }
 
+const SUM: &str = "sha256-x";
+const RUN: &str = "https://github.com/papaonlegs/rattle-registry/actions/runs/7";
+
+fn found(result: &str) -> Found {
+    Found {
+        result: bytes(result),
+        integrity: bytes(SUM),
+        compiler: bytes("3237c1496bb7566637d2bacf51c67d8c984d4e56"),
+        date: bytes("2026-12-30"),
+        run: bytes(RUN),
+        targets: 3,
+        unproved: 0,
+        partly: 0,
+        taken: Vec::new(),
+    }
+}
+
+fn line(f: &Found) -> Vec<u8> {
+    row(f, SUM.as_bytes())
+}
+
+fn kinds(names: &[&str]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    for n in names.iter() {
+        out.push(bytes(n));
+    }
+    out
+}
+
+fn proof_cases(r: &mut Run) {
+    let all = line(&found("proved"));
+    r.check(has(all.as_slice(), "<tr class=\"proof-run\"><td colspan=\"5\">Proof run of 2026-12-30 with compiler <code>3237c1496bb7</code>: it builds with its proofs, and they check. <a href="), "a proved version: date, compiler and what was found");
+    r.check(has(all.as_slice(), "/actions/runs/7\">The run</a>"), "it links the run");
+    r.check(has(all.as_slice(), "/TRUST.md#proof-results-anybody-can-check\">how to run it yourself</a></td></tr>\n"), "and how to run it");
+    r.check(!has(all.as_slice(), "Taken on trust"), "nothing taken on trust, nothing said about it");
+    r.check(!has(all.as_slice(), "contract"), "no count of contracts");
+
+    let mut less = found("proved");
+    less.unproved = 1;
+    less.partly = 1;
+    less.taken.push(Taken { of: Vec::new(), what: kinds(&["unsafe", "dialect", "hatch-axiom", "hatch-axioms", "<new>"]) });
+    less.taken.push(Taken { of: bytes("coilson@0.1.2"), what: kinds(&["hatch-ffi"]) });
+    less.taken.push(Taken { of: bytes("quiet@1.0.0"), what: Vec::new() });
+    let some = line(&less);
+    r.check(has(some.as_slice(), "it builds. Without proofs: 1 of 3 targets. The proofs of the rest check. Parts are left unproved."), "what was left out is said");
+    r.check(has(some.as_slice(), " Taken on trust: unsafe code, the Rust dialect (which carries no proofs), axioms, &lt;new&gt;."), "each kind once, in words, an unknown one escaped");
+    r.check(has(some.as_slice(), " Taken on trust in <code>coilson@0.1.2</code>: foreign code."), "and what a dependency takes");
+    r.check(!has(some.as_slice(), "quiet@1.0.0"), "a dependency that takes nothing isn\'t named");
+
+    let builds = line(&found("builds"));
+    r.check(has(builds.as_slice(), ": it builds, but there is nothing proved to speak of. <a href="), "a build that proves nothing says so");
+
+    r.eq(row(&found("proved"), "sha256-y".as_bytes()).len(), 0, "a result about other bytes is not shown");
+    r.eq(line(&found("not-with-this-compiler")).len(), 0, "a failed build is not shown");
+    r.eq(line(&found("no-result")).len(), 0, "nor a run without a result");
+    let mut elsewhere = found("proved");
+    elsewhere.run = bytes("https://example.invalid/run");
+    r.eq(line(&elsewhere).len(), 0, "nor one whose run isn\'t one of ours");
+    let mut unnamed = found("proved");
+    unnamed.compiler = Vec::new();
+    r.eq(line(&unnamed).len(), 0, "nor one that names no compiler");
+
+    r.eq(note(false).len(), 0, "no run, no note under the table");
+    r.check(has(note(true).as_slice(), "no mark for quality. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>"), "the note says it is no mark and links the file");
+
+    let mut shown = version("1.0.0");
+    shown.run = line(&found("proved"));
+    let mut two: Vec<Version> = Vec::new();
+    two.push(shown);
+    two.push(version("1.1.0"));
+    let stats = stats_for(&no_facts(), "fx".as_bytes(), &two);
+    let m = Mod {
+        name: bytes("fx"), description: Vec::new(), proof: Vec::new(), licence: Vec::new(), repo: Vec::new(),
+        tests: Vec::new(), caveats: Vec::new(), author_approval: Vec::new(), homepage: Vec::new(),
+        versions: two, tags: Vec::new(), stats: stats,
+    };
+    let rows = version_rows(&m);
+    r.eq(count(rows.as_slice(), "class=\"proof-run\""), 1, "the table has one such row, under its version");
+}
+
 #[unconfined]
 fn main() -> u8 {
     let args: Vec<String> = std::env::args().collect();
@@ -745,6 +826,7 @@ fn main() -> u8 {
     };
     let mut r = Run { passed: 0, failed: 0, log: Vec::new() };
     pure_cases(&mut r);
+    proof_cases(&mut r);
     db_cases(&mut r, dir.as_str());
     let mut out = r.log;
     out.extend_from_slice(b"\n");

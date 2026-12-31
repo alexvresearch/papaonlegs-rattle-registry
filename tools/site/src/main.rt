@@ -34,6 +34,7 @@ use std::vec::Vec;
 
 use coilson::{Json, read};
 use registry_check::parse_source;
+use site_render::proofs::{Found, Taken};
 use site_render::stats::{
     Facts, SORT_DOWNLOADS, SORT_NAME, SORT_UPDATED, no_facts, sort_nav, stats_block, stats_for,
     stats_note,
@@ -77,6 +78,63 @@ fn member(tree: &Json, name: &str) -> Vec<u8> {
         },
         None => Vec::new(),
     }
+}
+
+/// A whole-number member of a JSON object, or 0.
+fn number(tree: &Json, name: &str) -> usize {
+    match tree.get(name) {
+        Some(value) => match value {
+            Json::Number(n) => match n.as_i64() {
+                Some(i) => if i > 0 { i as usize } else { 0 },
+                None => 0,
+            },
+            _ => 0,
+        },
+        None => 0,
+    }
+}
+
+/// The row of the version table about a version's entry in `site/proofs.json`.
+fn proof_row(results: &Json, name: &str, version: &str, integrity: &[u8]) -> Vec<u8> {
+    let entry = match results.get("results") {
+        Some(all) => match all.get(name) {
+            Some(by_version) => by_version.get(version),
+            None => None,
+        },
+        None => None,
+    };
+    let entry = match entry {
+        Some(e) => e,
+        None => return Vec::new(),
+    };
+    let mut taken: Vec<Taken> = Vec::new();
+    taken.push(Taken { of: Vec::new(), what: strings(entry, "assumptions") });
+    match entry.get("dependency_assumptions") {
+        Some(value) => match value {
+            Json::Object(members) => {
+                let mut i: usize = 0;
+                while i < members.len() {
+                    let dependency = members[i].0.as_str();
+                    taken.push(Taken { of: owned(dependency.as_bytes()), what: strings(value, dependency) });
+                    i += 1;
+                }
+            }
+            _ => {}
+        },
+        None => {}
+    }
+    let found = Found {
+        result: member(entry, "result"),
+        integrity: member(entry, "integrity"),
+        compiler: member(entry, "compiler"),
+        date: member(entry, "date"),
+        run: member(entry, "run"),
+        targets: number(entry, "targets"),
+        unproved: number(entry, "unproved_targets"),
+        partly: number(entry, "partly_proved_targets"),
+        taken: taken,
+    };
+    site_render::proofs::row(&found, integrity)
 }
 
 #[unconfined]
@@ -176,6 +234,7 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
     // The scan's per-version capability summary, which `tools/ci/scan.py
     // --capabilities-out` writes and CI keeps in step with the artifacts.
     let capabilities = read(read_file(join(&join(root, "security"), "capabilities.json").as_str()).as_slice());
+    let proofs = read(read_file(join(&join(root, "site"), "proofs.json").as_str()).as_slice());
 
     let mut mods: Vec<Mod> = Vec::new();
     let mut i: usize = 0;
@@ -216,6 +275,10 @@ fn gather(root: &str, catalog: &[u8], stats: &Facts) -> Vec<Mod> {
                     patch: Vec::new(),
                     // Filled from metadata.json below.
                     yank: Vec::new(),
+                    run: match proofs {
+                        Some(ref tree) => proof_row(tree, name.as_str(), vtext.as_str(), s.integrity.as_slice()),
+                        None => Vec::new(),
+                    },
                 }),
                 None => {}
             }
@@ -528,6 +591,15 @@ fn main() -> io::Result<ExitCode> {
         page = replace(page.as_slice(), "<!--DEP_SNIPPET-->".as_bytes(), dep_snippet(m).as_slice());
         page = replace(page.as_slice(), "<!--CAVEATS-->".as_bytes(), caveats_box(m).as_slice());
         page = replace(page.as_slice(), "<!--VERSION_ROWS-->".as_bytes(), version_rows(m).as_slice());
+        let mut shown = false;
+        let mut r: usize = 0;
+        while r < m.versions.len() {
+            if m.versions[r].run.len() > 0 {
+                shown = true;
+            }
+            r += 1;
+        }
+        page = replace(page.as_slice(), "<!--PROOF_NOTE-->".as_bytes(), site_render::proofs::note(shown).as_slice());
         page = replace(page.as_slice(), "<!--FACTS-->".as_bytes(), facts(m).as_slice());
         page = replace(page.as_slice(), "<!--STATS-->".as_bytes(), stats_block(m).as_slice());
         page = replace(page.as_slice(), "<!--GENERATED-->".as_bytes(), stamp.as_slice());
@@ -552,6 +624,7 @@ fn main() -> io::Result<ExitCode> {
     copy_into(join(site_dir.as_str(), "styles.css").as_str(), out.as_str(), "styles.css");
     copy_into(join(site_dir.as_str(), "app.js").as_str(), out.as_str(), "app.js");
     copy_into(join(site_dir.as_str(), "install.sh").as_str(), out.as_str(), "install.sh");
+    copy_into(join(site_dir.as_str(), "proofs.json").as_str(), out.as_str(), "proofs.json");
     let copied = copy_registry(root.as_str(), out.as_str());
 
     io::stdout().write_all(log.as_slice())?;

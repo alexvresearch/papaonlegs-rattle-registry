@@ -16,6 +16,7 @@
 use std::vec::Vec;
 
 pub mod db;
+pub mod proofs;
 pub mod stats;
 
 use stats::{SORT_DOWNLOADS, Stats, order, row_data, row_downloads, version_downloads};
@@ -45,6 +46,8 @@ pub struct Version {
     /// `metadata.json`; empty if it wasn't. Bazel refuses a yanked version, so
     /// the page neither recommends one nor links its archive.
     pub yank: Vec<u8>,
+    /// The row about its proof run, from `proofs::row`; empty if there is none.
+    pub run: Vec<u8>,
 }
 
 /// A module, as the site presents it: the registry's own facts plus the
@@ -524,6 +527,7 @@ pub fn version_rows(m: &Mod) -> Vec<u8> {
             put(&mut out, "<br>A <code>MODULE.bazel.lock</code> written before the yank still takes this version. ".as_bytes());
             put(&mut out, "<code>bazel mod deps --lockfile_mode=refresh</code> says so.</td></tr>\n".as_bytes());
         }
+        put(&mut out, v.run.as_slice());
     }
     out
 }

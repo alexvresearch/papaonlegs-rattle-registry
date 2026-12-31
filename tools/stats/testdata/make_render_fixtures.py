@@ -198,6 +198,19 @@ def main(out: Path) -> None:
         "fx_text": ({"mirror": True, "mirror_pin": "pin of fx_text"}, both),
         "fx_own": ({}, both),
     })
+    # Proof runs: two rows that the pages show (fx_own), and three that they don't: a result about other bytes, a
+    # failed build, and one whose run is somewhere else.
+    good = {"result": "proved", "integrity": "sha256-" + "A" * 43 + "=", "compiler": "3237c1496bb7" + "0" * 28,
+            "date": "2026-12-30", "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/7",
+            "assumptions": [], "dependency_assumptions": {}, "targets": 3, "unproved_targets": 0,
+            "partly_proved_targets": 0, "contracts": 2, "marks": []}
+    less = dict(good, assumptions=["unsafe"], dependency_assumptions={"dep@0.1.0": ["dialect"]}, unproved_targets=1)
+    (out / "mixed" / "site" / "proofs.json").write_text(json.dumps({"results": {
+        "fx_own": {"1.0.0": less, "1.1.0": dict(good, result="builds")},
+        "fx_moved": {"1.0.0": dict(good, integrity="sha256-" + "B" * 43 + "="),
+                     "1.1.0": dict(good, result="not-with-this-compiler")},
+        "fx_back": {"1.0.0": dict(good, run="https://example.invalid/run")},
+    }}))
     build(out / "mixed.db", [
         entry("2026-12-28T10:00:00Z", src("fx_moved", "1.0.0")),
         entry("2026-12-28T10:00:01Z", src("fx_moved", "1.0.0")),

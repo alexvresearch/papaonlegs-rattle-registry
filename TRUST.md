@@ -132,7 +132,9 @@ versions with their proofs on. The [`proofs`](.github/workflows/proofs.yml)
 workflow builds them on GitHub's machines, one version to a machine, and each
 result links its run. It writes nothing here: results come in by pull request,
 and a failed build, or a version that runs code while it is loaded or built,
-is read by a person first. The file's `about` says what each word means. In
+is read by a person first. A version with a result shows it on its library's
+page, and the site serves the file as
+[`/proofs.json`](https://rattle.onle.gs/proofs.json). The file's `about` says what each word means. In
 short:
 
 * **proved** means that the contracts hold, not that they say enough. An

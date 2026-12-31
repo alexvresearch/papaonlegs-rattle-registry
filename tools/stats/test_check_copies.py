@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_copies  # noqa: E402
 
 FILES = {"bazel_registry.json": "bazel_registry.json", "site/install.sh": "install.sh", "site/app.js": "app.js",
-         "site/styles.css": "styles.css", "modules/m/metadata.json": "modules/m/metadata.json",
+         "site/styles.css": "styles.css", "site/proofs.json": "proofs.json", "modules/m/metadata.json": "modules/m/metadata.json",
          "modules/m/1.0/source.json": "modules/m/1.0/source.json",
          "modules/m/1.0/MODULE.bazel": "modules/m/1.0/MODULE.bazel"}
 

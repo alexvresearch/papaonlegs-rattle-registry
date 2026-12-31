@@ -1,0 +1,151 @@
+//! What a proof run found for one version, as one row of the version table.
+//!
+//! The rows come from `site/proofs.json`, which `.github/workflows/proofs.yml`
+//! fills by way of a pull request. A row says what was built and what was left
+//! out; it is no mark for quality, so no count of contracts is shown.
+
+use std::vec::Vec;
+
+use crate::{escape, matches_at, put, same};
+
+const RUNS: &str = "https://github.com/papaonlegs/rattle-registry/actions/runs/";
+const YOURSELF: &str = "https://github.com/papaonlegs/rattle-registry/blob/main/TRUST.md#proof-results-anybody-can-check";
+
+/// What one version, or one of its dependencies, takes for granted.
+#[derive(Drop)]
+pub struct Taken {
+    /// `name@version` of a dependency; empty for the version itself.
+    pub of: Vec<u8>,
+    pub what: Vec<Vec<u8>>,
+}
+
+/// One entry of `site/proofs.json`.
+#[derive(Drop)]
+pub struct Found {
+    pub result: Vec<u8>,
+    pub integrity: Vec<u8>,
+    pub compiler: Vec<u8>,
+    pub date: Vec<u8>,
+    pub run: Vec<u8>,
+    pub targets: usize,
+    pub unproved: usize,
+    pub partly: usize,
+    pub taken: Vec<Taken>,
+}
+
+/// A kind of assumption in words. One we don't know is shown as it stands.
+fn words(kind: &[u8]) -> &[u8] {
+    if same(kind, "unsafe".as_bytes()) {
+        "unsafe code".as_bytes()
+    } else if same(kind, "dialect".as_bytes()) {
+        "the Rust dialect (which carries no proofs)".as_bytes()
+    } else if same(kind, "hatch-axiom".as_bytes()) || same(kind, "hatch-axioms".as_bytes()) {
+        "axioms".as_bytes()
+    } else if same(kind, "hatch-ffi".as_bytes()) {
+        "foreign code".as_bytes()
+    } else if same(kind, "hatch-logic".as_bytes()) {
+        "a logic other than the usual one".as_bytes()
+    } else if same(kind, "hatch-proved-false".as_bytes()) {
+        "targets with proofs switched off".as_bytes()
+    } else if same(kind, "hatch-unproved".as_bytes()) {
+        "parts marked unproved".as_bytes()
+    } else {
+        kind
+    }
+}
+
+/// Each kind once, in words, with commas: two kinds can share their words.
+fn listed(kinds: &Vec<Vec<u8>>) -> Vec<u8> {
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut out: Vec<u8> = Vec::new();
+    for kind in kinds.iter() {
+        let say = words(kind.as_slice());
+        let mut again = false;
+        for before in seen.iter() {
+            if same(before.as_slice(), say) {
+                again = true;
+            }
+        }
+        if !again {
+            if out.len() > 0 {
+                put(&mut out, ", ".as_bytes());
+            }
+            put(&mut out, escape(say).as_slice());
+            let mut kept: Vec<u8> = Vec::new();
+            put(&mut kept, say);
+            seen.push(kept);
+        }
+    }
+    out
+}
+
+/// The row for a version whose archive has this `integrity`, or nothing: for a
+/// result about other bytes, one without its run to look at, and every result
+/// but `proved` and `builds`. A failed build is not shown on a page.
+pub fn row(found: &Found, integrity: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let proved = same(found.result.as_slice(), "proved".as_bytes());
+    let builds = same(found.result.as_slice(), "builds".as_bytes());
+    if !(proved || builds)
+        || !same(found.integrity.as_slice(), integrity)
+        || !matches_at(found.run.as_slice(), 0, RUNS.as_bytes())
+        || found.compiler.len() == 0
+        || found.date.len() == 0
+    {
+        return out;
+    }
+    put(&mut out, "      <tr class=\"proof-run\"><td colspan=\"5\">Proof run of ".as_bytes());
+    put(&mut out, escape(found.date.as_slice()).as_slice());
+    put(&mut out, " with compiler <code>".as_bytes());
+    let mut short: Vec<u8> = Vec::new();
+    for &c in found.compiler.iter() {
+        if short.len() < 12 {
+            short.push(c);
+        }
+    }
+    put(&mut out, escape(short.as_slice()).as_slice());
+    put(&mut out, "</code>: ".as_bytes());
+    if builds {
+        put(&mut out, "it builds, but there is nothing proved to speak of.".as_bytes());
+    } else if found.unproved > 0 {
+        put(&mut out, "it builds. Without proofs: ".as_bytes());
+        put(&mut out, crate::decimal(found.unproved).as_slice());
+        put(&mut out, " of ".as_bytes());
+        put(&mut out, crate::decimal(found.targets).as_slice());
+        put(&mut out, " targets. The proofs of the rest check.".as_bytes());
+    } else {
+        put(&mut out, "it builds with its proofs, and they check.".as_bytes());
+    }
+    if proved && found.partly > 0 {
+        put(&mut out, " Parts are left unproved.".as_bytes());
+    }
+    for taken in found.taken.iter() {
+        if taken.what.len() > 0 {
+            put(&mut out, " Taken on trust".as_bytes());
+            if taken.of.len() > 0 {
+                put(&mut out, " in <code>".as_bytes());
+                put(&mut out, escape(taken.of.as_slice()).as_slice());
+                put(&mut out, "</code>".as_bytes());
+            }
+            put(&mut out, ": ".as_bytes());
+            put(&mut out, listed(&taken.what).as_slice());
+            put(&mut out, ".".as_bytes());
+        }
+    }
+    put(&mut out, " <a href=\"".as_bytes());
+    put(&mut out, escape(found.run.as_slice()).as_slice());
+    put(&mut out, "\">The run</a> &middot; <a href=\"".as_bytes());
+    put(&mut out, YOURSELF.as_bytes());
+    put(&mut out, "\">how to run it yourself</a></td></tr>\n".as_bytes());
+    out
+}
+
+/// The line under the table of a page that shows a run.
+pub fn note(shown: bool) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    if shown {
+        put(&mut out, "<p class=\"note\">A proof run says whether what the source states holds, not whether it states ".as_bytes());
+        put(&mut out, "enough: it is no mark for quality. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>".as_bytes());
+    }
+    out
+}

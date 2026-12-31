@@ -8,8 +8,9 @@ counts them again in SQL (stats.summarise) and checks that every number on the
 pages agrees: each index row's 30-day and all-time counts, the order of the
 rows, and each module page's top country, country count and per-version
 downloads, with a row for every version the registry lists. The rows marked as
-mirrored are compared with the catalogue's mirror_pin. Exits 1 on any
-disagreement.
+mirrored are compared with the catalogue's mirror_pin, the rows about proof
+runs with site/proofs.json, and the served proofs.json with that file. Exits 1
+on any disagreement.
 """
 
 import argparse
@@ -31,6 +32,35 @@ from countries import COUNTRIES  # noqa: E402
 VERSION_ROW = (r'<tr(?: class="yanked")?><td>(?:<s>)?<code>([^<]+)</code>(?:</s>)?( <span class="pill mirror">mirrored</span>)?'
                r'(?: <span class="pill yanked">yanked</span>)?</td><td>(?:<a [^>]*>download</a>|&ndash;)</td>'
                r'(?:<td class="caps">.*?</td>)?<td class="num">(\d+)</td>')
+
+
+RUNS = "https://github.com/papaonlegs/rattle-registry/actions/runs/"
+
+
+def shown_results(root, name, listed, results):
+    """{version: entry} of site/proofs.json that a module page has to show."""
+    out = {}
+    for version in listed:
+        entry = results.get(name, {}).get(version)
+        if not entry or entry.get("result") not in ("proved", "builds"):
+            continue
+        source = json.loads((root / "modules" / name / version / "source.json").read_text())
+        if (entry.get("integrity") == source.get("integrity") and str(entry.get("run")).startswith(RUNS)
+                and entry.get("compiler") and entry.get("date")):
+            out[version] = entry
+    return out
+
+
+def proof_rows(page):
+    """{version: row} of the rows about a proof run, each under its version's row."""
+    out, version = {}, None
+    for line in page.splitlines():
+        m = re.match(r'\s*<tr(?: class="yanked")?><td>(?:<s>)?<code>([^<]+)</code>', line)
+        if m:
+            version = html.unescape(m.group(1))
+        elif line.strip().startswith('<tr class="proof-run">'):
+            out[version if version not in out else f"{version} again"] = line
+    return out
 
 
 def marked_versions(entry, listed):
@@ -75,6 +105,13 @@ def main() -> int:
     check([r[0] for r in rows] == expect_order, "index order is downloads, then all-time, then name")
     check("excluding the registry&rsquo;s own CI, builds and tests" in index, "index states the exclusion")
 
+    proofs, served = a.root / "site" / "proofs.json", a.public / "proofs.json"
+    results = json.loads(proofs.read_text())["results"] if proofs.is_file() else {}
+    if proofs.is_file():
+        check(served.is_file() and served.read_bytes() == proofs.read_bytes(), "proofs.json is served as it is")
+    else:
+        check(not served.exists(), "no proofs.json is served where the registry has none")
+
     for name in names:
         page = (a.public / "m" / name / "index.html").read_text()
         w = want.get(name, {"total": 0, "recent": 0, "versions": {}, "top_country": None, "countries": 0})
@@ -109,6 +146,18 @@ def main() -> int:
         check(struck == yanked, f"{name}: the page strikes out {struck}, the registry has yanked {yanked}")
         for version, _, n in counted:
             check(int(n) == w["versions"].get(version, 0), f"{name} {version}: {n} on the page, {w['versions'].get(version, 0)} in SQL")
+        want_runs, got_runs = shown_results(a.root, name, listed, results), proof_rows(page)
+        check(sorted(got_runs) == sorted(want_runs),
+              f"{name}: the page shows proof runs for {sorted(got_runs)}, proofs.json has {sorted(want_runs)}")
+        check(("/proofs.json" in page) == bool(want_runs), f"{name}: the note about proof runs is there with them only")
+        for version in sorted(set(want_runs) & set(got_runs)):
+            row, e = got_runs[version], want_runs[version]
+            says = (f"Proof run of {html.escape(e['date'])} with compiler <code>{html.escape(e['compiler'][:12])}</code>",
+                    f'href="{html.escape(e["run"])}"', "how to run it yourself")
+            check(all(s in row for s in says), f"{name} {version}: date, compiler, run and how to run it")
+            check(("nothing proved" in row) == (e["result"] == "builds"), f"{name} {version}: says {e['result']}")
+            trusts = bool(e.get("assumptions")) or any(e.get("dependency_assumptions", {}).values())
+            check(("Taken on trust" in row) == trusts, f"{name} {version}: what is taken on trust is said")
 
     print(f"check_render: {checks - bad} of {checks} checks agree")
     return 1 if bad else 0

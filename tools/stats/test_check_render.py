@@ -25,7 +25,9 @@ def row(version, downloads, *, mark="", caps=CAPS):
             f'{caps}<td class="num">{downloads}</td><td><span class="integrity">sha256-x</span></td></tr>\n')
 
 
-class CheckRender(Base):
+class Pages(Base):
+    """A made-up registry with two modules, its database and the pages for it."""
+
     def setUp(self):
         super().setUp()
         self.run_ingest([entry(n, f"/modules/fx_a/{v}/source.json") for n, v in enumerate(["0.1.0", "0.1.0", "0.2.0"])])
@@ -70,6 +72,8 @@ class CheckRender(Base):
         self.assertEqual(code, 1, out)
         self.assertIn(line, out)
 
+
+class CheckRender(Pages):
     def test_mixed_version_types(self):
         (self.root / "modules/fx_a/metadata.json").write_text(json.dumps({"versions": ["0.1.0", None]}))
         self.disagrees("FAIL fx_a: metadata.json needs a versions array of strings")
@@ -134,3 +138,49 @@ class CheckRender(Base):
     def test_a_row_too_many(self):
         self.write("m/fx_b/index.html", row("1.1.0", 0) + row("1.0.0", 0))
         self.disagrees("FAIL fx_b: the page's version table has ['1.1.0', '1.0.0'], the registry lists ['1.0.0']")
+
+
+class ProofRuns(Pages):
+    """The rows about proof runs, and the served proofs.json."""
+
+    def setUp(self):
+        super().setUp()
+        run = "https://github.com/papaonlegs/rattle-registry/actions/runs/7"
+        good = {"result": "proved", "integrity": "sha256-x", "compiler": "3237c1496bb7" + "0" * 28,
+                "date": "2026-12-30", "run": run, "assumptions": [], "dependency_assumptions": {}}
+        self.results = json.dumps({"results": {"fx_a": {"0.2.0": good, "0.1.0": dict(good, integrity="sha256-y")}}})
+        for version in ("0.1.0", "0.2.0"):
+            d = self.root / "modules" / "fx_a" / version
+            d.mkdir()
+            (d / "source.json").write_text(json.dumps({"integrity": "sha256-x"}))
+        (self.root / "site" / "proofs.json").write_text(self.results)
+        self.write("proofs.json", self.results)
+        self.line = ('      <tr class="proof-run"><td colspan="5">Proof run of 2026-12-30 with compiler <code>3237c1496bb7</code>: '
+                     f'it builds with its proofs, and they check. <a href="{run}">The run</a> how to run it yourself</td></tr>\n')
+        self.note = '<a href="/proofs.json">proofs.json</a>\n'
+
+    def pages(self, new="", old="", note=None):
+        self.fx_a(row("0.2.0", 1) + new + row("0.1.0", 2, mark=MARK) + old + (self.note if note is None else note))
+
+    def test_the_row_stands_under_its_version(self):
+        self.pages(new=self.line)
+        self.agrees()
+
+    def test_a_row_that_is_missing(self):
+        self.pages(note="")
+        self.disagrees("FAIL fx_a: the page shows proof runs for [], proofs.json has ['0.2.0']")
+
+    def test_a_row_under_a_version_whose_result_is_about_other_bytes(self):
+        self.pages(new=self.line, old=self.line)
+        self.disagrees("FAIL fx_a: the page shows proof runs for ['0.1.0', '0.2.0'], proofs.json has ['0.2.0']")
+
+    def test_a_row_that_says_another_result_or_another_run(self):
+        self.pages(new=self.line.replace("they check", "there is nothing proved"))
+        self.disagrees("FAIL fx_a 0.2.0: says proved")
+        self.pages(new=self.line.replace("runs/7", "runs/8"))
+        self.disagrees("FAIL fx_a 0.2.0: date, compiler, run and how to run it")
+
+    def test_a_served_file_that_is_not_the_registry_s(self):
+        self.pages(new=self.line)
+        self.write("proofs.json", self.results + " ")
+        self.disagrees("FAIL proofs.json is served as it is")
