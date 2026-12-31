@@ -596,6 +596,7 @@ fn db_cases(r: &mut Run, dir: &str) {
             let note = stats_note(&f);
             r.check(has(note.as_slice(), "Downloads since 22 Dec 2026, excluding the registry&rsquo;s own CI, builds and tests"), "the note has the since sentence");
             r.check(!has(note.as_slice(), "left out"), "nothing excluded, nothing said about it");
+            r.check(has(note.as_slice(), "whatever program asked for it. Counted up to "), "the note says what a download is");
         }
         Err(e) => r.check(false, e.as_str()),
     }
@@ -633,6 +634,7 @@ fn db_cases(r: &mut Run, dir: &str) {
                     let b = stats_block(m);
                     r.check(has(b.as_slice(), "United Kingdom (GB)"), "block: top country with code");
                     r.check(has(b.as_slice(), "from 2 countries"), "block: from 2 countries");
+                    r.check(has(b.as_slice(), "whatever program asked for it. Per version in the table below."), "block: says what a download is");
                     r.check(has(b.as_slice(), "Since 22 Dec 2026"), "block: all-time tile says since when");
                     r.eq(count(b.as_slice(), "class=\"gap\""), 27, "block: 27 days before logging drawn as gaps");
                     r.check(has(row_downloads(m).as_slice(), "<strong>3</strong> in 30 days &middot; 3 since 22 Dec 2026"), "row: counts");

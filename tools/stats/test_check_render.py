@@ -84,7 +84,6 @@ class Pages(Base):
         self.assertIn(line, out)
 
 
-
 class CheckRender(Pages):
     def test_a_wrong_day(self):
         self.daily(4)
