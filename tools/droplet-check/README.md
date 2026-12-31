@@ -73,7 +73,7 @@ starts a build or consumes a paid attempt.
 
 | Revision | Tools built and run | Data checked | Differential |
 |---|---|---|---|
-| push to `main` | that commit's own (main is trusted) | that commit | yes |
+| newest commit of `main` | that commit's own (main is trusted) | that commit | yes |
 | PR from a fork, or a branch here opened by anyone but the owner | **main's** | **a data-level merge onto main** (below) | no |
 | PR from a branch of this repository opened by `papaonlegs`, tools the same as main's | main's (they are the PR's own) | a data-level merge onto main; the owner may also change main's entries | yes |
 | PR from a branch of this repository opened by `papaonlegs`, tools changed | **the PR's own** (so a PR that changes the checker is checked by its own code) | the PR head, as it is | yes, and main's tools are also run for comparison |
@@ -130,7 +130,7 @@ is not running what it claims to.
   reach the build machine, the droplet run fails, main's tools fail to build,
   the check breaks, a download fails, the validator never runs, or the merged
   run fails and the validator never finishes on main's data. An earlier comment can still describe a previous
-  revision. Check the status of the current commit. Pushes to `main` also get
+  revision. Check the status of the current commit. A check of `main` also gets
   only a status.
 * A failure, a wait for main, or a pass with notes gets **one comment per pull
   request**. Notes can cover conflicts with main, files outside the checked data,
@@ -473,7 +473,8 @@ broken off when `main` moves: the next run takes the new head.
 
 If the newest fails, its status starts with `covers aaaaaaa to bbbbbbb`, the
 first and the last commit that it counts for (the log says so for any verdict).
-The cause is in one of those, unless the verdict before them was a failure too. Check any of them
+Look there first: the cause can also lie in a failure before them, or outside the repository, such as a download
+that is gone. Check any of them
 by itself with `--only main --recheck <commit>`. A commit asked for like that
 waits behind the pull requests, and one that ends in an `error` gets at most
 three attempts.

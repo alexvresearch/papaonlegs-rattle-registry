@@ -3703,7 +3703,7 @@ class Checker:
             desc += "; " + said
         if span and state == "failure":
             desc = "covers %s: %s" % (span, desc)  # first, so that the status can't cut it off
-            self.log("main: FAILED, the cause is in %s; check one of them by itself with: --only main --recheck SHA" % span)
+            self.log("main: FAILED, look first in %s; check one of them by itself with: --only main --recheck SHA" % span)
         if self.dry_run:
             self.log(comment_body(plan, state, desc, notes, blocks, sections))
             return state
