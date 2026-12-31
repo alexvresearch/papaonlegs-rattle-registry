@@ -15,11 +15,11 @@ A successful (`200`) `GET` of `/modules/<module>/<version>/source.json` on
 `rattle-registry-261221.web.app`, the same site under Firebase's own name, are
 all the registry's own and never count.
 
-Bazel reads `source.json` when it resolves a module from this registry; the
-tarball it then fetches is on GitHub, which we cannot see. So one download is
-one Bazel resolution of that version through this registry, not one tarball
-fetch. The README and the site tell consumers to use `https://rattle.onle.gs`;
-anyone who points `--registry` at
+One download is one such fetch, whatever program asked for it, not one tarball
+fetch: the tarball is on GitHub, which we cannot see. Bazel reads `source.json`
+when it resolves a module from this registry, so from Bazel a fetch is one
+resolution of that version. The README and the site tell consumers to use
+`https://rattle.onle.gs`; anyone who points `--registry` at
 `https://raw.githubusercontent.com/papaonlegs/rattle-registry/main` instead
 goes to GitHub, not to this host, and is not counted.
 
@@ -39,7 +39,7 @@ unless noted.
 | New output base, same repository cache, lockfile deleted | 0 | 0 |
 | New output base, empty repository cache, lockfile deleted | 135: the same four 200s as the fresh build, and 131 `404`s | **1** |
 
-So a download is "a machine without a warm repository cache resolved this
+So from Bazel a download is "a machine without a warm repository cache resolved this
 version", not "a build". A fresh machine or CI runner counts once per version
 it resolves, with or without a lockfile; repeat builds on one machine, even in
 a new workspace output base, do not, as long as the repository cache
@@ -146,6 +146,19 @@ Ingest is idempotent (`INSERT OR IGNORE` on `insert_id`) and resumes from the
 cursor, re-reading 30 minutes before it because entries reach Cloud Logging
 about eight minutes late and not always in order. Cloud Logging keeps entries
 30 days, so a gap in ingesting longer than that loses data.
+
+## What check_render.py compares
+
+It builds each proof row again from `site/proofs.json` and compares the whole
+row, not only whether a sentence is there. A new sentence that a page takes
+from a data file is checked the same way. A field of a proof result that is in
+neither `PROOF_SHOWN` nor `PROOF_NOT_SHOWN` fails.
+
+Of the stats it compares the order of the front page, each library's 30-day and
+all-time counts there and on its own page, the top country and the number of
+countries, the counts per version, and the daily numbers on `/downloads/` and in
+`/downloads.json`. It does not compare the sparkline, the stars, the date of the
+last release or how many fetches of our own were left out.
 
 ## Running it
 

@@ -9,8 +9,10 @@ pages agrees: each index row's 30-day and all-time counts, the order of the
 rows, and each module page's top country, country count and per-version
 downloads, with a row for every version the registry lists. The rows marked as
 mirrored are compared with the catalogue's mirror_pin, the rows about proof
-runs with site/proofs.json, and the served proofs.json with that file. Exits 1
-on any disagreement.
+runs with site/proofs.json, and the served proofs.json with that file. A row
+about a proof run is built again from the file and compared as a whole, and a
+field of an entry that is in neither PROOF_SHOWN nor PROOF_NOT_SHOWN fails.
+Exits 1 on any disagreement.
 """
 
 import argparse
@@ -36,6 +38,15 @@ VERSION_ROW = (r'<tr(?: class="yanked")?><td>(?:<s>)?<code>([^<]+)</code>(?:</s>
 
 
 RUNS = "https://github.com/papaonlegs/rattle-registry/actions/runs/"
+YOURSELF = "https://github.com/papaonlegs/rattle-registry/blob/main/TRUST.md#proof-results-anybody-can-check"
+
+# Every field an entry of site/proofs.json can have (tools/proofs/proofs.py, `merge`): the ones a page's row is made
+# of, and the ones no page shows. Contracts and marks count what the source states and are no measure of quality; the
+# rest is for whoever reads a result before merging it, or belongs to failed rows, which are on no page.
+PROOF_SHOWN = {"result", "integrity", "compiler", "date", "run", "targets", "unproved_targets",
+               "partly_proved_targets", "assumptions", "dependency_assumptions"}
+PROOF_NOT_SHOWN = {"contracts", "marks", "look", "note", "built_targets", "failed_targets", "stopped_targets",
+                   "blocked_targets"}
 
 
 # What a row calls each kind of assumption, as tools/render/src/proofs.rt has it.
@@ -44,27 +55,35 @@ TRUSTED = {"unsafe": "unsafe code", "dialect": "the Rust dialect (which carries 
            "hatch-proved-false": "targets with proofs switched off", "hatch-unproved": "parts marked unproved"}
 
 
-def said(entry):
-    """The sentences a row has to have about what a run left out or took on trust, and no others of their kind."""
+def escaped(text):
+    """As `escape` in tools/render/src/lib.rs writes it."""
+    for raw, written in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ('"', "&quot;"), ("'", "&#39;")):
+        text = text.replace(raw, written)
+    return text
+
+
+def expected_row(entry):
+    """The whole row a page has to have for an entry of site/proofs.json, as tools/render/src/proofs.rt makes it."""
     proved = entry["result"] == "proved"
     unproved = entry.get("unproved_targets", 0) if proved else 0
-    out = [f"Without proofs: {unproved} of {entry.get('targets', 0)} targets."] if unproved else []
+    if not proved:
+        what = "it builds, but there is nothing proved to speak of."
+    elif unproved:
+        what = (f"it builds. Without proofs: {unproved} of {entry.get('targets', 0)} targets."
+                " The proofs of the rest check.")
+    else:
+        what = "it builds with its proofs, and they check."
     if proved and entry.get("partly_proved_targets", 0):
-        out.append("Parts are left unproved.")
-    of = [("", entry.get("assumptions"))]
-    of += [(f" in {name}", kinds) for name, kinds in entry.get("dependency_assumptions", {}).items()]
-    for where, kinds in of:
+        what += " Parts are left unproved."
+    of = [("", entry.get("assumptions"))] + list(entry.get("dependency_assumptions", {}).items())
+    for name, kinds in of:
         if kinds:
-            words = ", ".join(dict.fromkeys(TRUSTED.get(k, k) for k in kinds))
-            out.append(f"Taken on trust{where}: {words}.")
-    return out
-
-
-def says(row):
-    """The sentences of those kinds that a row does have."""
-    text = html.unescape(re.sub(r"<[^>]+>", "", row))
-    return re.findall(r"Without proofs: \d+ of \d+ targets\.|Parts are left unproved\."
-                      r"|Taken on trust(?: in [^ ]+)?: (?:[^.(]|\([^)]*\))*\.", text)
+            where = f" in <code>{escaped(name)}</code>" if name else ""
+            words = ", ".join(dict.fromkeys(escaped(TRUSTED.get(k, k)) for k in kinds))
+            what += f" Taken on trust{where}: {words}."
+    return (f'<tr class="proof-run"><td colspan="5">Proof run of {escaped(entry["date"])} with compiler '
+            f'<code>{escaped(entry["compiler"][:12])}</code>: {what} <a href="{escaped(entry["run"])}">The run</a>'
+            f' &middot; <a href="{YOURSELF}">how to run it yourself</a></td></tr>')
 
 
 def shown_results(root, name, listed, results):
@@ -141,6 +160,10 @@ def main() -> int:
         check(served.is_file() and served.read_bytes() == proofs.read_bytes(), "proofs.json is served as it is")
     else:
         check(not served.exists(), "no proofs.json is served where the registry has none")
+    for name, versions in results.items():
+        for version, entry in versions.items():
+            unknown = sorted(set(entry) - PROOF_SHOWN - PROOF_NOT_SHOWN)
+            check(not unknown, f"proofs.json {name} {version}: nobody compares the fields {unknown}")
 
     # The daily numbers, as JSON and as a page, against SQL.
     per_day = {}
@@ -186,6 +209,10 @@ def main() -> int:
                 check(int(m.group(2)) == w["countries"], f"{name}: {m.group(2)} countries on the page, {w['countries']} in SQL")
         else:
             check('id="stat-country"' not in page, f"{name}: no top country shown when there is none")
+        for tile, term, key in (("stat-30d", "Last 30 days", "recent"), ("stat-total", "Since [^<]+", "total")):
+            m = re.search(rf'<div id="{tile}"><dt>{term}</dt><dd>(\d+)</dd></div>', page)
+            check(m is not None and int(m.group(1)) == w[key],
+                  f"{name}: the tile {tile} says {m and m.group(1)}, {w[key]} in SQL")
         counted = re.findall(VERSION_ROW, page)
         metadata = json.loads((a.root / "modules" / name / "metadata.json").read_text())
         listed = metadata.get("versions") if isinstance(metadata, dict) else None
@@ -211,16 +238,9 @@ def main() -> int:
               f"{name}: the page shows proof runs for {sorted(got_runs)}, proofs.json has {sorted(want_runs)}")
         check(("/proofs.json" in page) == bool(want_runs), f"{name}: the note about proof runs is there with them only")
         for version in sorted(set(want_runs) & set(got_runs)):
-            row, e = got_runs[version], want_runs[version]
-            facts = (f"Proof run of {html.escape(e['date'])} with compiler <code>{html.escape(e['compiler'][:12])}</code>",
-                    f'href="{html.escape(e["run"])}"', "how to run it yourself")
-            check(all(s in row for s in facts), f"{name} {version}: date, compiler, run and how to run it")
-            check(("nothing proved" in row) == (e["result"] == "builds"), f"{name} {version}: says {e['result']}")
-            check(sorted(says(row)) == sorted(said(e)),
-                  f"{name} {version}: the row says {says(row)} was left out or taken on trust, proofs.json {said(e)}")
-            whole = e["result"] == "proved" and not e.get("unproved_targets", 0)
-            check(("builds with its proofs, and they check" in row) == whole,
-                  f"{name} {version}: says that all of it was proved only where it was")
+            got, expect = got_runs[version].strip(), expected_row(want_runs[version])
+            check(got == expect, f"{name} {version}: the row is not what proofs.json says\n"
+                                 f"    page: {got}\n    file: {expect}")
 
     print(f"check_render: {checks - bad} of {checks} checks agree")
     return 1 if bad else 0
