@@ -5,7 +5,7 @@
 
 SOURCE is the commit's files, as they were sent to be rendered; PUBLIC is what came back. The pages are made on another
 machine, so the files that are only copied there are compared here: bazel_registry.json, install.sh, the page's script
-and style sheet, and everything under modules/. A file that differs, is missing or has no source stops the deploy, and
+and style sheet, proofs.json, and everything under modules/. A file that differs, is missing or has no source stops the deploy, and
 so does anything in PUBLIC but real files and folders with plain names.
 """
 import os
@@ -15,7 +15,7 @@ import sys
 PLAIN = re.compile(r"[A-Za-z0-9._+-]+")
 
 COPIED = {"bazel_registry.json": "bazel_registry.json", "install.sh": "site/install.sh", "app.js": "site/app.js",
-          "styles.css": "site/styles.css"}
+          "styles.css": "site/styles.css", "proofs.json": "site/proofs.json"}
 
 
 def read(path):

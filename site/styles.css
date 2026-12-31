@@ -221,6 +221,7 @@ a.pill.approved { text-decoration: none; }
 .pill.yanked { color: var(--warn); border-color: var(--warn); }
 tr.yanked td code, tr.yanked td .integrity { opacity: .6; }
 tr.yanked-why td { color: var(--warn); }
+tr.proof-run td { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
 a.pill.approved:hover, a.pill.approved:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 
 .versions {

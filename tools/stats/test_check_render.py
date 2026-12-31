@@ -25,7 +25,9 @@ def row(version, downloads, *, mark="", caps=CAPS):
             f'{caps}<td class="num">{downloads}</td><td><span class="integrity">sha256-x</span></td></tr>\n')
 
 
-class CheckRender(Base):
+class Pages(Base):
+    """A made-up registry with two modules, its database and the pages for it."""
+
     def setUp(self):
         super().setUp()
         self.run_ingest([entry(n, f"/modules/fx_a/{v}/source.json") for n, v in enumerate(["0.1.0", "0.1.0", "0.2.0"])])
@@ -70,6 +72,8 @@ class CheckRender(Base):
         self.assertEqual(code, 1, out)
         self.assertIn(line, out)
 
+
+class CheckRender(Pages):
     def test_mixed_version_types(self):
         (self.root / "modules/fx_a/metadata.json").write_text(json.dumps({"versions": ["0.1.0", None]}))
         self.disagrees("FAIL fx_a: metadata.json needs a versions array of strings")
@@ -134,3 +138,87 @@ class CheckRender(Base):
     def test_a_row_too_many(self):
         self.write("m/fx_b/index.html", row("1.1.0", 0) + row("1.0.0", 0))
         self.disagrees("FAIL fx_b: the page's version table has ['1.1.0', '1.0.0'], the registry lists ['1.0.0']")
+
+
+class ProofRuns(Pages):
+    """The rows about proof runs, and the served proofs.json."""
+
+    def setUp(self):
+        super().setUp()
+        run = "https://github.com/papaonlegs/rattle-registry/actions/runs/7"
+        good = {"result": "proved", "integrity": "sha256-x", "compiler": "3237c1496bb7" + "0" * 28,
+                "date": "2026-12-30", "run": run, "assumptions": [], "dependency_assumptions": {}}
+        self.results = json.dumps({"results": {"fx_a": {"0.2.0": good, "0.1.0": dict(good, integrity="sha256-y")}}})
+        for version in ("0.1.0", "0.2.0"):
+            d = self.root / "modules" / "fx_a" / version
+            d.mkdir()
+            (d / "source.json").write_text(json.dumps({"integrity": "sha256-x"}))
+        (self.root / "site" / "proofs.json").write_text(self.results)
+        self.write("proofs.json", self.results)
+        self.line = ('      <tr class="proof-run"><td colspan="5">Proof run of 2026-12-30 with compiler <code>3237c1496bb7</code>: '
+                     f'it builds with its proofs, and they check. <a href="{run}">The run</a> how to run it yourself</td></tr>\n')
+        self.note = '<a href="/proofs.json">proofs.json</a>\n'
+
+    def pages(self, new="", old="", note=None):
+        self.fx_a(row("0.2.0", 1) + new + row("0.1.0", 2, mark=MARK) + old + (self.note if note is None else note))
+
+    def test_the_row_stands_under_its_version(self):
+        self.pages(new=self.line)
+        self.agrees()
+
+    def test_a_row_that_is_missing(self):
+        self.pages(note="")
+        self.disagrees("FAIL fx_a: the page shows proof runs for [], proofs.json has ['0.2.0']")
+
+    def test_a_row_under_a_version_whose_result_is_about_other_bytes(self):
+        self.pages(new=self.line, old=self.line)
+        self.disagrees("FAIL fx_a: the page shows proof runs for ['0.1.0', '0.2.0'], proofs.json has ['0.2.0']")
+
+    def test_a_row_that_says_another_result_or_another_run(self):
+        self.pages(new=self.line.replace("they check", "there is nothing proved"))
+        self.disagrees("FAIL fx_a 0.2.0: says proved")
+        self.pages(new=self.line.replace("runs/7", "runs/8"))
+        self.disagrees("FAIL fx_a 0.2.0: date, compiler, run and how to run it")
+
+    def less(self, row_text, **left):
+        """The pages with a row that says `row_text` for a run of 0.2.0 that left out `left`."""
+        data = json.loads(self.results)
+        data["results"]["fx_a"]["0.2.0"].update(left)
+        self.results = json.dumps(data)
+        (self.root / "site" / "proofs.json").write_text(self.results)
+        self.write("proofs.json", self.results)
+        self.pages(new=self.line.replace("it builds with its proofs, and they check.", row_text))
+
+    LEFT = {"targets": 3, "unproved_targets": 1, "partly_proved_targets": 1, "assumptions": ["unsafe", "hatch-ffi"],
+            "dependency_assumptions": {"dep@0.1.0": ["dialect"], "quiet@1.0.0": []}}
+    SAYS = ("it builds. Without proofs: 1 of 3 targets. The proofs of the rest check. Parts are left unproved. "
+            "Taken on trust: unsafe code, foreign code. Taken on trust in <code>dep@0.1.0</code>: the Rust dialect "
+            "(which carries no proofs).")
+
+    def test_all_that_was_left_out_is_said(self):
+        self.less(self.SAYS, **self.LEFT)
+        self.agrees()
+
+    def test_a_row_that_leaves_something_out(self):
+        for gone in ("Without proofs: 1 of 3 targets. ", "Parts are left unproved. ",
+                     "Taken on trust: unsafe code, foreign code. ", ", foreign code",
+                     " Taken on trust in <code>dep@0.1.0</code>: the Rust dialect (which carries no proofs)."):
+            with self.subTest(gone):
+                self.assertIn(gone, self.SAYS)
+                self.less(self.SAYS.replace(gone, ""), **self.LEFT)
+                self.disagrees("FAIL fx_a 0.2.0: the row says")
+
+    def test_a_row_that_says_another_number_or_another_dependency(self):
+        for old, new in (("1 of 3", "1 of 4"), ("dep@0.1.0", "dep@0.2.0")):
+            with self.subTest(new):
+                self.less(self.SAYS.replace(old, new), **self.LEFT)
+                self.disagrees("FAIL fx_a 0.2.0: the row says")
+
+    def test_a_row_that_calls_it_all_proved_where_a_target_was_not(self):
+        self.less("it builds with its proofs, and they check.", targets=3, unproved_targets=1)
+        self.disagrees("FAIL fx_a 0.2.0: says that all of it was proved only where it was")
+
+    def test_a_served_file_that_is_not_the_registry_s(self):
+        self.pages(new=self.line)
+        self.write("proofs.json", self.results + " ")
+        self.disagrees("FAIL proofs.json is served as it is")
