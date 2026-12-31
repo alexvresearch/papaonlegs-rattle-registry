@@ -13,6 +13,7 @@ import droplet_check as dc  # noqa: E402
 
 
 HEAD, MAIN, NEXT = "a" * 40, "b" * 40, "c" * 40
+BASE, OLD, NEWER = "d" * 40, "e" * 40, "f" * 40
 
 
 class GitHub:
@@ -92,6 +93,7 @@ class Delivery(unittest.TestCase):
         self.mirror.archive.return_value = b"archive"
         self.mirror.data_files.return_value = ({}, [])
         self.decision = ("failure", "fix this", [], [], [])
+        self.main_decision = ("success", "passed", [], [])
 
     def poll(self, only="3", dry=False, recheck=None):
         # A new process opens the on-disk state on every poll.
@@ -101,8 +103,19 @@ class Delivery(unittest.TestCase):
         checker.trees = mock.Mock(return_value=(({}, {}, {}, []), [], []))
         self.checker = checker
         with mock.patch.object(dc, "scoped_verdict", return_value=self.decision), \
-                mock.patch.object(dc, "verdict", return_value=("success", "passed", [], [])):
+                mock.patch.object(dc, "verdict", return_value=self.main_decision):
             return checker.run(only, recheck)
+
+    def main_is(self, head, *older):
+        """Main's commits, the newest first."""
+        chain = [head, *older]
+        self.mirror.rev.side_effect = lambda ref: {"main": head, "refs/pull/3": self.gh.head}.get(
+            ref, next((s for s in chain if s.startswith(ref)), ref))
+        self.mirror.first_parent.side_effect = lambda sha, n: chain[chain.index(sha):][:n]
+        self.mirror.on_main.side_effect = lambda sha: any(s.startswith(sha) for s in chain)
+
+    def passed(self):
+        return [s for s, b in self.gh.statuses if b["state"] == "success"]
 
     def test_a_pass_with_notes_waits_for_its_comment(self):
         self.decision = ("success", "passed", ["read this first"], [], [])
@@ -275,19 +288,17 @@ class Delivery(unittest.TestCase):
         self.gh.refuse.clear()
 
     def test_status_on_an_older_main_commit(self):
-        self.mirror.first_parent.return_value = [MAIN, NEXT]
-        dc.record(self.db, "main", "d" * 40, "success", "earlier")
         self.gh.refuse.add("passed")
         self.poll("main")
-        self.mirror.first_parent.return_value = [MAIN]
         self.gh.refuse.clear()
-        self.mirror.on_main.side_effect = lambda sha: sha == MAIN
+        self.main_is(NEXT, MAIN)
+        self.mirror.on_main.side_effect = lambda sha: sha == NEXT  # MAIN can't be confirmed
         self.poll("main")
-        self.assertEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [MAIN])
+        self.assertEqual(self.passed(), [NEXT])
         self.mirror.on_main.side_effect = None
         self.mirror.on_main.return_value = True
         self.poll("main")
-        self.assertEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [MAIN, NEXT])
+        self.assertEqual(self.passed(), [NEXT, MAIN])
         self.assertEqual(self.box.run.call_count, 2)
 
     def test_recheck_older_main_even_if_newer_head_is_done(self):
@@ -414,52 +425,6 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.gh.statuses[-1][1]["state"], "success")
         self.assertEqual(self.box.run.call_count, 2)
 
-    def test_deferred_main_is_checked_even_after_a_new_commit_passes(self):
-        self.gh.refuse.add("running the Rattle validator")
-        self.poll("main")
-        self.assertFalse(self.box.run.called)
-        self.mirror.rev.side_effect = lambda ref: NEXT
-        self.mirror.first_parent.return_value = [NEXT, MAIN]
-        original = self.gh.api
-
-        def fail_old(method, path, body=None):
-            if path.endswith("/" + MAIN):
-                raise RuntimeError("not yet")
-            return original(method, path, body)
-
-        self.gh.refuse.clear()
-        with mock.patch.object(self.gh, "api", fail_old):
-            self.poll("main")
-        self.poll("main")
-        self.assertEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [NEXT, MAIN])
-        self.assertEqual(self.box.run.call_count, 2)
-        self.assertEqual(self.poll("main"), {})
-
-    def test_a_deferred_commit_gets_three_paid_tries_in_all(self):
-        self.gh.refuse.add("running the Rattle validator")
-        self.poll("main")
-        self.gh.refuse.clear()
-        self.mirror.rev.side_effect = lambda ref: NEXT
-        self.mirror.first_parent.return_value = [NEXT]
-        dc.record(self.db, "main", NEXT, "success", "passed")
-        self.box.run.side_effect = ValueError("interrupted")
-        for _ in range(dc.BURST_TRIES + 2):
-            self.poll("main")
-            self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")  # no cooldown in the way
-            self.db.commit()
-        self.assertEqual(self.box.run.call_count, dc.BURST_TRIES)
-
-    def test_a_deferred_commit_that_main_dropped_is_not_checked(self):
-        self.gh.refuse.add("running the Rattle validator")
-        self.poll("main")
-        self.gh.refuse.clear()
-        self.mirror.rev.side_effect = lambda ref: NEXT
-        self.mirror.first_parent.return_value = [NEXT]
-        self.mirror.on_main.side_effect = lambda sha: sha == NEXT
-        self.poll("main")
-        self.assertEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [NEXT])
-        self.assertEqual(self.box.run.call_count, 1)
-
     def test_a_status_for_a_shared_commit_leaves_the_comment_alone(self):
         self.gh.head = MAIN
         self.gh.refuse.update(("passed", "fix this", "POST"))
@@ -507,25 +472,6 @@ class Delivery(unittest.TestCase):
         self.assertNotIn("target_url", statuses[-1])
         self.assertEqual(self.poll(None), {})
         self.assertEqual(self.box.run.call_count, 1)
-
-    def test_deferred_checks_share_the_main_spending_limit(self):
-        self.gh.refuse.add("running the Rattle validator")
-        self.poll("main")
-        self.gh.refuse.clear()
-        chain = [NEXT] + ["%040x" % n for n in range(1, dc.MAIN_BACKFILL)]
-        self.mirror.rev.side_effect = lambda ref: NEXT
-        self.mirror.first_parent.return_value = chain
-        self.mirror.on_main.side_effect = lambda sha: sha == MAIN or sha in chain
-        before = list(self.db.iterdump())
-        self.poll("main", dry=True)
-        self.assertEqual(list(self.db.iterdump()), before)
-        self.box.run.reset_mock()
-        self.poll("main")
-        self.assertEqual(self.box.run.call_count, dc.MAIN_BACKFILL)
-        self.assertTrue(dc.done(self.db, "main", NEXT))  # the head never waits behind older commits
-        self.poll("main")
-        self.assertCountEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [MAIN] + chain)
-        self.assertEqual(self.poll("main"), {})
 
     def test_a_refusal_is_said_once_but_said(self):
         """While burst goes on refusing, one status says so, and it is sent again until GitHub has it."""
@@ -587,14 +533,124 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.poll("main"), {})
         self.assertEqual(self.box.run.call_count, 1)
 
-    def test_new_backfill_starts_at_the_first_deferred_head(self):
+    def test_only_the_newest_of_main_is_checked_and_a_skipped_commit_never_passes(self):
+        dc.record(self.db, "main", BASE, "success", "earlier")
+        self.main_is(NEXT, OLD, MAIN, BASE)
+        self.poll("main")
+        self.assertEqual(self.poll("main"), {})
+        self.main_is(NEWER, NEXT, OLD, MAIN, BASE)
+        self.poll("main")
+        self.assertEqual(self.poll("main"), {})
+        self.assertEqual(self.box.run.call_count, 2)
+        self.assertEqual({s for s, _ in self.gh.statuses}, {NEXT, NEWER})  # nothing is said of the others
+        for skipped in (OLD, MAIN):
+            self.assertIsNone(dc.previous(self.db, "main", skipped))
+        self.assertIn("main: this check counts for 3 commits, %s to %s; the older ones are not checked by themselves"
+                      % (MAIN[:7], NEXT[:7]), self.logs)
+
+    def test_a_newest_commit_that_fails_names_the_first_and_last_it_counts_for(self):
+        self.main_decision = ("failure", "FAILED: x", [], [])
+        dc.record(self.db, "main", BASE, "success", "earlier")
+        self.main_is(NEXT, OLD, MAIN, BASE)
+        self.poll("main")
+        sha, body = self.gh.statuses[-1]
+        self.assertEqual((sha, body["state"], body["description"]),
+                         (NEXT, "failure", "covers %s to %s: FAILED: x" % (MAIN[:7], NEXT[:7])))
+        self.assertTrue(any("--only main --recheck" in line for line in self.logs))
+        # The one that failed has a result of its own, so the next one counts from there.
+        self.main_is(NEWER, NEXT, OLD, MAIN, BASE)
+        self.poll("main")
+        self.assertEqual(self.gh.statuses[-1][1]["description"], "FAILED: x")
+
+    def test_the_commits_are_counted_back_no_further_than_the_limit(self):
+        self.main_is(NEXT, *("%040x" % n for n in range(1, dc.MAIN_COVERED + 5)))
+        self.poll("main")
+        self.assertEqual(self.box.run.call_count, 1)
+        self.assertTrue(any("counts for %d commits" % dc.MAIN_COVERED in line and "maybe more before them" in line
+                            for line in self.logs))
+
+    def test_a_push_while_a_check_runs_is_checked_by_the_next_run(self):
+        def push(*args):
+            self.main_is(NEWER, NEXT, MAIN)
+            return {}
+
+        self.main_is(MAIN)
+        self.box.run.side_effect = push
+        self.assertEqual(self.poll("main"), {"main": "success"})
+        self.assertEqual(self.passed(), [MAIN])  # the check that ran was not broken off
+        self.box.run.side_effect = None
+        self.poll("main")
+        self.assertEqual(self.passed(), [MAIN, NEWER])
+        self.assertEqual(self.poll("main"), {})
+        self.assertIsNone(dc.previous(self.db, "main", NEXT))
+
+    def test_a_check_cut_off_on_a_commit_that_is_no_longer_the_newest_is_never_a_pass(self):
+        dc.record(self.db, "main", MAIN, "error", dc.STARTED)
+        self.main_is(NEXT, MAIN)
+        self.poll("main")
+        self.assertEqual({s for s, _ in self.gh.statuses}, {NEXT})
+        self.assertEqual(dc.previous(self.db, "main", MAIN), ("error", dc.STARTED, 1))
+        self.assertEqual(self.box.run.call_count, 1)
+
+    def test_a_commit_whose_check_never_began_is_left_once_main_has_moved(self):
         self.gh.refuse.add("running the Rattle validator")
         self.poll("main")
+        self.assertFalse(self.box.run.called)
         self.gh.refuse.clear()
-        self.mirror.rev.side_effect = lambda ref: NEXT
-        self.mirror.first_parent.return_value = [NEXT, HEAD, MAIN, "d" * 40]
+        self.main_is(NEXT, MAIN)
         self.poll("main")
-        self.assertEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [MAIN, HEAD, NEXT])
+        self.poll("main")
+        self.assertEqual(self.passed(), [NEXT])
+        self.assertEqual(self.box.run.call_count, 1)
+
+    def test_an_older_commit_that_was_asked_for_waits_behind_the_pull_requests(self):
+        dc.record(self.db, "main", BASE, "success", "earlier")
+        self.main_is(NEXT, MAIN, BASE)
+        self.poll(None, recheck=MAIN)
+        self.assertEqual([line.split()[1:3] for line in self.logs if line.startswith("check ")],
+                         [["main", NEXT[:7]], ["pr/3", HEAD[:7]], ["main", MAIN[:7]]])
+        self.assertEqual(self.passed(), [NEXT, MAIN])
+        self.assertEqual(self.poll(None), {})
+
+    def test_an_older_commit_that_was_asked_for_gets_three_paid_tries(self):
+        self.main_is(NEXT, MAIN)
+        dc.record(self.db, "main", NEXT, "success", "passed")
+        self.box.run.side_effect = ValueError("interrupted")
+        self.poll("main", recheck=MAIN)
+        for _ in range(dc.BURST_TRIES + 1):
+            self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")  # no cooldown in the way
+            self.db.commit()
+            self.poll("main")
+        self.assertEqual(self.box.run.call_count, dc.BURST_TRIES)
+
+    def test_an_older_commit_that_was_asked_for_is_tried_again_after_a_paid_error(self):
+        self.main_is(NEXT, MAIN)
+        dc.record(self.db, "main", NEXT, "success", "passed")
+        self.box.run.side_effect = [ValueError("interrupted"), {}]
+        self.poll("main", recheck=MAIN)
+        self.assertEqual(dc.previous(self.db, "main", MAIN)[::2], ("error", 1))
+        self.poll("main")
+        self.assertEqual(self.passed(), [MAIN])
+        self.assertEqual(self.poll("main"), {})
+
+    def test_an_older_commit_that_was_asked_for_and_main_dropped_is_not_checked(self):
+        self.main_is(NEXT, MAIN)
+        dc.record(self.db, "main", NEXT, "success", "passed")
+        self.box.run.return_value = None  # no box this time
+        self.poll("main", recheck=MAIN)
+        self.box.run.reset_mock()
+        self.box.run.return_value = {}
+        self.main_is(NEXT)
+        self.assertEqual(self.poll("main"), {})
+        self.assertFalse(self.box.run.called)
+
+    def test_a_dry_run_keeps_nothing_it_was_asked_for(self):
+        self.main_is(NEXT, MAIN)
+        dc.record(self.db, "main", NEXT, "success", "passed")
+        before = list(self.db.iterdump())
+        self.poll("main", dry=True, recheck=MAIN)
+        self.assertEqual(list(self.db.iterdump()), before)
+        self.assertEqual(self.box.run.call_count, 1)
 
     def test_an_exception_can_deliver_its_status_during_cooldown(self):
         self.box.run.side_effect = ValueError("no JSON")
@@ -605,30 +661,6 @@ class Delivery(unittest.TestCase):
         self.poll()
         self.assertEqual(self.gh.statuses[-1][1]["state"], "error")
         self.assertEqual(self.box.run.call_count, dc.BURST_TRIES)
-
-    def test_a_deferred_older_commit_can_retry_a_paid_error(self):
-        self.gh.refuse.add("running the Rattle validator")
-        self.poll("main")
-        self.gh.refuse.clear()
-        self.mirror.rev.side_effect = lambda ref: NEXT
-        self.mirror.first_parent.return_value = [NEXT, MAIN]
-        dc.record(self.db, "main", NEXT, "success", "passed")
-        self.box.run.side_effect = [ValueError("interrupted"), {}]
-        self.poll("main")
-        self.assertEqual(dc.previous(self.db, "main", MAIN)[::2], ("error", 1))
-        self.poll("main")
-        self.assertEqual(dc.previous(self.db, "main", MAIN)[0], "success")
-        self.assertEqual(self.box.run.call_count, 2)
-        self.assertEqual(self.poll("main"), {})
-
-    def test_recheck_of_the_first_deferred_commit_preserves_the_boundary(self):
-        self.gh.refuse.add("running the Rattle validator")
-        self.poll("main")
-        self.gh.refuse.clear()
-        self.mirror.rev.side_effect = lambda ref: NEXT if ref == "main" else ref
-        self.mirror.first_parent.return_value = [NEXT, HEAD, MAIN, "d" * 40]
-        self.poll("main", recheck=MAIN)
-        self.assertEqual([s for s, b in self.gh.statuses if b["state"] == "success"], [MAIN, HEAD, NEXT])
 
     def test_outage_skips_a_pr_that_moved_during_fetch(self):
         dc.record(self.db, "pr/4", HEAD, "success", "passed")

@@ -4,8 +4,8 @@
 CI runs tools/ci/validate.py, the Python port, because a hosted runner cannot
 build Rattle. This runs the Rattle `tools/validate --artifacts --scan
 --upstream` itself, on the maintainers' build droplet, for every revision of
-every open pull request and every push to main, and posts the verdict as the
-commit status `rattle-validate (droplet)`.
+every open pull request and for the newest commit of main, and posts the verdict
+as the commit status `rattle-validate (droplet)`.
 
 It runs on the maintainer's machine (a systemd user timer, every ten minutes),
 not on the droplet and not in Actions: the droplet holds no GitHub token and
@@ -95,7 +95,7 @@ STATE_DIR = os.path.expanduser("~/.local/share/rattle-registry")
 DB_PATH = os.path.join(STATE_DIR, "droplet-check.db")
 LOCK_PATH = os.path.join(STATE_DIR, "droplet-check.lock")
 MIRROR = os.path.expanduser("~/.cache/rattle-registry/droplet-check/repo.git")
-MAIN_BACKFILL = 10
+MAIN_COVERED = 100      # how far back the commits are looked for that a check of main's newest one counts for
 GIT_MEMORY = 1536 << 20  # limits for each git command, as bytes and seconds
 GIT_FILE = 1024 << 20
 GIT_OUTPUT = 128 << 20
@@ -2837,7 +2837,8 @@ def open_db(path=DB_PATH):
     db.execute("CREATE TABLE IF NOT EXISTS unclear (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL)")
     # All errors of a pull request that main isn't the reason for.
     db.execute("CREATE TABLE IF NOT EXISTS errors (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL)")
-    db.execute("CREATE TABLE IF NOT EXISTS deferred_main (sha TEXT PRIMARY KEY)")
+    # Older commits of main that a maintainer asked for with --recheck, until they have had their check.
+    db.execute("CREATE TABLE IF NOT EXISTS asked_main (sha TEXT PRIMARY KEY)")
     # A successful run and permission to reuse it are separate facts. A
     # temporary policy lookup error cannot consume a build or start a cooldown.
     db.execute("""CREATE TABLE IF NOT EXISTS permissions (
@@ -2923,10 +2924,9 @@ def record(db, target, sha, state, desc, tried=False, refund=False, *, report=Fa
             db.execute("INSERT INTO permissions VALUES (?,?,?,?,?,0)",
                        (target, sha, inputs, json.dumps(sorted(additions)), json.dumps(sorted(changed))))
         db.execute("DELETE FROM reports WHERE target=? AND sha=?", (target, sha))
-        # Once a newer head passes, ordinary backfill stops there. Keep deferred
-        # commits reachable for their remaining attempts, even after a paid error.
+        # An older commit that was asked for stays until it has a result or has had its tries, also after a paid error.
         if target == "main" and (state != "error" or attempts >= BURST_TRIES):
-            db.execute("DELETE FROM deferred_main WHERE sha=?", (sha,))
+            db.execute("DELETE FROM asked_main WHERE sha=?", (sha,))
         if report:
             db.execute("INSERT INTO reports VALUES (?,?,?,?,?,1,NULL)", (target, sha, body, create, body is not None))
 
@@ -3215,7 +3215,8 @@ class Checker:
         return state
 
     def targets(self, only=None, recheck=None):
-        """Separate deliveries from checks still due, oldest main commit first."""
+        """Separate deliveries from checks still due: main's newest commit, the pull requests, and then the older
+        commits of main that were asked for."""
         number = recheck is not None and re.fullmatch(r"[1-9][0-9]{0,5}", recheck)
         if number:
             if only not in (None, recheck):
@@ -3275,8 +3276,8 @@ class Checker:
                     self.db.execute("DELETE FROM errors WHERE " + where, args)
                     self.db.execute("DELETE FROM unclear WHERE " + where, args)
                     self.db.execute("DELETE FROM permissions WHERE " + where, args)
-                    # A newer commit that passed cuts off the usual backfill, also if this try comes to nothing.
-                    self.db.executemany("INSERT OR IGNORE INTO deferred_main VALUES (?)", [(s,) for _, s in out])
+                    # Only the newest commit of main is checked by itself: keep this one, also if this try fails.
+                    self.db.executemany("INSERT OR IGNORE INTO asked_main VALUES (?)", [(s,) for _, s in out])
         if not self.dry_run:
             # A restricted poll still depends on the eligibility of every
             # author sharing a selected head. Deliver only selected reports.
@@ -3294,37 +3295,14 @@ class Checker:
                     deliveries.append((target, sha, False))
                 elif target == "main" and only in (None, "main") and self.on_main(sha):
                     deliveries.append((target, sha, True))
+        older = []
         if only in (None, "main"):
-            # A later head may have passed in the meantime, cutting off the usual backfill.
-            deferred = set()
-            for sha, in self.db.execute("SELECT sha FROM deferred_main ORDER BY rowid"):
-                if self.on_main(sha):
-                    deferred.add(sha)
-                    if ("main", sha) not in out:
-                        out.append(("main", sha))
-            chain = self.mirror.first_parent(main, MAIN_BACKFILL)
-            seen = self.db.execute("SELECT count(*) FROM checks WHERE target='main'").fetchone()[0]
-            todo = []
-            for sha in chain:
-                if done(self.db, "main", sha):
-                    break
-                before = previous(self.db, "main", sha)
-                if sha == main or before is None or before[2] < BURST_TRIES:
-                    todo.append(sha)  # whether main passes is up to its head, so only that is tried for ever
-                if not seen and (not deferred or sha in deferred):
-                    break  # never backfill past the first head, even if its running status failed
-            out += [("main", s) for s in reversed(todo) if ("main", s) not in out]
-            if len(out) > MAIN_BACKFILL:
-                # Reserve a slot for the head and keep the rest even if the head passes.
-                head = ("main", main)
-                if head in out and head not in out[:MAIN_BACKFILL]:
-                    out.remove(head)
-                    out.insert(MAIN_BACKFILL - 1, head)
-                if not self.dry_run:
-                    with self.db:
-                        self.db.executemany("INSERT OR IGNORE INTO deferred_main VALUES (?)",
-                                            [(s,) for _, s in out[MAIN_BACKFILL:]])
-                out = out[:MAIN_BACKFILL]
+            # Of main's commits only the newest is checked, and that counts for those before it (covered). One of those
+            # is checked by itself only if somebody asked, and it waits behind the pull requests.
+            asked = [sha for sha, in self.db.execute("SELECT sha FROM asked_main ORDER BY rowid")]
+            asked += [sha for _, sha in out]  # asked just now, which a dry run doesn't keep
+            older = [("main", sha) for sha in dict.fromkeys(asked) if sha != main and self.on_main(sha)]
+            out = [] if done(self.db, "main", main) and ("main", main) not in forced else [("main", main)]
         for p in prs:
             if only not in (None, str(p["number"])):
                 continue
@@ -3339,7 +3317,17 @@ class Checker:
                 self.broken(target, p, failed[p["number"]], tried=True)
             else:
                 out.append((target, p))
-        return main, out, deliveries, forced
+        return main, out + older, deliveries, forced
+
+    def covered(self, sha):
+        """The commits of main that a check of its newest one, `sha`, counts for, newest first: itself and those before
+        it on main's first-parent line, back to the last that has a result of its own. The second value says whether
+        that one was found within MAIN_COVERED commits."""
+        chain = self.mirror.first_parent(sha, MAIN_COVERED)
+        for k in range(1, len(chain)):
+            if done(self.db, "main", chain[k]):
+                return chain[:k], True
+        return chain or [sha], False
 
     def queue(self, prs, due):
         """In which order they are looked at. Whoever had their last turn the longest ago goes first, whatever they
@@ -3591,6 +3579,13 @@ class Checker:
             plan["touched"] = {module_of(p) for p in trees[3]} - {None}
         plan["target"] = target
         self.log("check %s %s (%s tools, %s)" % (target, sha[:7], plan["tools_label"], plan["trust"]))
+        span = ""  # the commits of main that this check counts for, if there is more than one
+        if target == "main" and sha == main_sha:
+            commits, bounded_by_result = self.covered(sha)
+            if len(commits) > 1:
+                span = "%s to %s" % (commits[-1][:7], sha[:7])  # the first and the last of them
+                self.log("main: this check counts for %d commits, %s%s; the older ones are not checked by themselves" % (
+                    len(commits), span, "" if bounded_by_result else " and maybe more before them"))
         # While burst refuses, which can last for weeks, one status says so: GitHub takes a thousand for one commit.
         said = posted(self.db, target, sha, UNREACHABLE)
         try:
@@ -3600,15 +3595,11 @@ class Checker:
             raise
         except Exception as e:  # noqa: BLE001
             self.log("%s %s: could not post the running status (%s)" % (target, sha[:7], type(e).__name__))
-            if target == "main" and not self.dry_run:
+            if target == "main" and not self.dry_run and prev and prev[2] >= BURST_TRIES:
+                # GitHub may have accepted pending before the reply was lost. Main's newest commit is retried anyway,
+                # but once main moves no more attempts are allowed for this one: keep a retry of its status.
                 with self.db:
-                    if prev and prev[2] >= BURST_TRIES:
-                        # GitHub may have accepted pending before the reply was lost.
-                        # The head is retried anyway, but once it moves no more attempts
-                        # are allowed for this commit. Preserve a status retry in either case.
-                        self.queue_status(("main", sha))
-                    else:
-                        self.db.execute("INSERT OR IGNORE INTO deferred_main VALUES (?)", (sha,))
+                    self.queue_status(("main", sha))
             self.broke = True
             return "deferred"  # no paid work yet, so do not start or extend a cooldown
         if not self.dry_run:
@@ -3710,6 +3701,9 @@ class Checker:
         said = headline(plan.get("paths") or (), plan.get("merge_info")) if pr is not None else ""
         if state == "success" and said:
             desc += "; " + said
+        if span and state == "failure":
+            desc = "covers %s: %s" % (span, desc)  # first, so that the status can't cut it off
+            self.log("main: FAILED, the cause is in %s; check one of them by itself with: --only main --recheck SHA" % span)
         if self.dry_run:
             self.log(comment_body(plan, state, desc, notes, blocks, sections))
             return state

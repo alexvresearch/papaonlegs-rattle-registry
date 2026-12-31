@@ -4,7 +4,7 @@ CI runs [`tools/ci/validate.py`](../ci/validate.py), the Python port of the
 validator, because a hosted runner cannot build Rattle. This directory runs the
 **real Rattle `tools/validate --artifacts --scan --upstream`** on the
 maintainers' build machine (the droplet) for every revision of every open pull
-request and every push to `main`, and reports the verdict to GitHub as the
+request and for the newest commit of `main`, and reports the verdict to GitHub as the
 commit status **`rattle-validate (droplet)`**. Where the two disagree, the
 Rattle verdict is the authoritative one.
 
@@ -461,11 +461,22 @@ needed; conflicts with main`.
 `~/.local/share/rattle-registry/droplet-check.db` (SQLite, 0600, in the 0700
 directory) records each `(target, sha)` checked. A `failure` is
 final, and so is the `success` of a commit of main. A pull request keeps its `success` as
-long as [what it rests on](#data-level-merge-onto-main-and-what-a-pull-request-is-responsible-for) holds. On the first run only main's head is checked; after that, every
-first-parent commit pushed to main since the last one checked (up to ten per
-run). An older commit that ends in an `error` gets at most three attempts.
-Backfill stops at a completed commit, even if an older one still has attempts
-left. Checks of the current head continue until it has a verdict.
+long as [what it rests on](#data-level-merge-onto-main-and-what-a-pull-request-is-responsible-for) holds.
+
+### Main: only the newest commit
+
+Of the commits pushed to `main` since the last one with a verdict, only the
+newest is checked, and its check counts for those before it. The others get no
+status from it, so none of them shows a pass that it didn't have. Checks of the
+newest one continue until it has a verdict. A check that is running is not
+broken off when `main` moves: the next run takes the new head.
+
+If the newest fails, its status starts with `covers aaaaaaa to bbbbbbb`, the
+first and the last commit that it counts for (the log says so for any verdict).
+The cause is in one of those, unless the verdict before them was a failure too. Check any of them
+by itself with `--only main --recheck <commit>`. A commit asked for like that
+waits behind the pull requests, and one that ends in an `error` gets at most
+three attempts.
 
 The checker saves the verdict and the GitHub writes still due in one SQLite
 transaction before it tries to send them. If the running status fails, the
@@ -488,7 +499,7 @@ move during the request. After an ambiguous write it looks for its own marked
 comment before creating another. A crash after a write and before the local
 acknowledgement can repeat an edit or status. The log names any missing step.
 Queued main statuses are eligible as long as the commit is still on main,
-including commits beyond the ten-commit limit for new checks.
+however old.
 
 GitHub displays one status per commit and context. Only the main check
 writes that status for commits on main, including older commits. If Git
