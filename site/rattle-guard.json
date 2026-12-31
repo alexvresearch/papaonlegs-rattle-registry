@@ -1,0 +1,2400 @@
+{
+ "commit": "9b0338c09115ad8cd4b75bd860e7d7cd6f36c3cd",
+ "date": "2026-12-31",
+ "libraries": {
+  "moult": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 59,
+    "extern_count": 0,
+    "fn_count": 1468,
+    "pub_fn_count": 530,
+    "rt_files": 104,
+    "total_count": 261,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://rattle.onle.gs`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/agents.rt",
+     "line": 15,
+     "message": "Public function `agents_md` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "cli/src/args.rt",
+     "line": 25,
+     "message": "4 public functions here have no `ensures`: `read`, `option`, `only`, `number`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "cli/src/block.rt",
+     "line": 184,
+     "message": "4 public functions here have no `ensures`: `show`, `write`, `check`, `read`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/far.rt",
+     "line": 208,
+     "message": "Public function `hook` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/feedback.rt",
+     "line": 73,
+     "message": "Public function `run` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "cli/src/guard.rt",
+     "line": 19,
+     "message": "3 public functions here have no `ensures`: `guard`, `listed`, `examined`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "cli/src/help.rt",
+     "line": 233,
+     "message": "6 public functions here have no `ensures`: `first`, `all`, `find`, `one`, `meant` and 1 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/main.rt",
+     "line": 72,
+     "message": "Public function `say` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/main.rt",
+     "line": 2191,
+     "message": "`main` has no `ensures`, `always` or `spec`, so a verified build promises nothing about what this program does.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "cli/src/mark.rt",
+     "line": 29,
+     "message": "4 public functions here have no `ensures`: `mark`, `list`, `lines`, `after_purge`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "cli/src/project.rt",
+     "line": 17,
+     "message": "9 public functions here have no `ensures`: `for_a_hook`, `for_a_command`, `is_placed`, `plain`, `choose` and 4 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "cli/src/remote.rt",
+     "line": 106,
+     "message": "6 public functions here have no `ensures`: `command`, `gate`, `has_input`, `hook_text`, `hook_words` and 1 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "cli/src/sample.rt",
+     "line": 32,
+     "message": "2 public functions here have no `ensures`: `new`, `note`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/selftest.rt",
+     "line": 73,
+     "message": "Public function `run` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/serve.rt",
+     "line": 424,
+     "message": "Public function `command` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "cli/src/session.rt",
+     "line": 34,
+     "message": "5 public functions here have no `ensures`: `claim`, `held`, `stray`, `shell`, `scopes`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "cli/src/setup.rt",
+     "line": 284,
+     "message": "2 public functions here have no `ensures`: `lasting_program`, `setup`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "cli/src/terminal.rt",
+     "line": 71,
+     "message": "3 public functions here have no `ensures`: `is_typed`, `is_somebody_there`, `ask`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "core/src/block.rt",
+     "line": 78,
+     "message": "3 public functions here have no `ensures`: `message`, `outside`, `near`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "core/src/brief.rt",
+     "line": 153,
+     "message": "3 public functions here have no `ensures`: `class_of`, `counts_line`, `left_out`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "core/src/bring.rt",
+     "line": 122,
+     "message": "2 public functions here have no `ensures`: `pieces`, `known_by`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "core/src/bytes.rt",
+     "line": 74,
+     "message": "4 public functions here have no `ensures`: `encode_head`, `decode_head`, `encode_body`, `decode_body`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "core/src/clock.rt",
+     "line": 30,
+     "message": "2 public functions here have no `ensures`: `at`, `is_sound`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "core/src/decide.rt",
+     "line": 53,
+     "message": "2 public functions here have no `ensures`: `message`, `id`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "core/src/draft.rt",
+     "line": 34,
+     "message": "4 public functions here have no `ensures`: `new`, `is_forgetting`, `channel_of`, `head_of`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "core/src/entry.rt",
+     "line": 30,
+     "message": "Public function `place` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "core/src/exchange.rt",
+     "line": 206,
+     "message": "2 public functions here have no `ensures`: `from_exchange`, `to_exchange`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "core/src/forget.rt",
+     "line": 29,
+     "message": "2 public functions here have no `ensures`: `usual`, `goes_early`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 17,
+     "file": "core/src/guard.rt",
+     "line": 42,
+     "message": "17 public functions here have no `ensures`: `is_fit`, `line`, `id`, `text`, `guard` and 12 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "core/src/head.rt",
+     "line": 54,
+     "message": "Public function `name` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 16,
+     "file": "core/src/hook.rt",
+     "line": 61,
+     "message": "16 public functions here have no `ensures`: `text`, `id`, `text`, `of`, `id` and 11 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "core/src/names.rt",
+     "line": 14,
+     "message": "5 public functions here have no `ensures`: `new`, `len`, `number`, `text`, `learn`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "core/src/page.rt",
+     "line": 148,
+     "message": "5 public functions here have no `ensures`: `page_entry`, `page_heading`, `page_cover`, `read_page`, `read_cover`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "core/src/published.rt",
+     "line": 110,
+     "message": "6 public functions here have no `ensures`: `id`, `text`, `scope`, `kind`, `is_for_a_file` and 1 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 8,
+     "file": "core/src/record.rt",
+     "line": 37,
+     "message": "8 public functions here have no `ensures`: `name`, `from_name`, `new`, `without`, `message` and 3 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "core/src/secret.rt",
+     "line": 200,
+     "message": "2 public functions here have no `ensures`: `cleaned`, `clean`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 14,
+     "file": "core/src/seek.rt",
+     "line": 26,
+     "message": "14 public functions here have no `ensures`: `new`, `add`, `has`, `fit`, `poor_fit` and 9 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 17,
+     "file": "core/src/show.rt",
+     "line": 19,
+     "message": "17 public functions here have no `ensures`: `decimal`, `age`, `safe`, `screens`, `is_spent` and 12 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "core/src/state.rt",
+     "line": 51,
+     "message": "6 public functions here have no `ensures`: `is_ahead`, `may_check`, `is_under`, `beginnings`, `board` and 1 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 8,
+     "file": "mcp/src/lib.rt",
+     "line": 155,
+     "message": "8 public functions here have no `ensures`: `new`, `others_wait`, `hook_session`, `server`, `serve` and 3 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "setup/src/calls.rt",
+     "line": 9,
+     "message": "7 public functions here have no `ensures`: `words`, `behind`, `string`, `commands`, `call` and 2 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "setup/src/http.rt",
+     "line": 14,
+     "message": "6 public functions here have no `ensures`: `tools`, `headers`, `claude`, `address`, `request` and 1 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "setup/src/jsonc.rt",
+     "line": 50,
+     "message": "9 public functions here have no `ensures`: `without_comments`, `is_unclear`, `value_at`, `items_at`, `is_object` and 4 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 19,
+     "file": "setup/src/programs.rt",
+     "line": 68,
+     "message": "19 public functions here have no `ensures`: `title`, `plan`, `remote_plan`, `http_plan`, `any` and 14 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 8,
+     "file": "setup/src/remote.rt",
+     "line": 21,
+     "message": "8 public functions here have no `ensures`: `word`, `host`, `event`, `program`, `request` and 3 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "setup/src/spoken.rt",
+     "line": 5,
+     "message": "4 public functions here have no `ensures`: `json_string`, `spoken`, `from_afar`, `is_first`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "setup/src/toml.rt",
+     "line": 93,
+     "message": "9 public functions here have no `ensures`: `has_moult`, `is_closed`, `block`, `has`, `program` and 4 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "setup/src/who.rt",
+     "line": 29,
+     "message": "7 public functions here have no `ensures`: `above`, `project_name`, `session_name`, `usual_store`, `under` and 2 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "setup/src/yaml.rt",
+     "line": 93,
+     "message": "4 public functions here have no `ensures`: `entry`, `is_strange`, `add`, `remove`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "store/src/archive.rt",
+     "line": 33,
+     "message": "9 public functions here have no `ensures`: `month_of`, `months`, `is_sound`, `reads`, `read` and 4 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 19,
+     "file": "store/src/carry.rt",
+     "line": 248,
+     "message": "19 public functions here have no `ensures`: `bring`, `bring_read`, `bring_from`, `bring_taken`, `would_take` and 14 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "store/src/clearing.rt",
+     "line": 44,
+     "message": "4 public functions here have no `ensures`: `sizes`, `over_each_size`, `to_the_end`, `forget_free`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "store/src/compare.rt",
+     "line": 30,
+     "message": "4 public functions here have no `ensures`: `line`, `compared`, `is_empty`, `told`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 19,
+     "file": "store/src/credentials.rt",
+     "line": 60,
+     "message": "19 public functions here have no `ensures`: `prepare`, `list`, `key`, `from_address`, `issue` and 14 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "store/src/damage.rt",
+     "line": 123,
+     "message": "7 public functions here have no `ensures`: `older_line`, `open_anyway`, `is_damaged`, `last_write`, `queue` and 2 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "store/src/given.rt",
+     "line": 218,
+     "message": "9 public functions here have no `ensures`: `mark_given`, `reset_given`, `mark_answer`, `changed_notice`, `gave` and 4 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 17,
+     "file": "store/src/guards.rt",
+     "line": 61,
+     "message": "17 public functions here have no `ensures`: `folder`, `has_guards`, `is_listed`, `lost_guards`, `end_lost` and 12 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 14,
+     "file": "store/src/hooks.rt",
+     "line": 29,
+     "message": "14 public functions here have no `ensures`: `scopes_of`, `reach_all`, `labelled`, `was_told`, `was_told_in` and 9 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "store/src/host.rt",
+     "line": 24,
+     "message": "2 public functions here have no `ensures`: `real_folder`, `own_number`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 57,
+     "file": "store/src/lib.rt",
+     "line": 67,
+     "message": "57 public functions here have no `ensures`: `read_rules`, `rules_now`, `message`, `new`, `line` and 52 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 23,
+     "file": "store/src/projects.rt",
+     "line": 39,
+     "message": "23 public functions here have no `ensures`: `none`, `is_list_lost`, `read`, `has`, `named` and 18 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "store/src/published.rt",
+     "line": 29,
+     "message": "5 public functions here have no `ensures`: `published`, `published_at`, `marked`, `marked_in`, `rules_in`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "store/src/retry.rt",
+     "line": 22,
+     "message": "Public function `say` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 14,
+     "file": "store/src/rules.rt",
+     "line": 232,
+     "message": "14 public functions here have no `ensures`: `cut`, `is_damage`, `read_rules`, `rules_now`, `mark_seen` and 9 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 10,
+     "file": "store/src/runs.rt",
+     "line": 216,
+     "message": "10 public functions here have no `ensures`: `claim`, `tidy`, `stray`, `mark_name`, `earlier` and 5 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/agents.rt",
+     "line": 15,
+     "message": "Public function `agents_md` omits `#[total]`; termination and panic freedom are not guaranteed.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "cli/src/block.rt",
+     "line": 184,
+     "message": "4 public functions here omit `#[total]`, so they may loop or panic: `show`, `write`, `check`, `read`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/far.rt",
+     "line": 208,
+     "message": "Public function `hook` omits `#[total]`; termination and panic freedom are not guaranteed.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/feedback.rt",
+     "line": 73,
+     "message": "Public function `run` omits `#[total]`; termination and panic freedom are not guaranteed.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "cli/src/guard.rt",
+     "line": 19,
+     "message": "3 public functions here omit `#[total]`, so they may loop or panic: `guard`, `listed`, `examined`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "cli/src/help.rt",
+     "line": 233,
+     "message": "6 public functions here omit `#[total]`, so they may loop or panic: `first`, `all`, `find`, `one`, `meant` and 1 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/main.rt",
+     "line": 72,
+     "message": "Public function `say` omits `#[total]`; termination and panic freedom are not guaranteed.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "cli/src/mark.rt",
+     "line": 29,
+     "message": "4 public functions here omit `#[total]`, so they may loop or panic: `mark`, `list`, `lines`, `after_purge`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "cli/src/project.rt",
+     "line": 17,
+     "message": "9 public functions here omit `#[total]`, so they may loop or panic: `for_a_hook`, `for_a_command`, `is_placed`, `plain`, `choose` and 4 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "cli/src/remote.rt",
+     "line": 106,
+     "message": "5 public functions here omit `#[total]`, so they may loop or panic: `command`, `gate`, `hook_text`, `hook_words`, `setup`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/selftest.rt",
+     "line": 73,
+     "message": "Public function `run` omits `#[total]`; termination and panic freedom are not guaranteed.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "cli/src/serve.rt",
+     "line": 424,
+     "message": "Public function `command` omits `#[total]`; termination and panic freedom are not guaranteed.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "cli/src/session.rt",
+     "line": 34,
+     "message": "5 public functions here omit `#[total]`, so they may loop or panic: `claim`, `held`, `stray`, `shell`, `scopes`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "cli/src/setup.rt",
+     "line": 284,
+     "message": "2 public functions here omit `#[total]`, so they may loop or panic: `lasting_program`, `setup`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "cli/src/terminal.rt",
+     "line": 71,
+     "message": "3 public functions here omit `#[total]`, so they may loop or panic: `is_typed`, `is_somebody_there`, `ask`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "likely",
+     "count": 1,
+     "file": "core/src/bring.rt",
+     "line": 175,
+     "message": "The contract of `brought` describes `result` without a word about its input, so an answer that ignores the input can pass.",
+     "rule_id": "RG031",
+     "severity": "low",
+     "title": "Postcondition Ignores the Input"
+    },
+    {
+     "confidence": "likely",
+     "count": 1,
+     "file": "core/src/exchange.rt",
+     "line": 168,
+     "message": "The contract of `taken_in` describes `result` without a word about its input, so an answer that ignores the input can pass.",
+     "rule_id": "RG031",
+     "severity": "low",
+     "title": "Postcondition Ignores the Input"
+    },
+    {
+     "confidence": "check",
+     "count": 1,
+     "file": "core/src/guard.rt",
+     "line": 80,
+     "message": "Function `may_guard` can always answer `false`, whatever it is given, and meet this contract.",
+     "rule_id": "RG057",
+     "severity": "low",
+     "title": "One Answer Always Fits"
+    },
+    {
+     "confidence": "likely",
+     "count": 2,
+     "file": "core/src/hook.rt",
+     "line": 528,
+     "message": "2 contracts here describe `result` without a word about the input: `hook`, `news`.",
+     "rule_id": "RG031",
+     "severity": "low",
+     "title": "Postcondition Ignores the Input"
+    },
+    {
+     "confidence": "check",
+     "count": 1,
+     "file": "core/src/published.rt",
+     "line": 35,
+     "message": "Function `may_publish` can always answer `false`, whatever it is given, and meet this contract.",
+     "rule_id": "RG057",
+     "severity": "low",
+     "title": "One Answer Always Fits"
+    },
+    {
+     "confidence": "check",
+     "count": 1,
+     "file": "core/src/secret.rt",
+     "line": 168,
+     "message": "This stops at the first byte of `password` that differs, so the time that it takes tells how much of a guess was right. No proof speaks of time.",
+     "our_note": "False alarm: the function recognises placeholder words in a text. No secret is compared.",
+     "rule_id": "RG065",
+     "severity": "low",
+     "title": "Secret Compared the Quick Way"
+    },
+    {
+     "confidence": "sure",
+     "count": 8,
+     "file": "mcp/src/lib.rt",
+     "line": 155,
+     "message": "8 public functions here omit `#[total]`, so they may loop or panic: `new`, `others_wait`, `hook_session`, `server`, `serve` and 3 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "store/src/archive.rt",
+     "line": 33,
+     "message": "9 public functions here omit `#[total]`, so they may loop or panic: `month_of`, `months`, `is_sound`, `reads`, `read` and 4 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 19,
+     "file": "store/src/carry.rt",
+     "line": 248,
+     "message": "19 public functions here omit `#[total]`, so they may loop or panic: `bring`, `bring_read`, `bring_from`, `bring_taken`, `would_take` and 14 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "store/src/clearing.rt",
+     "line": 44,
+     "message": "4 public functions here omit `#[total]`, so they may loop or panic: `sizes`, `over_each_size`, `to_the_end`, `forget_free`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "store/src/compare.rt",
+     "line": 30,
+     "message": "4 public functions here omit `#[total]`, so they may loop or panic: `line`, `compared`, `is_empty`, `told`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 19,
+     "file": "store/src/credentials.rt",
+     "line": 60,
+     "message": "19 public functions here omit `#[total]`, so they may loop or panic: `prepare`, `list`, `key`, `from_address`, `issue` and 14 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "store/src/damage.rt",
+     "line": 123,
+     "message": "7 public functions here omit `#[total]`, so they may loop or panic: `older_line`, `open_anyway`, `is_damaged`, `last_write`, `queue` and 2 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "store/src/given.rt",
+     "line": 218,
+     "message": "9 public functions here omit `#[total]`, so they may loop or panic: `mark_given`, `reset_given`, `mark_answer`, `changed_notice`, `gave` and 4 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 17,
+     "file": "store/src/guards.rt",
+     "line": 61,
+     "message": "17 public functions here omit `#[total]`, so they may loop or panic: `folder`, `has_guards`, `is_listed`, `lost_guards`, `end_lost` and 12 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 14,
+     "file": "store/src/hooks.rt",
+     "line": 29,
+     "message": "14 public functions here omit `#[total]`, so they may loop or panic: `scopes_of`, `reach_all`, `labelled`, `was_told`, `was_told_in` and 9 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "store/src/host.rt",
+     "line": 24,
+     "message": "2 public functions here omit `#[total]`, so they may loop or panic: `real_folder`, `own_number`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 57,
+     "file": "store/src/lib.rt",
+     "line": 67,
+     "message": "57 public functions here omit `#[total]`, so they may loop or panic: `read_rules`, `rules_now`, `message`, `new`, `line` and 52 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 23,
+     "file": "store/src/projects.rt",
+     "line": 39,
+     "message": "23 public functions here omit `#[total]`, so they may loop or panic: `none`, `is_list_lost`, `read`, `has`, `named` and 18 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "store/src/published.rt",
+     "line": 29,
+     "message": "5 public functions here omit `#[total]`, so they may loop or panic: `published`, `published_at`, `marked`, `marked_in`, `rules_in`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "store/src/retry.rt",
+     "line": 22,
+     "message": "Public function `say` omits `#[total]`; termination and panic freedom are not guaranteed.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 14,
+     "file": "store/src/rules.rt",
+     "line": 232,
+     "message": "14 public functions here omit `#[total]`, so they may loop or panic: `cut`, `is_damage`, `read_rules`, `rules_now`, `mark_seen` and 9 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 10,
+     "file": "store/src/runs.rt",
+     "line": 216,
+     "message": "10 public functions here omit `#[total]`, so they may loop or panic: `claim`, `tidy`, `stray`, `mark_name`, `earlier` and 5 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    }
+   ],
+   "integrity": "sha256-FOBS/dkszry9Zy6WrDkL44mX64IUuvpBMhTEJ5GsOF8=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 38,
+    "medium": 66
+   },
+   "version": "0.6.3"
+  },
+  "rattle_args": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 149,
+    "pub_fn_count": 78,
+    "rt_files": 8,
+    "total_count": 78,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "src/help.rt",
+     "line": 230,
+     "message": "5 public functions here have no `ensures`: `positional_usage`, `prog_of`, `format_help`, `format_usage`, `format_version`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 46,
+     "file": "src/lib.rt",
+     "line": 151,
+     "message": "46 public functions here have no `ensures`: `positional`, `option`, `dest`, `help`, `suppress_help` and 41 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "src/matcher.rt",
+     "line": 261,
+     "message": "2 public functions here have no `ensures`: `match_one`, `match_partial`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "src/parse.rt",
+     "line": 892,
+     "message": "Public function `parse` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 22,
+     "file": "src/pystr.rt",
+     "line": 14,
+     "message": "22 public functions here have no `ensures`: `chars_of`, `text_of`, `py_len`, `at`, `slice_text` and 17 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "src/wrap.rt",
+     "line": 131,
+     "message": "2 public functions here have no `ensures`: `wrap`, `fill`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-/1lK3BM5JrG9LZogiiKp9MTctHSm2GZ318XxjnrZO54=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 6
+   },
+   "version": "0.1.0"
+  },
+  "rattle_crypto": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 12,
+    "pub_fn_count": 5,
+    "rt_files": 2,
+    "total_count": 5,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "src/lib.rt",
+     "line": 143,
+     "message": "5 public functions here have no `ensures`: `sha256`, `hmac_sha256`, `base64url`, `base64`, `constant_time_eq`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-mmYRlllcsSaJwkaCTMIKEYdPwuHhzc7rMJv0mWvDXBI=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 1
+   },
+   "version": "0.3.1"
+  },
+  "rattle_encoder": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 3,
+    "extern_count": 0,
+    "fn_count": 90,
+    "pub_fn_count": 53,
+    "rt_files": 9,
+    "total_count": 52,
+    "unproved_targets": 0,
+    "unsafe_count": 2
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://rattle-registry-261221.web.app`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 12,
+     "file": "src/file.rt",
+     "line": 51,
+     "message": "12 public functions here have no `ensures`: `new`, `add`, `value`, `sum_of`, `to_bytes` and 7 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "src/inner.rt",
+     "line": 11,
+     "message": "3 public functions here have no `ensures`: `dot_small`, `dot`, `dot_bytes`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "src/inner.rt",
+     "line": 32,
+     "message": "This file has 2 uses of `unsafe` that no `SAFETY:` comment explains, on lines 32, 63.",
+     "rule_id": "RG008",
+     "severity": "medium",
+     "title": "Unsafe Block or Impl Surface"
+    },
+    {
+     "confidence": "likely",
+     "count": 1,
+     "file": "src/inner.rt",
+     "line": 57,
+     "message": "`add_four` says only that a slice keeps its length, which every `&mut [T]` does. What is in it can be anything.",
+     "rule_id": "RG016",
+     "severity": "medium",
+     "title": "Redundant Unsigned Type Bound"
+    },
+    {
+     "confidence": "sure",
+     "count": 19,
+     "file": "src/kernels.rt",
+     "line": 16,
+     "message": "19 public functions here have no `ensures`: `load`, `load_or`, `store`, `part`, `put` and 14 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 10,
+     "file": "src/model.rt",
+     "line": 61,
+     "message": "10 public functions here have no `ensures`: `fits`, `plan`, `new`, `shape`, `weights` and 5 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "src/safetensors.rt",
+     "line": 266,
+     "message": "5 public functions here have no `ensures`: `read`, `find`, `floats`, `half`, `convert`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "src/scores.rt",
+     "line": 20,
+     "message": "Public function `pack` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "tools/convert/src/main.rt",
+     "line": 24,
+     "message": "`main` has no `ensures`, `always` or `spec`, so a verified build promises nothing about what this program does.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "src/file.rt",
+     "line": 359,
+     "message": "Public function `read` omits `#[total]`; termination and panic freedom are not guaranteed.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    }
+   ],
+   "integrity": "sha256-WcA+1CsIuXl7q6wHShFqtLQNEpYQIEGT6nwivlolpvg=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 1,
+    "medium": 10
+   },
+   "version": "0.1.0"
+  },
+  "rattle_gzip": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 7,
+    "pub_fn_count": 4,
+    "rt_files": 2,
+    "total_count": 4,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://raw.githubusercontent.com/papaonlegs/rattle-registry/main`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "src/lib.rt",
+     "line": 80,
+     "message": "4 public functions here have no `ensures`: `crc32`, `gunzip`, `gunzip_limited`, `is_gzip`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-XC8brH+TyoMuq0gpFeV0ECDGPcLWJLyvuMH/TLxmh4I=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 2
+   },
+   "version": "0.1.1"
+  },
+  "rattle_http": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 47,
+    "pub_fn_count": 15,
+    "rt_files": 5,
+    "total_count": 15,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "examples/council_demo/src/main.rt",
+     "line": 155,
+     "message": "`main` has no `ensures`, `always` or `spec`, so a verified build promises nothing about what this program does.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "src/form.rt",
+     "line": 24,
+     "message": "6 public functions here have no `ensures`: `percent_decode`, `new`, `parse`, `pairs`, `get` and 1 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 9,
+     "file": "src/route.rt",
+     "line": 121,
+     "message": "9 public functions here have no `ensures`: `entries`, `get`, `get_str`, `int`, `new` and 4 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-pMVsUtJu9/s4YtDgK0D8OvUe4+46luzfIrlBUruQ+nw=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 3
+   },
+   "version": "0.1.0"
+  },
+  "rattle_journal": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 27,
+    "pub_fn_count": 17,
+    "rt_files": 2,
+    "total_count": 7,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 17,
+     "file": "src/lib.rt",
+     "line": 115,
+     "message": "17 public functions here have no `ensures`: `crc32c`, `frame`, `frame_all`, `frame_batch`, `recover` and 12 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 10,
+     "file": "src/lib.rt",
+     "line": 508,
+     "message": "10 public functions here omit `#[total]`, so they may loop or panic: `append`, `append_all`, `read_log`, `read_from`, `read_first` and 5 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    }
+   ],
+   "integrity": "sha256-Kyr9NCuxLYFJJ8LmJntkFpdReUSvXXtS6PRxtuuLmOU=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 1,
+    "medium": 1
+   },
+   "version": "0.3.1"
+  },
+  "rattle_mcp": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 1,
+    "extern_count": 0,
+    "fn_count": 137,
+    "pub_fn_count": 73,
+    "rt_files": 11,
+    "total_count": 66,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://rattle-registry-261221.web.app`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "core/src/http.rt",
+     "line": 66,
+     "message": "3 public functions here have no `ensures`: `contains`, `http_start`, `http_finish`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 11,
+     "file": "core/src/json.rt",
+     "line": 6,
+     "message": "11 public functions here have no `ensures`: `text`, `number`, `unsigned`, `decimal`, `new` and 6 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "core/src/lifecycle.rt",
+     "line": 47,
+     "message": "Public function `method_of` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "core/src/lines.rt",
+     "line": 37,
+     "message": "3 public functions here have no `ensures`: `new`, `push`, `end`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "core/src/rpc.rt",
+     "line": 26,
+     "message": "7 public functions here have no `ensures`: `code`, `to_json`, `success`, `failure`, `interpret` and 2 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "core/src/schema.rt",
+     "line": 110,
+     "message": "6 public functions here have no `ensures`: `child`, `check_input_schema`, `check`, `resolve`, `validate` and 1 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 34,
+     "file": "core/src/server.rt",
+     "line": 29,
+     "message": "34 public functions here have no `ensures`: `negotiate`, `is_supported`, `new`, `none`, `message` and 29 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "examples/demo/src/main.rt",
+     "line": 148,
+     "message": "`main` has no `ensures`, `always` or `spec`, so a verified build promises nothing about what this program does.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "io/src/lib.rt",
+     "line": 44,
+     "message": "7 public functions here have no `ensures`: `empty`, `with_header`, `header`, `run`, `handle_message` and 2 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "MODULE.bazel",
+     "line": 13,
+     "message": "The compiler is whatever is at `../rattle/rattle` on the machine that builds, and nothing here says which one.",
+     "rule_id": "RG045",
+     "severity": "low",
+     "title": "Compiler From Elsewhere"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "io/src/lib.rt",
+     "line": 44,
+     "message": "7 public functions here omit `#[total]`, so they may loop or panic: `empty`, `with_header`, `header`, `run`, `handle_message` and 2 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    }
+   ],
+   "integrity": "sha256-eq93svjbivLzwP/CFyL/mrJKxscTYdgoU54yef+qxkA=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 2,
+    "medium": 10
+   },
+   "version": "0.2.1"
+  },
+  "rattle_outline": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 1,
+    "extern_count": 0,
+    "fn_count": 21,
+    "pub_fn_count": 4,
+    "rt_files": 3,
+    "total_count": 4,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://rattle-registry-261221.web.app`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "src/lib.rt",
+     "line": 283,
+     "message": "3 public functions here have no `ensures`: `path`, `title`, `fields`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-hi95XdA+wqTS3lSV4VauprGBuKSORGNhHm6DEzm0L9o=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 2
+   },
+   "version": "0.1.0"
+  },
+  "rattle_process": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 4,
+    "extern_count": 1,
+    "fn_count": 110,
+    "pub_fn_count": 74,
+    "rt_files": 14,
+    "total_count": 32,
+    "unproved_targets": 1,
+    "unsafe_count": 5
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "src/ffi.rt",
+     "line": 60,
+     "message": "Foreign `extern` boundary detected; its contract becomes an unverified axiom and downgrades verification to MIR.",
+     "our_note": "Looked at: starting a program means calling the C library, and this is that boundary.",
+     "rule_id": "RG004",
+     "severity": "critical",
+     "title": "Foreign FFI Axiom Boundary"
+    },
+    {
+     "confidence": "likely",
+     "count": 3,
+     "file": "src/ffi.rt",
+     "line": 80,
+     "message": "3 foreign functions here say too little about what Rattle has to assume: `posix_spawn_file_actions_addchdir_np`, `posix_spawn_file_actions_addopen`, `posix_spawn`.",
+     "our_note": "Looked at: the module is private, and every text the library passes to these three is ended with a NUL by the library itself. The contracts do not say so.",
+     "rule_id": "RG036",
+     "severity": "high",
+     "title": "Foreign Function That Says Too Little"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "core/src/capture.rt",
+     "line": 23,
+     "message": "7 public functions here have no `ensures`: `new`, `keep`, `bytes`, `total`, `into_bytes` and 2 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "core/src/cstr.rt",
+     "line": 4,
+     "message": "3 public functions here have no `ensures`: `has_nul`, `c_string`, `c_strings`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "core/src/env.rt",
+     "line": 20,
+     "message": "7 public functions here have no `ensures`: `entry`, `new`, `set`, `get`, `len` and 2 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "core/src/path.rt",
+     "line": 15,
+     "message": "4 public functions here have no `ensures`: `has_slash`, `join`, `split_path`, `candidates`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "core/src/signal.rt",
+     "line": 29,
+     "message": "4 public functions here have no `ensures`: `empty_set`, `full_set`, `with`, `has`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "core/src/status.rt",
+     "line": 17,
+     "message": "3 public functions here have no `ensures`: `decode`, `success`, `returncode`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 16,
+     "file": "src/child.rt",
+     "line": 99,
+     "message": "16 public functions here have no `ensures`: `poll_timeout`, `wait_readable`, `id`, `group`, `status` and 11 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 13,
+     "file": "src/command.rt",
+     "line": 86,
+     "message": "13 public functions here have no `ensures`: `new`, `arg0`, `arg`, `env`, `envs` and 8 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 3,
+     "file": "src/command.rt",
+     "line": 314,
+     "message": "This file has 3 uses of `unsafe` that no `SAFETY:` comment explains, on lines 314, 325, 378.",
+     "rule_id": "RG008",
+     "severity": "medium",
+     "title": "Unsafe Block or Impl Surface"
+    },
+    {
+     "confidence": "sure",
+     "count": 8,
+     "file": "src/fd.rt",
+     "line": 15,
+     "message": "8 public functions here have no `ensures`: `error_of`, `own`, `number`, `raw`, `copy_above_stdio` and 3 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "src/fd.rt",
+     "line": 36,
+     "message": "Uses `unsafe`, and no `SAFETY:` comment says why it is fine. Somebody has to check it against the memory model.",
+     "rule_id": "RG008",
+     "severity": "medium",
+     "title": "Unsafe Block or Impl Surface"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "src/ffi.rt",
+     "line": 39,
+     "message": "5 public functions here have no `ensures`: `zeroed`, `zeroed`, `posix_spawn_file_actions_addchdir_np`, `posix_spawn_file_actions_addopen`, `posix_spawn`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "src/ffi.rt",
+     "line": 60,
+     "message": "Uses `unsafe`, and no `SAFETY:` comment says why it is fine. Somebody has to check it against the memory model.",
+     "rule_id": "RG008",
+     "severity": "medium",
+     "title": "Unsafe Block or Impl Surface"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "tool/src/main.rt",
+     "line": 451,
+     "message": "`main` has no `ensures`, `always` or `spec`, so a verified build promises nothing about what this program does.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 16,
+     "file": "src/child.rt",
+     "line": 99,
+     "message": "16 public functions here omit `#[total]`, so they may loop or panic: `poll_timeout`, `wait_readable`, `id`, `group`, `status` and 11 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 13,
+     "file": "src/command.rt",
+     "line": 86,
+     "message": "13 public functions here omit `#[total]`, so they may loop or panic: `new`, `arg0`, `arg`, `env`, `envs` and 8 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 8,
+     "file": "src/fd.rt",
+     "line": 15,
+     "message": "8 public functions here omit `#[total]`, so they may loop or panic: `error_of`, `own`, `number`, `raw`, `copy_above_stdio` and 3 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "src/ffi.rt",
+     "line": 39,
+     "message": "5 public functions here omit `#[total]`, so they may loop or panic: `zeroed`, `zeroed`, `posix_spawn_file_actions_addchdir_np`, `posix_spawn_file_actions_addopen`, `posix_spawn`.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    },
+    {
+     "confidence": "likely",
+     "count": 12,
+     "file": "src/ffi.rt",
+     "line": 63,
+     "message": "12 foreign functions here say too little about what Rattle has to assume: `posix_spawn_file_actions_init`, `posix_spawn_file_actions_destroy`, `posix_spawn_file_actions_adddup2`, `posix_spawn_file_actions_addclosefrom_np`, `posix_spawnattr_init` and 7 more.",
+     "rule_id": "RG036",
+     "severity": "low",
+     "title": "Foreign Function That Says Too Little"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "tool/BUILD.bazel",
+     "line": 8,
+     "message": "Bazel target `process_tool` disables formal proof checking (`proved = False` / `--unproved`).",
+     "rule_id": "RG003",
+     "severity": "low",
+     "title": "Unproved Build Target"
+    }
+   ],
+   "integrity": "sha256-kWOEwzneaIs3F2sLvbZnHPovTrViKYl6O5LdSubh6WY=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 1,
+    "high": 1,
+    "info": 0,
+    "low": 6,
+    "medium": 14
+   },
+   "version": "0.2.0"
+  },
+  "rattle_search": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 7,
+    "extern_count": 0,
+    "fn_count": 35,
+    "pub_fn_count": 15,
+    "rt_files": 11,
+    "total_count": 15,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://rattle-registry-261221.web.app`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 8,
+     "file": "src/lib.rt",
+     "line": 267,
+     "message": "8 public functions here have no `ensures`: `new`, `set_ranking`, `len`, `is_empty`, `term_count` and 3 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "likely",
+     "count": 3,
+     "file": "src/lib.rt",
+     "line": 366,
+     "message": "3 contracts here say what some parts of an answer or a `&mut` are, and nothing of the rest: `add`, `remove`, `sweep`.",
+     "rule_id": "RG044",
+     "severity": "low",
+     "title": "Field That Nothing Describes"
+    }
+   ],
+   "integrity": "sha256-ERhanEvt6wZtxHDCdR/ZU1pA6EvbjM0cTTwq5WBj1+U=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 1,
+    "medium": 2
+   },
+   "version": "0.1.0"
+  },
+  "rattle_sqlite": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 62,
+    "pub_fn_count": 22,
+    "rt_files": 3,
+    "total_count": 22,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 18,
+     "file": "src/lib.rt",
+     "line": 99,
+     "message": "18 public functions here have no `ensures`: `message`, `dec`, `text`, `is_null`, `real_floor` and 13 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "src/schema.rt",
+     "line": 194,
+     "message": "4 public functions here have no `ensures`: `same_name`, `affinity`, `without_rowid`, `parse_create`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-WesG7caB+eYfILbYVsbcN1umslogxsb6k82OIyjs7IU=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 2
+   },
+   "version": "0.1.0"
+  },
+  "rattle_store": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 117,
+    "pub_fn_count": 60,
+    "rt_files": 2,
+    "total_count": 39,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://rattle-registry-261221.web.app`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 60,
+     "file": "src/lib.rt",
+     "line": 124,
+     "message": "60 public functions here have no `ensures`: `new`, `insert`, `put`, `update`, `delete` and 55 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 21,
+     "file": "src/lib.rt",
+     "line": 1993,
+     "message": "21 public functions here omit `#[total]`, so they may loop or panic: `last_writer`, `lock_shared`, `create`, `open`, `open_damaged` and 16 more.",
+     "rule_id": "RG010",
+     "severity": "low",
+     "title": "Public Function Missing `#[total]`"
+    }
+   ],
+   "integrity": "sha256-uQeJ41B6fq8FHP3Hbv4G57sOhx7aWwTjOo3KPiMUx80=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 1,
+    "medium": 2
+   },
+   "version": "0.2.1"
+  },
+  "rattle_tar": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 18,
+    "pub_fn_count": 6,
+    "rt_files": 2,
+    "total_count": 6,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 6,
+     "file": "src/lib.rt",
+     "line": 330,
+     "message": "6 public functions here have no `ensures`: `entries`, `find`, `read_file`, `contains`, `sole_prefix` and 1 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-2IXqMmOxq1NRWtiE2axsl9PxrHynQlv0mTLZt+ciRgo=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 1
+   },
+   "version": "0.2.1"
+  },
+  "rattle_time": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 0,
+    "extern_count": 0,
+    "fn_count": 21,
+    "pub_fn_count": 13,
+    "rt_files": 2,
+    "total_count": 13,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 13,
+     "file": "src/lib.rt",
+     "line": 72,
+     "message": "13 public functions here have no `ensures`: `iso_number`, `is_leap_year`, `days_in_month`, `is_valid`, `to_epoch` and 8 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-E8nmm2ZSYrfJN2scQEbl2ji13Hog72yUw03jd4jNcT4=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 1
+   },
+   "version": "0.1.1"
+  },
+  "rattle_toml": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 5,
+    "extern_count": 0,
+    "fn_count": 76,
+    "pub_fn_count": 30,
+    "rt_files": 7,
+    "total_count": 30,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://raw.githubusercontent.com/papaonlegs/rattle-registry/main`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 10,
+     "file": "src/bytes.rt",
+     "line": 7,
+     "message": "10 public functions here have no `ensures`: `at`, `is_ws`, `is_digit`, `is_bare_key`, `hex_value` and 5 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "src/table.rt",
+     "line": 57,
+     "message": "2 public functions here have no `ensures`: `entries`, `len`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 13,
+     "file": "src/value.rt",
+     "line": 107,
+     "message": "13 public functions here have no `ensures`: `message`, `root`, `len`, `value`, `table` and 8 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "likely",
+     "count": 1,
+     "file": "src/bytes.rt",
+     "line": 90,
+     "message": "The contract of `locate` describes `result` without a word about its input, so an answer that ignores the input can pass.",
+     "rule_id": "RG031",
+     "severity": "low",
+     "title": "Postcondition Ignores the Input"
+    }
+   ],
+   "integrity": "sha256-TugdpyP84P0nzOd2GznOqYXFYoSwrPhIMdXZsy3wLxM=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 1,
+    "medium": 4
+   },
+   "version": "0.1.1"
+  },
+  "rattle_wordpiece": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 2,
+    "extern_count": 0,
+    "fn_count": 30,
+    "pub_fn_count": 14,
+    "rt_files": 4,
+    "total_count": 14,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://rattle-registry-261221.web.app`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 5,
+     "file": "src/lib.rt",
+     "line": 99,
+     "message": "5 public functions here have no `ensures`: `from_text`, `len`, `number`, `piece`, `marks`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 7,
+     "file": "src/text.rt",
+     "line": 35,
+     "message": "7 public functions here have no `ensures`: `is_left_out`, `is_space`, `is_sign`, `is_cjk`, `place` and 2 more.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-jgWyeRYilBPN3ac1qJLKVkyHwnXfA/mKtNUU5vx4U+M=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 3
+   },
+   "version": "0.1.0"
+  },
+  "rattle_words": {
+   "counts": {
+    "axiom_count": 0,
+    "ensures_count": 1,
+    "extern_count": 0,
+    "fn_count": 34,
+    "pub_fn_count": 9,
+    "rt_files": 5,
+    "total_count": 9,
+    "unproved_targets": 0,
+    "unsafe_count": 0
+   },
+   "findings": [
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": ".bazelrc",
+     "line": 2,
+     "message": "Modules come from the registry `https://rattle.onle.gs`, so whoever can write there picks them. A module can run code while it is loaded, and change how each proof is checked, even if no target uses it.",
+     "rule_id": "RG062",
+     "severity": "medium",
+     "title": "Dependency That Can Change"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "src/lib.rt",
+     "line": 29,
+     "message": "Public function `estimate_tokens` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 4,
+     "file": "src/near.rt",
+     "line": 16,
+     "message": "4 public functions here have no `ensures`: `len`, `is_empty`, `trigrams`, `likeness`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 1,
+     "file": "src/split.rt",
+     "line": 48,
+     "message": "Public function `all` omits an `ensures { ... }` postcondition contract.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    },
+    {
+     "confidence": "sure",
+     "count": 2,
+     "file": "src/stem.rt",
+     "line": 135,
+     "message": "2 public functions here have no `ensures`: `stem`, `is_common`.",
+     "rule_id": "RG009",
+     "severity": "medium",
+     "title": "Public Function Missing Contract"
+    }
+   ],
+   "integrity": "sha256-4E0fWeVMQonr4qcj/1axCeC01ryv23QzZVAf6oj8DDQ=",
+   "not_parsed": [],
+   "not_read_yet": {},
+   "summary": {
+    "critical": 0,
+    "high": 0,
+    "info": 0,
+    "low": 0,
+    "medium": 5
+   },
+   "version": "0.2.0"
+  }
+ },
+ "meaning": "What rattle-guard counts and says about the source, in its own words. A finding is a hint, not a fault: the tool reads text, and builds and proves nothing. It is no mark for quality. A critical or high finding is shown once somebody has read it; until then only its number, under `not_read_yet`. Write to https://github.com/papaonlegs/rattle-registry/issues if something here is wrong.",
+ "mended": [
+  {
+   "change": "https://github.com/papaonlegs/rattle-process/pull/2",
+   "function": "quiet_miss",
+   "in": "0.2.0",
+   "library": "rattle_process",
+   "was": "promised something for one error number only"
+  },
+  {
+   "change": "https://github.com/papaonlegs/rattle-process/pull/2",
+   "function": "is_valid",
+   "in": "0.2.0",
+   "library": "rattle_process",
+   "was": "promised something for one signal number only"
+  },
+  {
+   "change": "https://github.com/papaonlegs/rattle-process/pull/2",
+   "function": "search_error",
+   "in": "0.2.0",
+   "library": "rattle_process",
+   "was": "said nothing about one of its two cases (found by reading, not by the tool)"
+  },
+  {
+   "change": "https://github.com/papaonlegs/rattle-process/pull/2",
+   "function": "poll_ms",
+   "in": "0.2.0",
+   "library": "rattle_process",
+   "was": "promised only a result that isn't negative"
+  },
+  {
+   "change": "https://github.com/papaonlegs/rattle-search/pull/3",
+   "function": "add",
+   "in": "not in a listed version yet",
+   "library": "rattle_search",
+   "was": "didn't say that a refused document leaves the index as it was"
+  }
+ ],
+ "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/52927165233",
+ "tool": {
+  "name": "rattle-guard",
+  "version": "0.16.0"
+ }
+}
