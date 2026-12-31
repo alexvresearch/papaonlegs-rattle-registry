@@ -253,6 +253,19 @@ def built_targets(lines):
     return [t for t in out if t[0] in reached]
 
 
+def named_targets(lines, name):
+    """`//package:target` of every rule of the module's own that has the module's name, whoever made the rule and
+    whether or not the build asks for it, from the query over every rule of the module."""
+    out = set()
+    for line in lines:
+        item = json.loads(line)
+        if item.get("type") == "RULE":
+            label = shown(item["rule"]["name"], name)
+            if label.startswith("//") and label.rpartition(":")[2] == name:
+                out.add(label)
+    return sorted(out)
+
+
 def project(work, root, toolchain, name, version, disk_cache=None, local=None, beside=None):
     """A project that depends on the one version, through this checkout as its registry (or on the folder `local`).
     `beside` has more folders, by module name, that stand for dependencies of it. Returns its Bazel settings file.
@@ -455,10 +468,11 @@ def shown(label, name):
 def unbuilt(events, name, labels):
     """What Bazel's file of build events says about the targets `labels` that were asked for. `built` counts those
     that did. `failed` have a build step of their own that failed, and `stopped` one that was killed or ran out of
-    time or memory; either may be a target of a dependency. `blocked` are those asked for that have neither and
-    didn't build: something that they need didn't. A step of Rattle's own library is in none: that isn't the
-    version's doing."""
-    failed, stopped, done = set(), set(), set()
+    time or memory; either may be a target of a dependency. `blocked` are those asked for that have neither and that
+    Bazel reported as completed without success: something that they need didn't build. `unreported` are those asked
+    for that the events say nothing about. A step of Rattle's own library is in none: that isn't the version's
+    doing."""
+    failed, stopped, done, undone = set(), set(), set(), set()
     for line in events:
         try:
             event = json.loads(line)
@@ -472,11 +486,13 @@ def unbuilt(events, name, labels):
                 outside = (action.get("exitCode") in STOPPED_CODES
                            or action.get("failureDetail", {}).get("spawn", {}).get("code") in STOPPED)
                 (stopped if outside else failed).add(label)
-        elif "targetCompleted" in at and event.get("completed", {}).get("success"):
-            done.add(shown(at["targetCompleted"].get("label", ""), name))
+        elif "targetCompleted" in at and "completed" in event:
+            label = shown(at["targetCompleted"].get("label", ""), name)
+            (done if event["completed"].get("success") else undone).add(label)
     asked = {shown(label, name) for label in labels}
     return {"built": len(asked & done), "failed": sorted(failed), "stopped": sorted(stopped - failed),
-            "blocked": sorted(asked - done - failed - stopped)}
+            "blocked": sorted((asked & undone) - done - failed - stopped),
+            "unreported": sorted(asked - done - undone - failed - stopped)}
 
 
 def judge(code, errors, left):
@@ -492,22 +508,24 @@ def judge(code, errors, left):
     return "no-result", "no result: %s. This says nothing about the version." % why
 
 
-def failed_note(name, labels, left):
-    """What a failed row says. Where exactly one of the targets `labels` has the module's own name, it says what came
-    of that one, as `unbuilt` found it in `left`."""
+def failed_note(name, named, labels, left):
+    """What a failed row says. Where the module has targets of its own name, `named`, it says of each whether it was
+    built, as `unbuilt` found it in `left` for the targets `labels` that were asked for."""
     asked = {shown(label, name) for label in labels}
-    own = [label for label in ("//:" + name, "//%s:%s" % (name, name)) if label in asked]
-    if len(own) != 1:
-        return FAILED
-    if own[0] in left["failed"]:
-        says = "didn't build"
-    elif own[0] in left["blocked"]:
-        says = "wasn't built, because something that it needs didn't build"
-    elif own[0] in left["stopped"]:
-        says = "was stopped from outside, so nothing is known about it"
-    else:
-        says = "built"
-    return FAILED.replace(MAY_BE_FINE, "Its target of the same name, %s, %s." % (own[0], says))
+    says = []
+    for target in named:
+        about = "Its target of the same name, %s, " % target
+        if target in left["failed"]:
+            says.append(about + "didn't build.")
+        elif target in left["blocked"]:
+            says.append(about + "wasn't built, because something that it needs didn't build.")
+        elif target in left["stopped"]:
+            says.append(about + "was stopped from outside, so nothing is known about it.")
+        elif target in asked and target not in left["unreported"]:
+            says.append(about + "built.")
+        else:
+            says.append("It is not known whether its target of the same name, %s, was built." % target)
+    return FAILED.replace(MAY_BE_FINE, " ".join(says)) if says else FAILED
 
 
 def said(row):
@@ -524,7 +542,8 @@ def said(row):
 
 def measure(work, settings, name, user=None, ours=(), found=None):
     """(targets, exit code, errors) of the module `name` as the project in `work` sees it. `found` is filled with what
-    Bazel itself says the version takes for granted and could run: `assumptions`, `dependency_assumptions` and `runs`.
+    Bazel itself says the version takes for granted and could run: `assumptions`, `dependency_assumptions` and `runs`;
+    and `named`, its targets of its own name.
     All of that is asked before anything of the module's is built. After the build it also gets `unbuilt`."""
     # If the compiler's own library doesn't load here, that is our fault, and says nothing about this version.
     code, _, errors = bazel(work, settings, "build", "--nobuild", "@rattle//library/std", user=user)
@@ -539,6 +558,8 @@ def measure(work, settings, name, user=None, ours=(), found=None):
     code, said, errors = bazel(work, settings, "query", "--output=streamed_jsonproto", "--proto:definition_stack",
                                "--proto:instantiation_stack", 'kind(" rule$", %s)' % everywhere, timeout=600, user=user)
     lines = said.splitlines() if code == 0 else []
+    if found is not None:
+        found["named"] = named_targets(lines, name)
     own = "@%s//" % name
     built = built_targets(lines)
     targets = [t for t in built if t[0].startswith(own)]
@@ -617,7 +638,7 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
         left = found.get("unbuilt", {})
         out["result"], out["note"] = judge(code, errors, left)
         if out["result"] == "failed":
-            out["note"] = failed_note(name, [target[0] for target in targets], left)
+            out["note"] = failed_note(name, found["named"], [target[0] for target in targets], left)
         if left.get("failed") or left.get("stopped"):
             out["built_targets"] = left["built"]
             for kind in ("failed", "stopped", "blocked"):
@@ -755,7 +776,7 @@ def selftest(toolchain, work, disk_cache=None):
     if code != 1 or "goals that proofs/ doesn't answer" not in errors:
         raise AssertionError("a contract that doesn't hold was not refused: exit %s\n%s" % (code, tail(errors, 30)))
     # One that fails, one that needs it and a good one beside: the event file has to tell them apart.
-    wanted = {"built": 1, "failed": ["//pkg:pkg"], "stopped": [], "blocked": ["//above:above"]}
+    wanted = {"built": 1, "failed": ["//pkg:pkg"], "stopped": [], "blocked": ["//above:above"], "unreported": []}
     if found.get("unbuilt") != wanted:
         raise AssertionError("the self-test read %s from the build events, not %s" % (found.get("unbuilt"), wanted))
 

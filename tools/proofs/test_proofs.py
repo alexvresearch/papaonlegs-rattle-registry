@@ -299,28 +299,53 @@ class Unbuilt(unittest.TestCase):
         events = ["half a li", completed("@@a+//boros:boros"), step("@@a+//nn:nn"),
                   completed("@@a+//nn:nn", False), completed("@@a+//above:above", False)]
         left = proofs.unbuilt(events, "a", self.ASKED)
-        self.assertEqual(left, {"built": 1, "failed": ["//nn:nn"], "stopped": [], "blocked": ["//above:above"]})
+        self.assertEqual(left, {"built": 1, "failed": ["//nn:nn"], "stopped": [], "blocked": ["//above:above"],
+                                "unreported": []})
         self.assertEqual(proofs.judge(1, "ERROR", left), ("failed", proofs.FAILED))
 
-    def test_a_failed_row_says_what_came_of_the_target_with_the_modules_name(self):
-        def note(failed=(), stopped=(), blocked=(), labels=self.ASKED, name="boros"):
-            labels = [label.replace("@a//", "@%s//" % name) for label in labels]
-            return proofs.failed_note(name, labels, {"failed": list(failed), "stopped": list(stopped),
-                                                     "blocked": list(blocked)})
+    START = "failed: at least one target of this version didn't build with this registry's pinned compiler. "
 
-        start = "failed: at least one target of this version didn't build with this registry's pinned compiler. "
-        named = start + "Its target of the same name, //boros:boros, "
-        self.assertEqual(note(["//nn:nn"]), named + "built.")
-        self.assertEqual(note(["//boros:boros"]), named + "didn't build.")
-        self.assertEqual(note(["//nn:nn"], blocked=["//boros:boros"]),
-                         named + "wasn't built, because something that it needs didn't build.")
-        self.assertEqual(note(["//nn:nn"], stopped=["//boros:boros"]),
-                         named + "was stopped from outside, so nothing is known about it.")
-        self.assertEqual(note(["//nn:nn"], labels=["@a//:boros", "@a//nn:nn"]),
-                         start + "Its target of the same name, //:boros, built.")
-        # None of that name, or two: nothing is said about the library.
-        for labels in (["@a//nn:nn"], ["@a//:boros", "@a//boros:boros"]):
-            self.assertEqual(note(["//nn:nn"], labels=labels), proofs.FAILED)
+    def note(self, named, events, asked=("@a//:a", "@a//nn:nn")):
+        return proofs.failed_note("a", named, asked, proofs.unbuilt(events, "a", asked))
+
+    def test_a_failed_row_says_what_came_of_the_target_with_the_modules_name(self):
+        about = self.START + "Its target of the same name, //:a, "
+        for events, says in (
+                ([completed("@@a+//:a"), step("@@a+//nn:nn")], "built."),
+                ([step("@@a+//:a")], "didn't build."),
+                ([step("@@a+//nn:nn"), completed("@@a+//:a", False)],
+                 "wasn't built, because something that it needs didn't build."),
+                ([step("@@a+//:a", 137)], "was stopped from outside, so nothing is known about it.")):
+            self.assertEqual(self.note(["//:a"], events), about + says)
+
+    def test_a_target_that_the_events_say_nothing_about_is_not_known_and_not_blocked(self):
+        events = [step("@@a+//nn:nn"), json.dumps({"id": {"targetCompleted": {"label": "@@a+//:a"}}, "aborted": {}})]
+        for events in (events, events[:1], []):
+            left = proofs.unbuilt(events, "a", ["@a//:a", "@a//nn:nn"])
+            self.assertEqual((left["blocked"], "//:a" in left["unreported"]), ([], True))
+            self.assertEqual(self.note(["//:a"], events),
+                             self.START + "It is not known whether its target of the same name, //:a, was built.")
+
+    def test_a_target_of_that_name_that_the_build_did_not_ask_for_is_not_known(self):
+        self.assertEqual(self.note(["//testdata:a"], [step("@@a+//nn:nn")]),
+                         self.START + "It is not known whether its target of the same name, //testdata:a, was built.")
+
+    def test_says_what_came_of_each_target_of_that_name(self):
+        self.assertEqual(self.note(["//:a", "//a:a"], [completed("@@a+//:a"), step("@@a+//a:a")],
+                                   asked=("@a//:a", "@a//a:a")),
+                         self.START + "Its target of the same name, //:a, built. "
+                         "Its target of the same name, //a:a, didn't build.")
+
+    def test_a_module_without_a_target_of_its_name_says_it_may_be_fine(self):
+        self.assertEqual(self.note([], [step("@@a+//nn:nn")]), proofs.FAILED)
+
+    def test_the_targets_of_the_modules_name_are_its_own_rules_in_any_package(self):
+        def rule(name):
+            return json.dumps({"type": "RULE", "rule": {"name": name, "ruleClass": "genrule"}})
+
+        lines = [rule("@a//:a"), rule("@@a+//tools/x:a"), rule("@a//a:b"), rule("@@b+//:a"),
+                 json.dumps({"type": "SOURCE_FILE", "sourceFile": {"name": "@a//src:a"}})]
+        self.assertEqual(proofs.named_targets(lines, "a"), ["//:a", "//tools/x:a"])
 
     def test_a_dependency_is_named_with_its_module_and_rattles_library_is_not(self):
         left = proofs.unbuilt([step("@@b+//x:x"), step("@@rattle+//library/std:std")], "a", self.ASKED)
