@@ -266,6 +266,11 @@ pub fn run(
             }
             put(out, key.as_str());
             put(out, "\n");
+            // Eleven blanks: the line belongs to the one above, also in the
+            // comment of the check.
+            if !verdict(&one, &allow.keys) && id.as_slice().starts_with("dep-rattle-version:".as_bytes()) {
+                put(out, "           leave out `version` in the bazel_dep on rattle; your consumer's override decides which Rattle is used\n");
+            }
         }
     }
 

@@ -50,6 +50,8 @@ select the release. The publisher preserves other fields such as
 `maintainers` and `yanked_versions`, though it can reformat them.
 
 Each version directory should contain just `MODULE.bazel` and `source.json`.
+In that module file, write `bazel_dep(name = "rattle")` without a version:
+Rattle has no releases to name.
 Use only the string fields `url`, `integrity` and optional `strip_prefix` in
 `source.json`. List versions once each in `metadata.json`, in ascending
 Bazel order. The site displays the last version as the newest.
