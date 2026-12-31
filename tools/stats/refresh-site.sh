@@ -117,6 +117,9 @@ OUT="${OUT:-$HOME/.local/share/rattle-registry/public}"
 rm -rf "$OUT" && mkdir -p "$OUT"
 tar -xzf "$WORK/public.tgz" -C "$OUT" --strip-components=1
 echo "  rendered into $OUT"
+# What Bazel and install.sh read is only copied there, so it must still be the commit's own.
+mkdir "$WORK/sent" && tar -xf "$WORK/src.tar" -C "$WORK/sent"
+python3 -I "$CHECKOUT/tools/stats/check_copies.py" "$WORK/sent" "$OUT"
 
 if [ "$CHECK" = 1 ]; then
   echo "== check"

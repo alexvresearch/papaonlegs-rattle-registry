@@ -1,0 +1,62 @@
+{
+ "looked": [
+  {
+   "library": "moult",
+   "version": "0.6.3",
+   "rule_id": "RG065",
+   "file": "core/src/secret.rt",
+   "note": "False alarm: the function recognises placeholder words in a text. No secret is compared."
+  },
+  {
+   "library": "rattle_process",
+   "version": "0.2.0",
+   "rule_id": "RG004",
+   "file": "src/ffi.rt",
+   "note": "Looked at: starting a program means calling the C library, and this is that boundary."
+  },
+  {
+   "library": "rattle_process",
+   "version": "0.2.0",
+   "rule_id": "RG036",
+   "file": "src/ffi.rt",
+   "note": "Looked at: the module is private, and every text the library passes to these three is ended with a NUL by the library itself. The contracts do not say so."
+  }
+ ],
+ "mended": [
+  {
+   "library": "rattle_process",
+   "function": "quiet_miss",
+   "in": "0.2.0",
+   "was": "promised something for one error number only",
+   "change": "https://github.com/papaonlegs/rattle-process/pull/2"
+  },
+  {
+   "library": "rattle_process",
+   "function": "is_valid",
+   "in": "0.2.0",
+   "was": "promised something for one signal number only",
+   "change": "https://github.com/papaonlegs/rattle-process/pull/2"
+  },
+  {
+   "library": "rattle_process",
+   "function": "search_error",
+   "in": "0.2.0",
+   "was": "said nothing about one of its two cases (found by reading, not by the tool)",
+   "change": "https://github.com/papaonlegs/rattle-process/pull/2"
+  },
+  {
+   "library": "rattle_process",
+   "function": "poll_ms",
+   "in": "0.2.0",
+   "was": "promised only a result that isn't negative",
+   "change": "https://github.com/papaonlegs/rattle-process/pull/2"
+  },
+  {
+   "library": "rattle_search",
+   "function": "add",
+   "in": "not in a listed version yet",
+   "was": "didn't say that a refused document leaves the index as it was",
+   "change": "https://github.com/papaonlegs/rattle-search/pull/3"
+  }
+ ]
+}

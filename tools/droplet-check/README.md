@@ -593,6 +593,9 @@ verdict are the same code. `.github/workflows/hosted-check.yml` runs it after ev
 that file, with reading rights only; `hosted-validator.yml` builds `main`'s validator for it. It writes to the run's summary and log and nowhere else, so the droplet's status
 stays the one that counts.
 
+After a merge a check can start before that build is done, and GitHub drops builds that wait behind another one. A check
+that finds no validator builds it itself, before it reads anything submitted, and saves none.
+
 It builds `main`'s tools alone. The droplet runs the tools of an owner's branch that changes them; such a revision is
 shown in the table and not compared.
 
