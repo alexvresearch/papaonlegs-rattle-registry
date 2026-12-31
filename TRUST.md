@@ -143,7 +143,8 @@ short:
   are taken on trust.
 * **failed**, in a run, means that at least one target of the version didn't
   build with this registry's pinned compiler. The listed library itself may be
-  fine. In the file it reads `not-with-this-compiler`.
+  fine: an entry's note says what came of the target with the module's name,
+  where there is one. In the file it reads `not-with-this-compiler`.
 * A time limit or a lost machine is no result, and says nothing about the
   version.
 

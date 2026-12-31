@@ -302,6 +302,26 @@ class Unbuilt(unittest.TestCase):
         self.assertEqual(left, {"built": 1, "failed": ["//nn:nn"], "stopped": [], "blocked": ["//above:above"]})
         self.assertEqual(proofs.judge(1, "ERROR", left), ("failed", proofs.FAILED))
 
+    def test_a_failed_row_says_what_came_of_the_target_with_the_modules_name(self):
+        def note(failed=(), stopped=(), blocked=(), labels=self.ASKED, name="boros"):
+            labels = [label.replace("@a//", "@%s//" % name) for label in labels]
+            return proofs.failed_note(name, labels, {"failed": list(failed), "stopped": list(stopped),
+                                                     "blocked": list(blocked)})
+
+        start = "failed: at least one target of this version didn't build with this registry's pinned compiler. "
+        named = start + "Its target of the same name, //boros:boros, "
+        self.assertEqual(note(["//nn:nn"]), named + "built.")
+        self.assertEqual(note(["//boros:boros"]), named + "didn't build.")
+        self.assertEqual(note(["//nn:nn"], blocked=["//boros:boros"]),
+                         named + "wasn't built, because something that it needs didn't build.")
+        self.assertEqual(note(["//nn:nn"], stopped=["//boros:boros"]),
+                         named + "was stopped from outside, so nothing is known about it.")
+        self.assertEqual(note(["//nn:nn"], labels=["@a//:boros", "@a//nn:nn"]),
+                         start + "Its target of the same name, //:boros, built.")
+        # None of that name, or two: nothing is said about the library.
+        for labels in (["@a//nn:nn"], ["@a//:boros", "@a//boros:boros"]):
+            self.assertEqual(note(["//nn:nn"], labels=labels), proofs.FAILED)
+
     def test_a_dependency_is_named_with_its_module_and_rattles_library_is_not(self):
         left = proofs.unbuilt([step("@@b+//x:x"), step("@@rattle+//library/std:std")], "a", self.ASKED)
         self.assertEqual(left["failed"], ["b//x:x"])

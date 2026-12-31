@@ -3,7 +3,7 @@
   "builds": "It built, but there is nothing proved to speak of: no contract or mark, or every target is unproved.",
   "counts": "contracts and marks count what the source states; they are no measure of quality, and more isn't better.",
   "missing": "A version that isn't here hasn't been run yet, or waits for somebody to look at it.",
-  "not-with-this-compiler": "The run said failed: at least one target of this version didn't build with this registry's pinned compiler. The listed library itself may be fine. Somebody has looked before it is written here.",
+  "not-with-this-compiler": "The run said failed: at least one target of this version didn't build with this registry's pinned compiler. The listed library itself may be fine: an entry's note says what came of the target with the module's name, where there is one. Somebody has looked before it is written here.",
   "proved": "At least one library or program of the version was built with its proofs, and there is a contract or a crate mark. The contracts hold; that says nothing about whether they say enough. unproved_targets and partly_proved_targets count what was left out, and assumptions what is taken on trust.",
   "what": "What came of building listed versions with their proofs on, by .github/workflows/proofs.yml of this repository, with the pinned compiler named in each entry. Each entry links its run. More in TRUST.md."
  },

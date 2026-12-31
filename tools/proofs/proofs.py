@@ -52,9 +52,9 @@ RATTLE_TEST = re.compile(RATTLE_RULES.pattern.replace("<toplevel>", "rattle_test
 CAPABILITIES = ("unsafe", "dialect")
 MAX_ARCHIVE = 64 << 20
 BUILD_TIME = 80 * 60
-# What a failed row says, here and wherever it is shown.
-FAILED = ("failed: at least one target of this version didn't build with this registry's pinned compiler. "
-          "The listed library itself may be fine.")
+# What a failed row says, here and wherever it is shown. The second sentence is replaced where the build says more.
+MAY_BE_FINE = "The listed library itself may be fine."
+FAILED = "failed: at least one target of this version didn't build with this registry's pinned compiler. " + MAY_BE_FINE
 # A build step that ended like this was stopped from outside, which says nothing about the code.
 STOPPED_CODES = (137, 143)
 STOPPED = ("TIMEOUT", "OUT_OF_MEMORY")
@@ -492,6 +492,24 @@ def judge(code, errors, left):
     return "no-result", "no result: %s. This says nothing about the version." % why
 
 
+def failed_note(name, labels, left):
+    """What a failed row says. Where exactly one of the targets `labels` has the module's own name, it says what came
+    of that one, as `unbuilt` found it in `left`."""
+    asked = {shown(label, name) for label in labels}
+    own = [label for label in ("//:" + name, "//%s:%s" % (name, name)) if label in asked]
+    if len(own) != 1:
+        return FAILED
+    if own[0] in left["failed"]:
+        says = "didn't build"
+    elif own[0] in left["blocked"]:
+        says = "wasn't built, because something that it needs didn't build"
+    elif own[0] in left["stopped"]:
+        says = "was stopped from outside, so nothing is known about it"
+    else:
+        says = "built"
+    return FAILED.replace(MAY_BE_FINE, "Its target of the same name, %s, %s." % (own[0], says))
+
+
 def said(row):
     """What a person reads about a row that isn't a plain result: first what it means, then the names."""
     lines = [row.get("note", FAILED)]
@@ -598,6 +616,8 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     if code != 0:
         left = found.get("unbuilt", {})
         out["result"], out["note"] = judge(code, errors, left)
+        if out["result"] == "failed":
+            out["note"] = failed_note(name, [target[0] for target in targets], left)
         if left.get("failed") or left.get("stopped"):
             out["built_targets"] = left["built"]
             for kind in ("failed", "stopped", "blocked"):
