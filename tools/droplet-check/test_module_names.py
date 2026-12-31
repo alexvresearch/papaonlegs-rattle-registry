@@ -18,7 +18,7 @@ BASE, MERGED = "1" * 40, "2" * 40
 
 
 def modules(*names):
-    metadata = json.dumps({"versions": [], "maintainers": [{"github": "author"}]}).encode()
+    metadata = json.dumps({"versions": [], "maintainers": [{"github": "author", "github_user_id": 1}]}).encode()
     return {"modules/%s/metadata.json" % m: metadata for m in names}
 
 
@@ -33,6 +33,7 @@ class RegistryGitHub(GitHub):
 
     def detail(self):
         pr = super().detail()
+        pr["user"]["id"] = 1
         if self.owner:
             pr["user"]["login"] = dc.OWNER
             pr["head"]["repo"]["full_name"] = dc.REPO
@@ -197,7 +198,7 @@ class ModuleNames(unittest.TestCase):
         self.gh.reply = RuntimeError("offline")
         self.files[MAIN] = self.files[BASE] = modules("re2")
         self.files[HEAD] = self.files[MERGED] = {
-            "modules/re2/metadata.json": b'{"versions":["1"],"maintainers":[{"github":"author"}]}',
+            "modules/re2/metadata.json": b'{"versions":["1"],"maintainers":[{"github":"author","github_user_id":1}]}',
             "modules/re2/1/source.json": b'{"url":"https://example.invalid/re2.tar.gz","integrity":"i"}',
             dc.CAPABILITIES: b'{"re2":{"1":["pure"]}}'}
         run = self.box.run.return_value["runs"][0]
