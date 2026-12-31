@@ -37,6 +37,35 @@ VERSION_ROW = (r'<tr(?: class="yanked")?><td>(?:<s>)?<code>([^<]+)</code>(?:</s>
 RUNS = "https://github.com/papaonlegs/rattle-registry/actions/runs/"
 
 
+# What a row calls each kind of assumption, as tools/render/src/proofs.rt has it.
+TRUSTED = {"unsafe": "unsafe code", "dialect": "the Rust dialect (which carries no proofs)", "hatch-axiom": "axioms",
+           "hatch-axioms": "axioms", "hatch-ffi": "foreign code", "hatch-logic": "a logic other than the usual one",
+           "hatch-proved-false": "targets with proofs switched off", "hatch-unproved": "parts marked unproved"}
+
+
+def said(entry):
+    """The sentences a row has to have about what a run left out or took on trust, and no others of their kind."""
+    proved = entry["result"] == "proved"
+    unproved = entry.get("unproved_targets", 0) if proved else 0
+    out = [f"Without proofs: {unproved} of {entry.get('targets', 0)} targets."] if unproved else []
+    if proved and entry.get("partly_proved_targets", 0):
+        out.append("Parts are left unproved.")
+    of = [("", entry.get("assumptions"))]
+    of += [(f" in {name}", kinds) for name, kinds in entry.get("dependency_assumptions", {}).items()]
+    for where, kinds in of:
+        if kinds:
+            words = ", ".join(dict.fromkeys(TRUSTED.get(k, k) for k in kinds))
+            out.append(f"Taken on trust{where}: {words}.")
+    return out
+
+
+def says(row):
+    """The sentences of those kinds that a row does have."""
+    text = html.unescape(re.sub(r"<[^>]+>", "", row))
+    return re.findall(r"Without proofs: \d+ of \d+ targets\.|Parts are left unproved\."
+                      r"|Taken on trust(?: in [^ ]+)?: (?:[^.(]|\([^)]*\))*\.", text)
+
+
 def shown_results(root, name, listed, results):
     """{version: entry} of site/proofs.json that a module page has to show."""
     out = {}
@@ -152,12 +181,15 @@ def main() -> int:
         check(("/proofs.json" in page) == bool(want_runs), f"{name}: the note about proof runs is there with them only")
         for version in sorted(set(want_runs) & set(got_runs)):
             row, e = got_runs[version], want_runs[version]
-            says = (f"Proof run of {html.escape(e['date'])} with compiler <code>{html.escape(e['compiler'][:12])}</code>",
+            facts = (f"Proof run of {html.escape(e['date'])} with compiler <code>{html.escape(e['compiler'][:12])}</code>",
                     f'href="{html.escape(e["run"])}"', "how to run it yourself")
-            check(all(s in row for s in says), f"{name} {version}: date, compiler, run and how to run it")
+            check(all(s in row for s in facts), f"{name} {version}: date, compiler, run and how to run it")
             check(("nothing proved" in row) == (e["result"] == "builds"), f"{name} {version}: says {e['result']}")
-            trusts = bool(e.get("assumptions")) or any(e.get("dependency_assumptions", {}).values())
-            check(("Taken on trust" in row) == trusts, f"{name} {version}: what is taken on trust is said")
+            check(sorted(says(row)) == sorted(said(e)),
+                  f"{name} {version}: the row says {says(row)} was left out or taken on trust, proofs.json {said(e)}")
+            whole = e["result"] == "proved" and not e.get("unproved_targets", 0)
+            check(("builds with its proofs, and they check" in row) == whole,
+                  f"{name} {version}: says that all of it was proved only where it was")
 
     print(f"check_render: {checks - bad} of {checks} checks agree")
     return 1 if bad else 0

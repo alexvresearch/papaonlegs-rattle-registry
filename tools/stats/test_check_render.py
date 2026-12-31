@@ -180,6 +180,44 @@ class ProofRuns(Pages):
         self.pages(new=self.line.replace("runs/7", "runs/8"))
         self.disagrees("FAIL fx_a 0.2.0: date, compiler, run and how to run it")
 
+    def less(self, row_text, **left):
+        """The pages with a row that says `row_text` for a run of 0.2.0 that left out `left`."""
+        data = json.loads(self.results)
+        data["results"]["fx_a"]["0.2.0"].update(left)
+        self.results = json.dumps(data)
+        (self.root / "site" / "proofs.json").write_text(self.results)
+        self.write("proofs.json", self.results)
+        self.pages(new=self.line.replace("it builds with its proofs, and they check.", row_text))
+
+    LEFT = {"targets": 3, "unproved_targets": 1, "partly_proved_targets": 1, "assumptions": ["unsafe", "hatch-ffi"],
+            "dependency_assumptions": {"dep@0.1.0": ["dialect"], "quiet@1.0.0": []}}
+    SAYS = ("it builds. Without proofs: 1 of 3 targets. The proofs of the rest check. Parts are left unproved. "
+            "Taken on trust: unsafe code, foreign code. Taken on trust in <code>dep@0.1.0</code>: the Rust dialect "
+            "(which carries no proofs).")
+
+    def test_all_that_was_left_out_is_said(self):
+        self.less(self.SAYS, **self.LEFT)
+        self.agrees()
+
+    def test_a_row_that_leaves_something_out(self):
+        for gone in ("Without proofs: 1 of 3 targets. ", "Parts are left unproved. ",
+                     "Taken on trust: unsafe code, foreign code. ", ", foreign code",
+                     " Taken on trust in <code>dep@0.1.0</code>: the Rust dialect (which carries no proofs)."):
+            with self.subTest(gone):
+                self.assertIn(gone, self.SAYS)
+                self.less(self.SAYS.replace(gone, ""), **self.LEFT)
+                self.disagrees("FAIL fx_a 0.2.0: the row says")
+
+    def test_a_row_that_says_another_number_or_another_dependency(self):
+        for old, new in (("1 of 3", "1 of 4"), ("dep@0.1.0", "dep@0.2.0")):
+            with self.subTest(new):
+                self.less(self.SAYS.replace(old, new), **self.LEFT)
+                self.disagrees("FAIL fx_a 0.2.0: the row says")
+
+    def test_a_row_that_calls_it_all_proved_where_a_target_was_not(self):
+        self.less("it builds with its proofs, and they check.", targets=3, unproved_targets=1)
+        self.disagrees("FAIL fx_a 0.2.0: says that all of it was proved only where it was")
+
     def test_a_served_file_that_is_not_the_registry_s(self):
         self.pages(new=self.line)
         self.write("proofs.json", self.results + " ")
