@@ -429,7 +429,10 @@ than 4 GB, and a git lock that a stopped run left there is removed. The data fil
 fits is a `failure` of that pull request, and too long a time an `error`. A try is recorded before a box is paid for, so one that never ends,
 because this machine was stopped, counts too. Whoever had their last turn the longest ago
 goes first, whatever they pushed since, and a new pull request queues from when it was
-opened. All pull requests of one author share a place, except the registry owner's. A check is a turn, and so is a head that can't be fetched or has moved. An hour into a run no other check starts, because one may take an hour and three
+opened. All pull requests of one author share a place, except the registry owner's. A head whose checks ended in
+`no verdict` twice in a row goes behind all others that are due: it is still checked when the run has time left, and
+it has its old place again after a push or after a check that ends another way. No verdict never counts as a pass.
+A check is a turn, and so is a head that can't be fetched or has moved. An hour into a run no other check starts, because one may take an hour and three
 quarters and systemd stops a run after three hours. A failure that
 is there stays, even if its head can no longer be fetched. If this program itself failed
 in a check, or GitHub refused a write, it exits with 1, and the timer's service shows that. A status names the kind
