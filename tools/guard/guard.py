@@ -8,8 +8,9 @@ to. It is code that we didn't write: the workflow takes one release of it by its
 write anything, and `--as` runs the tool without a network as a user with no rights. It reads; nothing of the library
 is built or run. What it reports is a hint, not a fault. The file keeps the tool's counts and its own words, with its
 version, and none of its scores. Notes of our own, on findings that somebody has read, are in `notes.json`, each for
-one version. The artifact can be read by anybody as soon as the run ends, so a finding of a high grade goes into it only
-if it has such a note; of the others the file holds the number alone.
+one finding: its library, version, rule, file, grade and line. The artifact can be read by anybody as soon as the run
+ends, so a finding of a high grade goes into it only if it has such a note; of the others the file holds the number
+alone.
 """
 import argparse
 import base64
@@ -37,6 +38,8 @@ SEVERITIES = ("critical", "high", "medium", "low", "info")
 UNREAD_SHOWN = ("medium", "low", "info")
 COUNTS = ("rt_files", "fn_count", "pub_fn_count", "ensures_count", "total_count", "unsafe_count", "extern_count",
           "axiom_count", "unproved_targets")
+# A note is about one finding. Another grade or line is another finding, which somebody has to read first.
+NOTE_AT = ("library", "version", "rule_id", "file", "severity", "line")
 FINDING = ("rule_id", "severity", "confidence", "title", "file", "line", "count", "message")
 MEANING = ("What rattle-guard counts and says about the source, in its own words. A finding is a hint, not a fault: "
            "the tool reads text, and builds and proves nothing. It is no mark for quality. A critical or high finding is "
@@ -86,12 +89,15 @@ def scan(tool, folder, prefix_command=()):
 
 def kept(report, name, version, looked):
     """What of a report goes into the file."""
+    for note in looked:
+        lacks = [k for k in NOTE_AT + ("note",) if note.get(k) is None]
+        if lacks:
+            raise ValueError("a note in notes.json lacks %s: %s" % (", ".join(lacks), json.dumps(note, sort_keys=True)))
     findings, unread = [], {}
     for item in report["findings"]:
         finding = {k: item[k] for k in FINDING if k in item}
         for note in looked:
-            if (note["library"], note["version"], note["rule_id"], note["file"]) == (
-                    name, version, item.get("rule_id"), item.get("file")):
+            if tuple(note[k] for k in NOTE_AT) == (name, version, *(item.get(k) for k in NOTE_AT[2:])):
                 finding["our_note"] = note["note"]
         if "our_note" not in finding and item.get("severity") not in UNREAD_SHOWN:
             severity = str(item.get("severity"))

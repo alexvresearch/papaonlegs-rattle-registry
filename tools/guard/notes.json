@@ -5,6 +5,8 @@
    "version": "0.6.3",
    "rule_id": "RG065",
    "file": "core/src/secret.rt",
+   "severity": "low",
+   "line": 168,
    "note": "False alarm: the function recognises placeholder words in a text. No secret is compared."
   },
   {
@@ -12,6 +14,8 @@
    "version": "0.2.0",
    "rule_id": "RG004",
    "file": "src/ffi.rt",
+   "severity": "critical",
+   "line": 60,
    "note": "Looked at: starting a program means calling the C library, and this is that boundary."
   },
   {
@@ -19,6 +23,8 @@
    "version": "0.2.0",
    "rule_id": "RG036",
    "file": "src/ffi.rt",
+   "severity": "high",
+   "line": 80,
    "note": "Looked at: the module is private, and every text the library passes to these three is ended with a NUL by the library itself. The contracts do not say so."
   }
  ],
