@@ -81,7 +81,24 @@ DANGEROUS_FLAGS = [
     "credential_helper", "downloader_config", "experimental_downloader_config",
     "distdir", "script_path",
 ]
-DANGEROUS_FLAG_PREFIXES = ["remote", "bes_", "experimental_remote"]
+# A `.bazelrc` is quiet about these flags, on a line for one of these commands. Every other flag is reported.
+RC_COMMANDS = ["build", "test", "common", "run", "query", "fetch", "mod"]
+RC_FLAGS = ["incompatible_strict_action_env", "test_output", "test_timeout", "keep_going", "jobs",
+            "experimental_convenience_symlinks", "enable_bzlmod"]
+# Characters that show as nothing, or end a line where an editor shows none: U+00AD, U+034F, U+061C, U+115F, U+1160,
+# U+17B4, U+17B5, U+180B to U+180F, U+200E, U+200F, U+2028, U+2029, U+2061 to U+2064, U+206A to U+206F, U+2800, U+3164,
+# U+FE00 to U+FE0E, U+FFA0, U+FFF9 to U+FFFB, the tags U+E0000 to U+E007F and the selectors U+E0100 to U+E01EF.
+INVISIBLE = re.compile(
+    rb"\xc2\xad|\xcd\x8f|\xd8\x9c|\xe1\x85[\x9f\xa0]|\xe1\x9e[\xb4\xb5]|\xe1\xa0[\x8b-\x8f]|\xe2\x80[\x8e\x8f\xa8\xa9]"
+    rb"|\xe2\x81[\xa1-\xa4\xaa-\xaf]|\xe2\xa0\x80|\xe3\x85\xa4|\xef\xb8[\x80-\x8e]|\xef\xbe\xa0|\xef\xbf[\xb9-\xbb]"
+    rb"|\xf3\xa0[\x80\x81\x84-\x86][\x80-\xbf]|\xf3\xa0\x87[\x80-\xaf]")
+# U+FE0F follows many a picture. After plain text, another selector or nothing, it has no picture to change.
+LOOSE_SELECTOR = re.compile(
+    rb"(?:\A|[\x00-\x7f]|\xef\xb8[\x80-\x8f]|\xf3\xa0[\x84-\x87][\x80-\xbf])\xef\xb8\x8f")
+# Overrides: a name that isn't directly called is used under another one, so it counts by itself.
+OVERRIDES = [("git_override", "build-remote-source"), ("archive_override", "build-remote-source"),
+             ("local_path_override", "build-local-path"), ("single_version_override", "build-remote-source"),
+             ("multiple_version_override", "build-remote-source")]
 
 # Names that count by themselves, however they are used and whatever they are called afterwards.
 BUILD_NAMES = [
@@ -1148,6 +1165,8 @@ def text_tricks(data):
                 found.add("text-zero-width")
         if data[i] == 0xEF and i > 0 and i + 2 < n and data[i + 1] == 0xBB and data[i + 2] == 0xBF:
             found.add("text-zero-width")
+    if INVISIBLE.search(data) or LOOSE_SELECTOR.search(data):
+        found.add("text-invisible")
     # Mixed-script words: ASCII letters together with Cyrillic or Greek letters.
     for w in words(data):
         ascii_letter = any((65 <= c <= 90) or (97 <= c <= 122) for c in w)
@@ -1928,7 +1947,35 @@ def find_calls(stripped):
             found.add(rule)
     if occurs_after(sq, b"cc_deps=", 0):
         found.add("build-cc-deps")
+    if overrides_elsewhere(stripped):
+        found.add("build-remote-source")
+    for name, rule in OVERRIDES:
+        if used_uncalled(sq, name.encode()):
+            found.add(rule)
     return found
+
+
+def used_uncalled(sq, name):
+    """Does `name` stand somewhere as a word of its own without its bracket right after it?"""
+    at_ = sq.find(name)
+    while at_ >= 0:
+        before = sq[at_ - 1] if at_ > 0 else 32
+        after = sq[at_ + len(name)] if at_ + len(name) < len(sq) else 32
+        if not is_ident(before) and not is_ident(after) and after != 40:
+            return True
+        at_ = sq.find(name, at_ + 1)
+    return False
+
+
+def overrides_elsewhere(stripped):
+    """Does a version override take the module from another registry, or patch it? `**` may give either."""
+    for call, opened in build_calls(squeeze(plain_quotes(stripped))):
+        head = call[:opened + 1]
+        for name in (b"single_version_override(", b"multiple_version_override("):
+            if head.endswith(name) and not (len(head) > len(name) and is_ident(head[-len(name) - 1])) and any(
+                    keyword(call[opened:], k) >= 0 for k in (b"registry=", b"patches=", b"patch_cmds=", b"**")):
+                return True
+    return False
 
 
 def at_byte(s, i):
@@ -2017,26 +2064,49 @@ def deps_unread(stripped):
     return plain != words(stripped).count(b"bazel_dep")
 
 
+def quiet_flag(name, value, negated):
+    """Some flags are quiet only with a harmless value. `--define checked=take` would take proofs without checking them."""
+    if name == "sandbox_default_allow_network":
+        return negated or value == b"false"
+    if name == "define":
+        return value == b"checked=off"
+    if name == "symlink_prefix":
+        return value == b"/" or value[:1] not in (b"", b"/") and b".." not in value.split(b"/")
+    return name in RC_FLAGS
+
+
 def bazelrc_findings(data):
     found = set()
-    for tok in (unquoted(w) for line in bazelrc_lines(data) for w in line):
-        if not tok.startswith(b"--"):
-            continue
-        name = tok[2:]
-        val = b""
-        eq = name.find(b"=")
-        if eq >= 0:
-            val = name[eq + 1:]
-            name = name[:eq]
-        if name.startswith(b"no") and name[2:].decode("utf-8", "replace") in DANGEROUS_FLAGS:
-            name = name[2:]
-        s = name.decode("utf-8", "surrogateescape")
-        if s == "registry":
-            if val.decode("utf-8", "replace").rstrip("/") not in TRUSTED_REGISTRIES:
-                found.add("bazelrc-registry")
-        elif s in DANGEROUS_FLAGS or any(s.startswith(p) for p in DANGEROUS_FLAG_PREFIXES) or s.startswith("@"):
-            found.add("bazelrc-flag:" + s)
+    for line in bazelrc_lines(data):
+        usual = unquoted(line[0]).split(b":")[0].decode("utf-8", "replace") in RC_COMMANDS
+        for tok in (unquoted(w) for w in line):
+            if not tok.startswith(b"-") or tok in (b"-", b"--"):
+                continue
+            name, _, val = tok.partition(b"=")
+            long = name.startswith(b"--")
+            if long:
+                name = name[2:]
+            s = name.decode("utf-8", "surrogateescape")
+            negated = long and s.startswith("no") and s[2:] in (
+                DANGEROUS_FLAGS + RC_FLAGS + ["sandbox_default_allow_network"])
+            if negated:
+                s = s[2:]
+            if s == "registry":
+                if val.decode("utf-8", "replace").rstrip("/") not in TRUSTED_REGISTRIES:
+                    found.add("bazelrc-registry")
+            elif not (usual and quiet_flag(s, val, negated)):
+                found.add("bazelrc-flag:" + s)
     return found
+
+
+def is_launcher(rel, data):
+    """A file that decides which program runs when somebody types `bazel` in the unpacked archive."""
+    parts = folded(rel).split(b"/")
+    if parts[-1] == b".bazeliskrc":
+        return True
+    if parts[-1] == b".bazelversion":
+        return re.fullmatch(rb"[0-9.]+(\r?\n)?", data) is None
+    return len(parts) > 1 and parts[-2] == b"tools" and (parts[-1] == b"bazel" or parts[-1].startswith(b"bazel."))
 
 
 def use_path_byte(c):
@@ -2921,6 +2991,8 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             v.findings.add(ident("tar-exec-nonscript", rs))
         if len(data) > LARGE_FILE:
             v.findings.add(ident("file-large", rs))
+        if is_launcher(rel, data):
+            v.findings.add(ident("build-launcher", rs))
         # Beside `.rs` files, every other file is read as source too. One that
         # holds code is for a reader to judge, and the finding pins its bytes.
         if (has_rs and under(pre, name) and not is_source(rel) and below_source(rel, folders)
@@ -2944,7 +3016,9 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
             # A compiler may read past the odd byte, so the scan does too.
             v.findings.add(ident("text-odd-bytes", rs))
         for t in text_tricks(data):
-            v.findings.add(ident(t, rs))
+            # Only where a person reads it as a program: test data holds such characters on purpose.
+            if t != "text-invisible" or is_code(rel) or is_foreign(rel):
+                v.findings.add(ident(t, rs))
         if blob(data):
             v.findings.add(ident("blob", rs))
         if is_code(rel) and minified(data):
