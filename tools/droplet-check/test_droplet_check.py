@@ -670,6 +670,29 @@ class MergeData(unittest.TestCase):
         self.assertEqual(files["modules/coilson/metadata.json"], main["modules/coilson/metadata.json"])
 
 
+class Pages(unittest.TestCase):
+    """More open pull requests than one page holds, while they open and close."""
+
+    def test_one_that_a_page_boundary_skipped_is_found_by_reading_again(self):
+        def pulls(*numbers):
+            return [{"number": n} for n in numbers]
+        first = list(range(200, 100, -1))
+        # Between the two pages of the first read one closed, so that number 100 moved up and was missed.
+        answers = [pulls(*first), pulls(*range(99, 0, -1)), pulls(*first[1:], 100), pulls(*range(99, 0, -1))]
+        answers += [pulls(*first[1:], 100), pulls(*range(99, 0, -1))]
+        gh = dc.GitHub.__new__(dc.GitHub)
+        gh.api = lambda method, path, body=None: answers.pop(0)
+        found = [p["number"] for p in gh.pages("repos/o/r/pulls?state=open")]
+        self.assertEqual(sorted(found), list(range(1, 201)))
+        self.assertEqual((len(found), answers), (200, []))
+
+    def test_one_page_or_another_list_is_read_once(self):
+        for path, got in (("repos/o/r/pulls?state=open", [{"number": 1}]), ("repos/o/r/issues/1/comments", [{}] * 3)):
+            gh, answers = dc.GitHub.__new__(dc.GitHub), [got]
+            gh.api = lambda method, path, body=None: answers.pop(0)
+            self.assertEqual(gh.pages(path), got)
+
+
 class Published(unittest.TestCase):
     """What a pull request does to the modules that main has."""
 
@@ -761,13 +784,26 @@ class Published(unittest.TestCase):
             self.assertEqual(dc.published(*trees, self.KEEPER), ([repo], [], []))
             self.assertEqual(dc.published(self.main, self.main, self.main, [path], self.KEEPER), ([], [], []))
 
+    def test_a_path_that_is_data_but_for_its_capitals(self):
+        for path in ("Modules/dep/1.0.0/source.json", "Security/allowlist.json", "security/Allowlist.json",
+                     "site/Catalog.json", "Site/catalog.json", "BAZEL_REGISTRY.json", "\u017fite/catalog.json"):
+            trees = self.main, self.main, self.main, [path]
+            (problem,), notes, removed = dc.published(*trees, self.STRANGER)
+            self.assertIn("differs only in capitals", problem, path)
+            problems, (note,), removed = dc.published(*trees, self.OWNER, True)
+            self.assertEqual((problems, removed), ([], []), path)
+            self.assertNotIn("Give it another name", note)
+        for path in ("MODULES.md", "site/app.js", "Site/app.js", "tools/Modules/x", "modules.txt", dc.CATALOG):
+            self.assertFalse(dc.data_but_for_capitals(path), path)
+
     def test_who_may_add_a_version(self):
         change = dict(self.meta(versions=["1.0.0", "1.1.0", "1.2.0"]), **{"modules/dep/1.2.0/source.json": j(self.SOURCE)})
-        fine = [self.KEEPER, {"login": "Renamed", "id": 7}, {"login": "oldHAND", "id": 99}, {"login": "oWNER", "id": 98}, self.OWNER]
+        fine = [self.KEEPER, {"login": "Renamed", "id": 7}, {"login": "oWNER", "id": 98}, self.OWNER]
         for author in fine:
             self.assertEqual(self.judge(change, author), ([], [], []), author)
-        # By id, if main has one for that login: somebody else can have it by now.
+        # By id, and never by a login alone: somebody else can have it by now.
         for author in (self.STRANGER, {"login": "keeper", "id": 8}, {"login": "Keeper"}, {"login": "own", "id": 97},
+                       {"login": "oldHAND", "id": 99},
                        {"login": "", "id": None}, {}, {"login": None}):
             (problem,), notes, removed = self.judge(change, author)
             self.assertIn("It changes `dep`, which main has already, and `%s` is not among its `maintainers`"
@@ -2629,6 +2665,49 @@ class EndToEnd(unittest.TestCase):
                 self.checker(d).had_turn(n)
         self.assertEqual([n for n, in self.db.execute("SELECT pr FROM turns ORDER BY at, pr")], [3, 2])
 
+    def test_a_head_without_a_verdict_twice_goes_last(self):
+        pr = lambda n: {"number": n, "user": None, "created_at": "202%d-01-01T00:00:00Z" % n,  # noqa: E731
+                        "head": {"sha": "%040d" % n, "repo": None}}
+        prs = [pr(1), pr(2), pr(3)]
+        checker = self.checker(FakeDroplet(None))
+
+        def order():
+            return [p["number"] for p in checker.queue(prs, lambda n, sha: True)]
+
+        def ended(desc, state="error"):
+            dc.record(self.db, "pr/1", prs[0]["head"]["sha"], state, desc)
+        nothing = dc.no_verdict({"m"})
+        ended(nothing)
+        self.assertEqual(order(), [1, 2, 3])  # once can be chance
+        for desc in (dc.STARTED, dc.UNREACHABLE, dc.BCR_UNAVAILABLE):
+            ended(desc)  # none of these ends a check, so the two below are in a row
+        ended(dc.FETCH_TIMEOUT)
+        self.assertEqual(order(), [2, 3, 1])
+        self.assertEqual(dc.previous(self.db, "pr/1", prs[0]["head"]["sha"])[0], "error")
+        self.assertFalse(dc.done(self.db, "pr/1", prs[0]["head"]["sha"]))  # still due, and no pass
+        # A new head starts afresh, at once and when it has been checked.
+        prs[0]["head"]["sha"] = "f" * 40
+        self.assertEqual(order(), [1, 2, 3])
+        ended(nothing)
+        self.assertEqual(order(), [1, 2, 3])
+        ended(nothing)
+        self.assertEqual(order(), [2, 3, 1])
+        # So does a check that ends another way.
+        ended("droplet run failed: its machine failed")
+        ended(nothing)
+        self.assertEqual(order(), [1, 2, 3])
+
+    def test_no_verdict_twice_waits_for_the_others_and_recheck_forgets_it(self):
+        self.second()
+        d = FakeDroplet({"builds": {"tools": {"ok": True}}, "fetch_upstream": {"timeout": True}})
+        for _ in range(dc.LAST_AFTER):
+            self.assertEqual(self.checker(d).run(only="3"), {"pr/3": "error"})
+        self.db.execute("INSERT OR REPLACE INTO turns VALUES (2, '2099')")  # by turns alone, #3 would be first
+        self.db.commit()
+        self.assertEqual(list(self.checker(d).run()), ["pr/2", "pr/3"])
+        self.assertEqual(self.checker(d).run(recheck="3"), {"pr/3": "error"})
+        self.assertEqual(self.db.execute("SELECT n FROM unclear WHERE target='pr/3'").fetchall(), [(1,)])
+
     def test_one_author_has_one_place(self):
         """However many pull requests they have, and however often they push."""
         pr = lambda n, author, year: {"number": n, "user": {"login": "a%s" % author, "id": author} if author else None,  # noqa: E731
@@ -3875,12 +3954,26 @@ exec bash -c "${@: -1}"
         script = (b"#!/usr/bin/env python3\nimport hashlib, json, os, sys\n"
                   b"assert hashlib.sha256(open(sys.argv[2], 'rb').read()).hexdigest() == sys.argv[3]\n"
                   b"print('DROPLET-CHECK-RESULT ' + json.dumps({'base': os.environ['DROPLET_CHECK_BASE'],"
-                  b" 'toolchain': os.environ['DROPLET_CHECK_TOOLCHAIN']}))\n")
+                  b" 'toolchain': os.environ['DROPLET_CHECK_TOOLCHAIN'], 'bundle': sys.argv[3]}))\n")
         r = self.box().run(script, b"bundle")
-        self.assertEqual(r, {"base": self.t + "/registry-check", "toolchain": self.t + "/work/rattle/rattle"})
+        self.assertEqual(r, {"base": self.t + "/registry-check", "toolchain": self.t + "/work/rattle/rattle",
+                             "bundle": hashlib.sha256(b"bundle").hexdigest()})
         with open(os.path.join(self.t, "calls")) as f:
             self.assertIn("run --fresh ", f.read())  # its own box, every time
         self.assertFalse(os.path.exists(self.job))
+
+    def test_an_answer_to_another_job_is_an_error_not_a_verdict(self):
+        for extra in (b"", b", 'bundle': '0' * 64"):
+            script = b"print('DROPLET-CHECK-RESULT ' + __import__('json').dumps({'runs': []" + extra + b"}))\n"
+            self.assertEqual(self.box().run(script, b"bundle"), {"error": "the answer was not to this job"})
+        plan = {"sha": "a" * 40, "tools_key": "k", "tools_label": "main", "workspace": "w", "output_base": "o",
+                "differential": False}
+        self.assertNotEqual(dc.bundle(plan, b"t", b"d"), dc.bundle(plan, b"t", b"d"))
+
+    def test_an_answer_that_is_no_object_is_an_error(self):
+        for answer in (b"[]", b"1", b'"ok"', b"null"):
+            script = b"print('DROPLET-CHECK-RESULT ' + " + repr(answer.decode()).encode() + b")\n"
+            self.assertEqual(self.box().run(script, b"bundle"), {"error": "the answer was not an object"})
 
     def test_a_job_that_dies_is_an_error_not_a_verdict(self):
         r = self.box().run(b"import sys; sys.exit('boom')\n", b"bundle")
@@ -4178,6 +4271,7 @@ class Remote(unittest.TestCase):
                 fetch_upstream=lambda tree, d, out, notes, *limit: {"exit": 1, "output": "FAIL %s@1.2.3.4: from 100.64.0.1" % which(d)},
                 validate=lambda b, d, art, up: {"exit": 1, "output": "%s/modules/m/1.2.3.4 is %s" % (d, which(d))}):
             r = remote.run(path, hashlib.sha256(data).hexdigest())
+        self.assertEqual(r["bundle"], hashlib.sha256(data).hexdigest())
         self.assertEqual([x["output"] for x in r["runs"]], ["modules/m/1.2.3.4 is new"])
         self.assertEqual((r["unfetched"], r["unfetched_versions"], r["unanswered"], r["fetch_upstream"], r["notes"]),
                          (["new"], ["new@1"], ["new@2"], {"exit": 1, "output": "FAIL new@1.2.3.4: from <address>"}, ["new note"]))

@@ -50,6 +50,7 @@ import math
 import os
 import re
 import resource
+import secrets
 import select
 import shutil
 import signal
@@ -76,9 +77,11 @@ BURST_WAIT = 6 * 3600   # this many wait this long. --recheck clears it.
 MAX_TRIES = 6            # and after this many without a result a pull request has failed: trying is everybody's time
 MOST_ERRORS = 20         # and after this many it has, though no other check had a result either
 GAVE_UP = "no result in %d tries: push again, or ask a maintainer for another. "
+LAST_AFTER = 2            # after this many checks of one head in a row without a verdict, it goes last in the queue
+NO_VERDICT = "no verdict:"  # how the description of such a check starts
 UNREACHABLE = "build machine unreachable"
 STARTED = "started, and no result yet"  # what stays on record if this program or its machine dies during a check
-FETCH_TIMEOUT = "no verdict: fetch_upstream.py exceeded its time limit"
+FETCH_TIMEOUT = NO_VERDICT + " fetch_upstream.py exceeded its time limit"
 BCR_UNAVAILABLE = "could not read the complete Bazel Central Registry module list, checking again next poll"
 BCR_CONFLICT = "FAILED: new module name conflicts with the Bazel Central Registry"
 POLICY_UNAVAILABLE = "could not verify current listing permissions, checking again next poll"
@@ -1064,6 +1067,14 @@ def named_owner(repo, login):
     return isinstance(repo, str) and bool(login) and repo.split("/")[0].lower() == login.lower()
 
 
+def data_but_for_capitals(path):
+    """Does `path` differ only in capitals from where the registry keeps data?"""
+    places = {x.casefold(): x for x in (*DATA_PATHS, ALLOWLIST, CAPABILITIES)}
+    parts = path.split("/")
+    starts = ("/".join(parts[:n]) for n in (1, 2))
+    return any(places.get(start.casefold(), start) != start for start in starts)
+
+
 def published(main, head, base, changed, author, owner=False, owned=None, once=()):
     """What a pull request does to the modules that main has: (problems, notes, the versions it removes).
 
@@ -1129,11 +1140,12 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
         people = [x for x in people if isinstance(x, dict)] if isinstance(people, list) else []
         if any(x.get("github_user_id") is not None and x["github_user_id"] == author.get("id") for x in people):
             return True
-        same = [x for x in people if isinstance(x.get("github"), str) and x["github"].lower() == login]
-        if any(x.get("github_user_id") is not None for x in same):
+        # A login alone makes nobody a maintainer: whoever gives one up leaves it for anybody.
+        if any(x.get("github_user_id") is not None and isinstance(x.get("github"), str) and x["github"].lower() == login
+               for x in people):
             return False  # somebody else has this login now
         repo = repos[0].get(m)
-        return bool(login) and (bool(same) or named_owner(repo, login) and (owned is None or repo in owned))
+        return bool(login) and named_owner(repo, login) and (owned is None or repo in owned)
 
     def problem_or_note(what, to_others, to_owner=""):
         (notes if owner else problems).append(what + (to_owner if owner else to_others))
@@ -1167,6 +1179,12 @@ def published(main, head, base, changed, author, owner=False, owned=None, once=(
     if beside:
         problem_or_note("It changes %s." % names(beside), " In a module's folder, only `metadata.json` has its place beside "
                         "the versions; anything else is for a maintainer of this registry to change.")
+
+    alike = sorted(p for p in changed if data_but_for_capitals(p))
+    if alike:
+        problem_or_note("It changes %s. That differs only in capitals from where this registry keeps its data, and on "
+                        "a disk that does not tell upper from lower case, such as a Mac's, the two are the same." %
+                        names(alike), " Give it another name.")
 
     repointed = set(different(*repos))
     # Like merge_data, count a change of mode too, even though it changes no bytes in a published version.
@@ -1767,7 +1785,7 @@ def whole(run, result):
 def no_verdict(modules):
     """The description of an error that comes only from what the box could not fetch for these modules."""
     more = " and %d more" % (len(modules) - 3) if len(modules) > 3 else ""
-    return "no verdict: something could not be fetched on the box for %s%s; checked again" % (
+    return NO_VERDICT + " something could not be fetched on the box for %s%s; checked again" % (
         ", ".join(sorted(modules)[:3]), more)
 
 
@@ -2325,6 +2343,21 @@ class GitHub:
         return json.loads(p.stdout) if p.stdout.strip() else None
 
     def pages(self, path):
+        """Every item of a list. One pull request that closes while the pages are read moves the later ones up, past
+        where the next page starts, so a list of them that needs more than one page is read until nothing new comes."""
+        first = self.read_pages(path)
+        if "/pulls?" not in path or len(first) < 100:
+            return first
+        found = {p["number"]: p for p in first}
+        for _ in range(3):
+            before = len(found)
+            for p in self.read_pages(path):
+                found.setdefault(p["number"], p)
+            if len(found) == before:
+                break
+        return list(found.values())
+
+    def read_pages(self, path):
         out, page = [], 1
         sep = "&" if "?" in path else "?"
         while True:
@@ -2649,9 +2682,18 @@ def q(s):
 def read_result(stdout, returncode, stderr):
     for line in stdout.decode("utf-8", "replace").splitlines():
         if line.startswith("DROPLET-CHECK-RESULT "):
-            return json.loads(line[len("DROPLET-CHECK-RESULT "):])
+            result = json.loads(line[len("DROPLET-CHECK-RESULT "):])
+            return result if isinstance(result, dict) else {"error": "the answer was not an object"}
     # What burst or ssh said is about this machine, so it is for the log and not for everybody.
     return {"error": "no result (exit %d)" % returncode, "said": stderr.decode(errors="replace")[-300:].strip()}
+
+
+def answer_to(sha, result):
+    """The box's answer, if it is one to the bundle with this hash. A bundle holds a random value, so no other job
+    has the same."""
+    if result.get("error") or result.get("bundle") == sha:
+        return result
+    return {"error": "the answer was not to this job"}
 
 
 def no_box(stdout, stderr):
@@ -2705,7 +2747,7 @@ class Burst:
             shutil.rmtree(self.job, ignore_errors=True)
         if p.returncode != 0 and no_box(p.stdout, p.stderr):
             return None
-        return read_result(p.stdout, p.returncode, p.stderr)
+        return answer_to(hashlib.sha256(bundle).hexdigest(), read_result(p.stdout, p.returncode, p.stderr))
 
 
 class Droplet:
@@ -2744,7 +2786,7 @@ class Droplet:
                "flock -w 3000 {b}/lock timeout 3000 python3 -I {sp} run {bp} {bs}").format(
             b=REMOTE_BASE, ss=hashlib.sha256(script).hexdigest(), sp=q(sp), bp=q(bp), bs=bsha)
         p = self.ssh(cmd, timeout=BOX_TIME)
-        return read_result(p.stdout, p.returncode, p.stderr)
+        return answer_to(bsha, read_result(p.stdout, p.returncode, p.stderr))
 
 
 def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None, baseline=None):
@@ -2756,7 +2798,7 @@ def bundle(plan, tools_tgz, data, main_tgz=None, main_key=None, baseline=None):
     job = {"id": "%s-%s" % (plan.get("target", "x").replace("/", "-"), plan["sha"][:12]),
            "tools_key": plan["tools_key"], "tools_label": plan["tools_label"],
            "workspace": plan["workspace"], "output_base": plan["output_base"],
-           "differential": plan["differential"], "main_key": main_key,
+           "differential": plan["differential"], "main_key": main_key, "nonce": secrets.token_hex(16),
            "sha256": {k: hashlib.sha256(v).hexdigest() for k, v in parts.items()}}
     parts["job.json"] = json.dumps(job, sort_keys=True).encode()
     buf = io.BytesIO()
@@ -2791,6 +2833,8 @@ def open_db(path=DB_PATH):
     # `answers`, the number of the last result of each target.
     db.execute("CREATE TABLE IF NOT EXISTS misses (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL, seen INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS answers (target TEXT PRIMARY KEY, n INTEGER NOT NULL)")
+    # Checks of a pull request's head in a row that ended without a verdict (Checker.queue).
+    db.execute("CREATE TABLE IF NOT EXISTS unclear (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL)")
     # All errors of a pull request that main isn't the reason for.
     db.execute("CREATE TABLE IF NOT EXISTS errors (target TEXT PRIMARY KEY, sha TEXT NOT NULL, n INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS deferred_main (sha TEXT PRIMARY KEY)")
@@ -2868,6 +2912,11 @@ def record(db, target, sha, state, desc, tried=False, refund=False, *, report=Fa
     with db:
         db.execute("INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?)",
                    (target, sha, state, desc, attempts, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())))
+        if target != "main" and desc != STARTED and desc not in NO_JOB:  # neither of those is the end of a check
+            n = db.execute("SELECT n FROM unclear WHERE target=? AND sha=?", (target, sha)).fetchone()
+            db.execute("DELETE FROM unclear WHERE target=?", (target,))
+            if desc.startswith(NO_VERDICT):
+                db.execute("INSERT INTO unclear VALUES (?,?,?)", (target, sha, (n or [0])[0] + 1))
         db.execute("DELETE FROM permissions WHERE target=? AND sha=?", (target, sha))
         if permissions is not None:
             inputs, additions, changed = permissions
@@ -3224,6 +3273,7 @@ class Checker:
                     self.db.execute("DELETE FROM checks WHERE " + where, args)
                     self.db.execute("DELETE FROM misses WHERE " + where, args)
                     self.db.execute("DELETE FROM errors WHERE " + where, args)
+                    self.db.execute("DELETE FROM unclear WHERE " + where, args)
                     self.db.execute("DELETE FROM permissions WHERE " + where, args)
                     # A newer commit that passed cuts off the usual backfill, also if this try comes to nothing.
                     self.db.executemany("INSERT OR IGNORE INTO deferred_main VALUES (?)", [(s,) for _, s in out])
@@ -3294,13 +3344,18 @@ class Checker:
     def queue(self, prs, due):
         """In which order they are looked at. Whoever had their last turn the longest ago goes first, whatever they
         pushed since. One without a turn yet queues from when it was opened. So neither those who take long nor new ones
-        can keep the others waiting, and neither can somebody with many: theirs share one place, except the owner's."""
+        can keep the others waiting, and neither can somebody with many: theirs share one place, except the owner's.
+        A head that came to no verdict LAST_AFTER times in a row goes behind all others, until it is pushed to or a
+        check of it ends another way."""
         turns, authors = (dict(self.db.execute("SELECT * FROM " + t)) for t in ("turns", "authors"))
         self._authors = {p["number"]: p["user"]["id"] for p in prs if (p.get("user") or {}).get("id") and not is_owner_pr(p)}
 
+        last = set(self.db.execute("SELECT target, sha FROM unclear WHERE n>=?", (LAST_AFTER,)))
+
         def place(p):
             own = turns.get(p["number"]) or p.get("created_at") or ""
-            return max(own, authors.get(self._authors.get(p["number"])) or ""), own, p["number"]
+            return (("pr/%d" % p["number"], p["head"]["sha"]) in last,
+                    max(own, authors.get(self._authors.get(p["number"])) or ""), own, p["number"])
         left, out = [p for p in prs if due(p["number"], p["head"]["sha"])], []
         while left:
             out.append(min(left, key=place))
@@ -3646,7 +3701,7 @@ class Checker:
         if state == "pending" and main_row and main_row[0] == "success":
             # Main passed by itself, and isn't checked again: there is nothing to wait for.
             # What it needs may have gone since: whoever reads this has to know where to look.
-            state, desc = "error", "no verdict: main passed by itself, but failed in this run (%s); checked again" % (
+            state, desc = "error", NO_VERDICT + " main passed by itself, but failed in this run (%s); checked again" % (
                 names(plan.get("main_failing") or ["see the log"], 3))
             for line in plan.get("main_lines") or ():
                 self.log("main: %s" % printable(line))

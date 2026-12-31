@@ -2048,6 +2048,43 @@ def bazel_deps(sq):
     return out
 
 
+def names_rattle_version(sq):
+    """Does a `bazel_dep` on `rattle` say which version? Rattle is in no registry, so whichever one served that
+    version would hand a consumer without an override its toolchain. Anything but no version or an empty one counts,
+    and so do arguments from a list or a dictionary."""
+    needle = b'bazel_dep(name="rattle"'
+    inside, after, depth, quote, escaped = False, 0, 0, 0, False
+    for i, c in enumerate(sq):
+        if not inside:
+            if sq.startswith(needle, i) and not (i > 0 and is_ident(sq[i - 1])):
+                inside, after, depth, quote, escaped = True, i + len(needle), 0, 0, False
+        elif i < after:
+            continue
+        elif quote:
+            if escaped:
+                escaped = False
+            elif c == 92:
+                escaped = True
+            elif c == quote:
+                quote = 0
+        elif c in b"\"'":
+            quote = c
+        elif c in b"([{":
+            depth += 1
+        elif c in b")]}":
+            if depth:
+                depth -= 1
+            else:
+                inside = False
+        elif c == 42:
+            return True
+        elif sq.startswith(b"version=", i) and not is_ident(sq[i - 1]):
+            value = sq[i + 8:i + 11]
+            if value[:2] not in (b'""', b"''") or value[2:3] not in (b",", b")"):
+                return True
+    return False
+
+
 def deps_unread(stripped):
     """Is there a `bazel_dep` whose name `bazel_deps` can't be said to have read: more of that word than calls with a
     name first, in double quotes, that ends where the value ends?"""
@@ -3048,6 +3085,9 @@ def scan_archive(v, tar, prefix, catalog_entry, known_modules, bcr):
                         v.findings.add(ident("build-dep-external", d))
                 if folded(rel).endswith(b"module.bazel") and deps_unread(view):
                     v.findings.add(ident("build-dep-unread", rs))
+                # A consumer reads the module file at the top and what it includes, no other.
+                if (rel == b"MODULE.bazel" or rel.endswith(b".MODULE.bazel")) and names_rattle_version(sq):
+                    v.findings.add(ident("dep-rattle-version", rs))
                 filled_in = plain is not None and view is plain.text
                 if list_value(sq, b"axioms") or filled_in and given(sq, b"axioms"):
                     v.findings.add(ident("hatch-axioms", rs))
@@ -3405,6 +3445,9 @@ def run(jobs, known, catalog_path, allowlist_path, upstream, fixtures, sets=None
             else:
                 fail += 1
                 out.append("  unacknowledged " + key + "\n")
+                # Eleven blanks: the line belongs to the one above, also in the comment of the check.
+                if fid.startswith("dep-rattle-version:"):
+                    out.append("           leave out `version` in the bazel_dep on rattle; your consumer's override decides which Rattle is used\n")
     # The whole-registry verdict over every key, as scan.rt computes it.
     if all(k in allow for k in all_keys) != (fail == 0):
         out.append("  FAIL internal: per-finding and overall verdicts disagree\n")

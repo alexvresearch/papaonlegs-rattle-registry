@@ -83,7 +83,8 @@ class Run(unittest.TestCase):
         report = {"summary": {}, "metrics": {}, "findings": [
             {"rule_id": "RG1", "severity": "low", "file": "a.rt", "line": 1},
             {"rule_id": "RG1", "severity": "low", "file": "b.rt", "line": 1}]}
-        looked = [{"library": "mine", "version": "1.0.0", "rule_id": "RG1", "file": "b.rt", "note": "n"}]
+        looked = [{"library": "mine", "version": "1.0.0", "rule_id": "RG1", "file": "b.rt", "severity": "low",
+                   "line": 1, "note": "n"}]
         found = guard.kept(report, "mine", "1.0.0", looked)["findings"]
         self.assertEqual([f.get("our_note") for f in found], [None, "n"])
         found = guard.kept(report, "mine", "1.0.1", looked)["findings"]
@@ -93,12 +94,32 @@ class Run(unittest.TestCase):
         report = {"summary": {}, "metrics": {}, "findings": [
             {"rule_id": "RG1", "severity": s, "file": f, "line": 1, "message": f}
             for s, f in (("critical", "a.rt"), ("high", "b.rt"), ("grave", "c.rt"), ("high", "d.rt"))]}
-        looked = [{"library": "mine", "version": "1.0.0", "rule_id": "RG1", "file": "d.rt", "note": "n"}]
+        looked = [{"library": "mine", "version": "1.0.0", "rule_id": "RG1", "file": "d.rt", "severity": "high",
+                   "line": 1, "note": "n"}]
         entry = guard.kept(report, "mine", "1.0.0", looked)
         self.assertEqual([f["file"] for f in entry["findings"]], ["d.rt"])
         self.assertEqual(entry["not_read_yet"], {"critical": 1, "high": 1, "grave": 1})
         entry = guard.kept(report, "mine", "1.0.1", looked)
         self.assertEqual((entry["findings"], entry["not_read_yet"]["high"]), ([], 2))
+
+    def test_a_note_covers_one_finding_and_no_other_of_its_rule_in_its_file(self):
+        report = {"summary": {}, "metrics": {}, "findings": [
+            {"rule_id": "RG1", "severity": s, "file": "a.rt", "line": n}
+            for s, n in (("high", 80), ("high", 95), ("low", 80))]}
+        note = {"library": "mine", "version": "1.0.0", "rule_id": "RG1", "file": "a.rt", "severity": "high",
+                "line": 80, "note": "n"}
+        entry = guard.kept(report, "mine", "1.0.0", [note])
+        self.assertEqual([(f["severity"], f["line"], f.get("our_note")) for f in entry["findings"]],
+                         [("high", 80, "n"), ("low", 80, None)])
+        self.assertEqual(entry["not_read_yet"], {"high": 1})
+
+    def test_refuses_a_note_that_does_not_say_which_finding_it_is_about(self):
+        note = {"library": "mine", "version": "1.0.0", "rule_id": "RG1", "file": "a.rt", "severity": "high",
+                "line": 80, "note": "n"}
+        for key in note:
+            short = {k: v for k, v in note.items() if k != key}
+            with self.assertRaisesRegex(ValueError, "lacks " + key):
+                guard.kept({"summary": {}, "metrics": {}, "findings": []}, "mine", "1.0.0", [short])
 
     def test_stops_at_other_bytes_and_at_another_version_of_the_tool(self):
         data = archive(b"hello")

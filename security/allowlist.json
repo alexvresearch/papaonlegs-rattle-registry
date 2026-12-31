@@ -1098,7 +1098,25 @@
       "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
     },
     {
+      "module": "can.buzztail",
+      "version": "1.0.0",
+      "finding": "dep-rattle-version:MODULE.bazel",
+      "reason": "MODULE.bazel names rattle 0.1.0. The version was listed before the rule against that. Rattle is in no registry, and the override that a consumer must give decides which one is used."
+    },
+    {
       "module": "can.hexbite",
+      "version": "1.0.0",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+    },
+    {
+      "module": "can.hexbite",
+      "version": "1.0.0",
+      "finding": "dep-rattle-version:MODULE.bazel",
+      "reason": "MODULE.bazel names rattle 0.1.0. The version was listed before the rule against that. Rattle is in no registry, and the override that a consumer must give decides which one is used."
+    },
+    {
+      "module": "can.tincan",
       "version": "1.0.0",
       "finding": "build-local-path:MODULE.bazel",
       "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
@@ -1106,8 +1124,8 @@
     {
       "module": "can.tincan",
       "version": "1.0.0",
-      "finding": "build-local-path:MODULE.bazel",
-      "reason": "The local_path_override for rattle that the RattleRack package manager writes (path .rack/sdk/rattle), so the author can build against an installed SDK. Bazel ignores overrides in a dependency, so a consumer never sees it."
+      "finding": "dep-rattle-version:MODULE.bazel",
+      "reason": "MODULE.bazel names rattle 0.1.0. The version was listed before the rule against that. Rattle is in no registry, and the override that a consumer must give decides which one is used."
     },
     {
       "module": "html5_parser",
@@ -3786,6 +3804,12 @@
       "reason": "rattle_binary order_harness with proved = False: an unproved comparison harness that reads input lines from stdin, runs them through one of the proved ledger crates and prints each result, for upstream's comparisons with its JavaScript reference models. It is a binary, not part of the libraries, which are proved. Disclosed in catalog caveats."
     },
     {
+      "module": "rattle_quant",
+      "version": "0.0.0-20261222",
+      "finding": "dep-rattle-version:MODULE.bazel",
+      "reason": "MODULE.bazel names rattle 0.0.0. The version was listed before the rule against that. Rattle is in no registry, and the override that a consumer must give decides which one is used."
+    },
+    {
       "module": "rattle_pgwire",
       "version": "0.0.0-20261220",
       "finding": "provenance-differs:MODULE.bazel",
@@ -5368,6 +5392,12 @@
       "version": "0.1.0",
       "finding": "build-call:cc_library:crates/verified_wasm_ffi/BUILD.bazel",
       "reason": "Read: wx_runner compiles wx_runner.c with -O3 -march=x86-64-v3, the C code named under build-cc-deps for this file."
+    },
+    {
+      "module": "verified_wasm",
+      "version": "0.1.0",
+      "finding": "dep-rattle-version:MODULE.bazel",
+      "reason": "MODULE.bazel names rattle 0.1.0. The version was listed before the rule against that. Rattle is in no registry, and the override that a consumer must give decides which one is used."
     },
     {
       "module": "bytcraftvm",
@@ -7084,6 +7114,12 @@
       "version": "0.1.0",
       "finding": "build-launcher:tools/bazel.sh",
       "reason": "Read: tools/bazel.sh is not a file that Bazel or Bazelisk runs by itself; a person starts it by name. It runs the bazel of an installed RattleRack SDK with that SDK's own folders as registry and distdir, and downloads nothing itself."
+    },
+    {
+      "module": "can.basilisk",
+      "version": "0.1.0",
+      "finding": "dep-rattle-version:MODULE.bazel",
+      "reason": "MODULE.bazel names rattle 0.1.0. The version was listed before the rule against that. Rattle is in no registry, and the override that a consumer must give decides which one is used."
     },
     {
       "module": "rattle_toml",

@@ -496,7 +496,7 @@ def _run(bundle_path, want_sha):
     run_dir = os.path.join(BASE, "runs", re.sub(r"[^A-Za-z0-9._-]", "_", job["id"]))
     shutil.rmtree(run_dir, ignore_errors=True)
     os.makedirs(run_dir)
-    result = {"id": job["id"], "notes": [], "runs": [], "differential": None}
+    result = {"id": job["id"], "bundle": want_sha, "notes": [], "runs": [], "differential": None}
     try:
         data = os.path.join(run_dir, "data")
         try:
