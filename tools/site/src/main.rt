@@ -34,6 +34,7 @@ use std::vec::Vec;
 
 use coilson::{Json, read};
 use registry_check::parse_source;
+use site_render::daily;
 use site_render::proofs::{Found, Taken};
 use site_render::stats::{
     Facts, SORT_DOWNLOADS, SORT_NAME, SORT_UPDATED, no_facts, sort_nav, stats_block, stats_for,
@@ -567,6 +568,25 @@ fn main() -> io::Result<ExitCode> {
     let add_template = read_file(join(templates.as_str(), "add.html").as_str());
     write_file(join(add_dir.as_str(), "index.html").as_str(), add_template.as_slice());
 
+    // --- the daily numbers, as a page and as JSON --------------------------
+    let downloads_template = read_file(join(templates.as_str(), "downloads.html").as_str());
+    if downloads_template.len() == 0 {
+        io::stdout().write_all(b"error: site/templates/downloads.html is missing\n")?;
+        return Ok(ExitCode::FAILURE);
+    }
+    let downloads_dir = join(out.as_str(), "downloads");
+    match fs::create_dir_all(downloads_dir.as_str()) {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+    let mut downloads = owned(downloads_template.as_slice());
+    downloads = replace(downloads.as_slice(), "<!--NOTE-->".as_bytes(), daily::note(&stats).as_slice());
+    downloads = replace(downloads.as_slice(), "<!--BY_DAY-->".as_bytes(), daily::by_day(&stats, &mods).as_slice());
+    downloads = replace(downloads.as_slice(), "<!--BY_LIBRARY-->".as_bytes(), daily::by_library(&stats, &mods).as_slice());
+    downloads = replace(downloads.as_slice(), "<!--GENERATED-->".as_bytes(), stamp.as_slice());
+    write_file(join(downloads_dir.as_str(), "index.html").as_str(), downloads.as_slice());
+    write_file(join(out.as_str(), "downloads.json").as_str(), daily::json(&stats, &mods).as_slice());
+
     // --- one page per module -----------------------------------------------
     let module_template = read_file(join(templates.as_str(), "module.html").as_str());
     if module_template.len() == 0 {
@@ -628,7 +648,7 @@ fn main() -> io::Result<ExitCode> {
     let copied = copy_registry(root.as_str(), out.as_str());
 
     io::stdout().write_all(log.as_slice())?;
-    io::stdout().write_all(b"  wrote index.html, sort/updated/, sort/name/ and add/index.html\n")?;
+    io::stdout().write_all(b"  wrote index.html, sort/updated/, sort/name/, add/index.html, downloads/ and downloads.json\n")?;
     if !stats.known {
         io::stdout().write_all(b"  no stats database given: every module shows no download data\n")?;
     }

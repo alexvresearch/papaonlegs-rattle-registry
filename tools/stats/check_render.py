@@ -14,6 +14,7 @@ on any disagreement.
 """
 
 import argparse
+import datetime as dt
 import html
 import json
 import re
@@ -140,6 +141,36 @@ def main() -> int:
         check(served.is_file() and served.read_bytes() == proofs.read_bytes(), "proofs.json is served as it is")
     else:
         check(not served.exists(), "no proofs.json is served where the registry has none")
+
+    # The daily numbers, as JSON and as a page, against SQL.
+    per_day = {}
+    for day, module, n in db.execute("SELECT substr(ts, 1, 10), module, COUNT(*) FROM downloads "
+                                     "WHERE module IS NOT NULL GROUP BY 1, 2"):
+        per_day.setdefault(day, {})[module] = n
+    daily = json.loads((a.public / "downloads.json").read_text())
+    got = {d["date"]: (d["downloads"], d["libraries"]) for d in daily["days"]}
+    check(sorted(got, reverse=True) == [d["date"] for d in daily["days"]], "downloads.json: each day once, newest first")
+    since, until = daily["since"], daily["until"]
+    if since:
+        span = (dt.date.fromisoformat(until) - dt.date.fromisoformat(since)).days + 1
+        check(len(got) == span, f"downloads.json: {len(got)} days, {span} from {since} to {until}")
+    for day in sorted(set(got) | set(per_day)):
+        mine = per_day.get(day, {})
+        expect = (sum(mine.values()), {m: n for m, n in mine.items() if m in names})
+        check(got.get(day) == expect, f"downloads.json: {day} is {got.get(day)}, {expect} in SQL")
+    for name, w in daily["libraries"].items():
+        s = want.get(name, {"recent": 0, "total": 0})
+        check((w["last_30_days"], w["all_time"]) == (s["recent"], s["total"]),
+              f"downloads.json: {name} is {w}, {s['recent']} and {s['total']} in SQL")
+    check(sorted(daily["libraries"]) == (names if since else []), "downloads.json: lists every library")
+    page = (a.public / "downloads" / "index.html").read_text()
+    shown = re.findall(r'<tr class="day"><td>([^<]+)</td><td class="num">(\d+)</td>', page)
+    check(shown == [(d["date"], str(d["downloads"])) for d in daily["days"]], "downloads page: the days of downloads.json")
+    rows = re.findall(r'<tr class="library"><td><a href="/m/([^/"]+)/">[^<]*</a></td>'
+                      r'<td class="num">(\d+)</td><td class="num">(\d+)</td>', page)
+    check({n: (int(r), int(t)) for n, r, t in rows}
+          == {n: (w["last_30_days"], w["all_time"]) for n, w in daily["libraries"].items()},
+          "downloads page: the libraries of downloads.json")
 
     for name in names:
         page = (a.public / "m" / name / "index.html").read_text()
