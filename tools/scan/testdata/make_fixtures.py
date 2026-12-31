@@ -1229,6 +1229,29 @@ def main(out):
 
     # 8f. A dependency whose name isn't read in the plain form, a rule called through brackets, and `proved` with
     # anything but a plain True.
+    # 8g. Rattle is in no registry, so a module names no version of it. Only the module file at the top and what it
+    # includes are read by a consumer.
+    f = base("fx_rattle", "1.0.0")
+    named = {"number": 'bazel_dep(name = "rattle", version = "0.1.0")\n',
+             "later": 'bazel_dep(\n    name = "rattle",\n    repo_name = "r",\n    version = "0.0.0",\n)\n',
+             "bound": 'bazel_dep(name = "rattle", version = V)\n',
+             "spread": 'bazel_dep(name = "rattle", **{"version": "0.1.0"})\n',
+             "joined": 'bazel_dep(name = "rattle", version = "" + "0.1.0")\n'}
+    for stem, text in named.items():
+        f[stem + ".MODULE.bazel"] = text
+    unnamed = {"none": 'bazel_dep(name = "rattle")\n', "empty": 'bazel_dep(name = "rattle", version = "")\n',
+               "other": 'bazel_dep(name = "rattle_bytes", version = "0.1.0")\n',
+               "beside": 'bazel_dep(name = "rattle", dev_dependency = True)\nmodule_version = "1"\n',
+               "said": 'bazel_dep(name = "rattle", repo_name = "a) version=1")\n'}
+    for stem, text in unnamed.items():
+        f[stem + ".MODULE.bazel"] = text
+    f["examples/MODULE.bazel"] = 'bazel_dep(name = "rattle", version = "0.1.0")\n'
+    cases.append({"name": "a version of rattle", "fixtures": [write("fx_rattle", "1.0.0", tar_bytes("fx_rattle-1.0.0", f))],
+                  "expect": ["dep-rattle-version:%s.MODULE.bazel" % stem for stem in named],
+                  "absent": ["dep-rattle-version:%s.MODULE.bazel" % stem for stem in unnamed]
+                  + ["dep-rattle-version:examples/MODULE.bazel"],
+                  "lines": ["           leave out `version` in the bazel_dep on rattle; your consumer's override decides which Rattle is used"], "ci": True})
+
     f = base("fx_loose", "1.0.0")
     deps = {"last": 'bazel_dep(version = "1.0", name = "x")\n', "single": "bazel_dep(name = 'x')\n",
             "raw": 'bazel_dep(name = r"x")\n', "triple": 'bazel_dep(name = """x""")\n',
