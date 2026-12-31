@@ -20,6 +20,11 @@ MARK = ' <span class="pill mirror">mirrored</span>'
 CAPS = '<td class="caps"><span class="cap">unsafe</span></td>'
 
 
+def tiles(recent, total):
+    return (f'<div id="stat-30d"><dt>Last 30 days</dt><dd>{recent}</dd></div>'
+            f'<div id="stat-total"><dt>Since 22 Dec 2026</dt><dd>{total}</dd></div>\n')
+
+
 def row(version, downloads, *, mark="", caps=CAPS):
     return (f'<tr><td><code>{version}</code>{mark}</td><td><a href="https://example.invalid/a.tar.gz">download</a></td>'
             f'{caps}<td class="num">{downloads}</td><td><span class="integrity">sha256-x</span></td></tr>\n')
@@ -43,7 +48,7 @@ class Pages(Base):
                                  '<li class="module" data-name="fx_b" data-downloads-30d="0" data-downloads="0">\n'
                                  "excluding the registry&rsquo;s own CI, builds and tests")
         self.fx_a(row("0.2.0", 1) + row("0.1.0", 2, mark=MARK))
-        self.write("m/fx_b/index.html", row("1.0.0", 0))
+        self.write("m/fx_b/index.html", tiles(0, 0) + row("1.0.0", 0))
         self.daily(3)
 
     def daily(self, total, per_library=3):
@@ -65,8 +70,8 @@ class Pages(Base):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
 
-    def fx_a(self, rows):
-        self.write("m/fx_a/index.html", '<div id="stat-country"><dt>Top country</dt><dd>United Kingdom (GB)'
+    def fx_a(self, rows, recent=3, total=3):
+        self.write("m/fx_a/index.html", tiles(recent, total) + '<div id="stat-country"><dt>Top country</dt><dd>United Kingdom (GB)'
                                         '<span class="tile-sub">from 1 country</span></dd></div>\n' + rows)
 
     def check(self):
@@ -85,6 +90,12 @@ class Pages(Base):
 
 
 class CheckRender(Pages):
+    def test_a_wrong_tile(self):
+        for recent, total, tile in ((4, 3, "stat-30d says 4"), (3, 4, "stat-total says 4")):
+            with self.subTest(tile):
+                self.fx_a(row("0.2.0", 1) + row("0.1.0", 2, mark=MARK), recent=recent, total=total)
+                self.disagrees(f"FAIL fx_a: the tile {tile}, 3 in SQL")
+
     def test_a_wrong_day(self):
         self.daily(4)
         self.disagrees("FAIL downloads.json: 2026-12-22 is (4, {'fx_a': 3}), (3, {'fx_a': 3}) in SQL")
@@ -180,7 +191,9 @@ class ProofRuns(Pages):
         (self.root / "site" / "proofs.json").write_text(self.results)
         self.write("proofs.json", self.results)
         self.line = ('      <tr class="proof-run"><td colspan="5">Proof run of 2026-12-30 with compiler <code>3237c1496bb7</code>: '
-                     f'it builds with its proofs, and they check. <a href="{run}">The run</a> how to run it yourself</td></tr>\n')
+                     f'it builds with its proofs, and they check. <a href="{run}">The run</a> &middot; <a href="https://github.com/'
+                     'papaonlegs/rattle-registry/blob/main/TRUST.md#proof-results-anybody-can-check">how to run it yourself</a>'
+                     '</td></tr>\n')
         self.note = '<a href="/proofs.json">proofs.json</a>\n'
 
     def pages(self, new="", old="", note=None):
@@ -198,11 +211,14 @@ class ProofRuns(Pages):
         self.pages(new=self.line, old=self.line)
         self.disagrees("FAIL fx_a: the page shows proof runs for ['0.1.0', '0.2.0'], proofs.json has ['0.2.0']")
 
-    def test_a_row_that_says_another_result_or_another_run(self):
-        self.pages(new=self.line.replace("they check", "there is nothing proved"))
-        self.disagrees("FAIL fx_a 0.2.0: says proved")
-        self.pages(new=self.line.replace("runs/7", "runs/8"))
-        self.disagrees("FAIL fx_a 0.2.0: date, compiler, run and how to run it")
+    NOT_IT = "FAIL fx_a 0.2.0: the row is not what proofs.json says"
+
+    def test_a_row_that_says_something_else(self):
+        for old, new in (("they check.", "there is nothing proved."), ("runs/7", "runs/8"), ("2026-12-30", "2026-12-31"),
+                         ("3237c1496bb7", "000000000000"), ("they check.", "they check. All of it is safe.")):
+            with self.subTest(new):
+                self.pages(new=self.line.replace(old, new))
+                self.disagrees(self.NOT_IT)
 
     def less(self, row_text, **left):
         """The pages with a row that says `row_text` for a run of 0.2.0 that left out `left`."""
@@ -230,17 +246,21 @@ class ProofRuns(Pages):
             with self.subTest(gone):
                 self.assertIn(gone, self.SAYS)
                 self.less(self.SAYS.replace(gone, ""), **self.LEFT)
-                self.disagrees("FAIL fx_a 0.2.0: the row says")
+                self.disagrees(self.NOT_IT)
 
     def test_a_row_that_says_another_number_or_another_dependency(self):
         for old, new in (("1 of 3", "1 of 4"), ("dep@0.1.0", "dep@0.2.0")):
             with self.subTest(new):
                 self.less(self.SAYS.replace(old, new), **self.LEFT)
-                self.disagrees("FAIL fx_a 0.2.0: the row says")
+                self.disagrees(self.NOT_IT)
 
     def test_a_row_that_calls_it_all_proved_where_a_target_was_not(self):
         self.less("it builds with its proofs, and they check.", targets=3, unproved_targets=1)
-        self.disagrees("FAIL fx_a 0.2.0: says that all of it was proved only where it was")
+        self.disagrees(self.NOT_IT)
+
+    def test_a_field_that_nobody_compares(self):
+        self.less("it builds with its proofs, and they check.", warnings=2)
+        self.disagrees("FAIL proofs.json fx_a 0.2.0: nobody compares the fields ['warnings']")
 
     def test_a_served_file_that_is_not_the_registry_s(self):
         self.pages(new=self.line)
