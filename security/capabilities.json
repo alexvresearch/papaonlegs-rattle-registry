@@ -260,6 +260,24 @@
       "net",
       "env",
       "io"
+    ],
+    "0.6.1": [
+      "fs",
+      "net",
+      "env",
+      "io"
+    ],
+    "0.6.2": [
+      "fs",
+      "net",
+      "env",
+      "io"
+    ],
+    "0.6.3": [
+      "fs",
+      "net",
+      "env",
+      "io"
     ]
   },
   "pbwire_rattle": {
@@ -668,6 +686,9 @@
       "dialect",
       "fs",
       "env"
+    ],
+    "0.1.7": [
+      "pure"
     ]
   },
   "rattle_machine_learning": {
@@ -864,6 +885,10 @@
   },
   "rattle_queue": {
     "0.1.0": [
+      "dialect",
+      "env"
+    ],
+    "0.1.1": [
       "dialect",
       "env"
     ]

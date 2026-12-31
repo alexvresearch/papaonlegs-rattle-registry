@@ -14,7 +14,9 @@ version. `selftest` checks against targets of our own that the query and the bui
 
 Two kinds of row are **not** written into the results by themselves: a version that does not build (it may be our
 fault), and one that brings code that runs while it is loaded or built. Somebody looks first; `--looked` then enters
-them, a build that failed as not building with our compiler.
+them, a build that failed as not building with our compiler. A row is `failed` only when a build step of the version
+failed by itself, and it names the targets. Everything else that ends badly, a time limit among them, is `no-result`,
+which is never written.
 """
 import argparse
 import base64
@@ -30,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 
 COMPILER = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
@@ -49,6 +52,13 @@ RATTLE_TEST = re.compile(RATTLE_RULES.pattern.replace("<toplevel>", "rattle_test
 CAPABILITIES = ("unsafe", "dialect")
 MAX_ARCHIVE = 64 << 20
 BUILD_TIME = 80 * 60
+# What a failed row says, here and wherever it is shown.
+FAILED = ("failed: at least one target of this version didn't build with this registry's pinned compiler. "
+          "The listed library itself may be fine.")
+# A build step that ended like this was stopped from outside, which says nothing about the code.
+STOPPED_CODES = (137, 143)
+STOPPED = ("TIMEOUT", "OUT_OF_MEMORY")
+NO_TARGETS = "no library or program of Rattle's rules found"
 
 
 def read_json(path, default=None):
@@ -422,6 +432,7 @@ def close_network(work, settings, user):
             subprocess.run(["sudo", "-n", "setfacl", "-m", "u:%s:---" % user, path], check=True)
     # By the address it had, so that it is the connection that fails and not the lookup.
     address = "[%s]" % before.stdout if ":" in before.stdout else before.stdout
+    print("network: the next request has to fail", flush=True)
     if reaches("--resolve", "%s:443:%s" % (PROBE, address)).returncode == 0:
         raise RuntimeError("the build's user still reaches an outside address")
     print("network: %s can't reach the outside address %s" % (user, before.stdout))
@@ -433,10 +444,70 @@ def close_network(work, settings, user):
     print("network: %s still reaches its Bazel server (process %s) on the loopback" % (user, pid), flush=True)
 
 
+def shown(label, name):
+    """A label for the log, `//package:target` for one of the module's own. Only plain characters are printed: the
+    names are a third party's."""
+    repo, _, rest = label.lstrip("@").partition("//")
+    repo = repo.split("+")[0]
+    return re.sub(r"[^A-Za-z0-9_./+=,@~:-]", "?", ("" if repo == name else repo) + "//" + rest)
+
+
+def unbuilt(events, name, labels):
+    """What Bazel's file of build events says about the targets `labels` that were asked for. `built` counts those
+    that did. `failed` have a build step of their own that failed, and `stopped` one that was killed or ran out of
+    time or memory; either may be a target of a dependency. `blocked` are those asked for that have neither and
+    didn't build: something that they need didn't. A step of Rattle's own library is in none: that isn't the
+    version's doing."""
+    failed, stopped, done = set(), set(), set()
+    for line in events:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        at = event.get("id", {})
+        action = event.get("action", {})
+        if at.get("actionCompleted", {}).get("label") and not action.get("success"):
+            label = shown(at["actionCompleted"]["label"], name)
+            if not label.startswith("rattle//"):
+                outside = (action.get("exitCode") in STOPPED_CODES
+                           or action.get("failureDetail", {}).get("spawn", {}).get("code") in STOPPED)
+                (stopped if outside else failed).add(label)
+        elif "targetCompleted" in at and event.get("completed", {}).get("success"):
+            done.add(shown(at["targetCompleted"].get("label", ""), name))
+    asked = {shown(label, name) for label in labels}
+    return {"built": len(asked & done), "failed": sorted(failed), "stopped": sorted(stopped - failed),
+            "blocked": sorted(asked - done - failed - stopped)}
+
+
+def judge(code, errors, left):
+    """(result, what it says) of a build that didn't end well; `left` is what `unbuilt` found, if the build ran."""
+    if code == 1 and left.get("failed"):
+        return "failed", FAILED
+    if code is None or errors == NO_TARGETS:
+        why = errors
+    elif left.get("stopped"):
+        why = "a build step was killed or ran out of time or memory"
+    else:
+        why = "Bazel ended with exit code %d, and no build step of the version's failed" % code
+    return "no-result", "no result: %s. This says nothing about the version." % why
+
+
+def said(row):
+    """What a person reads about a row that isn't a plain result: first what it means, then the names."""
+    lines = [row.get("note", FAILED)]
+    if "built_targets" in row:
+        lines.append("%d of %d targets built." % (row["built_targets"], row["targets"]))
+    for key, head in (("failed_targets", "Failed to build"), ("stopped_targets", "Stopped from outside"),
+                      ("blocked_targets", "Not built because something they need didn't build")):
+        if row.get(key):
+            lines.append("%s: %s." % (head, ", ".join(row[key])))
+    return lines
+
+
 def measure(work, settings, name, user=None, ours=(), found=None):
     """(targets, exit code, errors) of the module `name` as the project in `work` sees it. `found` is filled with what
     Bazel itself says the version takes for granted and could run: `assumptions`, `dependency_assumptions` and `runs`.
-    All of that is asked before anything of the module's is built."""
+    All of that is asked before anything of the module's is built. After the build it also gets `unbuilt`."""
     # If the compiler's own library doesn't load here, that is our fault, and says nothing about this version.
     code, _, errors = bazel(work, settings, "build", "--nobuild", "@rattle//library/std", user=user)
     if code != 0:
@@ -459,15 +530,27 @@ def measure(work, settings, name, user=None, ours=(), found=None):
         found["dependency_assumptions"] = {"%s@%s" % (d, deps[d]): takes[d] for d in deps if takes.get(d)}
         found["runs"] = runs + ["%s: %s" % (repo, what) for repo in sorted(rules) for what in sorted(rules[repo])]
     if code != 0 or not targets:
-        return targets, code or 1, errors if code != 0 else "no library or program of Rattle's rules found"
+        return targets, code or 1, errors if code != 0 else NO_TARGETS
     labels = [target[0] for target in targets]
     if user:
         # Bazel fetches what it needs while it analyses, and compiles and proves afterwards. Only the first gets the
         # network. What fails here fails in the build again, which reports it.
         bazel(work, settings, "build", "--nobuild", "--keep_going", "--", *labels, user=user)
         close_network(work, settings, user)
-    code, _, errors = bazel(work, settings, "build", "--color=no", "--curses=no", "--keep_going", "--", *labels,
-                            user=user)
+    # The build's user writes this file, so the folder for it is open to them.
+    folder = tempfile.mkdtemp(prefix="proof-events-")
+    os.chmod(folder, 0o777)
+    events = os.path.join(folder, "events.json")
+    code, _, errors = bazel(work, settings, "build", "--color=no", "--curses=no", "--keep_going",
+                            "--build_event_json_file=" + events, "--", *labels, user=user)
+    try:
+        with open(events, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    shutil.rmtree(folder, ignore_errors=True)
+    if found is not None:
+        found["unbuilt"] = unbuilt(lines, name, labels)
     return targets, code, errors
 
 
@@ -513,8 +596,14 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     paths = {source_path(label, name) for _, proved, sources, _ in targets if proved for label in sources} - {None}
     out["contracts"], out["marks"] = claims(archive, source.get("strip_prefix", ""), paths)
     if code != 0:
-        out["result"] = "failed"
-        out["log"] = why(errors)
+        left = found.get("unbuilt", {})
+        out["result"], out["note"] = judge(code, errors, left)
+        if left.get("failed") or left.get("stopped"):
+            out["built_targets"] = left["built"]
+            for kind in ("failed", "stopped", "blocked"):
+                if left[kind]:
+                    out[kind + "_targets"] = left[kind]
+        out["log"] = "\n".join(said(out)) + "\n" + why(errors)
         return out
     some_proved = out["unproved_targets"] < out["targets"]
     out["result"] = "proved" if some_proved and (out["contracts"] or out["marks"]) else "builds"
@@ -588,6 +677,10 @@ SELFTEST = {
     "wrong/MODULE.bazel": 'module(name = "proofs_selftest_wrong", version = "0.0.0")\nbazel_dep(name = "rattle")\n',
     "wrong/pkg/BUILD.bazel": _library_build("pkg"),
     "wrong/pkg/lib.rt": _CONTRACT % "x.saturating_add(1)",
+    "wrong/above/BUILD.bazel": _library_build("above", '    deps = ["//pkg"],\n'),
+    "wrong/above/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
+    "wrong/beside/BUILD.bazel": _library_build("beside"),
+    "wrong/beside/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
 }
 
 
@@ -637,21 +730,32 @@ def selftest(toolchain, work, disk_cache=None):
                 texts.append(f.read())
         if count(texts) != ((0, ["total"]) if proved else (1, [])):
             raise AssertionError("the self-test counted %s in %s" % (count(texts), label))
-    _, code, errors = of("proofs_selftest_wrong", os.path.join(work, "wrong"))
-    if code == 0 or "goals that proofs/ doesn't answer" not in errors:
+    found = {}
+    _, code, errors = of("proofs_selftest_wrong", os.path.join(work, "wrong"), found=found)
+    if code != 1 or "goals that proofs/ doesn't answer" not in errors:
         raise AssertionError("a contract that doesn't hold was not refused: exit %s\n%s" % (code, tail(errors, 30)))
+    # One that fails, one that needs it and a good one beside: the event file has to tell them apart.
+    wanted = {"built": 1, "failed": ["//pkg:pkg"], "stopped": [], "blocked": ["//above:above"]}
+    if found.get("unbuilt") != wanted:
+        raise AssertionError("the self-test read %s from the build events, not %s" % (found.get("unbuilt"), wanted))
 
 
 def merge(into, folder, looked=()):
-    """Put the new results into the file. A row that waits for a look goes in only when somebody names it."""
+    """Put the new results into the file. A row that waits for a look goes in only when somebody names it, and one
+    without a result never. Also returns a line for each row that failed or has no result."""
     results = read_json(into, {})
     results.setdefault("results", {})
-    kept, held = [], []
+    kept, held, told = [], [], []
     for name in sorted(os.listdir(folder)):
         if not name.endswith(".json"):
             continue
         row = read_json(os.path.join(folder, name))
         spec = "%s@%s" % (row["module"], row["version"])
+        if row["result"] in ("failed", "no-result"):
+            row.setdefault("note", FAILED)
+            told.append("%s: %s" % (spec, " ".join(said(row))))
+        if row["result"] == "no-result":
+            continue
         if (row["result"] == "failed" or row.get("look")) and spec not in looked:
             held.append(spec)
             continue
@@ -659,14 +763,16 @@ def merge(into, folder, looked=()):
             row["result"] = "not-with-this-compiler"
         entry = {k: row[k] for k in ("result", "integrity", "compiler", "date", "assumptions",
                                      "dependency_assumptions", "contracts", "marks", "targets",
-                                     "unproved_targets", "partly_proved_targets", "look") if k in row}
+                                     "unproved_targets", "partly_proved_targets", "look", "note",
+                                     "built_targets", "failed_targets", "stopped_targets", "blocked_targets")
+                 if k in row}
         entry["run"] = row.get("run")
         results["results"].setdefault(row["module"], {})[row["version"]] = entry
         kept.append(spec)
     with open(into, "w") as f:
         json.dump(results, f, indent=1, sort_keys=True)
         f.write("\n")
-    return kept, held
+    return kept, held, told
 
 
 def main(argv):
@@ -703,6 +809,8 @@ def main(argv):
         row["run"] = a.run_url
         with open(a.out, "w") as f:
             json.dump(row, f, indent=1, sort_keys=True)
+        if "note" in row:
+            print("%s: %s" % (a.spec, "\n".join(said(row))))
         print("%s: %s%s" % (a.spec, row["result"], ", held for a look" if row.get("look") else ""))
         if row.get("processes"):
             print("| " + row["processes"])
@@ -710,8 +818,10 @@ def main(argv):
         selftest(a.toolchain, a.work, a.disk_cache)
         print("the self-test passed")
     else:
-        kept, held = merge(a.into, a.folder, a.looked)
+        kept, held, told = merge(a.into, a.folder, a.looked)
         print("entered %d; held back for a look: %s" % (len(kept), ", ".join(held) or "none"))
+        if told:
+            print("\n" + "\n".join("- " + line for line in told))
     return 0
 
 

@@ -1,0 +1,92 @@
+{
+ "about": {
+  "builds": "It built, but there is nothing proved to speak of: no contract or mark, or every target is unproved.",
+  "counts": "contracts and marks count what the source states; they are no measure of quality, and more isn't better.",
+  "missing": "A version that isn't here hasn't been run yet, or waits for somebody to look at it.",
+  "not-with-this-compiler": "The run said failed: at least one target of this version didn't build with this registry's pinned compiler. The listed library itself may be fine. Somebody has looked before it is written here.",
+  "proved": "At least one library or program of the version was built with its proofs, and there is a contract or a crate mark. The contracts hold; that says nothing about whether they say enough. unproved_targets and partly_proved_targets count what was left out, and assumptions what is taken on trust.",
+  "what": "What came of building listed versions with their proofs on, by .github/workflows/proofs.yml of this repository, with the pinned compiler named in each entry. Each entry links its run. More in TRUST.md."
+ },
+ "results": {
+  "exo_http_rt": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 137,
+    "date": "2026-12-30",
+    "dependency_assumptions": {},
+    "integrity": "sha256-b8G8BvwzMvWfEXuf+cdKI4o/odA5D64aoJTSisGx2PY=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/52742109731",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_mcp": {
+   "0.2.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 5,
+    "date": "2026-12-30",
+    "dependency_assumptions": {
+     "coilson@0.1.2": [
+      "dialect"
+     ]
+    },
+    "integrity": "sha256-eq93svjbivLzwP/CFyL/mrJKxscTYdgoU54yef+qxkA=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/52742109731",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_transport": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 2,
+    "date": "2026-12-30",
+    "dependency_assumptions": {},
+    "integrity": "sha256-SMhNZwN2QXAWgc/RrYexgKeoKc+hy/b6K4kUEzudRXM=",
+    "look": [
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "rattle_transport@0.1.0: MODULE.bazel uses an extension or a repository rule"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/52742109731",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_words": {
+   "0.2.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 5,
+    "date": "2026-12-30",
+    "dependency_assumptions": {},
+    "integrity": "sha256-4E0fWeVMQonr4qcj/1axCeC01ryv23QzZVAf6oj8DDQ=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/52742109731",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  }
+ }
+}

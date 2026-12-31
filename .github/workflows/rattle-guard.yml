@@ -1,0 +1,55 @@
+# Runs rattle-guard (github.com/Krshs90/rattle-guard), one release taken by its checksum, over the newest listed version
+# of each of the maintainer's own libraries, to say where a contract says less than it seems to. It writes nothing to the
+# repository: the results are the run's artifact, and `site/rattle-guard.json` changes by an ordinary pull request, after
+# somebody has read the findings. The tool is code we didn't write: the job has reading rights alone and no secret, and
+# the tool runs without a network, as a user with no rights.
+name: rattle-guard
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GUARD_VERSION: "0.16.0"
+  GUARD_SHA256: 13a3d80a804c9611ea2e464b6e962d592b2a60c9a03bb3f550f62b61f8176a76
+  ALONE: sudo -n unshare -n setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs --
+
+jobs:
+  scan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # Each library may take the tool 100 seconds.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: The tool, by its checksum
+        run: |
+          curl -fsSL "https://github.com/Krshs90/rattle-guard/releases/download/v$GUARD_VERSION/rattle-guard-v$GUARD_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
+              -o "$RUNNER_TEMP/guard.tar.gz"
+          echo "$GUARD_SHA256  $RUNNER_TEMP/guard.tar.gz" | sha256sum --check --status
+          mkdir /tmp/guard && tar -xzf "$RUNNER_TEMP/guard.tar.gz" -C /tmp/guard
+          tool=$(find /tmp/guard -type f -name rattle-guard -perm -u+x)
+          test -x "$tool"
+          chmod -R a+rX /tmp/guard
+          echo "TOOL=$tool" >> "$GITHUB_ENV"
+      # An empty-handed tool counts only if the same request gets through outside.
+      - name: No network where the tool runs
+        run: |
+          curl -fsS --max-time 20 -o /dev/null https://github.com/
+          if $ALONE curl -sS --max-time 20 -o /dev/null https://github.com/; then
+              echo "The network is still there."; exit 1
+          fi
+      - name: Read our libraries
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 tools/guard/guard.py --tool "$TOOL" --as "$ALONE" --commit "$GITHUB_SHA" --run-url "$RUN_URL" \
+              --out "$RUNNER_TEMP/rattle-guard.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rattle-guard-json
+          path: ${{ runner.temp }}/rattle-guard.json

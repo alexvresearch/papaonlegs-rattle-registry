@@ -3,7 +3,8 @@
 #
 # It runs main's copy of this file (workflow_run after `validate`, or by hand), never a pull request's, and builds
 # main's tools alone: what a pull request brings is only ever data. It reads submitted data, only restores caches and
-# saves none. `hosted validator` builds the validator and keeps it in the cache.
+# saves none. `hosted validator` builds the validator and keeps it in the cache; where that isn't done yet for a commit,
+# a check builds it for itself, before it reads anything submitted.
 name: hosted check
 
 on:
@@ -63,7 +64,7 @@ jobs:
         if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/droplet-check/hosted.py --event "$GITHUB_EVENT_PATH"
+        run: python3 tools/droplet-check/hosted.py --build-missing --event "$GITHUB_EVENT_PATH"
       - name: Check what was asked for
         if: github.event_name == 'workflow_dispatch'
         env:

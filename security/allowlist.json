@@ -1224,6 +1224,30 @@
       "reason": "One line (11 kB): globalThis.QUEUE_TRACES = {...}, the recorded native queue decisions (command, accepted, tick, jobs with id/phase/attempt/worker/deadline) that the browser demo replays. Read: plain JSON data, no code."
     },
     {
+      "module": "rattle_queue",
+      "version": "0.1.1",
+      "finding": "build-local-path:MODULE.bazel",
+      "reason": "The queue checkout uses sibling paths for the development dependencies rattle_bytes, rattle_parse and rattle_cli. Bazel ignores these overrides in a non-root module."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.1",
+      "finding": "build-local-path:examples/consumer/MODULE.bazel",
+      "reason": "The standalone example uses ../rattle-queue to demonstrate a local checkout. Consumers of the library never evaluate this example module."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.1",
+      "finding": "cap-dialect",
+      "reason": "src/queue.rt uses Rust dialect to manage the FIFO and lease index around the checked transitions in src/lib.rt. The simulator, protocol, examples and tests also use Rust dialect."
+    },
+    {
+      "module": "rattle_queue",
+      "version": "0.1.1",
+      "finding": "cap-env",
+      "reason": "simulator/src/main.rt and examples/agents/src/main.rt use std::env to read command-line arguments. The queue library does not access the environment."
+    },
+    {
       "module": "rattlejson",
       "version": "0.1.0",
       "finding": "build-local-path:MODULE.bazel",
@@ -6254,6 +6278,132 @@
     {
       "module": "moult",
       "version": "0.6.0",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.1",
+      "finding": "cap-env",
+      "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. New since 0.3.1: what the SSH key starts reads SSH_ORIGINAL_COMMAND, which OpenSSH sets, and answers only the forms it knows; CLAUDE_CODE_SESSION_ID says which conversation it is. New in 0.4.8: `moult serve --end-after-purge` looks whether INVOCATION_ID is there, which systemd sets for a service, and warns if it is not. New in 0.6.1: `moult setup` reads CLAUDE_CONFIG_DIR, which says where Claude Code keeps its settings, and uses that folder. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.1",
+      "finding": "cap-fs",
+      "reason": "A store on disk: //store and //cli create, lock, read, write, rename and remove files in the store's folder (named by MOULT_DIR or --dir, else ~/.local/share/moult/store), in a folder the user names for import, export, backup and restore, and in a temporary folder for selftest. They read /dev/urandom (a store's salt, and the code that is shown at the terminal), open /dev/tty to print the code that makes a note the user's, and look at /proc/PID to say whether the last writer still runs. The program's own process number is part of the name of a restore's folder and stands in the store's lock file. New since 0.1.3: `moult setup NAME` reads and changes the settings files of eight agent programs in the user's home (such as ~/.claude/settings.json and ~/.codex/config.toml). It follows a link and changes the file that the link leads to. It shows the change first and writes only after a code typed at the terminal or with --yes; what it can't read safely it leaves alone, and --undo takes its entries out. The project's name comes from the folder above that holds .git. On a Mac it looks in /dev for the terminal's name. `moult doctor --into FOLDER` writes what it could save of a damaged store into a new folder. New since 0.3.1: `moult remote` keeps lists of credentials in private folders (keys in ~/.ssh, HTTP credentials beside the store, of those only the SHA-256) and, after a code typed at the terminal, adds a line for one key to ~/.ssh/authorized_keys or takes it out; that key can only start Moult, and the file as it was stays beside it. `moult project` keeps a list of projects in the store's folder, and Moult reads .git files to tell repositories apart, and /etc/machine-id or the host's name (/proc/sys/kernel/hostname) to tell machines apart, and the boot id under /proc/sys/kernel to tell a process from one before a restart; where neither can be read it makes a number of its own in ~/.config/moult. A hook for another machine reads its credential from ~/.config/moult/key. No other program is started. New in 0.5.0: before a step of an agent the hook looks up, without opening them, whether files that the step names exist and where links lead, to hold them against the user's guards, and keeps a list of the guards and a short log of what they did in the store's folder. New in 0.6.0: `moult agents-md` reads the AGENTS.md of the project's folder, or a file that the user names, and with --write puts its own block there and leaves the rest as it is: into a new file beside it that then takes its place. It refuses a file that is a link. Only rules that the user marked with a code typed at the terminal go in. `moult setup --check` reads ~/.claude.json, and changes nothing there, to say whether the server that the user added is this one. New in 0.6.1: Moult sets the rights of the folder with the guards, so that only the user's account can read it, and `moult restore` reads the folder that it is given and shows what would come and go before the code is typed."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.1",
+      "finding": "cap-io",
+      "reason": "//mcp:moult_mcp serves MCP on stdin and stdout through rattle_mcp; //cli:moult reads hook input on stdin and prints to stdout and stderr. //core:moult_core is #![total] and does no IO. Disclosed in caveats."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.1",
+      "finding": "cap-net",
+      "reason": "New in 0.4.0, and only when the user starts or sets it up. `moult serve` (cli/src/serve.rt) listens through exo_http_rt on 127.0.0.1:7717, or on one address of a tailnet that the user names; any other address needs `--listen-outside` and a code typed at the terminal, and it never listens on all addresses. It doesn't start without a credential, and a request passes only with a valid one, from where that one may come, and after the check of Host and Origin. cli/src/far.rt is the client: the hooks of an agent whose store is on another machine send one request to the address in the agent's settings, five seconds in all. No TLS: disclosed in caveats. Without either, Moult opens no connection; it reports nothing to anybody."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.1",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.1",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.1",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.2",
+      "finding": "cap-env",
+      "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. New since 0.3.1: what the SSH key starts reads SSH_ORIGINAL_COMMAND, which OpenSSH sets, and answers only the forms it knows; CLAUDE_CODE_SESSION_ID says which conversation it is. New in 0.4.8: `moult serve --end-after-purge` looks whether INVOCATION_ID is there, which systemd sets for a service, and warns if it is not. New in 0.6.1: `moult setup` reads CLAUDE_CONFIG_DIR, which says where Claude Code keeps its settings, and uses that folder. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.2",
+      "finding": "cap-fs",
+      "reason": "A store on disk: //store and //cli create, lock, read, write, rename and remove files in the store's folder (named by MOULT_DIR or --dir, else ~/.local/share/moult/store), in a folder the user names for import, export, backup and restore, and in a temporary folder for selftest. They read /dev/urandom (a store's salt, and the code that is shown at the terminal), open /dev/tty to print the code that makes a note the user's, and look at /proc/PID to say whether the last writer still runs. The program's own process number is part of the name of a restore's folder and stands in the store's lock file. New since 0.1.3: `moult setup NAME` reads and changes the settings files of eight agent programs in the user's home (such as ~/.claude/settings.json and ~/.codex/config.toml). It follows a link and changes the file that the link leads to. It shows the change first and writes only after a code typed at the terminal or with --yes; what it can't read safely it leaves alone, and --undo takes its entries out. The project's name comes from the folder above that holds .git. On a Mac it looks in /dev for the terminal's name. `moult doctor --into FOLDER` writes what it could save of a damaged store into a new folder. New since 0.3.1: `moult remote` keeps lists of credentials in private folders (keys in ~/.ssh, HTTP credentials beside the store, of those only the SHA-256) and, after a code typed at the terminal, adds a line for one key to ~/.ssh/authorized_keys or takes it out; that key can only start Moult, and the file as it was stays beside it. `moult project` keeps a list of projects in the store's folder, and Moult reads .git files to tell repositories apart, and /etc/machine-id or the host's name (/proc/sys/kernel/hostname) to tell machines apart, and the boot id under /proc/sys/kernel to tell a process from one before a restart; where neither can be read it makes a number of its own in ~/.config/moult. A hook for another machine reads its credential from ~/.config/moult/key. No other program is started. New in 0.5.0: before a step of an agent the hook looks up, without opening them, whether files that the step names exist and where links lead, to hold them against the user's guards, and keeps a list of the guards and a short log of what they did in the store's folder. New in 0.6.0: `moult agents-md` reads the AGENTS.md of the project's folder, or a file that the user names, and with --write puts its own block there and leaves the rest as it is: into a new file beside it that then takes its place. It refuses a file that is a link. Only rules that the user marked with a code typed at the terminal go in. `moult setup --check` reads ~/.claude.json, and changes nothing there, to say whether the server that the user added is this one. New in 0.6.1: Moult sets the rights of the folder with the guards, so that only the user's account can read it, and `moult restore` reads the folder that it is given and shows what would come and go before the code is typed. New in 0.6.2: the next `moult restore`, `moult purge` or `moult doctor` takes away at once the copy that a stopped restore left in the store's folder, and `moult setup` keeps the permissions of a file that it changes."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.2",
+      "finding": "cap-io",
+      "reason": "//mcp:moult_mcp serves MCP on stdin and stdout through rattle_mcp; //cli:moult reads hook input on stdin and prints to stdout and stderr. //core:moult_core is #![total] and does no IO. Disclosed in caveats."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.2",
+      "finding": "cap-net",
+      "reason": "New in 0.4.0, and only when the user starts or sets it up. `moult serve` (cli/src/serve.rt) listens through exo_http_rt on 127.0.0.1:7717, or on one address of a tailnet that the user names; any other address needs `--listen-outside` and a code typed at the terminal, and it never listens on all addresses. It doesn't start without a credential, and a request passes only with a valid one, from where that one may come, and after the check of Host and Origin. cli/src/far.rt is the client: the hooks of an agent whose store is on another machine send one request to the address in the agent's settings, five seconds in all. No TLS: disclosed in caveats. Without either, Moult opens no connection; it reports nothing to anybody."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.2",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.2",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.2",
+      "finding": "build-call:program_test:tests/core/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.3",
+      "finding": "cap-env",
+      "reason": "The command line reads its arguments and the variables MOULT_DIR (where the store is), MOULT_SESSION (who writes) and MOULT_PROJECT; `moult selftest` reads TMPDIR. New since 0.1.3: HOME and XDG_DATA_HOME say where the usual store is, CLAUDE_PROJECT_DIR which project a hook is for, and `moult setup` reads HOME, CODEX_HOME, COPILOT_HOME, HERMES_HOME and XDG_CONFIG_HOME for the settings files of those programs, and PATH and its own name to say where Moult itself is. New since 0.3.1: what the SSH key starts reads SSH_ORIGINAL_COMMAND, which OpenSSH sets, and answers only the forms it knows; CLAUDE_CODE_SESSION_ID says which conversation it is. New in 0.4.8: `moult serve --end-after-purge` looks whether INVOCATION_ID is there, which systemd sets for a service, and warns if it is not. New in 0.6.1: `moult setup` reads CLAUDE_CONFIG_DIR, which says where Claude Code keeps its settings, and uses that folder. It sets none. Disclosed in caveats: any process of the same Unix user can set MOULT_SESSION."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.3",
+      "finding": "cap-fs",
+      "reason": "A store on disk: //store and //cli create, lock, read, write, rename and remove files in the store's folder (named by MOULT_DIR or --dir, else ~/.local/share/moult/store), in a folder the user names for import, export, backup and restore, and in a temporary folder for selftest. They read /dev/urandom (a store's salt, and the code that is shown at the terminal), open /dev/tty to print the code that makes a note the user's, and look at /proc/PID to say whether the last writer still runs. The program's own process number is part of the name of a restore's folder and stands in the store's lock file. New since 0.1.3: `moult setup NAME` reads and changes the settings files of eight agent programs in the user's home (such as ~/.claude/settings.json and ~/.codex/config.toml). It follows a link and changes the file that the link leads to. It shows the change first and writes only after a code typed at the terminal or with --yes; what it can't read safely it leaves alone, and --undo takes its entries out. The project's name comes from the folder above that holds .git. On a Mac it looks in /dev for the terminal's name. `moult doctor --into FOLDER` writes what it could save of a damaged store into a new folder. New since 0.3.1: `moult remote` keeps lists of credentials in private folders (keys in ~/.ssh, HTTP credentials beside the store, of those only the SHA-256) and, after a code typed at the terminal, adds a line for one key to ~/.ssh/authorized_keys or takes it out; that key can only start Moult, and the file as it was stays beside it. `moult project` keeps a list of projects in the store's folder, and Moult reads .git files to tell repositories apart, and /etc/machine-id or the host's name (/proc/sys/kernel/hostname) to tell machines apart, and the boot id under /proc/sys/kernel to tell a process from one before a restart; where neither can be read it makes a number of its own in ~/.config/moult. A hook for another machine reads its credential from ~/.config/moult/key. No other program is started. New in 0.5.0: before a step of an agent the hook looks up, without opening them, whether files that the step names exist and where links lead, to hold them against the user's guards, and keeps a list of the guards and a short log of what they did in the store's folder. New in 0.6.0: `moult agents-md` reads the AGENTS.md of the project's folder, or a file that the user names, and with --write puts its own block there and leaves the rest as it is: into a new file beside it that then takes its place. It refuses a file that is a link. Only rules that the user marked with a code typed at the terminal go in. `moult setup --check` reads ~/.claude.json, and changes nothing there, to say whether the server that the user added is this one. New in 0.6.1: Moult sets the rights of the folder with the guards, so that only the user's account can read it, and `moult restore` reads the folder that it is given and shows what would come and go before the code is typed. New in 0.6.2: the next `moult restore`, `moult purge` or `moult doctor` takes away at once the copy that a stopped restore left in the store's folder, and `moult setup` keeps the permissions of a file that it changes."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.3",
+      "finding": "cap-io",
+      "reason": "//mcp:moult_mcp serves MCP on stdin and stdout through rattle_mcp; //cli:moult reads hook input on stdin and prints to stdout and stderr. //core:moult_core is #![total] and does no IO. Disclosed in caveats."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.3",
+      "finding": "cap-net",
+      "reason": "New in 0.4.0, and only when the user starts or sets it up. `moult serve` (cli/src/serve.rt) listens through exo_http_rt on 127.0.0.1:7717, or on one address of a tailnet that the user names; any other address needs `--listen-outside` and a code typed at the terminal, and it never listens on all addresses. It doesn't start without a credential, and a request passes only with a valid one, from where that one may come, and after the check of Host and Origin. cli/src/far.rt is the client: the hooks of an agent whose store is on another machine send one request to the address in the agent's settings, five seconds in all. No TLS: disclosed in caveats. Without either, Moult opens no connection; it reports nothing to anybody."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.3",
+      "finding": "build-bzl:tests/cases/program_test.bzl",
+      "reason": "Read: one test rule, which symlinks the given program and runs it as the test. It runs no command of its own and downloads nothing."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.3",
+      "finding": "build-call:program_test:tests/cases/BUILD.bazel",
+      "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
+    },
+    {
+      "module": "moult",
+      "version": "0.6.3",
       "finding": "build-call:program_test:tests/core/BUILD.bazel",
       "reason": "program_test of tests/cases/program_test.bzl (read, see build-bzl): runs a program of this package as a test."
     },

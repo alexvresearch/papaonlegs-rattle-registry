@@ -3894,10 +3894,12 @@ exec bash -c "${@: -1}"
         with unittest.mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):
             self.assertFalse(self.box().reachable())
 
-    def refresh_site(self, site_exit):
-        """refresh-site.sh over a stand-in checkout, whose generator writes a page and exits with site_exit."""
+    def refresh_site(self, site_exit, copies_exit=0):
+        """refresh-site.sh over a stand-in checkout, whose generator writes a page and exits with site_exit, and whose
+        check of what is only copied exits with copies_exit."""
         co = os.path.join(self.t, "checkout")
         write(co, "tools/stats/stats.py", "import sys\nif 'export-site' in sys.argv: open(sys.argv[-1], 'w').close()\n")
+        write(co, "tools/stats/check_copies.py", "import sys\nsys.exit(%d)\n" % copies_exit)
         write(co, "site-stub", "#!/bin/bash\nmkdir -p $2 && echo page > $2/index.html\nexit %d\n" % site_exit)
         write(self.t, "bin/bazel", "#!/bin/bash\nmkdir -p bazel-bin/tools/site && cp site-stub bazel-bin/tools/site/site"
                                    " && chmod +x bazel-bin/tools/site/site\n")
@@ -3917,6 +3919,10 @@ exec bash -c "${@: -1}"
         code, page, log = self.refresh_site(3)
         self.assertNotEqual(code, 0, log)
         self.assertFalse(page, log)
+
+    def test_a_site_whose_copies_differ_ends_the_run(self):
+        code, _, log = self.refresh_site(0, copies_exit=1)
+        self.assertNotEqual(code, 0, log)
 
     def test_the_remote_half_takes_its_paths_from_the_environment(self):
         out = subprocess.run([sys.executable, "-c", "import remote; print(remote.DISK_CACHE, remote.TOOLCHAIN)"], cwd=HERE,
