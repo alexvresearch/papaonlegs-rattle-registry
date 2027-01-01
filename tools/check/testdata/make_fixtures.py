@@ -171,6 +171,9 @@ def cases(*, case_sensitive=True, raw_names=True):
     yield "reserved-name", put("modules/rattle/metadata.json", b'{"versions": []}'), "  FAIL rattle: " + reserved, std
     yield "probe-reserved-name-spelling", put("modules/Rattle.-registry__TOOLS/metadata.json", b'{"versions": []}'), \
         "  FAIL Rattle.-registry__TOOLS: " + reserved, std
+    yield "probe-reserved-compiler-crate", put("modules/alloc/metadata.json", b'{"versions": []}'), "  FAIL alloc: " + reserved, std
+    yield "probe-reserved-compiler-crate-spelling", put("modules/Linux-Calls/metadata.json", b'{"versions": []}'), \
+        "  FAIL Linux-Calls: " + reserved, std
     yield "metadata-versions", put("modules/%s/metadata.json" % M, b'{"versions": "1.0.0"}'), \
         "  FAIL fx_a: metadata.json must be valid JSON with a versions array of strings", std
     yield "probe-mixed-version-types", put("modules/%s/metadata.json" % M, b'{"versions": ["1.0.0", null]}'), \
