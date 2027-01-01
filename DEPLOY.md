@@ -36,6 +36,10 @@ whole site is about 240 KB.
 npx firebase-tools deploy --only hosting --project rattle-registry-261221
 ```
 
+`tools/deploy.sh` also makes `listed.js` at the deploy (`tools/listed/listed.py`, from git's history): when each version
+of the last week reached main, for the "listed less than 72 hours ago" mark. The file isn't in the repository, and a
+`firebase-tools` deploy doesn't make it.
+
 Firebase Hosting rather than a GCS bucket because a bucket needs a load balancer
 to terminate TLS on a custom domain, at around $18/month for the forwarding rule
 alone; Hosting gives TLS, a CDN and custom domains at no cost.

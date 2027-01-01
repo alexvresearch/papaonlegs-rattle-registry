@@ -391,6 +391,35 @@
     });
   }
 
+  // ---- new versions --------------------------------------------------------
+  //
+  // /listed.js, written at deploy time, says when the versions of the last week reached the registry. A version has
+  // the mark for 72 hours from then, by the reader's clock, and loses it by itself. It blocks nothing.
+  function markNew() {
+    var listed = window.LISTED;
+    var page = /^\/m\/([^\/]+)\/(index\.html)?$/.exec(window.location.pathname);
+    if (!listed || !page) return;
+    var now = Date.now() / 1000;
+    var table = null;
+    Array.prototype.forEach.call(document.querySelectorAll("td:first-child code"), function (code) {
+      var key = page[1] + "@" + code.textContent;
+      if (!Object.prototype.hasOwnProperty.call(listed, key) || now - listed[key] >= 72 * 3600) return;
+      var mark = document.createElement("span");
+      mark.className = "pill fresh";
+      mark.textContent = "listed less than 72 hours ago";
+      var cell = code.closest("td");
+      cell.appendChild(document.createTextNode(" "));
+      cell.appendChild(mark);
+      table = cell.closest("table");
+    });
+    if (!table) return;
+    var note = document.createElement("p");
+    note.className = "note";
+    note.textContent = "Few have had time to look at a version this new. Bazel doesn't wait by itself: " +
+      "it takes a version as soon as you ask for it.";
+    table.parentNode.insertBefore(note, table.nextSibling);
+  }
+
   // Tells the stylesheet that script is running; see the .js rules there.
   root.classList.add("js");
 
@@ -398,4 +427,5 @@
   wireCopy();
   wireFilters();
   wireSortLinks();
+  markNew();
 })();
