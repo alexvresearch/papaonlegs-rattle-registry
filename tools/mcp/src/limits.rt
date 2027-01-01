@@ -1,6 +1,8 @@
 //! How much the server answers. Counted in memory only; a caller is a number made
 //! from a salted hash, and is forgotten when its minute ends.
 
+use mcp_core::json::decimal;
+
 pub const PER_CALLER_MINUTE: u32 = 30;
 pub const PER_SECOND: u32 = 10;
 pub const BYTES_PER_DAY: u64 = 200_000_000;
@@ -38,6 +40,99 @@ pub fn caller_text(forwarded: Forwarded<'_>, entry: usize, peer: &str) -> String
     }
     if out.len() == 0 {
         out.push_str(peer);
+    }
+    out
+}
+
+/// The headers a hosting is known or said to name the caller in, and the peer.
+const NAMING: [&str; 9] = [
+    "x-forwarded-for",
+    "fastly-client-ip",
+    "x-fah-client-ip",
+    "x-appengine-user-ip",
+    "x-client-ip",
+    "true-client-ip",
+    "x-real-ip",
+    "forwarded",
+    "peer",
+];
+/// No more lines of one name are looked at, and no more positions in a line are said, so
+/// that the report stays short whatever a request's headers hold.
+const MAX_LINES: usize = 4;
+const MAX_PLACES: usize = 5;
+
+/// Whether a text looks like an address: as long as one can be, of digits, the letters
+/// of a hexadecimal number, dots and colons.
+#[total]
+fn address_like(text: &str) -> bool {
+    if text.len() == 0 || text.len() > 45 {
+        return false;
+    }
+    for c in text.chars() {
+        let n = c as u32;
+        let digit = n >= 48 && n <= 57;
+        let letter = (n >= 97 && n <= 102) || (n >= 65 && n <= 70);
+        if !(digit || letter || c == '.' || c == ':') {
+            return false;
+        }
+    }
+    true
+}
+
+/// Where the address a caller names stands in the lines of `NAMING`, by position
+/// from the right. Only names, counts and positions come out, never a value. It is
+/// for seeing once which header names a caller behind the hosting.
+#[total]
+pub fn places(lines: &Vec<(String, String)>, address: &str) -> String {
+    let mut out = String::new();
+    if !address_like(address) {
+        out.push_str("That is no address.\n");
+        return out;
+    }
+    for name in NAMING.iter() {
+        let mut found: usize = 0;
+        for (key, value) in lines.iter() {
+            if key.as_str() != *name {
+                continue;
+            }
+            found = found.saturating_add(1);
+            if found > MAX_LINES {
+                continue;
+            }
+            let mut count: usize = 0;
+            for _part in value.as_str().split(',') {
+                count = count.saturating_add(1);
+            }
+            out.push_str(name);
+            out.push_str(": entries ");
+            out.push_str(decimal(count as u64).as_str());
+            out.push_str(", yours at");
+            let mut place: usize = 0;
+            let mut said: usize = 0;
+            for part in value.as_str().split(',') {
+                if part.trim() == address {
+                    if said < MAX_PLACES {
+                        out.push_str(" ");
+                        out.push_str(decimal(count.saturating_sub(place) as u64).as_str());
+                    } else if said == MAX_PLACES {
+                        out.push_str(" and more");
+                    }
+                    said = said.saturating_add(1);
+                }
+                place = place.saturating_add(1);
+            }
+            if said == 0 {
+                out.push_str(" none");
+            }
+            out.push_str("\n");
+        }
+        if found == 0 {
+            out.push_str(name);
+            out.push_str(": no line\n");
+        } else if found > MAX_LINES {
+            out.push_str(name);
+            out.push_str(": more lines than shown\n");
+        }
     }
     out
 }

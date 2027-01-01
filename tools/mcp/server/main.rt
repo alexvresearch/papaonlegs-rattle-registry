@@ -20,8 +20,8 @@ use coilson::{Json, read, write};
 use exo_http_rt::{Admission, Config, Handler, Head, NoStream, One, Request, Response, Server};
 use mcp_core::json::Object;
 use rattle_crypto::sha256;
-use registry_mcp::data::{entry, load, owned};
-use registry_mcp::limits::{Forwarded, Limits, Verdict, caller_text};
+use registry_mcp::data::{entry, load, owned, strings};
+use registry_mcp::limits::{Forwarded, Limits, Verdict, caller_text, places};
 use registry_mcp::{Asked, MAX_REQUEST, Registry, exchange};
 
 #[derive(Drop)]
@@ -109,6 +109,19 @@ impl Handler for App {
             Verdict::Busy => return refusal(429, "Busy. Try again shortly.\n"),
             Verdict::Spent => return refusal(429, "Today's share is used up.\n"),
         }
+        // For a short time: says where an address the caller names stands among the request's headers.
+        if let Some(address) = header(&request, "x-probe-address") {
+            let mut lines: Vec<(String, String)> = Vec::new();
+            for (name, value) in request.head.headers.entries().iter() {
+                if let Ok(text) = std::str::from_utf8(value.as_slice()) {
+                    lines.push((owned(name.as_str()), owned(text)));
+                }
+            }
+            lines.push((owned("peer"), peer.ip().to_string()));
+            let report = places(&lines, address);
+            self.limits.lock().sent(report.len());
+            return Response::text(200, report.as_str()).header("cache-control", "no-store");
+        }
         let asked = Asked {
             method: request.head.method.as_str(),
             content_type: header(&request, "content-type"),
@@ -186,8 +199,9 @@ fn path(of: &[&str]) -> String {
 fn data(root: &str, out: &str) -> bool {
     let catalogue = read(read_file(path(&[root, "site", "catalog.json"]).as_str()).as_slice());
     let capabilities = read(read_file(path(&[root, "security", "capabilities.json"]).as_str()).as_slice());
-    let (Some(catalogue), Some(capabilities)) = (catalogue, capabilities) else {
-        say("registry-mcp: the catalogue or the capability file is missing or not JSON");
+    let proofs = read(read_file(path(&[root, "site", "proofs.json"]).as_str()).as_slice());
+    let (Some(catalogue), Some(capabilities), Some(proofs)) = (catalogue, capabilities, proofs) else {
+        say("registry-mcp: the catalogue, the capability file or the proof results are missing or not JSON");
         return false;
     };
     let mut libraries: Vec<Json> = Vec::new();
@@ -201,7 +215,27 @@ fn data(root: &str, out: &str) -> bool {
             Some(all) => all.get(name.as_str()),
             None => None,
         };
-        libraries.push(entry(name.as_str(), &metadata, known, capabilities.get(name.as_str())));
+        let mut integrities = Object::new();
+        for version in strings(&metadata, "versions").iter() {
+            let source = path(&[root, "modules", name.as_str(), version.as_str(), "source.json"]);
+            if let Some(found) = read(read_file(source.as_str()).as_slice()) {
+                if let Some(Json::String(integrity)) = found.get("integrity") {
+                    integrities.put_text(version.as_str(), integrity.as_str());
+                }
+            }
+        }
+        let results = match proofs.get("results") {
+            Some(all) => all.get(name.as_str()),
+            None => None,
+        };
+        libraries.push(entry(
+            name.as_str(),
+            &metadata,
+            known,
+            capabilities.get(name.as_str()),
+            results,
+            &integrities.build(),
+        ));
     }
     if libraries.len() == 0 {
         say("registry-mcp: no modules found");
