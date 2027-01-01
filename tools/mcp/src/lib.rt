@@ -35,6 +35,13 @@ fn refused(status: u16) -> HttpResponse {
     HttpResponse { status: status, content_type: None, allow: None, body: Vec::new() }
 }
 
+/// An answer over the limit is not sent: a request's id and an unknown tool's name
+/// are repeated in it, and may be long.
+#[total]
+fn bounded(response: HttpResponse) -> HttpResponse {
+    if response.body.len() > tools::MAX_ANSWER { refused(400) } else { response }
+}
+
 /// One exchange. Every request stands for itself: the server keeps no sessions.
 /// A batch is refused, so that one request gets one answer of bounded size.
 #[total]
@@ -50,7 +57,7 @@ pub fn exchange(registry: &Registry, server: &Server, asked: &Asked<'_>, body: &
         body,
     );
     match started {
-        HttpStart::Respond(response) => response,
+        HttpStart::Respond(response) => bounded(response),
         HttpStart::Process(incoming) => {
             if incoming.batch {
                 return refused(400);
@@ -65,7 +72,7 @@ pub fn exchange(registry: &Registry, server: &Server, asked: &Asked<'_>, body: &
                     }
                 }
             }
-            http_finish(responses, false)
+            bounded(http_finish(responses, false))
         }
     }
 }

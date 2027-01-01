@@ -3,9 +3,8 @@
 use coilson::{Json, write};
 use mcp_core::json::{Object, as_text, decimal, text, unsigned};
 use mcp_core::{Annotations, CallOutcome, Server, ServerInfo, Tool, ToolResult};
-use rattle_words::{Kind, Options, terms};
 
-use crate::data::{Library, Registry, Release, list, owned};
+use crate::data::{Library, Registry, Release, owned, words};
 
 /// The most bytes of one answer's body. MCP carries a result twice, as an object and as text.
 pub const MAX_ANSWER: usize = 32768;
@@ -57,17 +56,6 @@ pub fn cleaned(from: &str, max: usize) -> String {
     out
 }
 
-/// The words of a text that a search asks for.
-#[total]
-fn words(of: &str) -> Vec<String> {
-    let options = Options { stem: true, common: false, pieces: true, names: true };
-    let mut out: Vec<String> = Vec::new();
-    for term in terms(of, &options).iter() {
-        out.push(owned(term.text.as_str()));
-    }
-    out
-}
-
 #[total]
 fn has(all: &Vec<String>, word: &str) -> bool {
     for one in all.iter() {
@@ -82,29 +70,19 @@ fn has(all: &Vec<String>, word: &str) -> bool {
 /// in its tags, its description, and what is said of its tests and limits.
 #[total]
 fn score(library: &Library, wanted: &Vec<String>) -> u32 {
-    let name = words(library.name.as_str());
-    let mut tags: Vec<String> = Vec::new();
-    for tag in library.tags.iter() {
-        for word in words(tag.as_str()).iter() {
-            tags.push(owned(word.as_str()));
-        }
-    }
-    let description = words(library.description.as_str());
-    let tests = words(library.tests.as_str());
-    let caveats = words(library.caveats.as_str());
     let mut total: u32 = 0;
     for word in wanted.iter() {
         let mut points: u32 = 0;
-        if has(&name, word.as_str()) {
+        if has(&library.name_words, word.as_str()) {
             points = points.saturating_add(10);
         }
-        if has(&tags, word.as_str()) {
+        if has(&library.tag_words, word.as_str()) {
             points = points.saturating_add(4);
         }
-        if has(&description, word.as_str()) {
+        if has(&library.description_words, word.as_str()) {
             points = points.saturating_add(3);
         }
-        if has(&tests, word.as_str()) || has(&caveats, word.as_str()) {
+        if has(&library.about_words, word.as_str()) {
             points = points.saturating_add(1);
         }
         total = total.saturating_add(points);
@@ -156,6 +134,23 @@ fn said(description: &str) -> Json {
     out.build()
 }
 
+/// Why a version was yanked, as the entry's files say it.
+#[total]
+fn reason(why: &str) -> Json {
+    let mut out = Object::new();
+    out.put_text("yanked_because", cleaned(why, 300).as_str());
+    out.build()
+}
+
+#[total]
+fn clean_list(of: &Vec<String>) -> Json {
+    let mut out: Vec<Json> = Vec::new();
+    for one in of.iter() {
+        out.push(text(cleaned(one.as_str(), 80).as_str()));
+    }
+    Json::Array(out)
+}
+
 #[total]
 fn search(registry: &Registry, query: &str) -> Json {
     let wanted = words(query);
@@ -186,7 +181,7 @@ fn search(registry: &Registry, query: &str) -> Json {
                 hit.put_text("name", cleaned(library.name.as_str(), 80).as_str());
                 if let Some(newest) = latest(library) {
                     hit.put_text("latest", cleaned(newest.version.as_str(), 80).as_str());
-                    hit.put("permissions", list(&newest.permissions));
+                    hit.put("permissions", clean_list(&newest.permissions));
                 }
                 hit.put_text("origin", cleaned(library.origin.as_str(), 20).as_str());
                 hit.put_text("licence", cleaned(library.licence.as_str(), 80).as_str());
@@ -209,9 +204,10 @@ fn search(registry: &Registry, query: &str) -> Json {
 fn one_release(release: &Release) -> Json {
     let mut out = Object::new();
     out.put_text("version", cleaned(release.version.as_str(), 80).as_str());
-    out.put("permissions", list(&release.permissions));
+    out.put("permissions", clean_list(&release.permissions));
     if release.yanked.len() > 0 {
-        out.put_text("yanked", cleaned(release.yanked.as_str(), 300).as_str());
+        out.put("yanked", Json::Bool(true));
+        out.put("author_says", reason(release.yanked.as_str()));
     }
     out.put("mirrored", Json::Bool(release.mirrored));
     out.build()
@@ -242,7 +238,7 @@ fn details(registry: &Registry, library: &Library, only: Option<&Release>) -> Js
         }
     }
     out.put("versions", Json::Array(releases));
-    out.put("dependencies", list(&library.deps));
+    out.put("dependencies", clean_list(&library.deps));
     let mut users: Vec<Json> = Vec::new();
     for other in registry.libraries.iter() {
         if users.len() < 100 && has(&other.deps, library.name.as_str()) {
@@ -291,11 +287,12 @@ fn addition(library: &Library, chosen: &Release) -> Json {
         "rattle_toolchain",
         "Rattle itself has no releases: your own MODULE.bazel needs bazel_dep(name = \"rattle\") with a local_path_override to a checkout in which ./bootstrap.sh has run.",
     );
-    out.put("dependencies", list(&library.deps));
-    out.put("permissions", list(&chosen.permissions));
+    out.put("dependencies", clean_list(&library.deps));
+    out.put("permissions", clean_list(&chosen.permissions));
     out.put_text("targets", "Rattle builds for x86_64 Linux. Targets are not recorded per library.");
     if chosen.yanked.len() > 0 {
-        out.put_text("yanked", cleaned(chosen.yanked.as_str(), 300).as_str());
+        out.put("yanked", Json::Bool(true));
+        out.put("author_says", reason(chosen.yanked.as_str()));
     }
     out.put_text("note", CHECKED);
     out.build()

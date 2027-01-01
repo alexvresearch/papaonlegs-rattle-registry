@@ -17,11 +17,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use coilson::{Json, read, write};
-use exo_http_rt::{Admission, Config, Handler, Head, NoStream, Request, Response, Server};
+use exo_http_rt::{Admission, Config, Handler, Head, NoStream, One, Request, Response, Server};
 use mcp_core::json::Object;
 use rattle_crypto::sha256;
 use registry_mcp::data::{entry, load, owned};
-use registry_mcp::limits::{Limits, Verdict};
+use registry_mcp::limits::{Forwarded, Limits, Verdict, caller_text};
 use registry_mcp::{Asked, MAX_REQUEST, Registry, exchange};
 
 #[derive(Drop)]
@@ -52,27 +52,17 @@ fn caller(app: &App, request: &Request, peer: SocketAddr) -> u64 {
     for byte in app.salt.iter() {
         data.push(*byte);
     }
-    let mut found = false;
-    if let Some(list) = header(request, "x-forwarded-for") {
-        let mut count: usize = 0;
-        for _part in list.split(',') {
-            count = count.saturating_add(1);
-        }
-        let mut place: usize = 0;
-        for part in list.split(',') {
-            place = place.saturating_add(1);
-            if place == count.saturating_sub(app.entry).saturating_add(1) {
-                for byte in part.trim().bytes() {
-                    data.push(byte);
-                    found = true;
-                }
-            }
-        }
-    }
-    if !found {
-        for byte in peer.ip().to_string().bytes() {
-            data.push(byte);
-        }
+    let forwarded = match request.head.headers.one("x-forwarded-for") {
+        One::Missing => Forwarded::Missing,
+        One::Single(bytes) => match std::str::from_utf8(bytes) {
+            Ok(text) => Forwarded::Line(text),
+            Err(_) => Forwarded::Missing,
+        },
+        One::Multiple => Forwarded::Several,
+    };
+    let address = peer.ip().to_string();
+    for byte in caller_text(forwarded, app.entry, address.as_str()).bytes() {
+        data.push(byte);
     }
     let digest = sha256(data.as_slice());
     let mut key: u64 = 0;

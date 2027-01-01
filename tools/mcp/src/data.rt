@@ -3,6 +3,25 @@
 
 use coilson::{Json, read};
 use mcp_core::json::{Object, as_text, text};
+use rattle_words::{Options, terms};
+
+/// The words of a text that a search asks for.
+#[total]
+pub fn words(of: &str) -> Vec<String> {
+    let options = Options { stem: true, common: false, pieces: true, names: true };
+    let mut out: Vec<String> = Vec::new();
+    for term in terms(of, &options).iter() {
+        out.push(owned(term.text.as_str()));
+    }
+    out
+}
+
+#[total]
+fn add_words(to: &mut Vec<String>, of: &str) {
+    for word in words(of).iter() {
+        to.push(owned(word.as_str()));
+    }
+}
 
 /// One version of a library.
 #[derive(Drop)]
@@ -30,6 +49,11 @@ pub struct Library {
     pub deps: Vec<String>,
     /// In the order of `metadata.json`: the newest is last.
     pub releases: Vec<Release>,
+    /// What a search looks through, split into words once.
+    pub name_words: Vec<String>,
+    pub tag_words: Vec<String>,
+    pub description_words: Vec<String>,
+    pub about_words: Vec<String>,
 }
 
 #[derive(Drop)]
@@ -108,7 +132,18 @@ pub fn load(bytes: &[u8]) -> Option<Registry> {
                 });
             }
         }
+        let tags = strings(entry, "tags");
+        let mut tag_words: Vec<String> = Vec::new();
+        for tag in tags.iter() {
+            add_words(&mut tag_words, tag.as_str());
+        }
+        let mut about_words = words(member(entry, "tests").as_str());
+        add_words(&mut about_words, member(entry, "caveats").as_str());
         libraries.push(Library {
+            name_words: words(name.as_str()),
+            tag_words: tag_words,
+            description_words: words(member(entry, "description").as_str()),
+            about_words: about_words,
             name: name,
             description: member(entry, "description"),
             proof: member(entry, "proof"),
@@ -117,7 +152,7 @@ pub fn load(bytes: &[u8]) -> Option<Registry> {
             tests: member(entry, "tests"),
             caveats: member(entry, "caveats"),
             origin: member(entry, "origin"),
-            tags: strings(entry, "tags"),
+            tags: tags,
             deps: strings(entry, "deps"),
             releases: releases,
         });

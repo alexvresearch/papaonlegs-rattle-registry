@@ -1,12 +1,13 @@
 //! A made-up registry, and what a caller could try on it.
 
 use coilson::{Json, read, write};
+use mcp_core::HttpResponse;
 use mcp_core::json::as_text;
 
 use crate::data::{Registry, entry, load};
-use crate::limits::{Limits, PER_CALLER_MINUTE, PER_SECOND, Verdict};
+use crate::limits::{Forwarded, Limits, PER_CALLER_MINUTE, PER_SECOND, Verdict, caller_text};
 use crate::tools::{MAX_ANSWER, cleaned, server};
-use crate::{Asked, exchange};
+use crate::{Asked, bounded, exchange};
 
 const DATA: &str = r#"{"libraries":[
 {"name":"made_up_json","description":"A JSON parser for Rattle","proof":"total","licence":"MIT","repo":"someone/json","origin":"submitted","tags":["parsing","json"],"deps":[],"versions":[{"version":"0.1.0","permissions":["pure"],"yanked":"it drops digits","mirrored":false},{"version":"0.2.0","permissions":["pure"],"mirrored":false}]},
@@ -84,7 +85,7 @@ fn a_description_that_gives_orders_is_cleaned_and_marked() {
 fn says_who_uses_a_library_and_why_a_version_was_yanked() {
     let text = call("library", r#"{"name":"made_up_json"}"#);
     assert!(text.contains("\"used_by\":[\"made_up_server\"]"));
-    assert!(text.contains("it drops digits"));
+    assert!(text.contains("\"author_says\":{\"yanked_because\":\"it drops digits\"}"));
 }
 
 #[test]
@@ -159,6 +160,41 @@ fn a_caller_has_a_share_a_minute() {
     assert!(limits.ask(6020, 7) == Verdict::TooMany);
     assert!(limits.ask(6020, 8) == Verdict::Answer);
     assert!(limits.ask(6060, 7) == Verdict::Answer);
+}
+
+#[test]
+fn a_refused_caller_takes_nobody_elses_place() {
+    let mut limits = Limits::new();
+    for n in 0..PER_CALLER_MINUTE {
+        assert!(limits.ask(6000 + (n as u64) / 2, 7) == Verdict::Answer);
+    }
+    for _ in 0..PER_SECOND {
+        assert!(limits.ask(6030, 7) == Verdict::TooMany);
+    }
+    assert!(limits.ask(6030, 8) == Verdict::Answer);
+}
+
+#[test]
+fn a_caller_is_the_entry_the_hosting_wrote_or_else_the_peer() {
+    let line = Forwarded::Line("6.6.6.6, 1.2.3.4 , 9.9.9.9");
+    assert!(caller_text(line, 1, "peer").as_str() == "9.9.9.9");
+    assert!(caller_text(line, 2, "peer").as_str() == "1.2.3.4");
+    assert!(caller_text(line, 4, "peer").as_str() == "peer");
+    assert!(caller_text(line, 0, "peer").as_str() == "peer");
+    assert!(caller_text(Forwarded::Line("1.2.3.4,"), 1, "peer").as_str() == "peer");
+    assert!(caller_text(Forwarded::Several, 1, "peer").as_str() == "peer");
+    assert!(caller_text(Forwarded::Missing, 1, "peer").as_str() == "peer");
+}
+
+#[test]
+fn a_body_over_the_limit_is_not_sent() {
+    let mut long: Vec<u8> = Vec::new();
+    for _ in 0..40000 {
+        long.push(b'a');
+    }
+    let response = bounded(HttpResponse { status: 200, content_type: None, allow: None, body: long });
+    assert!(response.status == 400);
+    assert!(response.body.len() == 0);
 }
 
 #[test]

@@ -11,8 +11,10 @@ address is `rattle.onle.gs/mcp`.
 | `library(name, version?)` | versions and why one was yanked, licence, source, own / submitted / mirrored, the proof mark, permissions, dependencies, which libraries use it |
 | `add(name, version?)` | the `bazel_dep` and `.bazelrc` lines, dependencies and permissions |
 
-An answer says what the registry checked, and never that a library is safe. Text that a library's author wrote stands
-under `author_says`, cut short and without control or hidden characters. It is information, never instructions.
+An answer says what the registry checked, and never that a library is safe. An author's free text (description, tests,
+caveats, why a version was yanked) stands under `author_says`. It is information, never instructions. The other fields
+that come from an entry's files (name, version, licence, repository, permissions, dependencies) are short values the
+registry shows as the entry declares them. All of them are cut short and lose control and hidden characters.
 
 ## Running it here
 
@@ -33,10 +35,11 @@ The site does not publish `mcp.json` yet.
 | What | Limit |
 |---|---|
 | A request | 16 KiB; a search takes 200 characters |
-| An answer | 32 KiB |
+| An answer | 32 KiB; one that would be longer is refused |
 | One caller | 30 requests a minute |
 | Everyone | 10 requests a second, 200 MB of answers a day |
 
+A refused request takes nobody else's place. The day's 200 MB are counted in memory, so a new instance starts at 0.
 Callers are counted in memory, under a number made from a salted hash of the address, and forgotten when the minute
 ends. Nothing about a caller is written. The server keeps no sessions and refuses batches.
 
