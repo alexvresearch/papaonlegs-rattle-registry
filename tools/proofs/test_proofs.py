@@ -161,6 +161,9 @@ class Targets(unittest.TestCase):
                        load("helper") + "\nERROR: /x/BUILD.bazel:1:1: syntax error at 'x'"):
             self.assertFalse(proofs.only_dev_broke(errors, {"helper"}, "a"), errors)
         self.assertFalse(proofs.only_dev_broke(load("helper"), set(), "a"))
+        # A dependency's package that loads this module's .bzl file is not this module's to lose.
+        theirs = load("helper").replace("package '@@a+//bench'", "package '@@b+//bench'")
+        self.assertFalse(proofs.only_dev_broke(theirs, {"helper"}, "a"))
 
     def test_reads_which_repositories_are_for_development_only(self):
         text = """bazel_dep(name = "rattle")

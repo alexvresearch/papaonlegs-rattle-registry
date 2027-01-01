@@ -250,7 +250,9 @@ def only_dev_broke(errors, dev, name):
 
     def one(line):
         repos = set(re.findall(unknown, line))
-        return line.startswith("ERROR: error loading package ") and bool(repos) and repos <= dev
+        packages = re.findall(r"error loading package '([^']*)'", line)
+        return (line.startswith("ERROR: error loading package ") and bool(repos) and repos <= dev
+                and bool(packages) and all(p.startswith("@@%s+//" % name) for p in packages))
 
     said = [line for line in errors.split("\n") if line.startswith("ERROR:")]
     return bool(said) and all(map(one, said))
