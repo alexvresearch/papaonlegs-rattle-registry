@@ -3902,6 +3902,47 @@
     "unproved_targets": 0
    }
   },
+  "roarproof": {
+   "0.1.0": {
+    "assumptions": [
+     "dialect",
+     "hatch-ffi",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 601,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-cytJ4OQWzV8NvomaizqxK3Zp7yDwUFQ74cXCl1QdDM8=",
+    "left_out": {
+     "//experiments/bench/go:*": "its package didn't load without a development-only module",
+     "//experiments/bench/rust:*": "its package didn't load without a development-only module"
+    },
+    "look": [
+     "build-bzl",
+     "build-call",
+     "build-dep-external",
+     "build-download",
+     "build-extension-use",
+     "build-genrule",
+     "build-not-plain",
+     "build-register-toolchains",
+     "build-repository-rule",
+     "build-sh",
+     "roarproof@0.1.0: MODULE.bazel uses an extension or a repository rule",
+     "roarproof: the rule cc_binary",
+     "roarproof: the rule cc_library",
+     "roarproof: the rule genrule",
+     "roarproof: the rule sh_binary"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53200966693",
+    "targets": 5,
+    "unproved_targets": 0
+   }
+  },
   "stateright_rattle": {
    "0.0.0-20261222": {
     "assumptions": [
