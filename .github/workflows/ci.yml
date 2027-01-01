@@ -268,3 +268,5 @@ jobs:
         run: python3 -m unittest discover -s tools/guard -v
       - name: MCP off switch unit tests
         run: python3 -m unittest discover -s tools/mcp/off -v
+      - name: MCP image and deploy unit tests
+        run: python3 -m unittest discover -s tools/mcp/image -v

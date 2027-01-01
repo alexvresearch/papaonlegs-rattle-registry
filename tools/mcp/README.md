@@ -26,6 +26,7 @@ bazel run //:mcp_server -- data "$PWD/../.." /tmp/mcp.json   # the data, from th
 bazel run //:mcp_server -- serve /tmp/mcp.json               # http://127.0.0.1:8087/mcp
 bazel test //:registry_mcp_test
 python3 -m unittest discover -s off
+python3 -m unittest discover -s image
 ```
 
 The site does not publish `mcp.json` yet.
@@ -45,6 +46,13 @@ ends. Nothing about a caller is written. The server keeps no sessions and refuse
 
 Which entry of `x-forwarded-for` names the caller behind the hosting is to be seen at the first deploy
 (`CLIENT_ENTRY`, counted from the right). The limit for everyone holds however a caller is counted.
+
+## Putting it online
+
+`deploy.sh` builds the server and its data on a fresh box (`box-build.sh`), makes a container image of the two files
+and nothing else (the program is statically linked: no base image, no Docker), pushes it and points the Cloud Run
+service `registry-mcp` at it. It runs as the account that deploys the site, which may give that one service a new
+image. The service, who may call it and its limits are the owner's one-time setup, which has to come first.
 
 ## When hosted
 
