@@ -54,6 +54,10 @@ cat > "$WORK/config.json" <<JSON
   "config": {
     "cleanUrls": false,
     "trailingSlashBehavior": "ADD",
+    "rewrites": [
+      { "glob": "/mcp", "run": { "serviceId": "registry-mcp", "region": "us-central1" } },
+      { "glob": "/mcp/", "run": { "serviceId": "registry-mcp", "region": "us-central1" } }
+    ],
     "headers": [
       { "glob": "/modules/**/*.json",
         "headers": { "Content-Type": "application/json; charset=utf-8",
