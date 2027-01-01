@@ -212,9 +212,13 @@ def source_path(label, name):
 
 # A target in one of these folders, like a hand-run one, may need what a user of the module never gets, so by itself
 # it says nothing about what they build.
-# Folders whose targets are not asked for. A row names what the second kind cost it (`left_out`).
+# Folders whose targets are not asked for. A row names what `benchmarks` and `conformance` cost it (`left_out`); the
+# target with the module's own name stays even there.
 TESTS_AND_EXAMPLES = {"tests", "test", "testdata", "examples", "benches"}
 LEFT_OUT = TESTS_AND_EXAMPLES | {"benchmarks", "conformance"}
+BY_FOLDER = "benchmarks or conformance folder"
+BY_NEED = "needs a development-only module"
+BY_LOAD = "its package didn't load without a development-only module"
 
 
 def dev_only(module_bazel):
@@ -280,7 +284,10 @@ def built_targets(lines, dev=frozenset(), name=None, folders_out=LEFT_OUT):
         attributes = {a["name"]: a for a in rule.get("attribute", [])}
         folders = rule["name"].partition("//")[2].partition(":")[0].split("/")
         tests[rule["name"]] = attributes.get("with_tests", {}).get("stringValue")
-        if ("manual" not in attributes.get("tags", {}).get("stringListValue", []) and not folders_out.intersection(folders)
+        out_here = folders_out.intersection(folders)
+        if rule["name"].startswith("@%s//" % name) and rule["name"].rpartition(":")[2] == name:
+            out_here -= {"benchmarks", "conformance"}
+        if ("manual" not in attributes.get("tags", {}).get("stringListValue", []) and not out_here
                 and not any(RATTLE_TEST.match(step) for step in rule.get("instantiationStack", []))):
             kept.append(rule["name"])
         proved = all(attributes.get(a, {}).get("booleanValue") is True for a in ("proved", "proves_on_build"))
@@ -613,18 +620,22 @@ def measure(work, settings, name, user=None, ours=(), found=None, dev=frozenset(
     own = "@%s//" % name
     built = built_targets(lines, dev, name)
     targets = [t for t in built if t[0].startswith(own)]
-    left = [shown(label, name) for label in sorted(
-        {t[0] for t in built_targets(lines, folders_out=TESTS_AND_EXAMPLES)} - {t[0] for t in built})
-        if label.startswith(own)]
+    # {target: why it is left out}, for what neither the tests' nor the examples' folders account for.
+    asked_before = {t[0] for t in built_targets(lines, folders_out=TESTS_AND_EXAMPLES)}
+    without_dev = {t[0] for t in built_targets(lines, name=name)}
+    built_labels = {t[0] for t in built}
+    left = {shown(label, name): BY_FOLDER for label in asked_before - without_dev - built_labels
+            if label.startswith(own)}
+    left.update({shown(label, name): BY_NEED for label in without_dev - built_labels if label.startswith(own)})
     # Without a target of the module's own name there is no telling that the library itself was among those that loaded.
     if partial and any(target[0].rpartition(":")[2] == name for target in targets):
-        left += sorted({"//%s:*" % package for package in re.findall(
+        left.update({"//%s:*" % package: BY_LOAD for package in re.findall(
             r"error loading package '@@?%s\+//([^']*)'" % re.escape(name), errors)})
         code = 0
-    if left:
-        print("left out: %s" % ", ".join(left), flush=True)
-        if found is not None:
-            found["left_out"] = left
+    for label in sorted(left):
+        print("left out: %s (%s)" % (label, left[label]), flush=True)
+    if found is not None:
+        found["left_out"] = left
     takes, rules = rule_answers(lines, {t[0] for t in built})
     if found is not None:
         found["assumptions"] = takes.pop(name, set())
@@ -687,8 +698,8 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     for spec, more in found.get("dependency_assumptions", {}).items():
         out["dependency_assumptions"][spec] = sorted(set(out["dependency_assumptions"].get(spec, [])) | more)
     look += [say for say in found.get("runs", []) if say not in look]
-    if found.get("left_out"):
-        out["left_out"] = found["left_out"]
+    # Always there, also when empty: a row without it is from before anything but tests and examples was left out.
+    out["left_out"] = found.get("left_out", {})
     if look:
         out["look"] = look
     out["targets"] = len(targets)
@@ -845,7 +856,7 @@ def selftest(toolchain, work, disk_cache=None):
     if says != wanted:
         raise AssertionError("the self-test heard %s from Bazel, not %s" % (says, wanted))
     left = {"//devonly:devonly", "//overdev:overdev", "//devload:*", "//benchmarks:slow"}
-    if set(found.get("left_out", [])) != left:
+    if set(found.get("left_out", {})) != left:
         raise AssertionError("the self-test left out %s, not %s" % (found.get("left_out"), sorted(left)))
     for label, proved, sources, partly in targets:
         if partly:

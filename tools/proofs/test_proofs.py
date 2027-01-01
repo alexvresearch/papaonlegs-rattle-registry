@@ -180,6 +180,12 @@ class Targets(unittest.TestCase):
                  rule("@a//:tests"), rule("@a//benchmarks/x:x"), rule("@a//conformance:c")]
         self.assertEqual([t[0] for t in proofs.built_targets(lines)], ["@a//:a", "@a//lib/testing:b", "@a//:tests"])
 
+    def test_the_modules_own_target_stays_in_a_benchmarks_folder_and_a_needed_one_is_built(self):
+        lines = [rule("@a//benchmarks:a"), rule("@a//conformance:b"), rule("@b//benchmarks:a"),
+                 rule("@a//:top", needs=["@a//conformance:helper"]), rule("@a//conformance:helper")]
+        self.assertEqual([t[0] for t in proofs.built_targets(lines, name="a")],
+                         ["@a//benchmarks:a", "@a//:top", "@a//conformance:helper"])
+
     def test_keeps_what_a_kept_target_needs_over_several_steps(self):
         alias = json.dumps({"type": "RULE", "rule": {"name": "@a//:via", "ruleClass": "alias",
                                                      "ruleInput": ["@a//testdata:helper"]}})

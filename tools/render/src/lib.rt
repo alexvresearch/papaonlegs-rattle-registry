@@ -118,7 +118,7 @@ pub fn escape(s: &[u8]) -> Vec<u8> {
     out
 }
 
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub fn same(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }

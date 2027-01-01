@@ -44,9 +44,9 @@ YOURSELF = "https://github.com/papaonlegs/rattle-registry/blob/main/TRUST.md#pro
 # of, and the ones no page shows. Contracts and marks count what the source states and are no measure of quality; the
 # rest is for whoever reads a result before merging it, or belongs to failed rows, which are on no page.
 PROOF_SHOWN = {"result", "integrity", "compiler", "date", "run", "targets", "unproved_targets",
-               "partly_proved_targets", "assumptions", "dependency_assumptions"}
+               "partly_proved_targets", "assumptions", "dependency_assumptions", "left_out"}
 PROOF_NOT_SHOWN = {"contracts", "marks", "look", "note", "built_targets", "failed_targets", "stopped_targets",
-                   "blocked_targets", "left_out"}
+                   "blocked_targets"}
 
 
 # What a row calls each kind of assumption, as tools/render/src/proofs.rt has it.
@@ -75,6 +75,14 @@ def expected_row(entry):
         what = "it builds with its proofs, and they check."
     if proved and entry.get("partly_proved_targets", 0):
         what += " Parts are left unproved."
+    out = entry.get("left_out", {})
+    folders = [t for t, why in out.items() if why == "benchmarks or conformance folder"]
+    for names, head in ((folders, "as benchmarks or conformance"),
+                        ([t for t in out if t not in folders], "for needing a development-only module")):
+        if names:
+            listed = ", ".join(f"<code>{escaped(t)}</code>" for t in names[:3])
+            more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+            what += f" Left out of the run, {head}: {listed}{more}."
     of = [("", entry.get("assumptions"))] + list(entry.get("dependency_assumptions", {}).items())
     for name, kinds in of:
         if kinds:

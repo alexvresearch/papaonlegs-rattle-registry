@@ -761,6 +761,8 @@ fn found(result: &str) -> Found {
         unproved: 0,
         partly: 0,
         taken: Vec::new(),
+        folders: Vec::new(),
+        needs: Vec::new(),
     }
 }
 
@@ -795,6 +797,14 @@ fn proof_cases(r: &mut Run) {
     r.check(has(some.as_slice(), " Taken on trust: unsafe code, the Rust dialect (which carries no proofs), axioms, &lt;new&gt;."), "each kind once, in words, an unknown one escaped");
     r.check(has(some.as_slice(), " Taken on trust in <code>coilson@0.1.2</code>: foreign code."), "and what a dependency takes");
     r.check(!has(some.as_slice(), "quiet@1.0.0"), "a dependency that takes nothing isn\'t named");
+
+    r.check(!has(all.as_slice(), "Left out of the run"), "nothing left out, nothing said about it");
+    let mut out = found("proved");
+    out.folders = kinds(&["//benchmarks:a", "//benchmarks:b", "//conformance:c", "//benchmarks:d", "//benchmarks:e"]);
+    out.needs = kinds(&["//sim:<x>"]);
+    let named = line(&out);
+    r.check(has(named.as_slice(), " Left out of the run, as benchmarks or conformance: <code>//benchmarks:a</code>, <code>//benchmarks:b</code>, <code>//conformance:c</code> and 2 more."), "what was not asked for is named, three at most");
+    r.check(has(named.as_slice(), " Left out of the run, for needing a development-only module: <code>//sim:&lt;x&gt;</code>."), "and why, escaped");
 
     let builds = line(&found("builds"));
     r.check(has(builds.as_slice(), ": it builds, but there is nothing proved to speak of. <a href="), "a build that proves nothing says so");
