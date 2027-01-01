@@ -184,6 +184,13 @@
       "fs",
       "env",
       "io"
+    ],
+    "0.1.0": [
+      "dialect",
+      "unsafe",
+      "fs",
+      "env",
+      "io"
     ]
   },
   "moult": {
