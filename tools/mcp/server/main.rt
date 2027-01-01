@@ -1,0 +1,301 @@
+//! `mcp_server`, the registry's MCP server.
+//!
+//!     mcp_server serve DATA        on $PORT at every address, else 127.0.0.1:8087
+//!     mcp_server data ROOT OUT     make DATA from a checkout of the registry
+//!
+//! This is the IO shell. What an answer says, and whether one is given, is decided
+//! in the `registry_mcp` library.
+
+#![targets("x86_64-linux")]
+
+use std::env;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::net::SocketAddr;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use coilson::{Json, read, write};
+use exo_http_rt::{Admission, Config, Handler, Head, NoStream, Request, Response, Server};
+use mcp_core::json::Object;
+use rattle_crypto::sha256;
+use registry_mcp::data::{entry, load, owned};
+use registry_mcp::limits::{Limits, Verdict};
+use registry_mcp::{Asked, MAX_REQUEST, Registry, exchange};
+
+#[derive(Drop)]
+struct App {
+    registry: Registry,
+    mcp: mcp_core::Server,
+    limits: Mutex<Limits>,
+    /// Random at each start, so that the number a caller is counted under says
+    /// nothing about its address.
+    salt: Vec<u8>,
+    /// Which entry of `x-forwarded-for` names the caller, counted from the right.
+    entry: usize,
+}
+
+fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
+    match request.head.headers.get(name) {
+        Some(value) => match std::str::from_utf8(value) {
+            Ok(text) => Some(text),
+            Err(_) => None,
+        },
+        None => None,
+    }
+}
+
+/// The caller's number: from the forwarded address if there is one, else the peer.
+fn caller(app: &App, request: &Request, peer: SocketAddr) -> u64 {
+    let mut data: Vec<u8> = Vec::new();
+    for byte in app.salt.iter() {
+        data.push(*byte);
+    }
+    let mut found = false;
+    if let Some(list) = header(request, "x-forwarded-for") {
+        let mut count: usize = 0;
+        for _part in list.split(',') {
+            count = count.saturating_add(1);
+        }
+        let mut place: usize = 0;
+        for part in list.split(',') {
+            place = place.saturating_add(1);
+            if place == count.saturating_sub(app.entry).saturating_add(1) {
+                for byte in part.trim().bytes() {
+                    data.push(byte);
+                    found = true;
+                }
+            }
+        }
+    }
+    if !found {
+        for byte in peer.ip().to_string().bytes() {
+            data.push(byte);
+        }
+    }
+    let digest = sha256(data.as_slice());
+    let mut key: u64 = 0;
+    for byte in digest.iter().take(8) {
+        key = (key << 8) | (*byte as u64);
+    }
+    key
+}
+
+#[unconfined]
+fn now() -> u64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_secs(),
+        Err(_) => 0,
+    }
+}
+
+fn refusal(status: u16, why: &str) -> Response<NoStream> {
+    Response::text(status, why).header("cache-control", "no-store").header("retry-after", "60")
+}
+
+impl Handler for App {
+    type Ticket = bool;
+    type Stream = NoStream;
+
+    fn admit(&self, head: &Head, _peer: SocketAddr) -> Admission<bool, NoStream> {
+        let mut path = head.target.as_str();
+        if let Some((before, _query)) = path.split_once('?') {
+            path = before;
+        }
+        if path != "/mcp" && path != "/mcp/" {
+            return Admission::Reject(Response::text(404, "Not Found\n"));
+        }
+        Admission::Accept { ticket: true, max_body: MAX_REQUEST }
+    }
+
+    #[unconfined]
+    fn handle(&self, _ticket: bool, request: Request, peer: SocketAddr) -> Response<NoStream> {
+        let key = caller(self, &request, peer);
+        let verdict = self.limits.lock().ask(now(), key);
+        match verdict {
+            Verdict::Answer => {}
+            Verdict::TooMany => return refusal(429, "Too many requests from here. Wait a minute.\n"),
+            Verdict::Busy => return refusal(429, "Busy. Try again shortly.\n"),
+            Verdict::Spent => return refusal(429, "Today's share is used up.\n"),
+        }
+        let asked = Asked {
+            method: request.head.method.as_str(),
+            content_type: header(&request, "content-type"),
+            accept: header(&request, "accept"),
+            protocol_version: header(&request, "mcp-protocol-version"),
+        };
+        let answered = exchange(&self.registry, &self.mcp, &asked, request.body.as_slice());
+        self.limits.lock().sent(answered.body.len());
+        let mut response: Response<NoStream> = Response::new(answered.status).header("cache-control", "no-store");
+        if let Some(kind) = answered.content_type {
+            response = response.header("content-type", kind);
+        }
+        if let Some(allowed) = answered.allow {
+            response = response.header("allow", allowed);
+        }
+        response.body(answered.body)
+    }
+}
+
+#[unconfined]
+fn say(text: &str) {
+    let _ = io::stderr().write_all(text.as_bytes());
+    let _ = io::stderr().write_all(b"\n");
+}
+
+#[unconfined]
+fn read_file(path: &str) -> Vec<u8> {
+    match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => Vec::new(),
+    }
+}
+
+#[unconfined]
+fn subdirs(path: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    match fs::read_dir(path) {
+        Ok(entries) => {
+            for found in entries {
+                match found {
+                    Ok(e) => match e.file_type() {
+                        Ok(kind) => {
+                            if kind.is_dir() {
+                                match e.file_name().into_string() {
+                                    Ok(name) => names.push(name),
+                                    Err(_) => {}
+                                }
+                            }
+                        }
+                        Err(_) => {}
+                    },
+                    Err(_) => {}
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    names.sort();
+    names
+}
+
+fn path(of: &[&str]) -> String {
+    let mut out = String::new();
+    for part in of.iter() {
+        if out.len() > 0 {
+            out.push('/');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// `mcp.json`, from the files of a checkout. Only what the registry publishes.
+#[unconfined]
+fn data(root: &str, out: &str) -> bool {
+    let catalogue = read(read_file(path(&[root, "site", "catalog.json"]).as_str()).as_slice());
+    let capabilities = read(read_file(path(&[root, "security", "capabilities.json"]).as_str()).as_slice());
+    let (Some(catalogue), Some(capabilities)) = (catalogue, capabilities) else {
+        say("registry-mcp: the catalogue or the capability file is missing or not JSON");
+        return false;
+    };
+    let mut libraries: Vec<Json> = Vec::new();
+    for name in subdirs(path(&[root, "modules"]).as_str()).iter() {
+        let file = path(&[root, "modules", name.as_str(), "metadata.json"]);
+        let Some(metadata) = read(read_file(file.as_str()).as_slice()) else {
+            say("registry-mcp: a module has no metadata.json");
+            return false;
+        };
+        let known = match catalogue.get("modules") {
+            Some(all) => all.get(name.as_str()),
+            None => None,
+        };
+        libraries.push(entry(name.as_str(), &metadata, known, capabilities.get(name.as_str())));
+    }
+    if libraries.len() == 0 {
+        say("registry-mcp: no modules found");
+        return false;
+    }
+    let mut whole = Object::new();
+    whole.put("libraries", Json::Array(libraries));
+    fs::write(out, write(&whole.build()).as_slice()).is_ok()
+}
+
+#[unconfined]
+fn salt() -> Option<Vec<u8>> {
+    let mut bytes = [0u8; 32];
+    let mut source = match fs::File::open("/dev/urandom") {
+        Ok(file) => file,
+        Err(_) => return None,
+    };
+    if source.read_exact(&mut bytes).is_err() {
+        return None;
+    }
+    Some(bytes.to_vec())
+}
+
+#[partial]
+#[unconfined]
+fn serve(file: &str) -> bool {
+    let Some(registry) = load(read_file(file).as_slice()) else {
+        say("registry-mcp: the data file is missing or not the server's data");
+        return false;
+    };
+    let Some(mcp) = registry_mcp::tools::server() else {
+        say("registry-mcp: a tool did not register");
+        return false;
+    };
+    let Some(salt) = salt() else {
+        say("registry-mcp: no random bytes");
+        return false;
+    };
+    let wanted = match env::var("PORT") {
+        Ok(port) => {
+            let mut all = owned("0.0.0.0:");
+            all.push_str(port.as_str());
+            all
+        }
+        Err(_) => owned("127.0.0.1:8087"),
+    };
+    let entry = match env::var("CLIENT_ENTRY") {
+        Ok(text) => match text.parse::<usize>() {
+            Ok(n) => n,
+            Err(_) => 1,
+        },
+        Err(_) => 1,
+    };
+    let Ok(address) = wanted.parse::<SocketAddr>() else {
+        say("registry-mcp: PORT is not a port");
+        return false;
+    };
+    let Ok(server) = Server::bind(address) else {
+        say("registry-mcp: the port could not be taken");
+        return false;
+    };
+    let app = App { registry: registry, mcp: mcp, limits: Mutex::new(Limits::new()), salt: salt, entry: entry };
+    let mut config = Config::contract(false);
+    config.body_timeout = Some(Duration::from_secs(5));
+    config.write_timeout = Some(Duration::from_secs(5));
+    config.max_connections = 64;
+    config.max_requests = 100;
+    config.refuse_with_503 = true;
+    say("registry-mcp: serving /mcp");
+    server.serve(config, Arc::new(app));
+    true
+}
+
+#[partial]
+#[unconfined]
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().collect();
+    let done = match (args.get(1).map(|a| a.as_str()), args.get(2), args.get(3)) {
+        (Some("serve"), Some(file), None) => serve(file.as_str()),
+        (Some("data"), Some(root), Some(out)) => data(root.as_str(), out.as_str()),
+        _ => {
+            say("usage: mcp_server serve DATA | mcp_server data ROOT OUT");
+            false
+        }
+    };
+    if done { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}

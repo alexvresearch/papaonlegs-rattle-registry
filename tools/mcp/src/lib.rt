@@ -1,0 +1,74 @@
+//! The registry's MCP server, without any IO: the data it answers from, its three
+//! tools, its limits, and one HTTP exchange from request to response.
+//!
+//! Everything a library's author wrote is a stranger's text. It is cut short, loses
+//! its control and hidden characters, and stands under `author_says`.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+pub mod data;
+pub mod limits;
+pub mod tools;
+
+use coilson::Json;
+use mcp_core::{
+    HttpResponse, HttpStart, Server, Session, Step, complete, http_finish, http_start,
+};
+
+pub use data::Registry;
+
+/// The most bytes of a request that are read.
+pub const MAX_REQUEST: usize = 16384;
+
+/// What a request said, apart from its body.
+#[derive(Drop)]
+pub struct Asked<'a> {
+    pub method: &'a str,
+    pub content_type: Option<&'a str>,
+    pub accept: Option<&'a str>,
+    pub protocol_version: Option<&'a str>,
+}
+
+#[total]
+fn refused(status: u16) -> HttpResponse {
+    HttpResponse { status: status, content_type: None, allow: None, body: Vec::new() }
+}
+
+/// One exchange. Every request stands for itself: the server keeps no sessions.
+/// A batch is refused, so that one request gets one answer of bounded size.
+#[total]
+pub fn exchange(registry: &Registry, server: &Server, asked: &Asked<'_>, body: &[u8]) -> HttpResponse {
+    let mut session = Session::stateless();
+    let started = http_start(
+        server,
+        &mut session,
+        asked.method,
+        asked.content_type,
+        asked.accept,
+        asked.protocol_version,
+        body,
+    );
+    match started {
+        HttpStart::Respond(response) => response,
+        HttpStart::Process(incoming) => {
+            if incoming.batch {
+                return refused(400);
+            }
+            let mut responses: Vec<Json> = Vec::new();
+            for step in incoming.steps {
+                match step {
+                    Step::Reply(response) => responses.push(response),
+                    Step::Call(call) => {
+                        let outcome = tools::call(registry, call.name.as_str(), &call.arguments);
+                        responses.push(complete(call, outcome));
+                    }
+                }
+            }
+            http_finish(responses, false)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

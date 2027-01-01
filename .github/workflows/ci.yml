@@ -266,3 +266,5 @@ jobs:
         run: python3 -m unittest discover -s tools/proofs -v
       - name: rattle-guard runner unit tests
         run: python3 -m unittest discover -s tools/guard -v
+      - name: MCP off switch unit tests
+        run: python3 -m unittest discover -s tools/mcp/off -v

@@ -1,0 +1,96 @@
+//! How much the server answers. Counted in memory only; a caller is a number made
+//! from a salted hash, and is forgotten when its minute ends.
+
+pub const PER_CALLER_MINUTE: u32 = 30;
+pub const PER_SECOND: u32 = 10;
+pub const BYTES_PER_DAY: u64 = 200_000_000;
+/// No more callers than this are remembered in one minute. Past it, a new one waits.
+const MAX_CALLERS: usize = 1000;
+
+#[derive(Drop)]
+pub struct Caller {
+    key: u64,
+    count: u32,
+}
+
+#[derive(Drop)]
+pub struct Limits {
+    second: u64,
+    in_second: u32,
+    minute: u64,
+    callers: Vec<Caller>,
+    day: u64,
+    bytes: u64,
+}
+
+#[derive(Drop, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    Answer,
+    /// This caller has had its minute's share.
+    TooMany,
+    /// Everyone together is asking too fast.
+    Busy,
+    /// The day's bytes are spent.
+    Spent,
+}
+
+impl Limits {
+    #[total]
+    pub fn new() -> Limits {
+        Limits { second: 0, in_second: 0, minute: 0, callers: Vec::new(), day: 0, bytes: 0 }
+    }
+
+    /// May the caller `key` be answered at `now`, in seconds?
+    #[total]
+    pub fn ask(&mut self, now: u64, key: u64) -> Verdict {
+        if now / 86400 != self.day {
+            self.day = now / 86400;
+            self.bytes = 0;
+        }
+        if self.bytes >= BYTES_PER_DAY {
+            return Verdict::Spent;
+        }
+        if now != self.second {
+            self.second = now;
+            self.in_second = 0;
+        }
+        if self.in_second >= PER_SECOND {
+            return Verdict::Busy;
+        }
+        self.in_second = self.in_second.saturating_add(1);
+        if now / 60 != self.minute {
+            self.minute = now / 60;
+            self.callers = Vec::new();
+        }
+        let mut callers: Vec<Caller> = Vec::new();
+        let mut verdict = Verdict::Answer;
+        let mut found = false;
+        for caller in self.callers.iter() {
+            let mut count = caller.count;
+            if caller.key == key {
+                found = true;
+                if count >= PER_CALLER_MINUTE {
+                    verdict = Verdict::TooMany;
+                } else {
+                    count = count.saturating_add(1);
+                }
+            }
+            callers.push(Caller { key: caller.key, count: count });
+        }
+        if !found {
+            if callers.len() >= MAX_CALLERS {
+                verdict = Verdict::Busy;
+            } else {
+                callers.push(Caller { key: key, count: 1 });
+            }
+        }
+        self.callers = callers;
+        verdict
+    }
+
+    /// Counts the bytes of an answer.
+    #[total]
+    pub fn sent(&mut self, bytes: usize) {
+        self.bytes = self.bytes.saturating_add(bytes as u64);
+    }
+}
