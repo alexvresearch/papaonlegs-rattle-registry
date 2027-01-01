@@ -2265,9 +2265,289 @@
     "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
     "targets": 6,
     "unproved_targets": 0
+   },
+   "0.2.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 310,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-E6/P5kY3ICZvL5X4j04CZ5uOP/6TjH96hDsbEEY5P3M=",
+    "marks": [
+     "never_panics"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 8,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_lz4": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 45,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-NrEsUlkMboYDhhBcazCAHJ7yrEEuAc3/31FPG4GRVOI=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 5,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_lz4_block": {
+   "0.1.2": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 41,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-phaL8wUmr/oZzod03aH+yMZbIlbU+Ffg0Kz16pz50ZY=",
+    "look": [
+     "build-bzl",
+     "build-call",
+     "rattle_lz4_block: the rule check_library"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 0
+   },
+   "0.1.3": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 55,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-w0Sk3LB0MtsvBt9l7E08eW6komuWHpQasrssMyjbNIo=",
+    "look": [
+     "build-bzl",
+     "build-call",
+     "rattle_lz4_block: the rule check_library"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 4,
+    "unproved_targets": 0
+   },
+   "0.1.7": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 68,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-Ikax4LhwFnuGOokqSHtQ8PCnFqhqKAdIENcRnW8aNS8=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_machine_learning": {
+   "0.1.0": {
+    "assumptions": [
+     "dialect",
+     "hatch-proved-false"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 23,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-sqkzzOPz1Y9GiqmsVVH+1gdfYWraegG+M2W5bvAbpJQ=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 1
+   },
+   "0.1.1": {
+    "assumptions": [
+     "dialect",
+     "hatch-proved-false"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 23,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-MSZ3c9dA6/0UyJmb29BV5V2CIGsXSzqop1i66aSROA8=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 1
+   },
+   "0.2.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 497,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-Lwtcn6MKUumtOxBT8t/SYAuMKw+QXnj4c4PDVVaBa/k=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 16,
+    "unproved_targets": 0
+   },
+   "0.4.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 1109,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-bVV8MwTQ+d3H8VUKgQbLABrBiyQX++QCzqxwBfEnSEo=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 16,
+    "unproved_targets": 0
+   },
+   "0.5.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 1152,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-yEZ6Wc4s/UxOaSCfM4tTJ+KBOAz8HVdPwB92O+6B0T8=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 17,
+    "unproved_targets": 0
+   },
+   "0.6.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 1184,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-3wwYPFP0zOkMZ0fDdGmQ5K5fGLgHfLA5Uob//vLwvlk=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 17,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_mark": {
+   "0.0.0-20261220": {
+    "assumptions": [
+     "dialect",
+     "hatch-proved-false"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 52,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-TI7ybkMuWcy2mInBST99tX9O8gd2uqIwm6HgQMid6Xc=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 1
+   },
+   "0.0.0-20261220.1": {
+    "assumptions": [
+     "dialect",
+     "hatch-proved-false"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 52,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-V4B4PPUUILi58BGMLN6PEYs+HX5qt7D8JhbEE9lUq0U=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 1
    }
   },
   "rattle_mcp": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 4,
+    "date": "2027-01-01",
+    "dependency_assumptions": {
+     "coilson@0.1.2": [
+      "dialect"
+     ]
+    },
+    "integrity": "sha256-4Zy28HkbzgGVf8oLAOVcD6T4uS/5CTn65ZMpldjuA0g=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   },
+   "0.2.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 5,
+    "date": "2027-01-01",
+    "dependency_assumptions": {
+     "coilson@0.1.2": [
+      "dialect"
+     ]
+    },
+    "integrity": "sha256-R1yhk/rXvjzUA4sw+VawsAA2QZZPpkdQXaBxyUOQlMs=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   },
    "0.2.1": {
     "assumptions": [],
     "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
@@ -2289,7 +2569,986 @@
     "unproved_targets": 0
    }
   },
+  "rattle_msgpack": {
+   "0.0.0-20261220": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 45,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-Tb+O8lD/vnsLVBHkF3X1eWI+WjMNuEjH9cC6SOaGsqc=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_orderbook": {
+   "0.0.0-20261218": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 3,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-aQyAbhpgd5+ikMGvZXALAWv49jNa5edhwATrM2cO9JU=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_osc7501": {
+   "0.11.0": {
+    "assumptions": [
+     "dialect",
+     "hatch-ffi",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 121,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-kUwSwHadcwAHW0tEQrQdbj1WL2ZX7UrEK6PJKA9y+IM=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   },
+   "0.12.0": {
+    "assumptions": [
+     "dialect",
+     "hatch-ffi",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 126,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-OIIGddrIOXGSZfqdaIOD2Lw46ZbQZyxQjnI2MKDrD1Q=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   },
+   "0.9.0": {
+    "assumptions": [
+     "dialect",
+     "hatch-ffi",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 26,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-YYnjpqY72nte7WHrUaY01amDW09UKThjaWQ5ApegmCg=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_outline": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 4,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-hi95XdA+wqTS3lSV4VauprGBuKSORGNhHm6DEzm0L9o=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_pack": {
+   "0.5.0": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 169,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-D5lgVyb4P219yjP1XItPA/KIBMLpMJiHUVgcn2QupmI=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 8,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_parallel": {
+   "0.1.0": {
+    "assumptions": [
+     "dialect",
+     "hatch-proved-false"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 22,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-zcqob2ZSjFRnXprYj9umDRIuexLrwWHayoibfg0YidE=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 1
+   },
+   "0.1.1": {
+    "assumptions": [
+     "dialect",
+     "hatch-proved-false"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 22,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-1QzZXv224nBfY+YTSyWzgfGn0zaebJkMEn9dDJKkiqg=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 1
+   },
+   "0.2.0": {
+    "assumptions": [
+     "hatch-logic"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 713,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-hcv2a505isFJzs0GtgmKCHiXflWSFdqFtHZnjNxaHk4=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 8,
+    "unproved_targets": 0
+   },
+   "0.3.1": {
+    "assumptions": [
+     "hatch-logic"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 782,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-Re3aVOA8rksv4tHqLSFXd8L09XK+Gkl48SanZDVOGOA=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 9,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_parse": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 12,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-ZfcmXbZ/V+yhFtE7jcQR0tN1Uz6ZerqD9QpN6vm66Q4=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_pcap": {
+   "0.0.0-20261221": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 8,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-UBHGJKwuVjnNq2G/XEPt7tmj9WRPpeGbQGdhKQFqnCw=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_perps": {
+   "0.0.0-20261218": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 2,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-4ZNgYObpTla/cnLq2SSD6AUFILxF2fRtPofQmdaviXo=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_pgwire": {
+   "0.0.0-20261220": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 80,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-Vdq4Q/528PB62NiL+GQAaIEzPEKwzY4U0o24obE576c=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_process": {
+   "0.1.0": {
+    "assumptions": [
+     "hatch-ffi",
+     "hatch-proved-false",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 7,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-QT6VdujJRrsG+vGTg8i4DE5l1xBvk0Lt57QC8E2V8xM=",
+    "look": [
+     "build-cc-deps",
+     "rattle_process: the rule rust_binary",
+     "rattle_process: the rule rust_library",
+     "rattle_process: the rule rust_library_group"
+    ],
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 1
+   },
+   "0.2.0": {
+    "assumptions": [
+     "hatch-ffi",
+     "hatch-proved-false",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 13,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-kWOEwzneaIs3F2sLvbZnHPovTrViKYl6O5LdSubh6WY=",
+    "look": [
+     "build-cc-deps",
+     "rattle_process: the rule rust_binary",
+     "rattle_process: the rule rust_library",
+     "rattle_process: the rule rust_library_group"
+    ],
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 1
+   }
+  },
+  "rattle_quant": {
+   "0.0.0-20261222": {
+    "assumptions": [
+     "dialect",
+     "hatch-proved-false"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 10,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-AmT6ud9wLGMX8PrH0DiiAR0idXuWd6R51tfXMc1Qz2I=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 12,
+    "unproved_targets": 5
+   }
+  },
+  "rattle_query": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 418,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-+tgu6B+PSmuxF/G3ZGwf9IuRVdQ/Zd5+M6lFkdSkbg0=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_random": {
+   "0.0.0-20261221": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 45,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-iPP6pQ3XNM+FdlchYgZ/p3RijghGYCvL9mAnAvafpgA=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_rendezvous": {
+   "0.0.0-20261220": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 11,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-Y18gsKiVagnZthrJzjP0JA6WpkWFLzscLODmk6OX3C4=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_ringbuf": {
+   "0.0.0-20261220": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 34,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-0Rgm/5SNm3FvazjVf21lboF/KAAL/3RFR4jKGVgC+lo=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_rng": {
+   "0.1.0-preview.4": {
+    "assumptions": [
+     "dialect",
+     "hatch-ffi"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 15,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-BTgd/L8M0YR8wG1c021dgQpDTm90i13VQDP4I/X2T7g=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_roaringbitmap": {
+   "0.3.0": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 48,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-wEm146I3c4WluGrNScuWN62QquiqVQyypH7XRlxG2xM=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_search": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 32,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-ERhanEvt6wZtxHDCdR/ZU1pA6EvbjM0cTTwq5WBj1+U=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_service": {
+   "0.0.0-20261221": {
+    "assumptions": [
+     "hatch-proved-false",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 55,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-C65q3QLHL3EQmzcuzuIvbT8kCx2ilJgCfVrdnnFqRgc=",
+    "look": [
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "build-sh",
+     "rattle_service@0.0.0-20261221: MODULE.bazel uses an extension or a repository rule",
+     "rattle_service: the rule sh_test"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
+   "0.1.0": {
+    "assumptions": [
+     "hatch-proved-false",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 55,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-ozfQgpxARf8J9ET6hvhF27TTh2E51Q/qmPUhENZAzcU=",
+    "look": [
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "build-sh",
+     "rattle_service@0.1.0: MODULE.bazel uses an extension or a repository rule",
+     "rattle_service: the rule sh_test"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_sha2": {
+   "0.0.0-20261221": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 103,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-OfomIKwh7aZWATetxgteKelc6LjDRSPttdeekmFhwio=",
+    "look": [
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "rattle_sha2@0.0.0-20261221: MODULE.bazel uses an extension or a repository rule"
+    ],
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_sha256": {
+   "0.0.0-20261219": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 51,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-ZNi1n/1xhLEOYyfSN81O3/y5RtGsCe2E9n1P5YJWnh8=",
+    "marks": [
+     "never_panics"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_sha3": {
+   "0.0.0-20261221": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 92,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-6WIKlrE3qX7+XY5iNnrJeNPQW/7SV/nBo/QoKDiUnlk=",
+    "look": [
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "rattle_sha3@0.0.0-20261221: MODULE.bazel uses an extension or a repository rule"
+    ],
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 5,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_sparse_matrices": {
+   "0.1.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 159,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-BUm+0ClyS+5Gc67P2Pre11Qeo1gyk9A4b7oqT2ujvBM=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_sqlite": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 0,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-WesG7caB+eYfILbYVsbcN1umslogxsb6k82OIyjs7IU=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_statistics": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 334,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-lkeAlT4eEgLnceJs/Gmi4jeG0AP4UlIZuJcJDqiftbY=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_store": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 0,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-GeqX1DuROctne9EWS+NilVbK1j5KW4m685Z9TXsf45Q=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
+   "0.2.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 0,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-jdvO0YDjT9C26/8WAyV588SBQKPxJffs8n7IcWqaIuY=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
+   "0.2.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 0,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-uQeJ41B6fq8FHP3Hbv4G57sOhx7aWwTjOo3KPiMUx80=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_tar": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 8,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-Kbu/fgox6Du62k6ffz30eUD0I+3SIg66owrGgp004PY=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
+   "0.2.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 8,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-3vbu7nzhvc81UUBdAcqkJC4uMWZhSSIxlXoPmsGRZCQ=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
+   "0.2.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 8,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-2IXqMmOxq1NRWtiE2axsl9PxrHynQlv0mTLZt+ciRgo=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_tensor": {
+   "0.1.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 247,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-LJRZPB3hOg7GtCzmTMkhHBY9DS13BH8lzU0l5XtTijM=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 11,
+    "unproved_targets": 0
+   },
+   "0.3.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 594,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-mqsn9Skd1w2UYEcepLi6ja7156GYjirFaJh7mgaXPPc=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 13,
+    "unproved_targets": 0
+   },
+   "0.6.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 668,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-W9po69aPCw+7xRacVCzYX+6Vnd4PX8oxjl3IucvQ2J0=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 14,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_time": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 8,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-6pN1k5fGk6zU05gvm06YpaI/rp5y7FQCD40kcG1TM+s=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
+   "0.1.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 8,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-E8nmm2ZSYrfJN2scQEbl2ji13Hog72yUw03jd4jNcT4=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_timezones": {
+   "0.1.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 166,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-Ij814hJwayDXqIOshWr9VFSSJXmCs/aeoo1jPYtlHP0=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_tls": {
+   "0.1.0": {
+    "assumptions": [
+     "dialect",
+     "hatch-axioms",
+     "hatch-ffi",
+     "hatch-proved-false",
+     "unsafe"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 64,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-QsYpLjmITWmbLWhawRAuEgPy8u8acEtwgDuAePmBIAc=",
+    "look": [
+     "build-call",
+     "build-cc-deps",
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "build-remote-source",
+     "rattle_transport@0.1.0: build-dep-external",
+     "rattle_transport@0.1.0: build-extension-use",
+     "rattle_transport@0.1.0: build-register-toolchains",
+     "rattle_tls@0.1.0: MODULE.bazel uses an extension or a repository rule",
+     "rattle_transport@0.1.0: MODULE.bazel uses an extension or a repository rule",
+     "rattle_tls: the rule cc_library",
+     "rattle_tls: the rule rust_binary",
+     "rattle_tls: the rule rust_library",
+     "rattle_tls: the rule rust_library_group"
+    ],
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 8,
+    "unproved_targets": 3
+   }
+  },
+  "rattle_toml": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 6,
+    "date": "2027-01-01",
+    "dependency_assumptions": {
+     "coilson@0.1.2": [
+      "dialect"
+     ]
+    },
+    "integrity": "sha256-lwzcOmyz8WILaRzDQXvWhf3Bc+WRMSR3WgQQ0NXIn8I=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
+   "0.1.1": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 6,
+    "date": "2027-01-01",
+    "dependency_assumptions": {
+     "coilson@0.1.2": [
+      "dialect"
+     ]
+    },
+    "integrity": "sha256-TugdpyP84P0nzOd2GznOqYXFYoSwrPhIMdXZsy3wLxM=",
+    "marks": [
+     "never_panics",
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_toposort": {
+   "0.0.0-20261220": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 31,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-h7Old00rx+gBbVjTcu9O2Kzh0wWpxsN0uDg5zkRwT4Q=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
   "rattle_transport": {
+   "0.0.0-20261221": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 2,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-1PK9oWA862CjEbWB4DRi3CnclAy82hhvmgn8nt99hbM=",
+    "look": [
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "rattle_transport@0.0.0-20261221: MODULE.bazel uses an extension or a repository rule"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
    "0.1.0": {
     "assumptions": [],
     "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
@@ -2311,7 +3570,75 @@
     "unproved_targets": 0
    }
   },
+  "rattle_varint": {
+   "0.0.0-20261220": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 10,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-uwM55tN1eTVvWRJIbPQpob+Mu6M5NOkAleFQYBMyH+c=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_vpvr": {
+   "0.0.0-20261218": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 4,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-jHGfSIkLKN5HS1vmi9SnZIdWug2Zpr8I0goAwWT52/s=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 2,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_wordpiece": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 7,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-jgWyeRYilBPN3ac1qJLKVkyHwnXfA/mKtNUU5vx4U+M=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
   "rattle_words": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 4,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-SqfNQlTb8aOefuIe6Cw2WLIJzZkrGHzAPEUjiWE2M9I=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
    "0.2.0": {
     "assumptions": [],
     "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
@@ -2325,6 +3652,180 @@
     "partly_proved_targets": 0,
     "result": "proved",
     "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/52742109731",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "rattle_x25519": {
+   "0.0.0-20261221": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 78,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-MN1DTDmca6cCWNczuzuBVtvbKLWqOqrlzIM5x/bcxlM=",
+    "look": [
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "rattle_x25519@0.0.0-20261221: MODULE.bazel uses an extension or a repository rule"
+    ],
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 0
+   }
+  },
+  "rattlecv": {
+   "0.0.0-20261222": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 108,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-cjYRdFoCxD8bGm/IsaW9A1Tq6+NjRSKhHC+gMzmvnpk=",
+    "look": [
+     "build-dep-external",
+     "build-extension-use",
+     "build-register-toolchains",
+     "rattlecv@0.0.0-20261222: MODULE.bazel uses an extension or a repository rule"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 8,
+    "unproved_targets": 0
+   }
+  },
+  "rattlesnake": {
+   "0.3.0": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 11,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-VcuL/z7y8YKmmq6MXBfF/FFRvUek/7xynshnjW19WSI=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 0
+   }
+  },
+  "rattlestack_core": {
+   "0.0.0-20261222": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 27,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-cKXwwuc/q7c4SoHPC5LiiEb7EoGZq9r0fmyhDFS5utg=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 3,
+    "unproved_targets": 0
+   },
+   "0.3.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 223,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-RlRsCXHKiIl8wJFDu3HDWfIiYv484Kf4ytKQOyEUM3E=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 11,
+    "unproved_targets": 0
+   }
+  },
+  "stateright_rattle": {
+   "0.0.0-20261222": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 125,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-vjKckpGRejBmvi2sFS7mL/UpCBYqsZMaKAf9TdznbRI=",
+    "marks": [
+     "total"
+    ],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 20,
+    "unproved_targets": 0
+   }
+  },
+  "vial": {
+   "0.1.0": {
+    "assumptions": [],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 62,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-nGEqCAXQhRB0fk5ts8xYByNzSWD9o8y7EixFLAR8B+4=",
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   }
+  },
+  "vow": {
+   "0.1.1": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 8,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-SH/ydVmca0uGCn+RTUSFitilg/HE/o/yRcQLVAbRKPk=",
+    "look": [
+     "build-not-plain"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
+    "targets": 1,
+    "unproved_targets": 0
+   },
+   "0.2.0": {
+    "assumptions": [
+     "dialect"
+    ],
+    "compiler": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "contracts": 8,
+    "date": "2027-01-01",
+    "dependency_assumptions": {},
+    "integrity": "sha256-kRVLS4tbXucVHPvAJz2YaOsx6GQn0ghrtpLyqMzNtfA=",
+    "look": [
+     "build-not-plain"
+    ],
+    "marks": [],
+    "partly_proved_targets": 0,
+    "result": "proved",
+    "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/53105186621",
     "targets": 1,
     "unproved_targets": 0
    }
