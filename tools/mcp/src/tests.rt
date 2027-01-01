@@ -5,7 +5,7 @@ use mcp_core::HttpResponse;
 use mcp_core::json::as_text;
 
 use crate::data::{Registry, entry, load, proof_run};
-use crate::limits::{Forwarded, Limits, PER_CALLER_MINUTE, PER_SECOND, Verdict, caller_text, places};
+use crate::limits::{Forwarded, Limits, PER_CALLER_MINUTE, PER_SECOND, Verdict, caller_text};
 use crate::tools::{MAX_ANSWER, cleaned, server};
 use crate::{Asked, bounded, exchange};
 
@@ -347,53 +347,4 @@ fn load_one(entry: &[u8]) -> Option<Registry> {
     }
     data.push_str("]}");
     load(data.as_bytes())
-}
-
-#[test]
-fn the_probe_says_where_an_address_stands_and_shows_none() {
-    let mut lines: Vec<(String, String)> = Vec::new();
-    lines.push((String::from("x-forwarded-for"), String::from("203.0.113.7, 198.51.100.2 ,192.0.2.9")));
-    lines.push((String::from("fastly-client-ip"), String::from("198.51.100.2")));
-    lines.push((String::from("x-other"), String::from("198.51.100.2")));
-    lines.push((String::from("peer"), String::from("192.0.2.200")));
-    let said = places(&lines, "198.51.100.2");
-    assert!(said.contains("x-forwarded-for: entries 3, yours at 2\n"));
-    assert!(said.contains("fastly-client-ip: entries 1, yours at 1\n"));
-    assert!(said.contains("peer: entries 1, yours at none\n"));
-    assert!(said.contains("true-client-ip: no line\n"));
-    assert!(!said.contains("192.0.2."));
-    assert!(!said.contains("203.0.113."));
-    assert!(!said.contains("198.51.100."));
-    assert!(!said.contains("x-other"));
-    for _ in 0..6 {
-        lines.push((String::from("x-forwarded-for"), String::from("192.0.2.1")));
-    }
-    let many = places(&lines, "198.51.100.2");
-    assert!(many.contains("x-forwarded-for: more lines than shown\n"));
-    assert!(many.len() < 1000);
-}
-
-#[test]
-fn the_probes_report_stays_short_and_wants_an_address() {
-    // As many entries as a header line holds, each of them the address asked for.
-    let mut long = String::new();
-    for _ in 0..800 {
-        long.push_str("1.2.3.4,");
-    }
-    let mut commas = String::new();
-    for _ in 0..8000 {
-        commas.push(',');
-    }
-    let mut lines: Vec<(String, String)> = Vec::new();
-    for _ in 0..8 {
-        lines.push((String::from("x-forwarded-for"), long.clone()));
-        lines.push((String::from("fastly-client-ip"), commas.clone()));
-    }
-    let said = places(&lines, "1.2.3.4");
-    assert!(said.contains("yours at 801 800 799 798 797 and more\n"));
-    assert!(said.len() < 2000);
-    for not_one in ["", "a b", "1.2.3.4,", "localhost", "1.2.3.4.1.2.3.4.1.2.3.4.1.2.3.4.1.2.3.4.1.2.3.4"] {
-        assert!(places(&lines, not_one).as_str() == "That is no address.\n");
-    }
-    assert!(places(&lines, "2001:db8::A").contains("x-forwarded-for: entries 801, yours at none\n"));
 }

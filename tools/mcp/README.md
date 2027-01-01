@@ -52,9 +52,7 @@ Callers are counted in memory, under a number made from a salted hash of the add
 ends. Nothing about a caller is written. The server keeps no sessions and refuses batches.
 
 Which entry of `x-forwarded-for` names the caller behind the hosting is to be seen at the first deploy
-(`CLIENT_ENTRY`, counted from the right). The limit for everyone holds however a caller is counted. To see that, for a
-short time a request with the header `x-probe-address` is answered with the positions at which that address stands in the
-headers that can name a caller. No address is shown or kept.
+(`CLIENT_ENTRY`, counted from the right). The limit for everyone holds however a caller is counted.
 
 ## Putting it online
 
