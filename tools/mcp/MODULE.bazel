@@ -1,0 +1,21 @@
+"""The registry's MCP server: a module of its own, so that the registry's tooling, and with it the check, depends on
+nothing that only this server needs."""
+
+module(
+    name = "rattle_registry_mcp",
+    version = "0.1.0",
+)
+
+# Rattle is in no registry: a checkout beside this repository, in which ./bootstrap.sh has run.
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../../../rattle/rattle",
+)
+
+# From this registry. exo_http_rt is mirrored, not the registry's own code.
+bazel_dep(name = "coilson", version = "0.1.2")
+bazel_dep(name = "exo_http_rt", version = "0.1.0")
+bazel_dep(name = "rattle_crypto", version = "0.3.0")
+bazel_dep(name = "rattle_mcp", version = "0.2.1")
+bazel_dep(name = "rattle_words", version = "0.2.0")

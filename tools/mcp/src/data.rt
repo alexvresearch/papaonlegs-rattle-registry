@@ -1,0 +1,231 @@
+//! What the server knows: read from `mcp.json`, and made into it from the
+//! registry's public files.
+
+use coilson::{Json, read};
+use mcp_core::json::{Object, as_text, text};
+use rattle_words::{Options, terms};
+
+/// The words of a text that a search asks for.
+#[total]
+pub fn words(of: &str) -> Vec<String> {
+    let options = Options { stem: true, common: false, pieces: true, names: true };
+    let mut out: Vec<String> = Vec::new();
+    for term in terms(of, &options).iter() {
+        out.push(owned(term.text.as_str()));
+    }
+    out
+}
+
+#[total]
+fn add_words(to: &mut Vec<String>, of: &str) {
+    for word in words(of).iter() {
+        to.push(owned(word.as_str()));
+    }
+}
+
+/// One version of a library.
+#[derive(Drop)]
+pub struct Release {
+    pub version: String,
+    pub permissions: Vec<String>,
+    /// Why it was yanked, or empty.
+    pub yanked: String,
+    /// Packaged by this registry from upstream source.
+    pub mirrored: bool,
+}
+
+#[derive(Drop)]
+pub struct Library {
+    pub name: String,
+    pub description: String,
+    pub proof: String,
+    pub licence: String,
+    pub repo: String,
+    pub tests: String,
+    pub caveats: String,
+    /// `own`, `submitted` or `mirrored`.
+    pub origin: String,
+    pub tags: Vec<String>,
+    pub deps: Vec<String>,
+    /// In the order of `metadata.json`: the newest is last.
+    pub releases: Vec<Release>,
+    /// What a search looks through, split into words once.
+    pub name_words: Vec<String>,
+    pub tag_words: Vec<String>,
+    pub description_words: Vec<String>,
+    pub about_words: Vec<String>,
+}
+
+#[derive(Drop)]
+pub struct Registry {
+    pub libraries: Vec<Library>,
+}
+
+#[total]
+pub fn owned(from: &str) -> String {
+    let mut out = String::new();
+    out.push_str(from);
+    out
+}
+
+#[total]
+fn member(tree: &Json, name: &str) -> String {
+    match tree.get(name) {
+        Some(value) => match as_text(value) {
+            Some(found) => owned(found),
+            None => String::new(),
+        },
+        None => String::new(),
+    }
+}
+
+#[total]
+fn items<'a>(tree: &'a Json, name: &str) -> Option<&'a Vec<Json>> {
+    match tree.get(name) {
+        Some(Json::Array(found)) => Some(found),
+        _ => None,
+    }
+}
+
+#[total]
+pub fn strings(tree: &Json, name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Some(found) = items(tree, name) {
+        for item in found.iter() {
+            if let Some(one) = as_text(item) {
+                out.push(owned(one));
+            }
+        }
+    }
+    out
+}
+
+/// The server's data, or `None` if this is not it. An entry without a name is left out.
+#[total]
+pub fn load(bytes: &[u8]) -> Option<Registry> {
+    let tree = match read(bytes) {
+        Some(tree) => tree,
+        None => return None,
+    };
+    let found = match items(&tree, "libraries") {
+        Some(found) => found,
+        None => return None,
+    };
+    let mut libraries: Vec<Library> = Vec::new();
+    for entry in found.iter() {
+        let name = member(entry, "name");
+        if name.len() == 0 {
+            continue;
+        }
+        let mut releases: Vec<Release> = Vec::new();
+        if let Some(versions) = items(entry, "versions") {
+            for one in versions.iter() {
+                let mirrored = match one.get("mirrored") {
+                    Some(Json::Bool(yes)) => *yes,
+                    _ => false,
+                };
+                releases.push(Release {
+                    version: member(one, "version"),
+                    permissions: strings(one, "permissions"),
+                    yanked: member(one, "yanked"),
+                    mirrored: mirrored,
+                });
+            }
+        }
+        let tags = strings(entry, "tags");
+        let mut tag_words: Vec<String> = Vec::new();
+        for tag in tags.iter() {
+            add_words(&mut tag_words, tag.as_str());
+        }
+        let mut about_words = words(member(entry, "tests").as_str());
+        add_words(&mut about_words, member(entry, "caveats").as_str());
+        libraries.push(Library {
+            name_words: words(name.as_str()),
+            tag_words: tag_words,
+            description_words: words(member(entry, "description").as_str()),
+            about_words: about_words,
+            name: name,
+            description: member(entry, "description"),
+            proof: member(entry, "proof"),
+            licence: member(entry, "licence"),
+            repo: member(entry, "repo"),
+            tests: member(entry, "tests"),
+            caveats: member(entry, "caveats"),
+            origin: member(entry, "origin"),
+            tags: tags,
+            deps: strings(entry, "deps"),
+            releases: releases,
+        });
+    }
+    Some(Registry { libraries: libraries })
+}
+
+#[total]
+pub fn list(of: &Vec<String>) -> Json {
+    let mut out: Vec<Json> = Vec::new();
+    for one in of.iter() {
+        out.push(text(one.as_str()));
+    }
+    Json::Array(out)
+}
+
+/// The owner of this registry, whose libraries are its own.
+const OWNER: &str = "papaonlegs/";
+
+/// One library of `mcp.json`, from its `metadata.json`, the catalogue's entry for it
+/// (if it has one) and the capability file's entry for it (if it has one).
+#[total]
+pub fn entry(name: &str, metadata: &Json, catalogue: Option<&Json>, capabilities: Option<&Json>) -> Json {
+    let nothing = Json::Object(Vec::new());
+    let known = match catalogue {
+        Some(found) => found,
+        None => &nothing,
+    };
+    let repo = member(known, "repo");
+    let mirror = match known.get("mirror") {
+        Some(Json::Bool(yes)) => *yes,
+        _ => false,
+    };
+    let mut versions: Vec<Json> = Vec::new();
+    for version in strings(metadata, "versions").iter() {
+        let mut one = Object::new();
+        one.put_text("version", version.as_str());
+        let permissions = match capabilities {
+            Some(found) => strings(found, version.as_str()),
+            None => Vec::new(),
+        };
+        one.put("permissions", list(&permissions));
+        if let Some(yanked) = metadata.get("yanked_versions") {
+            if let Some(reason) = yanked.get(version.as_str()) {
+                if let Some(why) = as_text(reason) {
+                    one.put_text("yanked", why);
+                }
+            }
+        }
+        // `mirror_pin` is one text for every version, or keyed by version.
+        let pinned = match known.get("mirror_pin") {
+            Some(Json::String(_)) => true,
+            Some(by_version) => by_version.get(version.as_str()).is_some(),
+            None => false,
+        };
+        one.put("mirrored", Json::Bool(pinned));
+        versions.push(one.build());
+    }
+    let mut out = Object::new();
+    out.put_text("name", name);
+    for field in ["description", "proof", "licence", "repo", "tests", "caveats"].iter() {
+        out.put_text(field, member(known, field).as_str());
+    }
+    let origin = if mirror {
+        "mirrored"
+    } else if repo.as_str().starts_with(OWNER) {
+        "own"
+    } else {
+        "submitted"
+    };
+    out.put_text("origin", origin);
+    out.put("tags", list(&strings(known, "tags")));
+    out.put("deps", list(&strings(known, "deps")));
+    out.put("versions", Json::Array(versions));
+    out.build()
+}

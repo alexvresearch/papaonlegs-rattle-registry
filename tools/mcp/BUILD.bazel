@@ -1,0 +1,33 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+# The registry's MCP server, without IO: data, tools, limits and one HTTP exchange.
+rattle_library(
+    name = "registry_mcp",
+    deps = [
+        "@rattle//library/std",
+        "@coilson//coilson",
+        "@rattle_mcp//core:mcp_core",
+        "@rattle_words//:rattle_words",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+rattle_test(
+    name = "registry_mcp_test",
+    crate = ":registry_mcp",
+)
+
+# The IO shell: reads the data file, serves HTTP, and makes the data file.
+rattle_binary(
+    name = "mcp_server",
+    root = "server/main.rt",
+    srcs = ["server/main.rt"],
+    deps = [
+        ":registry_mcp",
+        "@rattle//library/std",
+        "@coilson//coilson",
+        "@rattle_mcp//core:mcp_core",
+        "@rattle_crypto//:rattle_crypto",
+        "@exo_http_rt//:exo_http_rt",
+    ],
+)

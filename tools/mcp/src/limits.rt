@@ -1,0 +1,132 @@
+//! How much the server answers. Counted in memory only; a caller is a number made
+//! from a salted hash, and is forgotten when its minute ends.
+
+pub const PER_CALLER_MINUTE: u32 = 30;
+pub const PER_SECOND: u32 = 10;
+pub const BYTES_PER_DAY: u64 = 200_000_000;
+/// No more callers than this are remembered in one minute. Past it, a new one waits.
+const MAX_CALLERS: usize = 1000;
+
+/// The request's `x-forwarded-for` lines.
+#[derive(Drop, Clone, Copy)]
+pub enum Forwarded<'a> {
+    Missing,
+    Line(&'a str),
+    Several,
+}
+
+/// The text a caller is counted under: the entry `entry` from the right of the one
+/// forwarded line, else the peer's address. What stands further left is the caller's
+/// own to write, so several lines, a list shorter than `entry` and an empty entry
+/// all give the peer.
+pub fn caller_text(forwarded: Forwarded<'_>, entry: usize, peer: &str) -> String {
+    let mut out = String::new();
+    if let Forwarded::Line(list) = forwarded {
+        let mut count: usize = 0;
+        for _part in list.split(',') {
+            count = count.saturating_add(1);
+        }
+        if entry >= 1 && entry <= count {
+            let mut place: usize = 0;
+            for part in list.split(',') {
+                if place == count.saturating_sub(entry) {
+                    out.push_str(part.trim());
+                }
+                place = place.saturating_add(1);
+            }
+        }
+    }
+    if out.len() == 0 {
+        out.push_str(peer);
+    }
+    out
+}
+
+#[derive(Drop)]
+pub struct Caller {
+    key: u64,
+    count: u32,
+}
+
+#[derive(Drop)]
+pub struct Limits {
+    second: u64,
+    in_second: u32,
+    minute: u64,
+    callers: Vec<Caller>,
+    day: u64,
+    bytes: u64,
+}
+
+#[derive(Drop, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verdict {
+    Answer,
+    /// This caller has had its minute's share.
+    TooMany,
+    /// Everyone together is asking too fast.
+    Busy,
+    /// The day's bytes are spent.
+    Spent,
+}
+
+impl Limits {
+    #[total]
+    pub fn new() -> Limits {
+        Limits { second: 0, in_second: 0, minute: 0, callers: Vec::new(), day: 0, bytes: 0 }
+    }
+
+    /// May the caller `key` be answered at `now`, in seconds?
+    #[total]
+    pub fn ask(&mut self, now: u64, key: u64) -> Verdict {
+        if now / 86400 != self.day {
+            self.day = now / 86400;
+            self.bytes = 0;
+        }
+        if self.bytes >= BYTES_PER_DAY {
+            return Verdict::Spent;
+        }
+        if now / 60 != self.minute {
+            self.minute = now / 60;
+            self.callers = Vec::new();
+        }
+        if now != self.second {
+            self.second = now;
+            self.in_second = 0;
+        }
+        // The caller first: a request that gets no answer takes nobody's place in the second.
+        let mut found = false;
+        let mut had: u32 = 0;
+        for caller in self.callers.iter() {
+            if caller.key == key {
+                found = true;
+                had = caller.count;
+            }
+        }
+        if found && had >= PER_CALLER_MINUTE {
+            return Verdict::TooMany;
+        }
+        if self.in_second >= PER_SECOND || (!found && self.callers.len() >= MAX_CALLERS) {
+            return Verdict::Busy;
+        }
+        self.in_second = self.in_second.saturating_add(1);
+        let mut callers: Vec<Caller> = Vec::new();
+        for caller in self.callers.iter() {
+            let mut count = caller.count;
+            if caller.key == key {
+                count = count.saturating_add(1);
+            }
+            callers.push(Caller { key: caller.key, count: count });
+        }
+        if !found {
+            callers.push(Caller { key: key, count: 1 });
+        }
+        self.callers = callers;
+        Verdict::Answer
+    }
+
+    /// Counts the bytes of an answer.
+    #[total]
+    pub fn sent(&mut self, bytes: usize) {
+        self.bytes = self.bytes.saturating_add(bytes as u64);
+    }
+}
