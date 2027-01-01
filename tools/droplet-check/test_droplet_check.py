@@ -2394,19 +2394,24 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.checker(down).run(only="main"), {"main": "unreachable"})
         self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})  # not another wait first
 
-    def test_only_the_head_of_main_is_tried_for_ever(self):
-        """While an asset of main's is gone every commit of main is an error, and each try of one takes ten minutes."""
+    def test_only_the_head_of_main_is_checked_and_it_is_tried_for_ever(self):
+        """While an asset of main's is gone every check of main is an error, and each try takes ten minutes."""
         dc.record(self.db, "main", "0" * 40, "success", "")
         for n in "12":
             write(self.up, "modules/m/metadata.json", '{"versions": ["1.0.%s"]}\n' % n)
             git("commit", "-q", "-a", "-m", n, cwd=self.up)
         head, broken = git("rev-parse", "HEAD", cwd=self.up), FakeDroplet({"error": "no result"})
+        first = git("rev-list", "--max-parents=0", "HEAD", cwd=self.up)
         broken.metered = True
-        for paid in [3 * (n + 1) for n in range(dc.BURST_TRIES)] + [3 * dc.BURST_TRIES + 1]:
+        for paid in range(1, dc.BURST_TRIES + 2):
             self.gh.writes.clear()
+            self.logs.clear()
             self.db.execute("UPDATE checks SET updated='2020-01-01T00:00:00Z'")
             self.assertEqual(self.checker(broken).run(only="main"), {"main": "error"})
             self.assertEqual(len(broken.bundles), paid)
+            # git's own first-parent line: none of the three commits has a verdict.
+            self.assertIn("main: this check counts for 3 commits, %s to %s and maybe more before them; the older ones "
+                          "are not checked by themselves" % (first[:7], head[:7]), self.logs)
         self.assertEqual({s[0] for s in self.gh.statuses()}, {head[:7]})
 
     def second(self):

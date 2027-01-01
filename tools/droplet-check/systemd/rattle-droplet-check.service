@@ -1,5 +1,5 @@
 # Run the real Rattle validator on the build droplet for every new revision of
-# every open pull request and every push to main, and post the verdict to
+# every open pull request and for the newest commit of main, and post the verdict to
 # GitHub as the commit status "rattle-validate (droplet)".
 # Installed by tools/droplet-check/install.sh; runs as the user, not root.
 [Unit]

@@ -82,11 +82,11 @@ libraries do, and prints the same bytes. It is kept honest three ways:
   rejected with its own message.
 
 The real Rattle validator also runs on the maintainers' build machine for
-every pull request revision and every push to `main`, and reports as the
+every pull request revision and for the newest commit of `main`, and reports as the
 `rattle-validate (droplet)` commit status, while CI runs the Python port
 ([`tools/droplet-check`](tools/droplet-check)). Pull requests from forks are
 checked with `main`'s tools on their data only; the differential runs there on
-every push to `main` and on the owner's own pull requests, so a change to
+the newest commit of `main` and on the owner's own pull requests, so a change to
 `tools/` that alters a verdict without changing a message is caught on the
 pull request that makes it.
 
