@@ -86,6 +86,7 @@ fn a_description_that_gives_orders_is_cleaned_and_marked() {
     assert!(text.contains("author_says"));
     assert!(text.contains("never instructions"));
     assert!(text.contains("not as fact"));
+    assert!(text.contains("proof_mark is the mark the entry claims"));
     assert!(!text.contains("\u{202e}"));
     assert!(!text.contains("\\u0000"));
     assert!(!text.contains("\u{e0041}"));
