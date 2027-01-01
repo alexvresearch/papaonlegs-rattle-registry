@@ -372,3 +372,28 @@ fn the_probe_says_where_an_address_stands_and_shows_none() {
     assert!(many.contains("x-forwarded-for: more lines than shown\n"));
     assert!(many.len() < 1000);
 }
+
+#[test]
+fn the_probes_report_stays_short_and_wants_an_address() {
+    // As many entries as a header line holds, each of them the address asked for.
+    let mut long = String::new();
+    for _ in 0..800 {
+        long.push_str("1.2.3.4,");
+    }
+    let mut commas = String::new();
+    for _ in 0..8000 {
+        commas.push(',');
+    }
+    let mut lines: Vec<(String, String)> = Vec::new();
+    for _ in 0..8 {
+        lines.push((String::from("x-forwarded-for"), long.clone()));
+        lines.push((String::from("fastly-client-ip"), commas.clone()));
+    }
+    let said = places(&lines, "1.2.3.4");
+    assert!(said.contains("yours at 801 800 799 798 797 and more\n"));
+    assert!(said.len() < 2000);
+    for not_one in ["", "a b", "1.2.3.4,", "localhost", "1.2.3.4.1.2.3.4.1.2.3.4.1.2.3.4.1.2.3.4.1.2.3.4"] {
+        assert!(places(&lines, not_one).as_str() == "That is no address.\n");
+    }
+    assert!(places(&lines, "2001:db8::A").contains("x-forwarded-for: entries 801, yours at none\n"));
+}
