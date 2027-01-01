@@ -470,8 +470,10 @@ def subdirs(path):
     return sorted(names, key=lambda n: n.encode())
 
 
-# What a Rattle project already means by these names. A listed module of one would take its place without a word.
-RESERVED = (b"rattle", b"rattle_registry_tools", b"std", b"core")
+# What a Rattle project already means by these names: Rattle itself and the crates it comes with, and this registry's
+# own modules. A listed module of one would take its place without a word.
+RESERVED = (b"rattle", b"rattle_registry_tools", b"rattle_registry_mcp", b"std", b"core", b"alloc", b"os", b"access",
+            b"global", b"heap", b"linux_calls")
 
 
 def reserved(name):

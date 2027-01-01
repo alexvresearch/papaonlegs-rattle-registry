@@ -8,7 +8,8 @@ release and run the publisher. The release asset's name must end in
 has its own place in the cache. A new module needs a name that neither this
 registry nor the [Bazel Central Registry](https://registry.bazel.build) has.
 Case is ignored for that, and dots, hyphens and underscores count as the same.
-The names `rattle`, `rattle_registry_tools`, `std` and `core` are reserved.
+The names of Rattle and the crates it comes with (`rattle`, `std`, `core`, `alloc`, `os`, `access`, `global`, `heap`,
+`linux_calls`) and of this registry's own modules (`rattle_registry_tools`, `rattle_registry_mcp`) are reserved.
 Choose a version that has never been listed
 and omit build metadata such as `+build` from the version. Bazel drops that
 suffix when looking up a registry entry. Use nonempty, dot-separated groups

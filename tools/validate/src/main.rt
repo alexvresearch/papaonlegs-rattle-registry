@@ -170,9 +170,9 @@ fn subdirs(path: &str) -> Vec<String> {
     names
 }
 
-/// Is it a name that a Rattle project already means something by (`rattle`,
-/// `rattle_registry_tools`, `std` or `core`)? Case is ignored, and each run of
-/// dots, hyphens or underscores counts as one underscore.
+/// Is it a name that a Rattle project already means something by: Rattle itself
+/// and the crates it comes with, and this registry's own modules? Case is ignored,
+/// and each run of dots, hyphens or underscores counts as one underscore.
 fn reserved(name: &[u8]) -> bool {
     let mut folded: Vec<u8> = Vec::new();
     let mut joined = false;
@@ -194,6 +194,13 @@ fn reserved(name: &[u8]) -> bool {
         || same_text(folded.as_slice(), "rattle_registry_tools")
         || same_text(folded.as_slice(), "std")
         || same_text(folded.as_slice(), "core")
+        || same_text(folded.as_slice(), "alloc")
+        || same_text(folded.as_slice(), "os")
+        || same_text(folded.as_slice(), "access")
+        || same_text(folded.as_slice(), "global")
+        || same_text(folded.as_slice(), "heap")
+        || same_text(folded.as_slice(), "linux_calls")
+        || same_text(folded.as_slice(), "rattle_registry_mcp")
 }
 
 /// Does the folder of a version hold its two files and nothing else? A name
