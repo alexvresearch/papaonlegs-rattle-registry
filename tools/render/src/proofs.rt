@@ -177,7 +177,7 @@ pub fn note(shown: bool) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     if shown {
         put(&mut out, "<p class=\"note\">A proof run says whether what the source states holds, not whether it states ".as_bytes());
-        put(&mut out, "enough: it is no mark for quality. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>".as_bytes());
+        put(&mut out, "enough: it is no mark for quality. Tests, examples and targets that are run by hand aren't part of a run. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>".as_bytes());
     }
     out
 }

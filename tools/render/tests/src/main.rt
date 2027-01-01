@@ -820,7 +820,8 @@ fn proof_cases(r: &mut Run) {
     r.eq(line(&unnamed).len(), 0, "nor one that names no compiler");
 
     r.eq(note(false).len(), 0, "no run, no note under the table");
-    r.check(has(note(true).as_slice(), "no mark for quality. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>"), "the note says it is no mark and links the file");
+    r.check(has(note(true).as_slice(), "it is no mark for quality. "), "the note says it is no mark");
+    r.check(has(note(true).as_slice(), " Tests, examples and targets that are run by hand aren\'t part of a run. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>"), "says what no run asks for, and links the file");
 
     let mut shown = version("1.0.0");
     shown.run = line(&found("proved"));
