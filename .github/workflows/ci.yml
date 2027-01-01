@@ -163,18 +163,25 @@ jobs:
         run: python3 -I tools/scan/fetch_upstream.py . "$RUNNER_TEMP/upstream" --cache "$RUNNER_TEMP/clones"
 
       # Runs even if the integrity step failed, so every problem is reported.
-      - name: Every check on every entry, provenance included (tools/validate, as tools/ci/validate.py)
+      # Both read every archive and take about as long as each other, so they run side by side. Each keeps its own
+      # output, shown in turn, and the step fails if either does.
+      - name: Every check on every entry (as tools/validate), and the capability badges match the scan
         if: ${{ !cancelled() }}
         run: |
           python3 -I tools/ci/validate.py . --artifacts "$RUNNER_TEMP/artifacts" \
-            --scan --upstream "$RUNNER_TEMP/upstream"
-
-      - name: The capability badges match the scan
-        if: ${{ !cancelled() }}
-        run: |
-          set -o pipefail
+            --scan --upstream "$RUNNER_TEMP/upstream" > "$RUNNER_TEMP/validate.log" 2>&1 &
+          validate=$!
           python3 -I tools/ci/scan.py . --artifacts "$RUNNER_TEMP/artifacts" \
-            --check-capabilities security/capabilities.json | tail -n 2
+            --check-capabilities security/capabilities.json > "$RUNNER_TEMP/badges.log" 2>&1 &
+          badges=$!
+          checks=0; scan=0
+          wait "$validate" || checks=$?
+          wait "$badges" || scan=$?
+          echo "== every check on every entry: exit $checks"
+          cat "$RUNNER_TEMP/validate.log"
+          echo "== the capability badges match the scan: exit $scan"
+          tail -n 2 "$RUNNER_TEMP/badges.log"
+          [ "$checks" = 0 ] && [ "$scan" = 0 ]
 
       - name: Every allowlisted BCR module exists in the BCR
         if: ${{ !cancelled() }}
