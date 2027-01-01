@@ -215,11 +215,41 @@ def source_path(label, name):
 LEFT_OUT = {"tests", "test", "testdata", "examples", "benches"}
 
 
-def built_targets(lines):
+def dev_only(module_bazel):
+    """The names under which a module declares what only its own development needs. A user of it gets none of these."""
+    text = re.sub(r"#[^\n]*", "", module_bazel)
+    only, also = set(), set()
+    for call in re.findall(r"\bbazel_dep\s*\(([^)]*)\)", text):
+        name = re.search(r'\bname\s*=\s*"([^"]+)"', call)
+        if name:
+            renamed = re.search(r'\brepo_name\s*=\s*"([^"]+)"', call)
+            dev = re.search(r"\bdev_dependency\s*=\s*True\b", call)
+            (only if dev else also).add((renamed or name).group(1))
+    return only - also
+
+
+def out_of_reach(needs, tests, dev, name):
+    """The rules of the module `name` that need, over any number of rules, something from one of the repositories `dev`.
+    Bazel's query shows such an input as an unknown repository that the module asked for."""
+    unknown = re.compile(r"\[unknown repo '([^' ]+)' requested from @@?%s\+" % re.escape(name or ""))
+    lost = set()
+    while True:
+        # A crate names its own test build as an input, which may well need what only development has.
+        more = {rule for rule, inputs in needs.items() if rule not in lost and any(
+            label in lost or any(repo in dev for repo in unknown.findall(label))
+            for label in inputs if label != tests.get(rule))}
+        if not more:
+            return lost
+        lost |= more
+
+
+def built_targets(lines, dev=frozenset(), name=None):
     """(label, proved, source labels, partly) of the libraries and programs that Rattle's own rules made, from a query's
     `streamed_jsonproto` lines over every rule of the module. Hand-run targets (tests and editing helpers), the programs
     of `rattle_test` and those in test and example folders are left out, unless a kept one needs them, over any number
-    of rules: what is built for a target counts with it. `partly`: the target leaves modules out of its proof."""
+    of rules: what is built for a target counts with it. `partly`: the target leaves modules out of its proof.
+    A target of the module `name` that needs one of the development-only repositories `dev` is left out too: no user
+    can build it. The target with the module's own name stays, so that a library nobody can build doesn't pass."""
     out, needs, tests, kept = [], {}, {}, []
     for line in lines:
         item = json.loads(line)
@@ -250,7 +280,8 @@ def built_targets(lines):
             if label not in reached and label != tests.get(above):
                 reached.add(label)
                 kept.append(label)
-    return [t for t in out if t[0] in reached]
+    lost = out_of_reach(needs, tests, dev, name) if dev else set()
+    return [t for t in out if t[0] in reached and (t[0] not in lost or t[0].rpartition(":")[2] == name)]
 
 
 def named_targets(lines, name):
@@ -540,7 +571,7 @@ def said(row):
     return lines
 
 
-def measure(work, settings, name, user=None, ours=(), found=None):
+def measure(work, settings, name, user=None, ours=(), found=None, dev=frozenset()):
     """(targets, exit code, errors) of the module `name` as the project in `work` sees it. `found` is filled with what
     Bazel itself says the version takes for granted and could run: `assumptions`, `dependency_assumptions` and `runs`;
     and `named`, its targets of its own name.
@@ -561,7 +592,11 @@ def measure(work, settings, name, user=None, ours=(), found=None):
     if found is not None:
         found["named"] = named_targets(lines, name)
     own = "@%s//" % name
-    built = built_targets(lines)
+    built = built_targets(lines, dev, name)
+    left = sorted({t[0] for t in built_targets(lines)} - {t[0] for t in built})
+    if left:
+        print("left out, needs what only the module's own development has: %s"
+              % ", ".join(shown(label, name) for label in left), flush=True)
     targets = [t for t in built if t[0].startswith(own)]
     takes, rules = rule_answers(lines, {t[0] for t in built})
     if found is not None:
@@ -617,7 +652,9 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     shutil.rmtree(work, ignore_errors=True)
     settings = project(work, root, toolchain, name, version, disk_cache)
     found = {}
-    targets, code, errors = measure(work, settings, name, user, ours, found)
+    with open(ours[(name, version)], encoding="utf-8") as f:
+        dev = dev_only(f.read())
+    targets, code, errors = measure(work, settings, name, user, ours, found, dev)
     # The allowlist says what the scan read in the text; Bazel says what is so. A row gets both, so it only gets stricter.
     out["assumptions"] = sorted(set(out["assumptions"]) | found.get("assumptions", set()))
     for spec, more in found.get("dependency_assumptions", {}).items():
@@ -662,7 +699,13 @@ _CONTRACT = "pub fn same(x: u32) -> u32\n    ensures { result ≡ x }\n{\n    %s
 # of its own under the name that Rattle gives its libraries; and a module whose contract does not hold.
 SELFTEST = {
     "good/MODULE.bazel": 'module(name = "proofs_selftest", version = "0.0.0")\nbazel_dep(name = "rattle")\n'
-                         'bazel_dep(name = "proofs_selftest_dep", version = "0.0.0")\n',
+                         'bazel_dep(name = "proofs_selftest_dep", version = "0.0.0")\n'
+                         'bazel_dep(name = "proofs_selftest_dev", version = "0.0.0", dev_dependency = True)\n',
+    # What only its own development has, a user doesn't: this target and the one above it are not asked for.
+    "good/devonly/BUILD.bazel": _library_build("devonly", '    deps = ["@proofs_selftest_dev//:proofs_selftest_dev"],\n'),
+    "good/devonly/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
+    "good/overdev/BUILD.bazel": _library_build("overdev", '    deps = ["//devonly"],\n'),
+    "good/overdev/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
     # A dependency: its axiom is the row's, and naming `use_extension` under another name hides nothing.
     "dep/MODULE.bazel": 'module(name = "proofs_selftest_dep", version = "0.0.0")\nbazel_dep(name = "rattle")\n'
                         'renamed = use_extension\n',
@@ -744,7 +787,10 @@ def selftest(toolchain, work, disk_cache=None):
     dep = os.path.join(work, "dep")
     ours = {(module, "0.0.0"): os.path.join(folder, "MODULE.bazel")
               for module, folder in (("proofs_selftest", here), ("proofs_selftest_dep", dep))}
-    targets, code, errors = of("proofs_selftest", here, beside={"proofs_selftest_dep": dep}, ours=ours, found=found)
+    with open(os.path.join(here, "MODULE.bazel"), encoding="utf-8") as f:
+        dev = dev_only(f.read())
+    targets, code, errors = of("proofs_selftest", here, beside={"proofs_selftest_dep": dep}, ours=ours, found=found,
+                               dev=dev)
     seen = {label.split("//", 1)[1]: (proved, partly) for label, proved, _, partly in targets}
     expected = {"proved:proved": (True, False), "unproved:unproved": (False, False), "later:later": (False, False),
                 "partly:partly": (True, True), "reaches:reaches": (True, False),
