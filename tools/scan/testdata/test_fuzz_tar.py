@@ -91,7 +91,14 @@ class FuzzTarTest(unittest.TestCase):
     def test_a_scanner_that_never_ends_is_fatal(self):
         self.rattle.write_text("#!/usr/bin/env python3\nimport time\ntime.sleep(60)\n")
         argv = [str(FUZZ), str(ROOT), str(self.work), "--archives", "1", "--scan", str(self.scan), "--rattle", str(self.rattle)]
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(fuzz, "PATIENCE", 0.5), redirect_stdout(io.StringIO()):
+        real = fuzz.patient
+
+        def hurried(cmd, inputs, *times, **more):
+            # Only the scanner gets little time: the programs that unpack can be slow on a busy machine.
+            with mock.patch.object(fuzz, "PATIENCE", 0.5 if cmd[0] == str(self.rattle) else fuzz.PATIENCE):
+                return real(cmd, inputs, *times, **more)
+
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(fuzz, "patient", hurried), redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(SystemExit, "rattle did not end in 5 seconds"):
                 fuzz.main()
 
