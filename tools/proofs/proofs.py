@@ -243,6 +243,19 @@ def out_of_reach(needs, tests, dev, name):
         lost |= more
 
 
+def only_dev_broke(errors, dev, name):
+    """Whether every error in `errors`, Bazel's answer to a query, is a package of the module `name` that doesn't load
+    because it wants one of the repositories `dev`. No user of the module can load such a package."""
+    unknown = r"\[unknown repo '([^' ]+)' requested from @@?%s\+" % re.escape(name or "")
+
+    def one(line):
+        repos = set(re.findall(unknown, line))
+        return line.startswith("ERROR: error loading package ") and bool(repos) and repos <= dev
+
+    said = [line for line in errors.split("\n") if line.startswith("ERROR:")]
+    return bool(said) and all(map(one, said))
+
+
 def built_targets(lines, dev=frozenset(), name=None):
     """(label, proved, source labels, partly) of the libraries and programs that Rattle's own rules made, from a query's
     `streamed_jsonproto` lines over every rule of the module. Hand-run targets (tests and editing helpers), the programs
@@ -586,9 +599,11 @@ def measure(work, settings, name, user=None, ours=(), found=None, dev=frozenset(
         return [], code, errors
     deps, runs = graph_answers(json.loads(said), name, ours)
     everywhere = " + ".join(["@%s//..." % name] + ["@@%s+//..." % d for d in sorted(deps)])
-    code, said, errors = bazel(work, settings, "query", "--output=streamed_jsonproto", "--proto:definition_stack",
+    code, said, errors = bazel(work, settings, "query", "--keep_going", "--output=streamed_jsonproto", "--proto:definition_stack",
                                "--proto:instantiation_stack", 'kind(" rule$", %s)' % everywhere, timeout=600, user=user)
-    lines = said.splitlines() if code == 0 else []
+    # 3: some packages didn't load and the others are answered for. That stands only where no user could load them.
+    partial = code == 3 and only_dev_broke(errors, dev, name)
+    lines = said.splitlines() if code == 0 or partial else []
     if found is not None:
         found["named"] = named_targets(lines, name)
     own = "@%s//" % name
@@ -598,6 +613,11 @@ def measure(work, settings, name, user=None, ours=(), found=None, dev=frozenset(
         print("left out, needs what only the module's own development has: %s"
               % ", ".join(shown(label, name) for label in left), flush=True)
     targets = [t for t in built if t[0].startswith(own)]
+    # Without a target of the module's own name there is no telling that the library itself was among those that loaded.
+    if partial and any(target[0].rpartition(":")[2] == name for target in targets):
+        print("left out, packages that load something only the module's own development has:\n%s"
+              % "\n".join(line for line in errors.split("\n") if line.startswith("ERROR:")), flush=True)
+        code = 0
     takes, rules = rule_answers(lines, {t[0] for t in built})
     if found is not None:
         found["assumptions"] = takes.pop(name, set())
@@ -701,6 +721,9 @@ SELFTEST = {
     "good/MODULE.bazel": 'module(name = "proofs_selftest", version = "0.0.0")\nbazel_dep(name = "rattle")\n'
                          'bazel_dep(name = "proofs_selftest_dep", version = "0.0.0")\n'
                          'bazel_dep(name = "proofs_selftest_dev", version = "0.0.0", dev_dependency = True)\n',
+    "good/devload/BUILD.bazel": 'load("@proofs_selftest_dev//:defs.bzl", "thing")\n\nthing(name = "devload")\n',
+    "good/named/BUILD.bazel": _library_build("proofs_selftest"),
+    "good/named/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
     # What only its own development has, a user doesn't: this target and the one above it are not asked for.
     "good/devonly/BUILD.bazel": _library_build("devonly", '    deps = ["@proofs_selftest_dev//:proofs_selftest_dev"],\n'),
     "good/devonly/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
@@ -797,7 +820,8 @@ def selftest(toolchain, work, disk_cache=None):
                 "testdata/helper:helper": (True, False), "loose:loose": (False, False),
                 "testdata/off:off": (False, False), "tested:tested": (True, False),
                 "namesake:namesake": (False, False), "assumes:assumes": (True, False),
-                "program:program": (True, False), "picked:picked": (True, False)}
+                "program:program": (True, False), "picked:picked": (True, False),
+                "named:proofs_selftest": (True, False)}
     if code != 0 or seen != expected:
         raise AssertionError("the self-test saw %s, build exit %s\n%s" % (seen, code, tail(errors, 30)))
     says = (found.get("assumptions"), found.get("dependency_assumptions"), found.get("runs"))

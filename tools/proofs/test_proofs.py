@@ -150,6 +150,18 @@ class Targets(unittest.TestCase):
         # Another module's unknown repository of that name says nothing about this one.
         self.assertEqual(len(proofs.built_targets(lines, {"helper"}, "b")), 5)
 
+    def test_only_a_package_that_wants_a_development_only_module_may_be_missing(self):
+        def load(repo, module="a"):
+            return ("ERROR: error loading package under directory '': error loading package '@@%s+//bench': Unable to "
+                    "find package for @@[unknown repo '%s' requested from @@%s+ (did you mean 'x'?)]//rust:defs.bzl"
+                    % (module, repo, module))
+        warning = "WARNING: --keep_going specified, ignoring errors. Results may be inaccurate"
+        self.assertTrue(proofs.only_dev_broke(load("helper") + "\n" + warning, {"helper"}, "a"))
+        for errors in (load("nobody"), load("helper") + "\n" + load("nobody"), load("helper", "b"), warning, "",
+                       load("helper") + "\nERROR: /x/BUILD.bazel:1:1: syntax error at 'x'"):
+            self.assertFalse(proofs.only_dev_broke(errors, {"helper"}, "a"), errors)
+        self.assertFalse(proofs.only_dev_broke(load("helper"), set(), "a"))
+
     def test_reads_which_repositories_are_for_development_only(self):
         text = """bazel_dep(name = "rattle")
         bazel_dep(name = "helper", version = "1", dev_dependency = True)
