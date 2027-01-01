@@ -8,3 +8,5 @@
 *.db-wal
 *.db-shm
 __pycache__/
+# What the MCP server's deploy builds on a box and brings back.
+/mcp-out/
