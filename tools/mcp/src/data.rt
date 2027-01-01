@@ -2,7 +2,7 @@
 //! registry's public files.
 
 use coilson::{Json, read};
-use mcp_core::json::{Object, as_text, text};
+use mcp_core::json::{Object, as_text, decimal, number, text};
 use rattle_words::{Options, terms};
 
 /// The words of a text that a search asks for.
@@ -23,9 +23,25 @@ fn add_words(to: &mut Vec<String>, of: &str) {
     }
 }
 
+/// What the registry's own proof run found for one version, as its page shows it.
+#[derive(Drop)]
+pub struct Run {
+    /// `proved`, `partly proved` or `builds`.
+    pub result: String,
+    /// The page's sentence about it.
+    pub says: String,
+    pub date: String,
+    pub compiler: String,
+    pub link: String,
+    /// The digits of how many contracts the source states.
+    pub contracts: String,
+}
+
 /// One version of a library.
 #[derive(Drop)]
 pub struct Release {
+    /// What a proof run found, where one is published.
+    pub run: Option<Run>,
     pub version: String,
     pub permissions: Vec<String>,
     /// Why it was yanked, or empty.
@@ -79,6 +95,178 @@ fn member(tree: &Json, name: &str) -> String {
     }
 }
 
+/// The digits of a number, or `0`.
+#[total]
+fn digits(tree: &Json, name: &str) -> String {
+    match tree.get(name) {
+        Some(Json::Number(found)) => owned(found.as_str()),
+        _ => owned("0"),
+    }
+}
+
+const RUNS: &str = "https://github.com/papaonlegs/rattle-registry/actions/runs/";
+const BY_FOLDER: &str = "benchmarks or conformance folder";
+
+/// A kind of assumption in words, as the pages have them (`tools/render/src/proofs.rt`).
+#[total]
+fn trusted(kind: &str) -> &str {
+    if kind == "unsafe" {
+        "unsafe code"
+    } else if kind == "dialect" {
+        "the Rust dialect (which carries no proofs)"
+    } else if kind == "hatch-axiom" || kind == "hatch-axioms" {
+        "axioms"
+    } else if kind == "hatch-ffi" {
+        "foreign code"
+    } else if kind == "hatch-logic" {
+        "a logic other than the usual one"
+    } else if kind == "hatch-proved-false" {
+        "targets with proofs switched off"
+    } else if kind == "hatch-unproved" {
+        "parts marked unproved"
+    } else {
+        kind
+    }
+}
+
+/// `head` and up to three of the targets left out for this reason, or nothing.
+#[total]
+fn left(out: &mut String, found: &Json, head: &str, folders: bool) {
+    let Some(Json::Object(targets)) = found.get("left_out") else {
+        return;
+    };
+    let mut names: Vec<String> = Vec::new();
+    for (target, why) in targets.iter() {
+        let by_folder = match as_text(why) {
+            Some(reason) => reason == BY_FOLDER,
+            None => false,
+        };
+        if by_folder == folders {
+            names.push(owned(target.as_str()));
+        }
+    }
+    if names.len() == 0 {
+        return;
+    }
+    out.push_str(head);
+    let mut shown: usize = 0;
+    for name in names.iter() {
+        if shown < 3 {
+            if shown > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(name.as_str());
+            shown = shown.saturating_add(1);
+        }
+    }
+    if names.len() > 3 {
+        out.push_str(" and ");
+        out.push_str(decimal(names.len().saturating_sub(3) as u64).as_str());
+        out.push_str(" more");
+    }
+    out.push_str(".");
+}
+
+/// " Taken on trust ...: unsafe code, axioms." for one version's kinds, each word once.
+#[total]
+fn trust(out: &mut String, of: &str, kinds: &Vec<String>) {
+    if kinds.len() == 0 {
+        return;
+    }
+    out.push_str(" Taken on trust");
+    if of.len() > 0 {
+        out.push_str(" in ");
+        out.push_str(of);
+    }
+    out.push_str(": ");
+    let mut seen: Vec<String> = Vec::new();
+    for kind in kinds.iter() {
+        let say = trusted(kind.as_str());
+        let mut again = false;
+        for before in seen.iter() {
+            if before.as_str() == say {
+                again = true;
+            }
+        }
+        if !again {
+            if seen.len() > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(say);
+            seen.push(owned(say));
+        }
+    }
+    out.push_str(".");
+}
+
+/// One version's entry of `site/proofs.json` as the server keeps it, or `None` where
+/// its page shows no run: a result about other bytes, one without its run to look
+/// at, and every result but `proved` and `builds`.
+#[total]
+pub fn proof_run(found: &Json, integrity: &str) -> Option<Json> {
+    let result = member(found, "result");
+    let proved = result.as_str() == "proved";
+    let builds = result.as_str() == "builds";
+    let date = member(found, "date");
+    let compiler = member(found, "compiler");
+    let link = member(found, "run");
+    if !(proved || builds)
+        || integrity.len() == 0
+        || member(found, "integrity").as_str() != integrity
+        || !link.as_str().starts_with(RUNS)
+        || date.len() == 0
+        || compiler.len() == 0
+    {
+        return None;
+    }
+    let unproved = digits(found, "unproved_targets");
+    let partly = digits(found, "partly_proved_targets");
+    let some_unproved = proved && unproved.as_str() != "0";
+    let some_partly = proved && partly.as_str() != "0";
+    let label = if builds {
+        "builds"
+    } else if some_unproved || some_partly {
+        "partly proved"
+    } else {
+        "proved"
+    };
+    let mut says = String::new();
+    if builds {
+        says.push_str("it builds, but there is nothing proved to speak of.");
+    } else if some_unproved {
+        says.push_str("it builds. Without proofs: ");
+        says.push_str(unproved.as_str());
+        says.push_str(" of ");
+        says.push_str(digits(found, "targets").as_str());
+        says.push_str(" targets. The proofs of the rest check.");
+    } else {
+        says.push_str("it builds with its proofs, and they check.");
+    }
+    if some_partly {
+        says.push_str(" Parts are left unproved.");
+    }
+    left(&mut says, found, " Left out of the run, as benchmarks or conformance: ", true);
+    left(&mut says, found, " Left out of the run, for needing a development-only module: ", false);
+    let own = strings(found, "assumptions");
+    trust(&mut says, "", &own);
+    if let Some(Json::Object(others)) = found.get("dependency_assumptions") {
+        for (name, _) in others.iter() {
+            if let Some(theirs) = found.get("dependency_assumptions") {
+                let kinds = strings(theirs, name.as_str());
+                trust(&mut says, name.as_str(), &kinds);
+            }
+        }
+    }
+    let mut out = Object::new();
+    out.put_text("result", label);
+    out.put_text("says", says.as_str());
+    out.put_text("date", date.as_str());
+    out.put_text("compiler", compiler.as_str());
+    out.put_text("run", link.as_str());
+    out.put("contracts", number(digits(found, "contracts").as_str()));
+    Some(out.build())
+}
+
 #[total]
 fn items<'a>(tree: &'a Json, name: &str) -> Option<&'a Vec<Json>> {
     match tree.get(name) {
@@ -124,7 +312,19 @@ pub fn load(bytes: &[u8]) -> Option<Registry> {
                     Some(Json::Bool(yes)) => *yes,
                     _ => false,
                 };
+                let run = match one.get("proof_run") {
+                    Some(found) => Some(Run {
+                        result: member(found, "result"),
+                        says: member(found, "says"),
+                        date: member(found, "date"),
+                        compiler: member(found, "compiler"),
+                        link: member(found, "run"),
+                        contracts: digits(found, "contracts"),
+                    }),
+                    None => None,
+                };
                 releases.push(Release {
+                    run: run,
                     version: member(one, "version"),
                     permissions: strings(one, "permissions"),
                     yanked: member(one, "yanked"),
@@ -173,9 +373,17 @@ pub fn list(of: &Vec<String>) -> Json {
 const OWNER: &str = "papaonlegs/";
 
 /// One library of `mcp.json`, from its `metadata.json`, the catalogue's entry for it
-/// (if it has one) and the capability file's entry for it (if it has one).
+/// (if it has one), the capability file's entry for it (if it has one), its entry in
+/// `site/proofs.json` (if it has one) and its versions' `integrity`, by version.
 #[total]
-pub fn entry(name: &str, metadata: &Json, catalogue: Option<&Json>, capabilities: Option<&Json>) -> Json {
+pub fn entry(
+    name: &str,
+    metadata: &Json,
+    catalogue: Option<&Json>,
+    capabilities: Option<&Json>,
+    proofs: Option<&Json>,
+    integrities: &Json,
+) -> Json {
     let nothing = Json::Object(Vec::new());
     let known = match catalogue {
         Some(found) => found,
@@ -209,6 +417,13 @@ pub fn entry(name: &str, metadata: &Json, catalogue: Option<&Json>, capabilities
             None => false,
         };
         one.put("mirrored", Json::Bool(pinned));
+        if let Some(results) = proofs {
+            if let Some(found) = results.get(version.as_str()) {
+                if let Some(run) = proof_run(found, member(integrities, version.as_str()).as_str()) {
+                    one.put("proof_run", run);
+                }
+            }
+        }
         versions.push(one.build());
     }
     let mut out = Object::new();

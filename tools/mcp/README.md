@@ -8,7 +8,7 @@ address is `rattle.onle.gs/mcp`.
 | Tool | Answers |
 |---|---|
 | `search(words)` | up to 10 libraries, by name, tags, description and what is said of tests and limits |
-| `library(name, version?)` | versions and why one was yanked, licence, source, own / submitted / mirrored, the proof mark, permissions, dependencies, which libraries use it |
+| `library(name, version?)` | versions and why one was yanked, what the registry's proof run found for each, licence, source, own / submitted / mirrored, the mark the author wrote, permissions, dependencies, which libraries use it |
 | `add(name, version?)` | the `bazel_dep` and `.bazelrc` lines, dependencies and permissions |
 
 An answer says what the registry checked, and never that a library is safe. An author's free text (description, tests,
@@ -17,6 +17,11 @@ not checked it, and the server says so with every answer about a library. The ot
 files (name, version, licence, repository, the proof mark, permissions, dependencies) are short values the registry shows
 as the entry declares them. A listing doesn't mean the proofs behind a mark were run, and the server says that too. All
 of them are cut short and lose control and hidden characters.
+
+Whether a version is proved is answered from the registry's own proof runs (`proof_run`, from `site/proofs.json`), worded as on
+the library's page: `proved`, `partly proved`, `builds` or `no result`, with the date, the run and the number of contracts
+the source states. A mark in the source (`mark_the_author_wrote`) is only what the author wrote. The data is made when the
+server is deployed, so a newer result shows after the next deploy.
 
 ## Running it here
 
@@ -47,7 +52,9 @@ Callers are counted in memory, under a number made from a salted hash of the add
 ends. Nothing about a caller is written. The server keeps no sessions and refuses batches.
 
 Which entry of `x-forwarded-for` names the caller behind the hosting is to be seen at the first deploy
-(`CLIENT_ENTRY`, counted from the right). The limit for everyone holds however a caller is counted.
+(`CLIENT_ENTRY`, counted from the right). The limit for everyone holds however a caller is counted. To see that, for a
+short time a request with the header `x-probe-address` is answered with the positions at which that address stands in the
+headers that can name a caller. No address is shown or kept.
 
 ## Putting it online
 
