@@ -46,7 +46,7 @@ YOURSELF = "https://github.com/papaonlegs/rattle-registry/blob/main/TRUST.md#pro
 PROOF_SHOWN = {"result", "integrity", "compiler", "date", "run", "targets", "unproved_targets",
                "partly_proved_targets", "assumptions", "dependency_assumptions"}
 PROOF_NOT_SHOWN = {"contracts", "marks", "look", "note", "built_targets", "failed_targets", "stopped_targets",
-                   "blocked_targets"}
+                   "blocked_targets", "left_out"}
 
 
 # What a row calls each kind of assumption, as tools/render/src/proofs.rt has it.

@@ -212,7 +212,9 @@ def source_path(label, name):
 
 # A target in one of these folders, like a hand-run one, may need what a user of the module never gets, so by itself
 # it says nothing about what they build.
-LEFT_OUT = {"tests", "test", "testdata", "examples", "benches"}
+# Folders whose targets are not asked for. A row names what the second kind cost it (`left_out`).
+TESTS_AND_EXAMPLES = {"tests", "test", "testdata", "examples", "benches"}
+LEFT_OUT = TESTS_AND_EXAMPLES | {"benchmarks", "conformance"}
 
 
 def dev_only(module_bazel):
@@ -258,10 +260,10 @@ def only_dev_broke(errors, dev, name):
     return bool(said) and all(map(one, said))
 
 
-def built_targets(lines, dev=frozenset(), name=None):
+def built_targets(lines, dev=frozenset(), name=None, folders_out=LEFT_OUT):
     """(label, proved, source labels, partly) of the libraries and programs that Rattle's own rules made, from a query's
     `streamed_jsonproto` lines over every rule of the module. Hand-run targets (tests and editing helpers), the programs
-    of `rattle_test` and those in test and example folders are left out, unless a kept one needs them, over any number
+    of `rattle_test` and those in the folders `folders_out` are left out, unless a kept one needs them, over any number
     of rules: what is built for a target counts with it. `partly`: the target leaves modules out of its proof.
     A target of the module `name` that needs one of the development-only repositories `dev` is left out too: no user
     can build it. The target with the module's own name stays, so that a library nobody can build doesn't pass."""
@@ -278,7 +280,7 @@ def built_targets(lines, dev=frozenset(), name=None):
         attributes = {a["name"]: a for a in rule.get("attribute", [])}
         folders = rule["name"].partition("//")[2].partition(":")[0].split("/")
         tests[rule["name"]] = attributes.get("with_tests", {}).get("stringValue")
-        if ("manual" not in attributes.get("tags", {}).get("stringListValue", []) and not LEFT_OUT.intersection(folders)
+        if ("manual" not in attributes.get("tags", {}).get("stringListValue", []) and not folders_out.intersection(folders)
                 and not any(RATTLE_TEST.match(step) for step in rule.get("instantiationStack", []))):
             kept.append(rule["name"])
         proved = all(attributes.get(a, {}).get("booleanValue") is True for a in ("proved", "proves_on_build"))
@@ -610,16 +612,19 @@ def measure(work, settings, name, user=None, ours=(), found=None, dev=frozenset(
         found["named"] = named_targets(lines, name)
     own = "@%s//" % name
     built = built_targets(lines, dev, name)
-    left = sorted({t[0] for t in built_targets(lines)} - {t[0] for t in built})
-    if left:
-        print("left out, needs what only the module's own development has: %s"
-              % ", ".join(shown(label, name) for label in left), flush=True)
     targets = [t for t in built if t[0].startswith(own)]
+    left = [shown(label, name) for label in sorted(
+        {t[0] for t in built_targets(lines, folders_out=TESTS_AND_EXAMPLES)} - {t[0] for t in built})
+        if label.startswith(own)]
     # Without a target of the module's own name there is no telling that the library itself was among those that loaded.
     if partial and any(target[0].rpartition(":")[2] == name for target in targets):
-        print("left out, packages that load something only the module's own development has:\n%s"
-              % "\n".join(line for line in errors.split("\n") if line.startswith("ERROR:")), flush=True)
+        left += sorted({"//%s:*" % package for package in re.findall(
+            r"error loading package '@@?%s\+//([^']*)'" % re.escape(name), errors)})
         code = 0
+    if left:
+        print("left out: %s" % ", ".join(left), flush=True)
+        if found is not None:
+            found["left_out"] = left
     takes, rules = rule_answers(lines, {t[0] for t in built})
     if found is not None:
         found["assumptions"] = takes.pop(name, set())
@@ -682,6 +687,8 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     for spec, more in found.get("dependency_assumptions", {}).items():
         out["dependency_assumptions"][spec] = sorted(set(out["dependency_assumptions"].get(spec, [])) | more)
     look += [say for say in found.get("runs", []) if say not in look]
+    if found.get("left_out"):
+        out["left_out"] = found["left_out"]
     if look:
         out["look"] = look
     out["targets"] = len(targets)
@@ -724,6 +731,9 @@ SELFTEST = {
                          'bazel_dep(name = "proofs_selftest_dep", version = "0.0.0")\n'
                          'bazel_dep(name = "proofs_selftest_dev", version = "0.0.0", dev_dependency = True)\n',
     "good/devload/BUILD.bazel": 'load("@proofs_selftest_dev//:defs.bzl", "thing")\n\nthing(name = "devload")\n',
+    # In a folder that is left out: named in the row, and not asked for.
+    "good/benchmarks/BUILD.bazel": _library_build("slow"),
+    "good/benchmarks/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
     "good/named/BUILD.bazel": _library_build("proofs_selftest"),
     "good/named/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
     # What only its own development has, a user doesn't: this target and the one above it are not asked for.
@@ -834,6 +844,9 @@ def selftest(toolchain, work, disk_cache=None):
                "proofs_selftest: the rule genrule"])
     if says != wanted:
         raise AssertionError("the self-test heard %s from Bazel, not %s" % (says, wanted))
+    left = {"//devonly:devonly", "//overdev:overdev", "//devload:*", "//benchmarks:slow"}
+    if set(found.get("left_out", [])) != left:
+        raise AssertionError("the self-test left out %s, not %s" % (found.get("left_out"), sorted(left)))
     for label, proved, sources, partly in targets:
         if partly:
             continue
@@ -877,7 +890,8 @@ def merge(into, folder, looked=()):
         entry = {k: row[k] for k in ("result", "integrity", "compiler", "date", "assumptions",
                                      "dependency_assumptions", "contracts", "marks", "targets",
                                      "unproved_targets", "partly_proved_targets", "look", "note",
-                                     "built_targets", "failed_targets", "stopped_targets", "blocked_targets")
+                                     "built_targets", "failed_targets", "stopped_targets", "blocked_targets",
+                                     "left_out")
                  if k in row}
         entry["run"] = row.get("run")
         results["results"].setdefault(row["module"], {})[row["version"]] = entry

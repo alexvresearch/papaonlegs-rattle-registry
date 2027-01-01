@@ -177,7 +177,7 @@ class Targets(unittest.TestCase):
 
     def test_leaves_out_test_and_example_folders(self):
         lines = [rule("@a//:a"), rule("@a//lib/testing:b"), rule("@a//tests/cases:cases"), rule("@a//x/examples:e"),
-                 rule("@a//:tests")]
+                 rule("@a//:tests"), rule("@a//benchmarks/x:x"), rule("@a//conformance:c")]
         self.assertEqual([t[0] for t in proofs.built_targets(lines)], ["@a//:a", "@a//lib/testing:b", "@a//:tests"])
 
     def test_keeps_what_a_kept_target_needs_over_several_steps(self):
