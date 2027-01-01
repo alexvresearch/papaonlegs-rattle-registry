@@ -42,7 +42,7 @@ use site_render::stats::{
 };
 use site_render::{
     Mod, Version, caveats_box, dep_snippet, escape, facts, index_rows_by, meta_description, replace,
-    version_rows,
+    same, version_rows,
 };
 
 fn join(a: &str, b: &str) -> String {
@@ -124,6 +124,26 @@ fn proof_row(results: &Json, name: &str, version: &str, integrity: &[u8]) -> Vec
         },
         None => {}
     }
+    let mut folders: Vec<Vec<u8>> = Vec::new();
+    let mut needs: Vec<Vec<u8>> = Vec::new();
+    match entry.get("left_out") {
+        Some(value) => match value {
+            Json::Object(members) => {
+                let mut i: usize = 0;
+                while i < members.len() {
+                    let target = members[i].0.as_str();
+                    if same(member(value, target).as_slice(), "benchmarks or conformance folder".as_bytes()) {
+                        folders.push(owned(target.as_bytes()));
+                    } else {
+                        needs.push(owned(target.as_bytes()));
+                    }
+                    i += 1;
+                }
+            }
+            _ => {}
+        },
+        None => {}
+    }
     let found = Found {
         result: member(entry, "result"),
         integrity: member(entry, "integrity"),
@@ -134,6 +154,8 @@ fn proof_row(results: &Json, name: &str, version: &str, integrity: &[u8]) -> Vec
         unproved: number(entry, "unproved_targets"),
         partly: number(entry, "partly_proved_targets"),
         taken: taken,
+        folders: folders,
+        needs: needs,
     };
     site_render::proofs::row(&found, integrity)
 }

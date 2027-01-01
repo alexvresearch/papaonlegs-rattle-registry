@@ -761,6 +761,8 @@ fn found(result: &str) -> Found {
         unproved: 0,
         partly: 0,
         taken: Vec::new(),
+        folders: Vec::new(),
+        needs: Vec::new(),
     }
 }
 
@@ -796,6 +798,14 @@ fn proof_cases(r: &mut Run) {
     r.check(has(some.as_slice(), " Taken on trust in <code>coilson@0.1.2</code>: foreign code."), "and what a dependency takes");
     r.check(!has(some.as_slice(), "quiet@1.0.0"), "a dependency that takes nothing isn\'t named");
 
+    r.check(!has(all.as_slice(), "Left out of the run"), "nothing left out, nothing said about it");
+    let mut out = found("proved");
+    out.folders = kinds(&["//benchmarks:a", "//benchmarks:b", "//conformance:c", "//benchmarks:d", "//benchmarks:e"]);
+    out.needs = kinds(&["//sim:<x>"]);
+    let named = line(&out);
+    r.check(has(named.as_slice(), " Left out of the run, as benchmarks or conformance: <code>//benchmarks:a</code>, <code>//benchmarks:b</code>, <code>//conformance:c</code> and 2 more."), "what was not asked for is named, three at most");
+    r.check(has(named.as_slice(), " Left out of the run, for needing a development-only module: <code>//sim:&lt;x&gt;</code>."), "and why, escaped");
+
     let builds = line(&found("builds"));
     r.check(has(builds.as_slice(), ": it builds, but there is nothing proved to speak of. <a href="), "a build that proves nothing says so");
 
@@ -810,7 +820,8 @@ fn proof_cases(r: &mut Run) {
     r.eq(line(&unnamed).len(), 0, "nor one that names no compiler");
 
     r.eq(note(false).len(), 0, "no run, no note under the table");
-    r.check(has(note(true).as_slice(), "no mark for quality. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>"), "the note says it is no mark and links the file");
+    r.check(has(note(true).as_slice(), "it is no mark for quality. "), "the note says it is no mark");
+    r.check(has(note(true).as_slice(), " Tests, examples and targets that are run by hand aren\'t part of a run. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>"), "says what no run asks for, and links the file");
 
     let mut shown = version("1.0.0");
     shown.run = line(&found("proved"));

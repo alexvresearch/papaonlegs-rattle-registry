@@ -204,7 +204,8 @@ def main(out: Path) -> None:
             "date": "2026-12-30", "run": "https://github.com/papaonlegs/rattle-registry/actions/runs/7",
             "assumptions": [], "dependency_assumptions": {}, "targets": 3, "unproved_targets": 0,
             "partly_proved_targets": 0, "contracts": 2, "marks": []}
-    less = dict(good, assumptions=["unsafe"], dependency_assumptions={"dep@0.1.0": ["dialect"]}, unproved_targets=1, partly_proved_targets=1)
+    less = dict(good, assumptions=["unsafe"], dependency_assumptions={"dep@0.1.0": ["dialect"]}, unproved_targets=1, partly_proved_targets=1,
+                left_out={"//benchmarks:a": "benchmarks or conformance folder", "//sim:<x>": "needs a development-only module"})
     (out / "mixed" / "site" / "proofs.json").write_text(json.dumps({"results": {
         "fx_own": {"1.0.0": less, "1.1.0": dict(good, result="builds")},
         "fx_moved": {"1.0.0": dict(good, integrity="sha256-" + "B" * 43 + "="),

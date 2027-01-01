@@ -150,6 +150,21 @@ class Targets(unittest.TestCase):
         # Another module's unknown repository of that name says nothing about this one.
         self.assertEqual(len(proofs.built_targets(lines, {"helper"}, "b")), 5)
 
+    def test_only_a_package_that_wants_a_development_only_module_may_be_missing(self):
+        def load(repo, module="a"):
+            return ("ERROR: error loading package under directory '': error loading package '@@%s+//bench': Unable to "
+                    "find package for @@[unknown repo '%s' requested from @@%s+ (did you mean 'x'?)]//rust:defs.bzl"
+                    % (module, repo, module))
+        warning = "WARNING: --keep_going specified, ignoring errors. Results may be inaccurate"
+        self.assertTrue(proofs.only_dev_broke(load("helper") + "\n" + warning, {"helper"}, "a"))
+        for errors in (load("nobody"), load("helper") + "\n" + load("nobody"), load("helper", "b"), warning, "",
+                       load("helper") + "\nERROR: /x/BUILD.bazel:1:1: syntax error at 'x'"):
+            self.assertFalse(proofs.only_dev_broke(errors, {"helper"}, "a"), errors)
+        self.assertFalse(proofs.only_dev_broke(load("helper"), set(), "a"))
+        # A dependency's package that loads this module's .bzl file is not this module's to lose.
+        theirs = load("helper").replace("package '@@a+//bench'", "package '@@b+//bench'")
+        self.assertFalse(proofs.only_dev_broke(theirs, {"helper"}, "a"))
+
     def test_reads_which_repositories_are_for_development_only(self):
         text = """bazel_dep(name = "rattle")
         bazel_dep(name = "helper", version = "1", dev_dependency = True)
@@ -162,8 +177,14 @@ class Targets(unittest.TestCase):
 
     def test_leaves_out_test_and_example_folders(self):
         lines = [rule("@a//:a"), rule("@a//lib/testing:b"), rule("@a//tests/cases:cases"), rule("@a//x/examples:e"),
-                 rule("@a//:tests")]
+                 rule("@a//:tests"), rule("@a//benchmarks/x:x"), rule("@a//conformance:c")]
         self.assertEqual([t[0] for t in proofs.built_targets(lines)], ["@a//:a", "@a//lib/testing:b", "@a//:tests"])
+
+    def test_the_modules_own_target_stays_in_a_benchmarks_folder_and_a_needed_one_is_built(self):
+        lines = [rule("@a//benchmarks:a"), rule("@a//conformance:b"), rule("@b//benchmarks:a"),
+                 rule("@a//:top", needs=["@a//conformance:helper"]), rule("@a//conformance:helper")]
+        self.assertEqual([t[0] for t in proofs.built_targets(lines, name="a")],
+                         ["@a//benchmarks:a", "@a//:top", "@a//conformance:helper"])
 
     def test_keeps_what_a_kept_target_needs_over_several_steps(self):
         alias = json.dumps({"type": "RULE", "rule": {"name": "@a//:via", "ruleClass": "alias",

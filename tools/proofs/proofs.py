@@ -212,7 +212,13 @@ def source_path(label, name):
 
 # A target in one of these folders, like a hand-run one, may need what a user of the module never gets, so by itself
 # it says nothing about what they build.
-LEFT_OUT = {"tests", "test", "testdata", "examples", "benches"}
+# Folders whose targets are not asked for. A row names what `benchmarks` and `conformance` cost it (`left_out`); the
+# target with the module's own name stays even there.
+TESTS_AND_EXAMPLES = {"tests", "test", "testdata", "examples", "benches"}
+LEFT_OUT = TESTS_AND_EXAMPLES | {"benchmarks", "conformance"}
+BY_FOLDER = "benchmarks or conformance folder"
+BY_NEED = "needs a development-only module"
+BY_LOAD = "its package didn't load without a development-only module"
 
 
 def dev_only(module_bazel):
@@ -243,10 +249,25 @@ def out_of_reach(needs, tests, dev, name):
         lost |= more
 
 
-def built_targets(lines, dev=frozenset(), name=None):
+def only_dev_broke(errors, dev, name):
+    """Whether every error in `errors`, Bazel's answer to a query, is a package of the module `name` that doesn't load
+    because it wants one of the repositories `dev`. No user of the module can load such a package."""
+    unknown = r"\[unknown repo '([^' ]+)' requested from @@?%s\+" % re.escape(name or "")
+
+    def one(line):
+        repos = set(re.findall(unknown, line))
+        packages = re.findall(r"error loading package '([^']*)'", line)
+        return (line.startswith("ERROR: error loading package ") and bool(repos) and repos <= dev
+                and bool(packages) and all(p.startswith("@@%s+//" % name) for p in packages))
+
+    said = [line for line in errors.split("\n") if line.startswith("ERROR:")]
+    return bool(said) and all(map(one, said))
+
+
+def built_targets(lines, dev=frozenset(), name=None, folders_out=LEFT_OUT):
     """(label, proved, source labels, partly) of the libraries and programs that Rattle's own rules made, from a query's
     `streamed_jsonproto` lines over every rule of the module. Hand-run targets (tests and editing helpers), the programs
-    of `rattle_test` and those in test and example folders are left out, unless a kept one needs them, over any number
+    of `rattle_test` and those in the folders `folders_out` are left out, unless a kept one needs them, over any number
     of rules: what is built for a target counts with it. `partly`: the target leaves modules out of its proof.
     A target of the module `name` that needs one of the development-only repositories `dev` is left out too: no user
     can build it. The target with the module's own name stays, so that a library nobody can build doesn't pass."""
@@ -263,7 +284,10 @@ def built_targets(lines, dev=frozenset(), name=None):
         attributes = {a["name"]: a for a in rule.get("attribute", [])}
         folders = rule["name"].partition("//")[2].partition(":")[0].split("/")
         tests[rule["name"]] = attributes.get("with_tests", {}).get("stringValue")
-        if ("manual" not in attributes.get("tags", {}).get("stringListValue", []) and not LEFT_OUT.intersection(folders)
+        out_here = folders_out.intersection(folders)
+        if rule["name"].startswith("@%s//" % name) and rule["name"].rpartition(":")[2] == name:
+            out_here -= {"benchmarks", "conformance"}
+        if ("manual" not in attributes.get("tags", {}).get("stringListValue", []) and not out_here
                 and not any(RATTLE_TEST.match(step) for step in rule.get("instantiationStack", []))):
             kept.append(rule["name"])
         proved = all(attributes.get(a, {}).get("booleanValue") is True for a in ("proved", "proves_on_build"))
@@ -586,18 +610,32 @@ def measure(work, settings, name, user=None, ours=(), found=None, dev=frozenset(
         return [], code, errors
     deps, runs = graph_answers(json.loads(said), name, ours)
     everywhere = " + ".join(["@%s//..." % name] + ["@@%s+//..." % d for d in sorted(deps)])
-    code, said, errors = bazel(work, settings, "query", "--output=streamed_jsonproto", "--proto:definition_stack",
+    code, said, errors = bazel(work, settings, "query", "--keep_going", "--output=streamed_jsonproto", "--proto:definition_stack",
                                "--proto:instantiation_stack", 'kind(" rule$", %s)' % everywhere, timeout=600, user=user)
-    lines = said.splitlines() if code == 0 else []
+    # 3: some packages didn't load and the others are answered for. That stands only where no user could load them.
+    partial = code == 3 and only_dev_broke(errors, dev, name)
+    lines = said.splitlines() if code == 0 or partial else []
     if found is not None:
         found["named"] = named_targets(lines, name)
     own = "@%s//" % name
     built = built_targets(lines, dev, name)
-    left = sorted({t[0] for t in built_targets(lines)} - {t[0] for t in built})
-    if left:
-        print("left out, needs what only the module's own development has: %s"
-              % ", ".join(shown(label, name) for label in left), flush=True)
     targets = [t for t in built if t[0].startswith(own)]
+    # {target: why it is left out}, for what neither the tests' nor the examples' folders account for.
+    asked_before = {t[0] for t in built_targets(lines, folders_out=TESTS_AND_EXAMPLES)}
+    without_dev = {t[0] for t in built_targets(lines, name=name)}
+    built_labels = {t[0] for t in built}
+    left = {shown(label, name): BY_FOLDER for label in asked_before - without_dev - built_labels
+            if label.startswith(own)}
+    left.update({shown(label, name): BY_NEED for label in without_dev - built_labels if label.startswith(own)})
+    # Without a target of the module's own name there is no telling that the library itself was among those that loaded.
+    if partial and any(target[0].rpartition(":")[2] == name for target in targets):
+        left.update({"//%s:*" % package: BY_LOAD for package in re.findall(
+            r"error loading package '@@?%s\+//([^']*)'" % re.escape(name), errors)})
+        code = 0
+    for label in sorted(left):
+        print("left out: %s (%s)" % (label, left[label]), flush=True)
+    if found is not None:
+        found["left_out"] = left
     takes, rules = rule_answers(lines, {t[0] for t in built})
     if found is not None:
         found["assumptions"] = takes.pop(name, set())
@@ -660,6 +698,8 @@ def run(spec, root, toolchain, work, disk_cache=None, user=None):
     for spec, more in found.get("dependency_assumptions", {}).items():
         out["dependency_assumptions"][spec] = sorted(set(out["dependency_assumptions"].get(spec, [])) | more)
     look += [say for say in found.get("runs", []) if say not in look]
+    # Always there, also when empty: a row without it is from before anything but tests and examples was left out.
+    out["left_out"] = found.get("left_out", {})
     if look:
         out["look"] = look
     out["targets"] = len(targets)
@@ -701,6 +741,12 @@ SELFTEST = {
     "good/MODULE.bazel": 'module(name = "proofs_selftest", version = "0.0.0")\nbazel_dep(name = "rattle")\n'
                          'bazel_dep(name = "proofs_selftest_dep", version = "0.0.0")\n'
                          'bazel_dep(name = "proofs_selftest_dev", version = "0.0.0", dev_dependency = True)\n',
+    "good/devload/BUILD.bazel": 'load("@proofs_selftest_dev//:defs.bzl", "thing")\n\nthing(name = "devload")\n',
+    # In a folder that is left out: named in the row, and not asked for.
+    "good/benchmarks/BUILD.bazel": _library_build("slow"),
+    "good/benchmarks/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
+    "good/named/BUILD.bazel": _library_build("proofs_selftest"),
+    "good/named/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
     # What only its own development has, a user doesn't: this target and the one above it are not asked for.
     "good/devonly/BUILD.bazel": _library_build("devonly", '    deps = ["@proofs_selftest_dev//:proofs_selftest_dev"],\n'),
     "good/devonly/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
@@ -797,7 +843,8 @@ def selftest(toolchain, work, disk_cache=None):
                 "testdata/helper:helper": (True, False), "loose:loose": (False, False),
                 "testdata/off:off": (False, False), "tested:tested": (True, False),
                 "namesake:namesake": (False, False), "assumes:assumes": (True, False),
-                "program:program": (True, False), "picked:picked": (True, False)}
+                "program:program": (True, False), "picked:picked": (True, False),
+                "named:proofs_selftest": (True, False)}
     if code != 0 or seen != expected:
         raise AssertionError("the self-test saw %s, build exit %s\n%s" % (seen, code, tail(errors, 30)))
     says = (found.get("assumptions"), found.get("dependency_assumptions"), found.get("runs"))
@@ -808,6 +855,9 @@ def selftest(toolchain, work, disk_cache=None):
                "proofs_selftest: the rule genrule"])
     if says != wanted:
         raise AssertionError("the self-test heard %s from Bazel, not %s" % (says, wanted))
+    left = {"//devonly:devonly", "//overdev:overdev", "//devload:*", "//benchmarks:slow"}
+    if set(found.get("left_out", {})) != left:
+        raise AssertionError("the self-test left out %s, not %s" % (found.get("left_out"), sorted(left)))
     for label, proved, sources, partly in targets:
         if partly:
             continue
@@ -851,7 +901,8 @@ def merge(into, folder, looked=()):
         entry = {k: row[k] for k in ("result", "integrity", "compiler", "date", "assumptions",
                                      "dependency_assumptions", "contracts", "marks", "targets",
                                      "unproved_targets", "partly_proved_targets", "look", "note",
-                                     "built_targets", "failed_targets", "stopped_targets", "blocked_targets")
+                                     "built_targets", "failed_targets", "stopped_targets", "blocked_targets",
+                                     "left_out")
                  if k in row}
         entry["run"] = row.get("run")
         results["results"].setdefault(row["module"], {})[row["version"]] = entry

@@ -230,8 +230,14 @@ class ProofRuns(Pages):
         self.pages(new=self.line.replace("it builds with its proofs, and they check.", row_text))
 
     LEFT = {"targets": 3, "unproved_targets": 1, "partly_proved_targets": 1, "assumptions": ["unsafe", "hatch-ffi"],
-            "dependency_assumptions": {"dep@0.1.0": ["dialect"], "quiet@1.0.0": []}}
+            "dependency_assumptions": {"dep@0.1.0": ["dialect"], "quiet@1.0.0": []},
+            "left_out": {"//benchmarks:a": "benchmarks or conformance folder", "//benchmarks:b": "benchmarks or conformance folder",
+                         "//benchmarks:c": "benchmarks or conformance folder", "//conformance:d": "benchmarks or conformance folder",
+                         "//sim:<x>": "needs a development-only module"}}
     SAYS = ("it builds. Without proofs: 1 of 3 targets. The proofs of the rest check. Parts are left unproved. "
+            "Left out of the run, as benchmarks or conformance: <code>//benchmarks:a</code>, <code>//benchmarks:b</code>, "
+            "<code>//benchmarks:c</code> and 1 more. Left out of the run, for needing a development-only module: "
+            "<code>//sim:&lt;x&gt;</code>. "
             "Taken on trust: unsafe code, foreign code. Taken on trust in <code>dep@0.1.0</code>: the Rust dialect "
             "(which carries no proofs).")
 
@@ -241,7 +247,8 @@ class ProofRuns(Pages):
 
     def test_a_row_that_leaves_something_out(self):
         for gone in ("Without proofs: 1 of 3 targets. ", "Parts are left unproved. ",
-                     "Taken on trust: unsafe code, foreign code. ", ", foreign code",
+                     "Taken on trust: unsafe code, foreign code. ", ", foreign code", " and 1 more",
+                     " Left out of the run, for needing a development-only module: <code>//sim:&lt;x&gt;</code>.",
                      " Taken on trust in <code>dep@0.1.0</code>: the Rust dialect (which carries no proofs)."):
             with self.subTest(gone):
                 self.assertIn(gone, self.SAYS)

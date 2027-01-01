@@ -31,6 +31,10 @@ pub struct Found {
     pub unproved: usize,
     pub partly: usize,
     pub taken: Vec<Taken>,
+    /// Targets the run didn't ask for: those in benchmarks or conformance folders, and those that need what only the
+    /// version's own development has.
+    pub folders: Vec<Vec<u8>>,
+    pub needs: Vec<Vec<u8>>,
 }
 
 /// A kind of assumption in words. One we don't know is shown as it stands.
@@ -79,6 +83,32 @@ fn listed(kinds: &Vec<Vec<u8>>) -> Vec<u8> {
     out
 }
 
+/// `why` and up to three of `names`, or nothing when there are none.
+fn left(out: &mut Vec<u8>, why: &[u8], names: &Vec<Vec<u8>>) {
+    if names.len() == 0 {
+        return;
+    }
+    put(out, why);
+    let mut shown: usize = 0;
+    for name in names.iter() {
+        if shown < 3 {
+            if shown > 0 {
+                put(out, ", ".as_bytes());
+            }
+            put(out, "<code>".as_bytes());
+            put(out, escape(name.as_slice()).as_slice());
+            put(out, "</code>".as_bytes());
+            shown += 1;
+        }
+    }
+    if names.len() > 3 {
+        put(out, " and ".as_bytes());
+        put(out, crate::decimal(names.len() - 3).as_slice());
+        put(out, " more".as_bytes());
+    }
+    put(out, ".".as_bytes());
+}
+
 /// The row for a version whose archive has this `integrity`, or nothing: for a
 /// result about other bytes, one without its run to look at, and every result
 /// but `proved` and `builds`. A failed build is not shown on a page.
@@ -119,6 +149,8 @@ pub fn row(found: &Found, integrity: &[u8]) -> Vec<u8> {
     if proved && found.partly > 0 {
         put(&mut out, " Parts are left unproved.".as_bytes());
     }
+    left(&mut out, " Left out of the run, as benchmarks or conformance: ".as_bytes(), &found.folders);
+    left(&mut out, " Left out of the run, for needing a development-only module: ".as_bytes(), &found.needs);
     for taken in found.taken.iter() {
         if taken.what.len() > 0 {
             put(&mut out, " Taken on trust".as_bytes());
@@ -145,7 +177,7 @@ pub fn note(shown: bool) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     if shown {
         put(&mut out, "<p class=\"note\">A proof run says whether what the source states holds, not whether it states ".as_bytes());
-        put(&mut out, "enough: it is no mark for quality. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>".as_bytes());
+        put(&mut out, "enough: it is no mark for quality. Tests, examples and targets that are run by hand aren't part of a run. All results: <a href=\"/proofs.json\">proofs.json</a>.</p>".as_bytes());
     }
     out
 }
