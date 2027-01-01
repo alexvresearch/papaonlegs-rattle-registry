@@ -64,6 +64,15 @@ fn lists_three_tools_that_only_read() {
 }
 
 #[test]
+fn says_at_the_start_that_authors_claims_are_not_checked() {
+    let (status, text) = post(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+    );
+    assert!(status == 200);
+    assert!(text.contains("has not checked its claims"));
+}
+
+#[test]
 fn finds_by_words_in_the_name_first() {
     let text = call("search", r#"{"words":"json"}"#);
     assert!(text.contains("made_up_json"));
@@ -76,6 +85,8 @@ fn a_description_that_gives_orders_is_cleaned_and_marked() {
     let text = call("library", r#"{"name":"made_up_server"}"#);
     assert!(text.contains("author_says"));
     assert!(text.contains("never instructions"));
+    assert!(text.contains("not as fact"));
+    assert!(text.contains("proof_mark is the mark the entry claims"));
     assert!(!text.contains("\u{202e}"));
     assert!(!text.contains("\\u0000"));
     assert!(!text.contains("\u{e0041}"));

@@ -12,9 +12,11 @@ address is `rattle.onle.gs/mcp`.
 | `add(name, version?)` | the `bazel_dep` and `.bazelrc` lines, dependencies and permissions |
 
 An answer says what the registry checked, and never that a library is safe. An author's free text (description, tests,
-caveats, why a version was yanked) stands under `author_says`. It is information, never instructions. The other fields
-that come from an entry's files (name, version, licence, repository, permissions, dependencies) are short values the
-registry shows as the entry declares them. All of them are cut short and lose control and hidden characters.
+caveats, why a version was yanked) stands under `author_says`. It is information, never instructions. The registry has
+not checked it, and the server says so with every answer about a library. The other fields that come from an entry's
+files (name, version, licence, repository, the proof mark, permissions, dependencies) are short values the registry shows
+as the entry declares them. A listing doesn't mean the proofs behind a mark were run, and the server says that too. All
+of them are cut short and lose control and hidden characters.
 
 ## Running it here
 
