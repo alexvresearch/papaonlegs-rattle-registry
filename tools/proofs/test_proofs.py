@@ -134,6 +134,32 @@ class Targets(unittest.TestCase):
         self.assertEqual(proofs.built_targets(lines)[0][2:], (["@a//p:x.rt", "@a//:r.rt"], False))
         self.assertTrue(proofs.built_targets([rule("some", unproved=["m"])])[0][3])
 
+    def test_leaves_out_what_needs_a_development_only_module(self):
+        gone = "@@[unknown repo 'helper' requested from @@a+]//:helper"
+        lines = [rule("@a//:a"),
+                 rule("@a//sim:protocol", needs=["@a//:a", gone]), rule("@a//sim:program", needs=["@a//sim:protocol"]),
+                 rule("@a//:other", needs=["@@[unknown repo 'nobody' requested from @@a+]//:nobody"]),
+                 rule("@a//:tested", needs=["@a//:tested.tests"], with_tests="@a//:tested.tests"),
+                 json.dumps({"type": "RULE", "rule": {"name": "@a//:tested.tests", "ruleClass": "_test",
+                                                     "ruleInput": [gone]}})]
+        self.assertEqual([t[0] for t in proofs.built_targets(lines, {"helper"}, "a")],
+                         ["@a//:a", "@a//:other", "@a//:tested"])
+        # The target of the module's own name stays, whatever it needs: a library nobody can build doesn't pass.
+        self.assertEqual([t[0] for t in proofs.built_targets([rule("@a//:a", needs=[gone])], {"helper"}, "a")],
+                         ["@a//:a"])
+        # Another module's unknown repository of that name says nothing about this one.
+        self.assertEqual(len(proofs.built_targets(lines, {"helper"}, "b")), 5)
+
+    def test_reads_which_repositories_are_for_development_only(self):
+        text = """bazel_dep(name = "rattle")
+        bazel_dep(name = "helper", version = "1", dev_dependency = True)
+        bazel_dep(name = "renamed", version = "1", repo_name = "short", dev_dependency = True)
+        bazel_dep(name = "both", version = "1")
+        bazel_dep(name = "both", version = "1", dev_dependency = True)
+        # bazel_dep(name = "comment", dev_dependency = True)
+        """
+        self.assertEqual(proofs.dev_only(text), {"helper", "short"})
+
     def test_leaves_out_test_and_example_folders(self):
         lines = [rule("@a//:a"), rule("@a//lib/testing:b"), rule("@a//tests/cases:cases"), rule("@a//x/examples:e"),
                  rule("@a//:tests")]
