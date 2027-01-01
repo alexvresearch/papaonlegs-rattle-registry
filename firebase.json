@@ -6,6 +6,11 @@
     "cleanUrls": false,
     "trailingSlash": true,
 
+    "rewrites": [
+      { "source": "/mcp", "run": { "serviceId": "registry-mcp", "region": "us-central1" } },
+      { "source": "/mcp/", "run": { "serviceId": "registry-mcp", "region": "us-central1" } }
+    ],
+
     "headers": [
       {
         "comment": [
