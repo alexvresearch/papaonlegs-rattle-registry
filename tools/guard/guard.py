@@ -3,7 +3,7 @@
 
     guard.py --tool FILE --out FILE [--root REGISTRY] [--as "COMMAND"] [--run-url URL] [--commit SHA]
 
-rattle-guard (github.com/Krshs90/rattle-guard) reads Rattle source and says where a contract says less than it seems
+rattle-guard (github.com/ProofGap/rattle-guard) reads Rattle source and says where a contract says less than it seems
 to. It is code that we didn't write: the workflow takes one release of it by its checksum, gives the job no right to
 write anything, and `--as` runs the tool without a network as a user with no rights. It reads; nothing of the library
 is built or run. What it reports is a hint, not a fault. The file keeps the tool's counts and its own words, with its
