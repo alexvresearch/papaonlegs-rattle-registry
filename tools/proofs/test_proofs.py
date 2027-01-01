@@ -165,6 +165,27 @@ class Targets(unittest.TestCase):
         theirs = load("helper").replace("package '@@a+//bench'", "package '@@b+//bench'")
         self.assertFalse(proofs.only_dev_broke(theirs, {"helper"}, "a"))
 
+    def test_a_transition_on_a_development_only_module_may_stop_a_file_of_the_modules_own(self):
+        wants = "@@[unknown repo 'helper' requested from @@a+ (did you mean 'x'?)]"
+        load = ("ERROR: error loading package '@@a+//bench': Unable to find package for %s//rust:defs.bzl" % wants)
+
+        def trace(path="/o/external/a+/bench/levels.bzl", end="Error in transition: invalid transition output "
+                  "'%s//rust:flag': no repo visible as @helper" % wants):
+            return ('ERROR: Traceback (most recent call last):\n\tFile "%s", line 13, column 33, in <toplevel>\n'
+                    "\t\tturn = transition(\n%s" % (path, end))
+        progress = "Loading: 10 packages loaded\n    currently loading: @@a+//bench ... (2 packages)"
+        self.assertTrue(proofs.only_dev_broke("\n".join((trace(), load, progress)), {"helper"}, "a"))
+        # A traceback alone names no package to leave out.
+        self.assertFalse(proofs.only_dev_broke(trace(), {"helper"}, "a"))
+        for other in (trace(path="/o/external/b+/levels.bzl"),
+                      trace(path="/o/external/a+/x.bzl\", line 1\n\tFile \"/o/external/b+/y.bzl"),
+                      trace(end="Error in fail: %s" % wants),
+                      trace(end="Error in transition: something else"),
+                      trace(end="Error in transition: " + wants.replace("helper", "nobody")),
+                      trace(end=""),
+                      "ERROR: Traceback (most recent call last):"):
+            self.assertFalse(proofs.only_dev_broke(other + "\n" + load, {"helper"}, "a"), other)
+
     def test_reads_which_repositories_are_for_development_only(self):
         text = """bazel_dep(name = "rattle")
         bazel_dep(name = "helper", version = "1", dev_dependency = True)

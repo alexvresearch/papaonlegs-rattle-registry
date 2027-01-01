@@ -250,18 +250,35 @@ def out_of_reach(needs, tests, dev, name):
 
 
 def only_dev_broke(errors, dev, name):
-    """Whether every error in `errors`, Bazel's answer to a query, is a package of the module `name` that doesn't load
-    because it wants one of the repositories `dev`. No user of the module can load such a package."""
+    """Whether every error in `errors`, Bazel's answer to a query, comes from the module `name` wanting one of the
+    repositories `dev`: a package of it that doesn't load, or a transition in a .bzl file of it. No user of the module
+    can load such a package. At least one package has to be named, so that a row can say what it left out."""
     unknown = r"\[unknown repo '([^' ]+)' requested from @@?%s\+" % re.escape(name or "")
 
-    def one(line):
+    def wants_dev(line):
         repos = set(re.findall(unknown, line))
-        packages = re.findall(r"error loading package '([^']*)'", line)
-        return (line.startswith("ERROR: error loading package ") and bool(repos) and repos <= dev
+        return bool(repos) and repos <= dev
+
+    def package(report):
+        packages = re.findall(r"error loading package '([^']*)'", report[0])
+        return (report[0].startswith("ERROR: error loading package ") and wants_dev(report[0])
                 and bool(packages) and all(p.startswith("@@%s+//" % name) for p in packages))
 
-    said = [line for line in errors.split("\n") if line.startswith("ERROR:")]
-    return bool(said) and all(map(one, said))
+    def transition(report):
+        files = [line for line in report if line.startswith("\tFile ")]
+        ends = [line for line in report if line.startswith("Error")]
+        return (report[0] == "ERROR: Traceback (most recent call last):"
+                and bool(files) and all("/external/%s+/" % name in line for line in files)
+                and len(ends) == 1 and ends[0].startswith("Error in transition: ") and wants_dev(ends[0]))
+
+    # A traceback goes on over lines that start with a tab, and says on a line of its own what went wrong.
+    said = []
+    for line in errors.split("\n"):
+        if line.startswith("ERROR:"):
+            said.append([line])
+        elif said and line.startswith(("\t", "Error")):
+            said[-1].append(line)
+    return any(map(package, said)) and all(package(report) or transition(report) for report in said)
 
 
 def built_targets(lines, dev=frozenset(), name=None, folders_out=LEFT_OUT):
@@ -742,6 +759,12 @@ SELFTEST = {
                          'bazel_dep(name = "proofs_selftest_dep", version = "0.0.0")\n'
                          'bazel_dep(name = "proofs_selftest_dev", version = "0.0.0", dev_dependency = True)\n',
     "good/devload/BUILD.bazel": 'load("@proofs_selftest_dev//:defs.bzl", "thing")\n\nthing(name = "devload")\n',
+    # The same, with a file of the module's own beside it that stops at a transition on such a repository.
+    "good/devturn/BUILD.bazel": 'load("@proofs_selftest_dev//:defs.bzl", "thing")\nload(":turn.bzl", "turn")\n\n'
+                                'thing(name = "devturn")\n',
+    "good/devturn/turn.bzl": 'def _flags(_settings, _attr):\n    return {}\n\n'
+                             'turn = transition(implementation = _flags, inputs = [], '
+                             'outputs = ["@proofs_selftest_dev//:flag"])\n',
     # In a folder that is left out: named in the row, and not asked for.
     "good/benchmarks/BUILD.bazel": _library_build("slow"),
     "good/benchmarks/lib.rt": "#![total]\n\npub fn same(x: u32) -> u32 {\n    x\n}\n",
@@ -855,7 +878,7 @@ def selftest(toolchain, work, disk_cache=None):
                "proofs_selftest: the rule genrule"])
     if says != wanted:
         raise AssertionError("the self-test heard %s from Bazel, not %s" % (says, wanted))
-    left = {"//devonly:devonly", "//overdev:overdev", "//devload:*", "//benchmarks:slow"}
+    left = {"//devonly:devonly", "//overdev:overdev", "//devload:*", "//devturn:*", "//benchmarks:slow"}
     if set(found.get("left_out", {})) != left:
         raise AssertionError("the self-test left out %s, not %s" % (found.get("left_out"), sorted(left)))
     for label, proved, sources, partly in targets:
