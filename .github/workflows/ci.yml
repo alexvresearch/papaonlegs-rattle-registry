@@ -277,3 +277,5 @@ jobs:
         run: python3 -m unittest discover -s tools/mcp/off -v
       - name: MCP image and deploy unit tests
         run: python3 -m unittest discover -s tools/mcp/image -v
+      - name: Listing date unit tests
+        run: python3 -m unittest discover -s tools/listed -v

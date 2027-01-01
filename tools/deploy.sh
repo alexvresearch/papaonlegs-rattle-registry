@@ -29,6 +29,9 @@ if [ -L "$PUBLIC" ] || [ -n "$(LC_ALL=C find "$PUBLIC" -mindepth 1 \
   exit 1
 fi
 
+# When the newest versions reached main, for the pages' "listed less than 72 hours ago" mark. Never stops a deploy.
+python3 -I tools/listed/listed.py "$PUBLIC" || echo "warning: no listed.js, so no mark on new versions" >&2
+
 TOKEN="$(gcloud auth print-access-token)"
 SITE="$PROJECT"
 WORK="$(mktemp -d)"

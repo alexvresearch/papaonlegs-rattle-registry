@@ -219,6 +219,7 @@ ul.rows li:last-child { border-bottom: 1px solid var(--rule); }
 .pill.approved { color: var(--ok); border-color: var(--ok); }
 a.pill.approved { text-decoration: none; }
 .pill.yanked { color: var(--warn); border-color: var(--warn); }
+.pill.fresh { color: var(--warn); border-color: var(--warn); display: inline-block; }
 tr.yanked td code, tr.yanked td .integrity { opacity: .6; }
 tr.yanked-why td { color: var(--warn); }
 tr.proof-run td { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
