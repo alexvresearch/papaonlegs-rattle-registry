@@ -1,4 +1,4 @@
-# Runs rattle-guard (github.com/Krshs90/rattle-guard), one release taken by its checksum, over the newest listed version
+# Runs rattle-guard (github.com/ProofGap/rattle-guard), one release taken by its checksum, over the newest listed version
 # of each of the maintainer's own libraries, to say where a contract says less than it seems to. It writes nothing to the
 # repository: the results are the run's artifact, and `site/rattle-guard.json` changes by an ordinary pull request, after
 # somebody has read the findings. The tool is code we didn't write: the job has reading rights alone and no secret, and
@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - name: The tool, by its checksum
         run: |
-          curl -fsSL "https://github.com/Krshs90/rattle-guard/releases/download/v$GUARD_VERSION/rattle-guard-v$GUARD_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
+          curl -fsSL "https://github.com/ProofGap/rattle-guard/releases/download/v$GUARD_VERSION/rattle-guard-v$GUARD_VERSION-x86_64-unknown-linux-gnu.tar.gz" \
               -o "$RUNNER_TEMP/guard.tar.gz"
           echo "$GUARD_SHA256  $RUNNER_TEMP/guard.tar.gz" | sha256sum --check --status
           mkdir /tmp/guard && tar -xzf "$RUNNER_TEMP/guard.tar.gz" -C /tmp/guard
