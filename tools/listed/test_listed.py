@@ -67,6 +67,8 @@ class Listed(unittest.TestCase):
         self.add("modules/a_b/1.0.1/source.json", NOW - 3600)
         shallow = os.path.join(self.temp.name, "shallow")
         subprocess.run(["git", "clone", "-q", "--depth", "1", "file://" + self.root, shallow], check=True)
+        with open(os.path.join(self.public, "listed.js"), "w") as f:
+            f.write("window.LISTED = {};\n")  # left from an earlier run
         self.assertFalse(listed.write(shallow, self.public, NOW))
         self.assertEqual(os.listdir(self.public), [])
 

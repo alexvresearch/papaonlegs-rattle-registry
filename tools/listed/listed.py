@@ -37,12 +37,15 @@ def git(root, *words):
 
 def write(root, public, now):
     """Write the file, or return False where the history to date the versions by isn't there."""
+    out = os.path.join(public, "listed.js")
+    if os.path.exists(out):
+        os.remove(out)  # one from an earlier run isn't published again
     if git(root, "rev-parse", "--is-shallow-repository").strip() != "false":
         return False
     log = git(root, "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--diff-filter=A",
               "--format=@%ct", "--name-only", "--", "modules")
     recent = {spec: at for spec, at in listed(log).items() if now - at < KEEP}
-    with open(os.path.join(public, "listed.js"), "w", encoding="utf-8") as f:
+    with open(out, "w", encoding="utf-8") as f:
         f.write("window.LISTED = %s;\n" % json.dumps(recent, sort_keys=True))
     return True
 
