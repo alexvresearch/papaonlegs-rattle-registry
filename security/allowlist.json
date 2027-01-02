@@ -7840,6 +7840,30 @@
       "version": "0.1.1",
       "finding": "text-invisible:tests/differential.py",
       "reason": "Read: the character is a U+2028 inside a quoted string on line 60, one of the characters that this test picks at random for the TOML texts it writes. It is test data, not part of the code around it."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.5.0",
+      "finding": "cap-fs",
+      "reason": "The file readers open input files, and the spill code uses temporary files for data that does not fit in memory."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.5.0",
+      "finding": "cap-io",
+      "reason": "The Arrow and Parquet readers use Read and Seek. The spill writer uses Write."
+    },
+    {
+      "module": "rattle_dataframe",
+      "version": "0.5.0",
+      "finding": "build-local-path:tests/consumer/MODULE.bazel",
+      "reason": "The separate consumer test selects the adjacent rattle-dataframe checkout. This override is outside the published root module."
+    },
+    {
+      "module": "rattle_threads",
+      "version": "0.2.0",
+      "finding": "cap-io",
+      "reason": "Pool::available in src/lib.rt calls std::thread::available_parallelism to size the pool and falls back to one worker."
     }
   ]
 }

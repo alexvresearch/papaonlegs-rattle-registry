@@ -453,6 +453,10 @@
     "0.4.0": [
       "fs",
       "io"
+    ],
+    "0.5.0": [
+      "fs",
+      "io"
     ]
   },
   "rattle_dns": {
@@ -1006,6 +1010,9 @@
   "rattle_statistics": {
     "0.1.0": [
       "pure"
+    ],
+    "0.2.0": [
+      "pure"
     ]
   },
   "rattle_store": {
@@ -1042,6 +1049,11 @@
     ],
     "0.6.0": [
       "pure"
+    ]
+  },
+  "rattle_threads": {
+    "0.2.0": [
+      "io"
     ]
   },
   "rattle_time": {

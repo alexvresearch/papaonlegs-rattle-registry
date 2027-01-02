@@ -1,0 +1,17 @@
+{
+    "homepage": "https://github.com/alexvresearch/rattle-threads",
+    "maintainers": [
+        {
+            "name": "alexvresearch",
+            "github": "alexvresearch",
+            "github_user_id": 369076044
+        }
+    ],
+    "repository": [
+        "github:alexvresearch/rattle-threads"
+    ],
+    "yanked_versions": {},
+    "versions": [
+        "0.2.0"
+    ]
+}
