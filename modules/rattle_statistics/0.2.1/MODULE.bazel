@@ -1,0 +1,3 @@
+module(name = "rattle_statistics", version = "0.2.1")
+
+bazel_dep(name = "rattle")
