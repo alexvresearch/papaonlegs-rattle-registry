@@ -1,10 +1,19 @@
-//! How much the server answers. Counted in memory only; a caller is a number made
-//! from a salted hash, and is forgotten when its minute ends.
+//! How much the server answers. Counted in memory only; a caller is two numbers made
+//! from salted hashes, and is forgotten when its minute ends.
+//!
+//! The last entry of `x-forwarded-for` is written by the machine in front of the
+//! server, and behind the hosting the one before it is the caller. A request is
+//! counted twice: under the last entry, widely, and under the two together, narrowly.
 
-pub const PER_CALLER_MINUTE: u32 = 30;
+use mcp_core::json::decimal;
+
+/// A minute's requests under one last entry.
+pub const WIDE_MINUTE: u32 = 300;
+/// A minute's requests under one pair of the last entry and the one before it.
+pub const NARROW_MINUTE: u32 = 30;
 pub const PER_SECOND: u32 = 10;
 pub const BYTES_PER_DAY: u64 = 200_000_000;
-/// No more callers than this are remembered in one minute. Past it, a new one waits.
+/// No more callers than this are remembered under each count in one minute. Past it, a new one waits.
 const MAX_CALLERS: usize = 1000;
 
 /// The request's `x-forwarded-for` lines.
@@ -15,31 +24,246 @@ pub enum Forwarded<'a> {
     Several,
 }
 
-/// The text a caller is counted under: the entry `entry` from the right of the one
-/// forwarded line, else the peer's address. What stands further left is the caller's
-/// own to write, so several lines, a list shorter than `entry` and an empty entry
-/// all give the peer.
-pub fn caller_text(forwarded: Forwarded<'_>, entry: usize, peer: &str) -> String {
-    let mut out = String::new();
-    if let Forwarded::Line(list) = forwarded {
-        let mut count: usize = 0;
-        for _part in list.split(',') {
-            count = count.saturating_add(1);
+/// The four numbers of an IPv4 address written with dots, or `None`.
+#[total]
+fn dotted(text: &str) -> Option<Vec<u32>> {
+    let mut out: Vec<u32> = Vec::new();
+    for part in text.split('.') {
+        if part.len() == 0 || part.len() > 3 {
+            return None;
         }
-        if entry >= 1 && entry <= count {
-            let mut place: usize = 0;
-            for part in list.split(',') {
-                if place == count.saturating_sub(entry) {
-                    out.push_str(part.trim());
+        let mut value: u32 = 0;
+        for c in part.chars() {
+            let n = c as u32;
+            if n < 48 || n > 57 {
+                return None;
+            }
+            value = value.saturating_mul(10).saturating_add(n.saturating_sub(48));
+        }
+        if value > 255 {
+            return None;
+        }
+        out.push(value);
+    }
+    if out.len() != 4 { None } else { Some(out) }
+}
+
+/// The number that up to four hexadecimal digits write, or `None`.
+#[total]
+fn hexadecimal(text: &str) -> Option<u32> {
+    if text.len() == 0 || text.len() > 4 {
+        return None;
+    }
+    let mut value: u32 = 0;
+    for c in text.chars() {
+        let n = c as u32;
+        let digit = if n >= 48 && n <= 57 {
+            n.saturating_sub(48)
+        } else if n >= 97 && n <= 102 {
+            n.saturating_sub(87)
+        } else if n >= 65 && n <= 70 {
+            n.saturating_sub(55)
+        } else {
+            return None;
+        };
+        value = value.saturating_mul(16).saturating_add(digit);
+    }
+    Some(value)
+}
+
+/// The eight groups of an IPv6 address, or `None`.
+#[total]
+fn groups(text: &str) -> Option<Vec<u32>> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in text.split(':') {
+        parts.push(part);
+    }
+    let count = parts.len();
+    // `::` shows as empty parts: one inside, two at an end, three when it is all there is.
+    let mut empty: usize = 0;
+    let mut first: usize = 0;
+    let mut last: usize = 0;
+    let mut place: usize = 0;
+    for part in parts.iter() {
+        if part.len() == 0 {
+            if empty == 0 {
+                first = place;
+            }
+            last = place;
+            empty = empty.saturating_add(1);
+        }
+        place = place.saturating_add(1);
+    }
+    let one_run = empty == 0 || last.saturating_sub(first).saturating_add(1) == empty;
+    let at_start = first == 0;
+    let at_end = last.saturating_add(1) == count;
+    let right = (empty == 0)
+        || (empty == 1 && !at_start && !at_end)
+        || (empty == 2 && (at_start != at_end))
+        || (empty == 3 && count == 3);
+    if !(one_run && right) {
+        return None;
+    }
+    let mut before: Vec<u32> = Vec::new();
+    let mut after: Vec<u32> = Vec::new();
+    let mut place: usize = 0;
+    for part in parts.iter() {
+        if part.len() > 0 {
+            let mut found: Vec<u32> = Vec::new();
+            if part.contains(".") {
+                // An IPv4 address may end the text, and stands for two groups.
+                if place.saturating_add(1) != count {
+                    return None;
                 }
-                place = place.saturating_add(1);
+                let Some(four) = dotted(part) else {
+                    return None;
+                };
+                let (Some(a), Some(b), Some(c), Some(d)) = (four.get(0), four.get(1), four.get(2), four.get(3)) else {
+                    return None;
+                };
+                found.push(a.saturating_mul(256).saturating_add(*b));
+                found.push(c.saturating_mul(256).saturating_add(*d));
+            } else {
+                let Some(value) = hexadecimal(part) else {
+                    return None;
+                };
+                found.push(value);
+            }
+            for value in found.iter() {
+                if empty > 0 && place > last {
+                    after.push(*value);
+                } else {
+                    before.push(*value);
+                }
+            }
+        }
+        place = place.saturating_add(1);
+    }
+    let said = before.len().saturating_add(after.len());
+    if empty == 0 {
+        if said != 8 {
+            return None;
+        }
+    } else if said > 7 {
+        return None;
+    }
+    for _ in 0..8usize.saturating_sub(said) {
+        before.push(0);
+    }
+    for value in after.iter() {
+        before.push(*value);
+    }
+    Some(before)
+}
+
+#[total]
+fn joined(values: &Vec<u32>, from: usize, count: usize, between: &str) -> String {
+    let mut out = String::new();
+    let mut place: usize = 0;
+    let mut taken: usize = 0;
+    for value in values.iter() {
+        if place >= from && taken < count {
+            if taken > 0 {
+                out.push_str(between);
+            }
+            out.push_str(decimal(*value as u64).as_str());
+            taken = taken.saturating_add(1);
+        }
+        place = place.saturating_add(1);
+    }
+    out
+}
+
+/// What an address is counted as, or `None` for a text that is no address: an IPv4
+/// address as its four numbers, `::ffff:a.b.c.d` as that address, and any other IPv6
+/// address by its first 64 bits, which one machine usually has to itself. How the
+/// hosting writes IPv6 addresses is not measured.
+#[total]
+pub fn address(text: &str) -> Option<String> {
+    if text.len() > 45 {
+        return None;
+    }
+    if !text.contains(":") {
+        return match dotted(text) {
+            Some(four) => Some(joined(&four, 0, 4, ".")),
+            None => None,
+        };
+    }
+    let Some(eight) = groups(text) else {
+        return None;
+    };
+    let mut zeros: usize = 0;
+    for value in eight.iter().take(5) {
+        if *value == 0 {
+            zeros = zeros.saturating_add(1);
+        }
+    }
+    if zeros == 5 {
+        if let (Some(mark), Some(high), Some(low)) = (eight.get(5), eight.get(6), eight.get(7)) {
+            if *mark == 65535 {
+                let mut four: Vec<u32> = Vec::new();
+                four.push(*high >> 8);
+                four.push(*high & 255);
+                four.push(*low >> 8);
+                four.push(*low & 255);
+                return Some(joined(&four, 0, 4, "."));
             }
         }
     }
-    if out.len() == 0 {
-        out.push_str(peer);
+    let mut out = String::new();
+    out.push_str("64 of ");
+    out.push_str(joined(&eight, 0, 4, ":").as_str());
+    Some(out)
+}
+
+/// The two texts a request is counted under.
+#[derive(Drop)]
+pub struct Counted {
+    /// The last entry of the forwarded line, else the peer.
+    pub wide: String,
+    /// That and the entry before it. Where that one is missing or is no address, a
+    /// fixed mark stands for it. Entries further left are never looked at.
+    pub narrow: String,
+}
+
+/// What a request is counted under. Several forwarded lines, none, an unreadable one
+/// or a last entry that is no address give the peer and the fixed mark.
+#[total]
+pub fn counted(forwarded: Forwarded<'_>, peer: &str) -> Counted {
+    let mut last: Option<&str> = None;
+    let mut before: Option<&str> = None;
+    if let Forwarded::Line(list) = forwarded {
+        for part in list.split(',') {
+            before = last;
+            last = Some(part.trim());
+        }
     }
-    out
+    let named = match last {
+        Some(text) => address(text),
+        None => None,
+    };
+    let mut wide = String::new();
+    let mut second: Option<String> = None;
+    match named {
+        Some(found) => {
+            wide.push_str(found.as_str());
+            if let Some(text) = before {
+                second = address(text);
+            }
+        }
+        None => match address(peer) {
+            Some(found) => wide.push_str(found.as_str()),
+            None => wide.push_str(peer),
+        },
+    }
+    let mut narrow = String::new();
+    narrow.push_str(wide.as_str());
+    narrow.push_str(" | ");
+    match second {
+        Some(found) => narrow.push_str(found.as_str()),
+        None => narrow.push_str("-"),
+    }
+    Counted { wide: wide, narrow: narrow }
 }
 
 #[derive(Drop)]
@@ -53,9 +277,41 @@ pub struct Limits {
     second: u64,
     in_second: u32,
     minute: u64,
-    callers: Vec<Caller>,
+    wide: Vec<Caller>,
+    narrow: Vec<Caller>,
     day: u64,
     bytes: u64,
+}
+
+/// How many requests this minute are counted under `key`.
+#[total]
+fn count_of(callers: &Vec<Caller>, key: u64) -> u32 {
+    let mut count: u32 = 0;
+    for caller in callers.iter() {
+        if caller.key == key {
+            count = caller.count;
+        }
+    }
+    count
+}
+
+/// The same callers, with one more request under `key`.
+#[total]
+fn with_one_more(callers: &Vec<Caller>, key: u64) -> Vec<Caller> {
+    let mut out: Vec<Caller> = Vec::new();
+    let mut found = false;
+    for caller in callers.iter() {
+        let mut count = caller.count;
+        if caller.key == key {
+            count = count.saturating_add(1);
+            found = true;
+        }
+        out.push(Caller { key: caller.key, count: count });
+    }
+    if !found {
+        out.push(Caller { key: key, count: 1 });
+    }
+    out
 }
 
 #[derive(Drop, Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,12 +328,14 @@ pub enum Verdict {
 impl Limits {
     #[total]
     pub fn new() -> Limits {
-        Limits { second: 0, in_second: 0, minute: 0, callers: Vec::new(), day: 0, bytes: 0 }
+        Limits { second: 0, in_second: 0, minute: 0, wide: Vec::new(), narrow: Vec::new(), day: 0, bytes: 0 }
     }
 
-    /// May the caller `key` be answered at `now`, in seconds?
+    /// May a request counted under `wide` and `narrow` be answered at `now`, in
+    /// seconds? It is charged only if it is: a refused request costs nobody anything
+    /// and is remembered nowhere.
     #[total]
-    pub fn ask(&mut self, now: u64, key: u64) -> Verdict {
+    pub fn ask(&mut self, now: u64, wide: u64, narrow: u64) -> Verdict {
         if now / 86400 != self.day {
             self.day = now / 86400;
             self.bytes = 0;
@@ -87,41 +345,33 @@ impl Limits {
         }
         if now / 60 != self.minute {
             self.minute = now / 60;
-            self.callers = Vec::new();
+            self.wide = Vec::new();
+            self.narrow = Vec::new();
         }
         if now != self.second {
             self.second = now;
             self.in_second = 0;
         }
-        // The caller first: a request that gets no answer takes nobody's place in the second.
-        let mut found = false;
-        let mut had: u32 = 0;
-        for caller in self.callers.iter() {
-            if caller.key == key {
-                found = true;
-                had = caller.count;
-            }
-        }
-        if found && had >= PER_CALLER_MINUTE {
+        let widely = count_of(&self.wide, wide);
+        let narrowly = count_of(&self.narrow, narrow);
+        if widely >= WIDE_MINUTE || narrowly >= NARROW_MINUTE {
             return Verdict::TooMany;
         }
-        if self.in_second >= PER_SECOND || (!found && self.callers.len() >= MAX_CALLERS) {
+        let no_room = (widely == 0 && self.wide.len() >= MAX_CALLERS)
+            || (narrowly == 0 && self.narrow.len() >= MAX_CALLERS);
+        if self.in_second >= PER_SECOND || no_room {
             return Verdict::Busy;
         }
         self.in_second = self.in_second.saturating_add(1);
-        let mut callers: Vec<Caller> = Vec::new();
-        for caller in self.callers.iter() {
-            let mut count = caller.count;
-            if caller.key == key {
-                count = count.saturating_add(1);
-            }
-            callers.push(Caller { key: caller.key, count: count });
-        }
-        if !found {
-            callers.push(Caller { key: key, count: 1 });
-        }
-        self.callers = callers;
+        self.wide = with_one_more(&self.wide, wide);
+        self.narrow = with_one_more(&self.narrow, narrow);
         Verdict::Answer
+    }
+
+    /// How many callers are remembered, under each count.
+    #[cfg(test)]
+    pub fn remembered(&self) -> (usize, usize) {
+        (self.wide.len(), self.narrow.len())
     }
 
     /// Counts the bytes of an answer.

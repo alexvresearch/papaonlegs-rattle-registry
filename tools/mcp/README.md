@@ -44,15 +44,13 @@ The site does not publish `mcp.json` yet.
 |---|---|
 | A request | 16 KiB; a search takes 200 characters |
 | An answer | 32 KiB; one that would be longer is refused |
-| One caller | 30 requests a minute |
+| One caller | about 30 requests a minute |
+| One address | never more than 300 requests a minute |
 | Everyone | 10 requests a second, 200 MB of answers a day |
 
 A refused request takes nobody else's place. The day's 200 MB are counted in memory, so a new instance starts at 0.
-Callers are counted in memory, under a number made from a salted hash of the address, and forgotten when the minute
-ends. Nothing about a caller is written. The server keeps no sessions and refuses batches.
-
-Which entry of `x-forwarded-for` names the caller behind the hosting is to be seen at the first deploy
-(`CLIENT_ENTRY`, counted from the right). The limit for everyone holds however a caller is counted.
+These are limits for fairness, not a protection against an attack. Callers are counted in memory, under numbers made
+from salted hashes of addresses, and forgotten when the minute ends. Nothing about a caller is written. The server keeps no sessions and refuses batches.
 
 ## Putting it online
 
