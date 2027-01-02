@@ -2,10 +2,10 @@
 
 use coilson::{Json, read, write};
 use mcp_core::HttpResponse;
-use mcp_core::json::as_text;
+use mcp_core::json::{as_text, decimal};
 
 use crate::data::{Registry, entry, load, proof_run};
-use crate::limits::{Forwarded, Limits, PER_CALLER_MINUTE, PER_SECOND, Verdict, caller_text};
+use crate::limits::{Forwarded, Limits, NARROW_MINUTE, PER_SECOND, Verdict, WIDE_MINUTE, address, counted};
 use crate::tools::{MAX_ANSWER, cleaned, server};
 use crate::{Asked, bounded, exchange};
 
@@ -165,37 +165,198 @@ fn only_post_is_answered() {
 #[test]
 fn a_caller_has_a_share_a_minute() {
     let mut limits = Limits::new();
-    for n in 0..PER_CALLER_MINUTE {
+    for n in 0..NARROW_MINUTE {
         // Two a second, within everyone's share.
-        assert!(limits.ask(6000 + (n as u64) / 2, 7) == Verdict::Answer);
+        assert!(limits.ask(6000 + (n as u64) / 2, 1, 7) == Verdict::Answer);
     }
-    assert!(limits.ask(6020, 7) == Verdict::TooMany);
-    assert!(limits.ask(6020, 8) == Verdict::Answer);
-    assert!(limits.ask(6060, 7) == Verdict::Answer);
+    assert!(limits.ask(6020, 1, 7) == Verdict::TooMany);
+    assert!(limits.ask(6020, 1, 8) == Verdict::Answer);
+    assert!(limits.ask(6060, 1, 7) == Verdict::Answer);
 }
 
 #[test]
 fn a_refused_caller_takes_nobody_elses_place() {
     let mut limits = Limits::new();
-    for n in 0..PER_CALLER_MINUTE {
-        assert!(limits.ask(6000 + (n as u64) / 2, 7) == Verdict::Answer);
+    for n in 0..NARROW_MINUTE {
+        assert!(limits.ask(6000 + (n as u64) / 2, 1, 7) == Verdict::Answer);
     }
     for _ in 0..PER_SECOND {
-        assert!(limits.ask(6030, 7) == Verdict::TooMany);
+        assert!(limits.ask(6030, 1, 7) == Verdict::TooMany);
     }
-    assert!(limits.ask(6030, 8) == Verdict::Answer);
+    assert!(limits.ask(6030, 1, 8) == Verdict::Answer);
+}
+
+/// A small number for each text, the same each time.
+fn numbered(seen: &mut Vec<String>, text: &str) -> u64 {
+    let mut place: u64 = 0;
+    for one in seen.iter() {
+        if one.as_str() == text {
+            return place;
+        }
+        place = place.saturating_add(1);
+    }
+    seen.push(String::from(text));
+    place
+}
+
+/// Asks for a request with this forwarded line, as the server would.
+fn from(limits: &mut Limits, seen: &mut Vec<String>, now: u64, line: &str) -> Verdict {
+    let texts = counted(Forwarded::Line(line), "192.0.2.250");
+    let wide = numbered(seen, texts.wide.as_str());
+    let narrow = numbered(seen, texts.narrow.as_str());
+    limits.ask(now, wide, narrow)
+}
+
+/// Seconds that put ten requests in each, all in one minute for the first 600.
+fn at(n: u32) -> u64 {
+    6000 + (n as u64) / 10
+}
+
+/// A different address for each `n`.
+fn user(n: u32) -> String {
+    let mut line = String::from("10.0.");
+    line.push_str(decimal((n / 200) as u64).as_str());
+    line.push('.');
+    line.push_str(decimal((n % 200) as u64).as_str());
+    line
+}
+
+fn behind(edge: &str, n: u32) -> String {
+    let mut line = user(n);
+    line.push_str(", ");
+    line.push_str(edge);
+    line
 }
 
 #[test]
-fn a_caller_is_the_entry_the_hosting_wrote_or_else_the_peer() {
-    let line = Forwarded::Line("6.6.6.6, 1.2.3.4 , 9.9.9.9");
-    assert!(caller_text(line, 1, "peer").as_str() == "9.9.9.9");
-    assert!(caller_text(line, 2, "peer").as_str() == "1.2.3.4");
-    assert!(caller_text(line, 4, "peer").as_str() == "peer");
-    assert!(caller_text(line, 0, "peer").as_str() == "peer");
-    assert!(caller_text(Forwarded::Line("1.2.3.4,"), 1, "peer").as_str() == "peer");
-    assert!(caller_text(Forwarded::Several, 1, "peer").as_str() == "peer");
-    assert!(caller_text(Forwarded::Missing, 1, "peer").as_str() == "peer");
+fn a_request_is_counted_under_the_last_entry_and_under_the_last_two() {
+    // Through the hosting: the caller, then the hosting's own address.
+    let site = counted(Forwarded::Line("203.0.113.5, 198.51.100.1"), "192.0.2.250");
+    assert!(site.wide.as_str() == "198.51.100.1");
+    assert!(site.narrow.as_str() == "198.51.100.1 | 203.0.113.5");
+    // Straight to the server.
+    let direct = counted(Forwarded::Line("203.0.113.5"), "192.0.2.250");
+    assert!(direct.wide.as_str() == "203.0.113.5");
+    assert!(direct.narrow.as_str() == "203.0.113.5 | -");
+    // Further left is never looked at.
+    assert!(counted(Forwarded::Line("6.6.6.6, 203.0.113.5, 198.51.100.1"), "p").narrow.as_str() == site.narrow.as_str());
+    // Text that is no address stands for nothing.
+    assert!(counted(Forwarded::Line("for=x, 198.51.100.1"), "p").narrow.as_str() == "198.51.100.1 | -");
+    for forwarded in [Forwarded::Several, Forwarded::Missing, Forwarded::Line("203.0.113.5, "), Forwarded::Line("x")] {
+        let texts = counted(forwarded, "192.0.2.250");
+        assert!(texts.wide.as_str() == "192.0.2.250");
+        assert!(texts.narrow.as_str() == "192.0.2.250 | -");
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    match (address(a), address(b)) {
+        (Some(x), Some(y)) => x.as_str() == y.as_str(),
+        _ => false,
+    }
+}
+
+#[test]
+fn one_address_is_one_text_however_it_is_written() {
+    assert!(same("1.2.3.4", "001.002.003.004"));
+    assert!(same("1.2.3.4", "::ffff:1.2.3.4"));
+    assert!(same("1.2.3.4", "::FFFF:0102:0304"));
+    assert!(same("1.2.3.4", "0:0:0:0:0:ffff:102:304"));
+    // The same first 64 bits.
+    assert!(same("2001:db8:1:2:3:4:5:6", "2001:0DB8:1:2::9"));
+    assert!(same("2001:db8::", "2001:db8:0:0:ffff::1"));
+    assert!(same("::", "::1"));
+    assert!(!same("2001:db8:1:2::1", "2001:db8:1:3::1"));
+    assert!(!same("1.2.3.4", "1.2.3.5"));
+    for good in ["0.0.0.0", "255.255.255.255", "1::", "1::8", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:1.2.3.4", "::1.2.3.4"] {
+        assert!(address(good).is_some());
+    }
+    for bad in ["", "1.2.3", "1.2.3.4.5", "1.2.3.256", "1..2.3", "a.b.c.d", "1.2.3.4:80", "[::1]", "::1%eth0", ":::",
+                ":1::2", "1::2:", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1::2:3:4:5:6:7:8", "12345::",
+                "1.2.3.4::", "g::", "unknown"] {
+        assert!(address(bad).is_none());
+    }
+}
+
+#[test]
+fn two_callers_behind_one_hosting_address_have_a_share_each() {
+    let mut limits = Limits::new();
+    let mut seen: Vec<String> = Vec::new();
+    for n in 0..NARROW_MINUTE {
+        assert!(from(&mut limits, &mut seen, at(n), "203.0.113.5, 198.51.100.1") == Verdict::Answer);
+    }
+    assert!(from(&mut limits, &mut seen, 6040, "203.0.113.5, 198.51.100.1") == Verdict::TooMany);
+    assert!(from(&mut limits, &mut seen, 6040, "203.0.113.6, 198.51.100.1") == Verdict::Answer);
+}
+
+#[test]
+fn a_refused_caller_leaves_the_others_behind_the_edge_all_of_theirs_and_the_301st_is_remembered_nowhere() {
+    let mut limits = Limits::new();
+    let mut seen: Vec<String> = Vec::new();
+    for n in 0..NARROW_MINUTE {
+        assert!(from(&mut limits, &mut seen, at(n), "203.0.113.5, 198.51.100.1") == Verdict::Answer);
+    }
+    for _ in 0..100 {
+        assert!(from(&mut limits, &mut seen, 6003, "203.0.113.5, 198.51.100.1") == Verdict::TooMany);
+    }
+    for n in NARROW_MINUTE..WIDE_MINUTE {
+        assert!(from(&mut limits, &mut seen, at(n), behind("198.51.100.1", n).as_str()) == Verdict::Answer);
+    }
+    let (wide, narrow) = limits.remembered();
+    assert!(wide == 1);
+    assert!(narrow == 271);
+    assert!(from(&mut limits, &mut seen, 6040, behind("198.51.100.1", 999).as_str()) == Verdict::TooMany);
+    let (wide_after, narrow_after) = limits.remembered();
+    assert!(wide_after == 1);
+    assert!(narrow_after == 271);
+}
+
+#[test]
+fn an_invented_entry_counts_under_its_inventor_only() {
+    let mut limits = Limits::new();
+    let mut seen: Vec<String> = Vec::new();
+    // Two callers straight at the server write the same entry, which is a site caller's address.
+    for n in 0..NARROW_MINUTE {
+        assert!(from(&mut limits, &mut seen, at(n), "203.0.113.5, 198.51.100.77") == Verdict::Answer);
+    }
+    assert!(from(&mut limits, &mut seen, 6010, "203.0.113.5, 198.51.100.77") == Verdict::TooMany);
+    assert!(from(&mut limits, &mut seen, 6010, "203.0.113.5, 198.51.100.88") == Verdict::Answer);
+    assert!(from(&mut limits, &mut seen, 6010, "203.0.113.5, 198.51.100.1") == Verdict::Answer);
+}
+
+#[test]
+fn invented_text_shares_one_share() {
+    let mut limits = Limits::new();
+    let mut seen: Vec<String> = Vec::new();
+    for n in 0..NARROW_MINUTE {
+        let line = if n % 2 == 0 { "abc, 198.51.100.77" } else { "xyz, 198.51.100.77" };
+        assert!(from(&mut limits, &mut seen, at(n), line) == Verdict::Answer);
+    }
+    assert!(from(&mut limits, &mut seen, 6010, "more, 198.51.100.77") == Verdict::TooMany);
+    assert!(from(&mut limits, &mut seen, 6010, "198.51.100.77") == Verdict::TooMany);
+}
+
+#[test]
+fn as_many_callers_as_a_minute_can_answer_leave_room() {
+    let mut limits = Limits::new();
+    let mut seen: Vec<String> = Vec::new();
+    for n in 0..599 {
+        let edge = if n < 300 { "198.51.100.1" } else { "198.51.100.2" };
+        assert!(from(&mut limits, &mut seen, at(n), behind(edge, n).as_str()) == Verdict::Answer);
+    }
+    assert!(from(&mut limits, &mut seen, 6059, "203.0.113.9") == Verdict::Answer);
+}
+
+#[test]
+fn a_full_table_makes_a_new_caller_wait() {
+    // Seconds that go back and forth, so that everyone's share a second doesn't end this first.
+    let mut limits = Limits::new();
+    for n in 0..1000u64 {
+        assert!(limits.ask(6000 + n % 2, n, n) == Verdict::Answer);
+    }
+    assert!(limits.ask(6000, 5000, 1) == Verdict::Busy);
+    assert!(limits.ask(6001, 1, 5000) == Verdict::Busy);
+    assert!(limits.ask(6000, 1, 1) == Verdict::Answer);
 }
 
 #[test]
@@ -213,19 +374,19 @@ fn a_body_over_the_limit_is_not_sent() {
 fn everyone_has_a_share_a_second() {
     let mut limits = Limits::new();
     for n in 0..PER_SECOND {
-        assert!(limits.ask(100, n as u64) == Verdict::Answer);
+        assert!(limits.ask(100, n as u64, n as u64) == Verdict::Answer);
     }
-    assert!(limits.ask(100, 99) == Verdict::Busy);
-    assert!(limits.ask(101, 99) == Verdict::Answer);
+    assert!(limits.ask(100, 99, 99) == Verdict::Busy);
+    assert!(limits.ask(101, 99, 99) == Verdict::Answer);
 }
 
 #[test]
 fn the_days_bytes_run_out_and_come_back() {
     let mut limits = Limits::new();
-    assert!(limits.ask(100, 1) == Verdict::Answer);
+    assert!(limits.ask(100, 1, 1) == Verdict::Answer);
     limits.sent(200_000_000);
-    assert!(limits.ask(101, 1) == Verdict::Spent);
-    assert!(limits.ask(86401, 1) == Verdict::Answer);
+    assert!(limits.ask(101, 1, 1) == Verdict::Spent);
+    assert!(limits.ask(86401, 1, 1) == Verdict::Answer);
 }
 
 #[test]

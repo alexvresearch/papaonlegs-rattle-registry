@@ -21,7 +21,7 @@ use exo_http_rt::{Admission, Config, Handler, Head, NoStream, One, Request, Resp
 use mcp_core::json::Object;
 use rattle_crypto::sha256;
 use registry_mcp::data::{entry, load, owned, strings};
-use registry_mcp::limits::{Forwarded, Limits, Verdict, caller_text};
+use registry_mcp::limits::{Forwarded, Limits, Verdict, counted};
 use registry_mcp::{Asked, MAX_REQUEST, Registry, exchange};
 
 #[derive(Drop)]
@@ -32,8 +32,6 @@ struct App {
     /// Random at each start, so that the number a caller is counted under says
     /// nothing about its address.
     salt: Vec<u8>,
-    /// Which entry of `x-forwarded-for` names the caller, counted from the right.
-    entry: usize,
 }
 
 fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
@@ -46,12 +44,27 @@ fn header<'a>(request: &'a Request, name: &str) -> Option<&'a str> {
     }
 }
 
-/// The caller's number: from the forwarded address if there is one, else the peer.
-fn caller(app: &App, request: &Request, peer: SocketAddr) -> u64 {
+/// The number one of the two counts knows a caller by, from the salt, the count's own
+/// mark and the text.
+fn number(salt: &Vec<u8>, mark: u8, text: &str) -> u64 {
     let mut data: Vec<u8> = Vec::new();
-    for byte in app.salt.iter() {
+    for byte in salt.iter() {
         data.push(*byte);
     }
+    data.push(mark);
+    for byte in text.bytes() {
+        data.push(byte);
+    }
+    let digest = sha256(data.as_slice());
+    let mut key: u64 = 0;
+    for byte in digest.iter().take(8) {
+        key = (key << 8) | (*byte as u64);
+    }
+    key
+}
+
+/// The caller's two numbers: from the forwarded addresses if there are any, else the peer.
+fn caller(app: &App, request: &Request, peer: SocketAddr) -> (u64, u64) {
     let forwarded = match request.head.headers.one("x-forwarded-for") {
         One::Missing => Forwarded::Missing,
         One::Single(bytes) => match std::str::from_utf8(bytes) {
@@ -61,15 +74,8 @@ fn caller(app: &App, request: &Request, peer: SocketAddr) -> u64 {
         One::Multiple => Forwarded::Several,
     };
     let address = peer.ip().to_string();
-    for byte in caller_text(forwarded, app.entry, address.as_str()).bytes() {
-        data.push(byte);
-    }
-    let digest = sha256(data.as_slice());
-    let mut key: u64 = 0;
-    for byte in digest.iter().take(8) {
-        key = (key << 8) | (*byte as u64);
-    }
-    key
+    let texts = counted(forwarded, address.as_str());
+    (number(&app.salt, b'w', texts.wide.as_str()), number(&app.salt, b'n', texts.narrow.as_str()))
 }
 
 #[unconfined]
@@ -101,8 +107,8 @@ impl Handler for App {
 
     #[unconfined]
     fn handle(&self, _ticket: bool, request: Request, peer: SocketAddr) -> Response<NoStream> {
-        let key = caller(self, &request, peer);
-        let verdict = self.limits.lock().ask(now(), key);
+        let (wide, narrow) = caller(self, &request, peer);
+        let verdict = self.limits.lock().ask(now(), wide, narrow);
         match verdict {
             Verdict::Answer => {}
             Verdict::TooMany => return refusal(429, "Too many requests from here. Wait a minute.\n"),
@@ -269,13 +275,6 @@ fn serve(file: &str) -> bool {
         }
         Err(_) => owned("127.0.0.1:8087"),
     };
-    let entry = match env::var("CLIENT_ENTRY") {
-        Ok(text) => match text.parse::<usize>() {
-            Ok(n) => n,
-            Err(_) => 1,
-        },
-        Err(_) => 1,
-    };
     let Ok(address) = wanted.parse::<SocketAddr>() else {
         say("registry-mcp: PORT is not a port");
         return false;
@@ -284,7 +283,7 @@ fn serve(file: &str) -> bool {
         say("registry-mcp: the port could not be taken");
         return false;
     };
-    let app = App { registry: registry, mcp: mcp, limits: Mutex::new(Limits::new()), salt: salt, entry: entry };
+    let app = App { registry: registry, mcp: mcp, limits: Mutex::new(Limits::new()), salt: salt };
     let mut config = Config::contract(false);
     config.body_timeout = Some(Duration::from_secs(5));
     config.write_timeout = Some(Duration::from_secs(5));
